@@ -20,6 +20,11 @@ export function PersonalMediaActions({ title }: { title: Title }) {
       setBusy(false)
     }
   }
+  const missingEpisodeDetails =
+    title.kind === 'series' &&
+    title.seasons.some(
+      (s) => title.episodes.filter((e) => e.season === s.number).length < s.episodeCount,
+    )
   return (
     <>
       <div className="personal-media-actions">
@@ -34,7 +39,12 @@ export function PersonalMediaActions({ title }: { title: Title }) {
         </button>
         <button
           className="text-button"
-          disabled={busy}
+          title={
+            missingEpisodeDetails
+              ? 'Load all season details to update the complete series'
+              : undefined
+          }
+          disabled={busy || missingEpisodeDetails}
           onClick={() =>
             title.kind === 'series'
               ? setConfirm(true)
@@ -45,6 +55,12 @@ export function PersonalMediaActions({ title }: { title: Title }) {
           {title.completed ? 'Mark unwatched' : 'Mark watched'}
         </button>
       </div>
+      {missingEpisodeDetails && (
+        <p className="field-hint">
+          Load all season details to mark the complete series watched. You can update individual
+          episodes below.
+        </p>
+      )}
       {confirm && (
         <Modal
           title={title.completed ? 'Mark this series unwatched?' : 'Mark this series watched?'}

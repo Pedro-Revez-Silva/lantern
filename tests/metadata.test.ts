@@ -14,6 +14,7 @@ import {
   titleDto,
   titleRow,
   saveProgress,
+  setWatched,
 } from '../src/server/domain.ts'
 import { discover, importMetadata, loadSeason } from '../src/server/metadata.ts'
 import { handleRequest } from '../src/server/http.ts'
@@ -212,6 +213,7 @@ test('all-season readiness accounts for unloaded seasons and later imports retai
   const title = await importMetadata(store, pedro, 'series', 84)
   assert.equal(title.seasons.length, 2)
   assert.equal(title.episodes.length, 1)
+  assert.throws(() => setWatched(store, pedro, title.id, true), /Load all season/)
   requestTitle(store, pedro, title.id, [2])
   assert.deepEqual(requestDetails(store, pedro, title.id).seasons, [2])
   requestTitle(store, pedro, title.id)

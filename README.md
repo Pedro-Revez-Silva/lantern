@@ -41,6 +41,14 @@ On an unavailable request’s tracking page, the demo household owner can expand
 
 Withdraw a request to move it into **History**, then open it and **Request again**. The same personal request identity and activity are retained. Withdrawing does not refund the rolling allowance or remove another profile’s interest. Existing requests receive an initial activity entry using their saved request timestamp; earlier unrecorded transitions are not reconstructed.
 
+## Activity, reports and viewing history
+
+The header bell opens **Activity**. Each profile has its own inbox for request approvals/declines, file availability and replies to media reports. Unread state is personal; opening the inbox does not mark it read. Availability updates require actual file presence, and explicitly do not claim audio/subtitle verification. Demo acquisition progress cannot generate an availability notice. This is an in-app inbox refreshed on use/while open, not email or push delivery.
+
+Choose **Report a problem** on a title for playback, audio, subtitle, video quality or missing-media reports. A series report may identify a known episode. Only that profile and native administrators can read its thread. Administrators enable **All profiles** in Activity to review reports, reply and set open/in-progress/resolved/closed status. Reporters may reply, close or reopen their own report. Conversations and state transitions stay recorded; reports cannot start downloads or change media files.
+
+**Recent viewing** distinguishes browser playback sessions from explicit manual played/unplayed changes. Progress heartbeats coalesce into a session; a fresh player visit has a separate session. This is reported playback position/completion, not measured watch duration. Older progress does not become invented historical sessions, and prior Jellyfin history remains unimported. Current profile age restrictions apply to old activity too. The page shows the latest 100 sessions/changes and 100 inbox entries; full-history pagination/export remains future work.
+
 ## Use a local media folder
 
 Copy `.env.example` to `.env` and set:

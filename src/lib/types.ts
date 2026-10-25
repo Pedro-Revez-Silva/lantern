@@ -134,6 +134,48 @@ export type RequestItem = {
 }
 export type ManagedRequest = RequestItem & { requestedBy: { name: string; accountName: string } }
 export type RequestHousehold = { id: string; name: string; requiresApproval: boolean }
+export type MediaIssue = {
+  id: string
+  titleId: string
+  titleName: string
+  episodeId: string | null
+  episodeName: string | null
+  category: 'playback' | 'audio' | 'subtitles' | 'quality' | 'missing' | 'other'
+  state: 'open' | 'in-progress' | 'resolved' | 'closed'
+  description: string
+  createdAt: string
+  updatedAt: string
+  reportedBy: string
+  own: boolean
+  comments: { id: string; author: string; message: string; state: string; at: string }[]
+}
+export type Inbox = {
+  unread: number
+  items: {
+    id: string
+    titleId: string
+    titleName: string
+    kind: string
+    message: string
+    issueId: string | null
+    read: boolean
+    at: string
+  }[]
+}
+export type ViewingSession = {
+  id: string
+  titleId: string
+  titleName: string
+  episodeName: string | null
+  season: number | null
+  episode: number | null
+  source: 'playback' | 'manual'
+  position: number
+  duration: number
+  completed: boolean
+  startedAt: string
+  updatedAt: string
+}
 export type Bootstrap = {
   accounts: Account[]
   profiles: Profile[]

@@ -29,6 +29,7 @@ import { Artwork, Availability, Meta, Shelf, TitleActions, TitleCard } from './m
 import { Empty, ErrorState, Loading, Modal, timeLabel } from './ui'
 import { CreateProfile, ProtectProfile } from './auth'
 import { ProviderDiscovery, MetadataCredit, SeasonLoader, MetadataManager } from './discovery'
+import { ReportProblem } from './activity'
 import { EpisodeWatched, PersonalMediaActions } from './personal-media'
 
 export function HomePage() {
@@ -434,6 +435,7 @@ function TitleContent({ id }: { id: string }) {
           <p className="detail-overview">{t.overview}</p>
           <TitleActions title={t} detail />
           <PersonalMediaActions title={t} />
+          <ReportProblem key={`${app.profile?.id}:${t.id}`} title={t} />
           {t.sample && (
             <p className="hero-footnote">
               Preview catalogue · Playable samples are official trailers, with sample captions.

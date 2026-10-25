@@ -3935,3 +3935,138 @@ form .button.full {
 .metadata-management input {
   width: 150px;
 }
+
+.inbox-link {
+  position: relative;
+}
+.inbox-count {
+  position: absolute;
+  right: 0;
+  top: 0;
+  min-width: 14px;
+  padding: 1px 3px;
+  border-radius: 8px;
+  font-size: 9px;
+  background: var(--amber);
+  color: var(--bg);
+}
+.inbox-list {
+  display: grid;
+  gap: 0.75rem;
+}
+.inbox-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 1.5rem;
+  padding: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.inbox-item.unread {
+  border-left: 3px solid var(--amber);
+}
+.inbox-item p {
+  margin: 0.4rem 0;
+}
+.inbox-item time,
+.issue-thread time,
+.issue-thread small {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.inbox-actions {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+.issues-section {
+  margin-top: 3rem;
+}
+.issue-thread {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  margin-bottom: 1rem;
+  scroll-margin-top: 100px;
+}
+.issue-thread summary {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  cursor: pointer;
+  padding: 1.25rem;
+}
+.issue-thread summary small,
+.issue-comment small {
+  display: block;
+  margin-top: 0.3rem;
+}
+.issue-thread:target {
+  border-color: var(--amber);
+}
+.issue-thread-body {
+  padding: 0 1.25rem 1.25rem;
+}
+.issue-message {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 1rem 0;
+}
+.issue-form {
+  display: grid;
+  gap: 1rem;
+  margin-top: 1.5rem;
+}
+.issue-form textarea {
+  width: 100%;
+  resize: vertical;
+  font: inherit;
+  padding: 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: inherit;
+}
+.issue-comment {
+  margin-top: 1.5rem;
+  padding: 1rem;
+  background: var(--panel);
+  border-radius: 8px;
+}
+@media (max-width: 600px) {
+  .inbox-item {
+    flex-direction: column;
+  }
+  .header-actions {
+    gap: 6px;
+  }
+  .issues-section .section-heading {
+    flex-wrap: wrap;
+  }
+}
+
+.history-section {
+  margin-top: 3rem;
+}
+.viewing-history {
+  display: grid;
+  gap: 0.75rem;
+}
+.viewing-history article {
+  display: flex;
+  gap: 1rem;
+  justify-content: space-between;
+  padding: 1rem;
+  border-bottom: 1px solid var(--line);
+}
+.viewing-history p {
+  margin: 0.3rem 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.viewing-history time {
+  font-size: 0.8rem;
+  white-space: nowrap;
+  color: var(--muted);
+}

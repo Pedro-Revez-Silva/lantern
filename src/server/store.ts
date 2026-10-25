@@ -162,6 +162,30 @@ export class Store {
         position REAL NOT NULL DEFAULT 0, duration REAL NOT NULL DEFAULT 0, completed INTEGER NOT NULL DEFAULT 0,
         updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(profile_id,item_id)
       );
+      CREATE TABLE IF NOT EXISTS issues (
+        id TEXT PRIMARY KEY,profile_id TEXT NOT NULL REFERENCES profiles(id),title_id TEXT NOT NULL REFERENCES titles(id),
+        episode_id TEXT REFERENCES episodes(id),category TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'open',
+        description TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE IF NOT EXISTS viewing_sessions (
+        id TEXT PRIMARY KEY,profile_id TEXT NOT NULL REFERENCES profiles(id),title_id TEXT NOT NULL REFERENCES titles(id),
+        item_id TEXT NOT NULL,session_key TEXT NOT NULL,source TEXT NOT NULL CHECK(source IN ('playback','manual')),
+        position REAL NOT NULL,duration REAL NOT NULL,completed INTEGER NOT NULL,
+        started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(profile_id,session_key)
+      );
+      CREATE INDEX IF NOT EXISTS viewing_sessions_profile ON viewing_sessions(profile_id,updated_at);
+      CREATE TABLE IF NOT EXISTS issue_comments (
+        id TEXT PRIMARY KEY,issue_id TEXT NOT NULL REFERENCES issues(id),profile_id TEXT NOT NULL REFERENCES profiles(id),
+        message TEXT NOT NULL,state TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE IF NOT EXISTS notifications (
+        id TEXT PRIMARY KEY,profile_id TEXT NOT NULL REFERENCES profiles(id),title_id TEXT NOT NULL REFERENCES titles(id),
+        event_key TEXT NOT NULL,kind TEXT NOT NULL,message TEXT NOT NULL,issue_id TEXT REFERENCES issues(id),
+        read_at TEXT,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(profile_id,event_key)
+      );
+      CREATE INDEX IF NOT EXISTS notifications_profile ON notifications(profile_id,created_at);
+      CREATE INDEX IF NOT EXISTS issues_profile ON issues(profile_id,updated_at);
       CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS interests_profile ON interests(profile_id,withdrawn);
       CREATE INDEX IF NOT EXISTS progress_profile ON progress(profile_id,updated_at);

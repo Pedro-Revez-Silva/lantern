@@ -35,6 +35,11 @@ function PlayerContent({ id, episode }: { id: string; episode?: string }) {
     loaded = useRef(false),
     lastSave = useRef(0),
     endedRef = useRef(false)
+  const [sessionSeed] = useState(
+    () =>
+      globalThis.crypto?.randomUUID?.() ??
+      `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
+  )
   const [error, setError] = useState(''),
     [ended, setEnded] = useState(false),
     [autoNext, setAutoNext] = useState(true),
@@ -82,6 +87,7 @@ function PlayerContent({ id, episode }: { id: string; episode?: string }) {
           keepalive: true,
           body: JSON.stringify({
             itemId,
+            sessionKey: `${sessionSeed}:${itemId}`,
             position: el.currentTime,
             duration: el.duration,
             completed: complete || endedRef.current,
@@ -95,7 +101,7 @@ function PlayerContent({ id, episode }: { id: string; episode?: string }) {
           if (!document.hidden) app.notify((e as Error).message)
         })
     },
-    [app.request, app.notify, id, itemId],
+    [app.request, app.notify, id, itemId, sessionSeed],
   )
   useEffect(() => {
     const persist = () => {
@@ -112,7 +118,7 @@ function PlayerContent({ id, episode }: { id: string; episode?: string }) {
       document.removeEventListener('visibilitychange', hidden)
       client.invalidateQueries({
         predicate: (q) =>
-          ['feed', 'title', 'catalogue', 'requests'].includes(String(q.queryKey[0])),
+          ['feed', 'title', 'catalogue', 'requests', 'history'].includes(String(q.queryKey[0])),
       })
     }
   }, [save, client])

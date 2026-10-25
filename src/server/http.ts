@@ -48,6 +48,8 @@ import {
   tvGuide,
 } from './tv.ts'
 
+import { viewingHistory } from './history.ts'
+import { inbox, readNotifications, mediaIssues, reportIssue, commentIssue } from './activity.ts'
 import { discover, importMetadata, loadSeason } from './metadata.ts'
 
 const age = z.number().int().min(0).max(21).nullable()
@@ -283,6 +285,53 @@ export async function handleRequest(store: Store, request: Request): Promise<Res
       rateLimit(`metadata-season:${current.accountId}`)
       return json(await loadSeason(store, current, seasonMatch[1], Number(seasonMatch[2])))
     }
+    if (path === 'history' && method === 'GET') return json(viewingHistory(store, current))
+    if (path === 'notifications' && method === 'GET') return json(inbox(store, current))
+    if (path === 'notifications/read' && method === 'POST') {
+      const input = await body(
+        request,
+        z.object({
+          ids: z.array(z.string().max(100)).max(100).optional(),
+          all: z.boolean().default(false),
+        }),
+      )
+      readNotifications(store, current, input.all ? null : (input.ids ?? []))
+      return json({ ok: true })
+    }
+    if (path === 'issues' && method === 'GET')
+      return json(mediaIssues(store, current, url.searchParams.get('all') === 'true'))
+    if (path === 'issues' && method === 'POST') {
+      const input = await body(
+        request,
+        z.object({
+          titleId: z.string().max(100),
+          episodeId: z.string().max(100).optional(),
+          category: z.enum(['playback', 'audio', 'subtitles', 'quality', 'missing', 'other']),
+          description: z.string().trim().min(5).max(4000),
+        }),
+      )
+      return json(
+        reportIssue(
+          store,
+          current,
+          input.titleId,
+          input.category,
+          input.description,
+          input.episodeId,
+        ),
+        201,
+      )
+    }
+    if (path.startsWith('issues/') && method === 'POST') {
+      const input = await body(
+        request,
+        z.object({
+          message: z.string().trim().max(4000).default(''),
+          state: z.enum(['open', 'in-progress', 'resolved', 'closed']).optional(),
+        }),
+      )
+      return json(commentIssue(store, current, path.slice(7), input.message, input.state))
+    }
     if (path === 'feed' && method === 'GET') return json(feed(store, current))
     if (path === 'manage/requests' && method === 'GET') return json(managedRequests(store, current))
     if (path === 'manage/households' && method === 'GET')
@@ -458,6 +507,10 @@ export async function handleRequest(store: Store, request: Request): Promise<Res
           position: z.number().finite().min(0).max(1000000),
           duration: z.number().finite().positive().max(1000000),
           completed: z.boolean(),
+          sessionKey: z
+            .string()
+            .regex(/^[a-zA-Z0-9:_-]{16,100}$/)
+            .optional(),
         }),
       )
       saveProgress(
@@ -468,6 +521,7 @@ export async function handleRequest(store: Store, request: Request): Promise<Res
         input.position,
         input.duration,
         input.completed,
+        input.sessionKey,
       )
       return json({ ok: true })
     }

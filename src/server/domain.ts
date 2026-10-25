@@ -1,3 +1,4 @@
+import { recordViewing } from './history.ts'
 import { existsSync } from 'node:fs'
 import type {
   Account,
@@ -468,6 +469,18 @@ export function setWatched(
   episodeId?: string,
 ) {
   const title = titleDto(store, profile, titleRow(store, profile, titleId))
+  if (
+    title.kind === 'series' &&
+    watched &&
+    !episodeId &&
+    title.seasons.some(
+      (s) => title.episodes.filter((e) => e.season === s.number).length < s.episodeCount,
+    )
+  )
+    fail(
+      409,
+      'Load all season episode details before marking the entire series watched. Individual episodes can still be updated.',
+    )
   const episodes = episodeId ? title.episodes.filter((e) => e.id === episodeId) : title.episodes
   if (episodeId && !episodes.length) fail(404, 'This episode is unavailable.')
   const items =
@@ -475,7 +488,24 @@ export function setWatched(
       ? episodes.map((e) => ({ id: e.id, duration: e.duration }))
       : [{ id: title.id, duration: title.duration }]
   store.transaction(() => {
-    for (const item of items)
+    for (const item of items) {
+      const prior = store.one(
+        'SELECT completed,position FROM progress WHERE profile_id=? AND item_id=?',
+        profile.id,
+        item.id,
+      )
+      if (Boolean(prior?.completed) !== watched || (!watched && prior?.position > 0))
+        recordViewing(
+          store,
+          profile.id,
+          title.id,
+          item.id,
+          watched ? item.duration : 0,
+          item.duration,
+          watched,
+          undefined,
+          'manual',
+        )
       store.run(
         `INSERT INTO progress (profile_id,item_id,title_id,position,duration,completed) VALUES (?,?,?,?,?,?)
        ON CONFLICT(profile_id,item_id) DO UPDATE SET position=excluded.position,duration=excluded.duration,completed=excluded.completed,updated_at=CURRENT_TIMESTAMP`,
@@ -486,6 +516,7 @@ export function setWatched(
         item.duration,
         watched ? 1 : 0,
       )
+    }
   })
 }
 export function requestTitle(
@@ -853,6 +884,7 @@ export function saveProgress(
   position: number,
   duration: number,
   completed: boolean,
+  sessionKey?: string,
 ) {
   const row = titleRow(store, profile, titleId)
   if (
@@ -861,14 +893,26 @@ export function saveProgress(
   )
     fail(400, 'Unknown episode.')
   if (row.kind === 'movie' && itemId !== titleId) fail(400, 'Unknown media item.')
-  store.run(
-    `INSERT INTO progress (profile_id,item_id,title_id,position,duration,completed) VALUES (?,?,?,?,?,?)
+  store.transaction(() => {
+    recordViewing(
+      store,
+      profile.id,
+      titleId,
+      itemId,
+      Math.max(0, Math.min(position, duration)),
+      duration,
+      completed,
+      sessionKey,
+    )
+    store.run(
+      `INSERT INTO progress (profile_id,item_id,title_id,position,duration,completed) VALUES (?,?,?,?,?,?)
     ON CONFLICT(profile_id,item_id) DO UPDATE SET position=excluded.position,duration=excluded.duration,completed=excluded.completed,updated_at=CURRENT_TIMESTAMP`,
-    profile.id,
-    itemId,
-    titleId,
-    Math.max(0, Math.min(position, duration)),
-    duration,
-    completed ? 1 : 0,
-  )
+      profile.id,
+      itemId,
+      titleId,
+      Math.max(0, Math.min(position, duration)),
+      duration,
+      completed ? 1 : 0,
+    )
+  })
 }

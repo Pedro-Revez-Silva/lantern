@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import {
   ArrowUpRight,
+  Bell,
   Bookmark,
   ChevronDown,
   Compass,
@@ -12,7 +13,8 @@ import {
   Ticket,
   Tv,
 } from 'lucide-react'
-import { useApp } from '../lib/client'
+import { useApp, useData } from '../lib/client'
+import type { Inbox } from '../lib/types'
 import { Avatar, Brand } from './ui'
 import { Gate } from './auth'
 
@@ -64,6 +66,7 @@ export function Shell({
             ))}
           </nav>
           <div className="header-actions">
+            <InboxLink />
             <button
               className={`icon-button search-trigger ${search ? 'active' : ''}`}
               aria-label="Search films and shows"
@@ -151,5 +154,22 @@ export function Shell({
         </nav>
       </div>
     </Gate>
+  )
+}
+
+function InboxLink() {
+  const inbox = useData<Inbox>('notifications', 'notifications', { refetchInterval: 30000 })
+  const unread = inbox.data?.unread ?? 0
+  return (
+    <Link
+      to="/activity"
+      className="icon-button inbox-link"
+      aria-label={
+        unread ? `Activity, ${unread} unread update${unread === 1 ? '' : 's'}` : 'Activity'
+      }
+    >
+      <Bell size={20} />
+      {unread > 0 && <span className="inbox-count">{unread > 99 ? '99+' : unread}</span>}
+    </Link>
   )
 }
