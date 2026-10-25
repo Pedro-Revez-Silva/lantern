@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react'
 import { useApp } from '../lib/client'
 import type { Title } from '../lib/types'
 import { timeLabel } from './ui'
+import { RequestButton } from './request-actions'
 
 export function Artwork({
   title,
@@ -172,20 +173,8 @@ export function TitleActions({ title, detail = false }: { title: Title; detail?:
               ? 'Play trailer'
               : 'Watch now'}
         </Link>
-      ) : title.requested ? (
-        <button className="button requested" disabled>
-          <CircleCheck size={19} />
-          Requested
-        </button>
       ) : (
-        <button
-          className="button primary"
-          disabled={busy || !app.profile?.canRequest}
-          onClick={() => action(`requests/${title.id}`)}
-        >
-          <Plus size={19} />
-          {busy ? 'Requesting…' : 'Request to watch'}
-        </button>
+        <RequestButton title={title} />
       )}
       {detail ? (
         <button

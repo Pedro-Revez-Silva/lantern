@@ -12,6 +12,10 @@ import {
   feed,
   profileDto,
   profiles,
+  previewAcquisition,
+  requestAllowance,
+  requestContext,
+  requestDetails,
   requestTitle,
   requests,
   saveProgress,
@@ -19,6 +23,7 @@ import {
   signIn,
   titleDto,
   titleRow,
+  withdrawRequest,
 } from '../src/server/domain.ts'
 import { handleRequest } from '../src/server/http.ts'
 import { parseRange, scanLibrary, streamFile } from '../src/server/library.ts'
@@ -140,6 +145,183 @@ test('extra profiles cannot multiply the household request allowance', async (t)
   assert.throws(() => requestTitle(store, sofia, 'charge'), /allowance/)
   store.run("UPDATE interests SET withdrawn=1 WHERE title_id='agent-327'")
   assert.throws(() => requestTitle(store, sofia, 'wing-it'), /allowance/)
+})
+test('request confirmation reports the same rolling household allowance enforced on submission', async (t) => {
+  const { store, pedro, sofia, cookie } = await fixture()
+  t.after(() => store.close())
+  store.run("UPDATE interests SET requested_at=datetime('now','-2 days')")
+  store.run("UPDATE accounts SET request_limit=1 WHERE id='demo-household'")
+  const before = await (
+    await handleRequest(store, req('requests/agent-327/context', 'GET', undefined, cookie))
+  ).json()
+  assert.equal(before.canRequest, true)
+  assert.equal(before.allowance.remaining, 1)
+  assert.equal(before.countsAgainstAllowance, true)
+  requestTitle(store, pedro, 'agent-327')
+  const shared = requestContext(store, sofia, 'agent-327')
+  assert.equal(shared.allowance.remaining, 0)
+  assert.equal(shared.countsAgainstAllowance, false)
+  assert.equal(shared.canRequest, true)
+  assert.equal(shared.alsoWanted, 1)
+  assert.equal(requestContext(store, sofia, 'wing-it').canRequest, false)
+  assert.equal(
+    (await handleRequest(store, req('requests/wing-it', 'POST', {}, cookie))).status,
+    429,
+  )
+  assert.equal(requestAllowance(store, pedro).used, 1)
+  assert.ok(Date.parse(requestAllowance(store, pedro).resetsAt!) > Date.now())
+  withdrawRequest(store, pedro, 'agent-327')
+  assert.equal(requestAllowance(store, pedro).remaining, 0)
+  assert.equal(
+    requestContext(store, { ...sofia, canRequest: false }, 'agent-327').canRequest,
+    false,
+  )
+})
+test('withdrawal and re-request keep identity and private history without removing shared interest', async (t) => {
+  const { store, pedro, sofia, cookie } = await fixture()
+  t.after(() => store.close())
+  requestTitle(store, pedro, 'agent-327')
+  requestTitle(store, sofia, 'agent-327')
+  const original = requestDetails(store, pedro, 'agent-327')
+  assert.equal(
+    (await handleRequest(store, req('requests/agent-327', 'DELETE', {}, cookie))).status,
+    200,
+  )
+  withdrawRequest(store, pedro, 'agent-327')
+  assert.ok(!requests(store, pedro).some((r) => r.title.id === 'agent-327'))
+  assert.equal(requestDetails(store, pedro, 'agent-327').status, 'withdrawn')
+  assert.equal(requestDetails(store, sofia, 'agent-327').status, 'requested')
+  assert.equal(
+    requestDetails(store, sofia, 'agent-327').events.filter((e) => e.kind === 'withdrawn').length,
+    0,
+  )
+  const history = await (
+    await handleRequest(store, req('requests?history=true', 'GET', undefined, cookie))
+  ).json()
+  assert.equal(history.find((r: { id: string }) => r.id === original.id).status, 'withdrawn')
+  await handleRequest(store, req('requests/agent-327', 'POST', {}, cookie))
+  await handleRequest(store, req('requests/agent-327', 'POST', {}, cookie))
+  const restored = requestDetails(store, pedro, 'agent-327')
+  assert.equal(restored.id, original.id)
+  assert.deepEqual(
+    restored.events.map((e) => e.kind),
+    ['requested', 'withdrawn', 'requested'],
+  )
+  assert.equal(restored.alsoWanted, 1)
+  assert.equal(
+    store.one("SELECT COUNT(*) count FROM acquisitions WHERE title_id='agent-327'")!.count,
+    1,
+  )
+  assert.equal(
+    (await handleRequest(store, req('requests/spring', 'GET', undefined, cookie))).status,
+    404,
+  )
+})
+test('demo stages share progress, preserve profile history and require the demo owner', async (t) => {
+  const { store, pedro, sofia, cookie, device } = await fixture()
+  t.after(() => store.close())
+  requestTitle(store, pedro, 'agent-327')
+  requestTitle(store, sofia, 'agent-327')
+  const result = await handleRequest(
+    store,
+    req('requests/agent-327/demo', 'PATCH', { status: 'downloading', progress: 61 }, cookie),
+  )
+  assert.equal(result.status, 200)
+  assert.equal((await result.json()).progress, 61)
+  const shared = requestDetails(store, sofia, 'agent-327')
+  assert.equal(shared.progress, 61)
+  assert.equal(shared.simulated, true)
+  assert.equal(shared.title.available, false)
+  assert.equal(shared.events.filter((e) => e.kind === 'requested').length, 1)
+  assert.ok(shared.events.some((e) => e.kind === 'downloading' && e.simulated))
+  await selectProfile(store, device, 'sofia')
+  assert.equal(
+    (
+      await handleRequest(
+        store,
+        req('requests/agent-327/demo', 'PATCH', { status: 'failed' }, cookie),
+      )
+    ).status,
+    403,
+  )
+  await selectProfile(store, device, 'pedro')
+  for (const input of [
+    { status: 'ready' },
+    { status: 'downloading', progress: 100 },
+    { status: 'downloading', progress: -1 },
+  ])
+    assert.equal(
+      (await handleRequest(store, req('requests/agent-327/demo', 'PATCH', input, cookie))).status,
+      400,
+    )
+  assert.equal(
+    (await handleRequest(store, req('requests/agent-327/retry', 'POST', {}, cookie))).status,
+    409,
+  )
+  await handleRequest(store, req('requests/agent-327/demo', 'PATCH', { status: 'failed' }, cookie))
+  assert.equal(requestDetails(store, pedro, 'agent-327').status, 'failed')
+  assert.equal(
+    (await handleRequest(store, req('requests/agent-327/retry', 'POST', {}, cookie))).status,
+    200,
+  )
+  const retry = requestDetails(store, pedro, 'agent-327')
+  assert.equal(retry.status, 'requested')
+  assert.equal(retry.progress, null)
+  assert.equal(retry.events.at(-1)!.kind, 'retry')
+  store.options.demo = false
+  assert.throws(
+    () => previewAcquisition(store, pedro, 'agent-327', 'failed', null),
+    /demo household/,
+  )
+})
+test('demo stages cannot override real file availability or operate on withdrawn or real titles', async (t) => {
+  const { store, pedro } = await fixture()
+  t.after(() => store.close())
+  const base = resolve('.data/test-tmp')
+  await mkdir(base, { recursive: true })
+  const scratch = await mkdtemp(join(base, 'request-availability-'))
+  t.after(() => rm(scratch, { recursive: true, force: true }))
+  const file = join(scratch, 'fixture.mp4')
+  await writeFile(file, 'file-presence-fixture')
+  requestTitle(store, pedro, 'agent-327')
+  previewAcquisition(store, pedro, 'agent-327', 'validating', null)
+  assert.equal(requestDetails(store, pedro, 'agent-327').title.available, false)
+  store.run(
+    "INSERT INTO files (id,title_id,path,mime) VALUES ('arrived','agent-327',?,'video/mp4')",
+    file,
+  )
+  assert.equal(requestDetails(store, pedro, 'agent-327').status, 'ready')
+  assert.equal(requestDetails(store, pedro, 'agent-327').simulated, false)
+  assert.throws(
+    () => previewAcquisition(store, pedro, 'agent-327', 'failed', null),
+    /without a playable file/,
+  )
+  withdrawRequest(store, pedro, 'agent-327')
+  assert.equal(requestDetails(store, pedro, 'agent-327').status, 'withdrawn')
+  assert.ok(titleDto(store, pedro, titleRow(store, pedro, 'agent-327')).available)
+  store.run("INSERT INTO titles (id,name,age_rating) VALUES ('real','Real title',0)")
+  requestTitle(store, pedro, 'real')
+  assert.throws(() => previewAcquisition(store, pedro, 'real', 'failed', null), /demo household/)
+  assert.equal(requestDetails(store, pedro, 'real').status, 'requested')
+})
+test('new request endpoints enforce profile visibility and reject stale profile writes', async (t) => {
+  const { store, device, cookie } = await fixture()
+  t.after(() => store.close())
+  await selectProfile(store, device, 'kids')
+  for (const path of ['requests/sintel', 'requests/sintel/context'])
+    assert.equal((await handleRequest(store, req(path, 'GET', undefined, cookie))).status, 404)
+  assert.equal(
+    (
+      await handleRequest(
+        store,
+        req('requests/charge/demo', 'PATCH', { status: 'failed' }, cookie, {
+          'X-Lantern-Profile': 'pedro',
+        }),
+      )
+    ).status,
+    409,
+  )
+  assert.equal((await handleRequest(store, req('requests/allowance'))).status, 401)
 })
 test('progress is isolated by profile and by episode, and survives file loss', async (t) => {
   const { store, pedro, sofia } = await fixture()
@@ -468,8 +650,14 @@ test('SQLite state persists across server restarts', async (t) => {
   const device = await fixtureDevice(store)
   await selectProfile(store, device, 'pedro')
   requestTitle(store, active(store, device), 'wing-it')
+  previewAcquisition(store, active(store, device), 'wing-it', 'downloading', 67)
+  const eventsBeforeRestart = requestDetails(store, active(store, device), 'wing-it').events
   store.close()
   const reopened = new Store(path, { demo: true })
   t.after(() => reopened.close())
   assert.ok(requests(reopened, active(reopened, device)).some((r) => r.title.id === 'wing-it'))
+  const restored = requestDetails(reopened, active(reopened, device), 'wing-it')
+  assert.equal(restored.progress, 67)
+  assert.equal(restored.simulated, true)
+  assert.deepEqual(restored.events, eventsBeforeRestart)
 })

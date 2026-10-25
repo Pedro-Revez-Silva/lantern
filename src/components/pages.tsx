@@ -8,7 +8,6 @@ import {
   CheckCircle2,
   ChevronRight,
   CircleHelp,
-  Clock3,
   FolderOpen,
   Globe,
   HardDrive,
@@ -20,11 +19,10 @@ import {
   Settings2,
   ShieldCheck,
   SlidersHorizontal,
-  Ticket,
   Users,
 } from 'lucide-react'
 import { useApp, useData, api } from '../lib/client'
-import type { Bootstrap, Feed, LibraryStatus, RequestItem, Title } from '../lib/types'
+import type { Bootstrap, Feed, LibraryStatus, Title } from '../lib/types'
 import { Shell } from './shell'
 import { Artwork, Availability, Meta, Shelf, TitleActions, TitleCard } from './media'
 import { Empty, ErrorState, Loading, Modal, timeLabel } from './ui'
@@ -245,157 +243,6 @@ function BrowseContent({ initialQuery }: { initialQuery: string }) {
   )
 }
 
-export function RequestsPage() {
-  return (
-    <Shell>
-      <RequestsContent />
-    </Shell>
-  )
-}
-function RequestsContent() {
-  const app = useApp(),
-    requests = useData<RequestItem[]>('requests'),
-    [filter, setFilter] = useState('all'),
-    [busy, setBusy] = useState<string | null>(null)
-  const remove = async (id: string) => {
-    setBusy(id)
-    try {
-      await app.request(`requests/${id}`, { method: 'DELETE', body: '{}' })
-      await app.refresh()
-      app.notify('Your request was withdrawn. Other people’s requests are kept.')
-    } catch (e) {
-      app.notify((e as Error).message)
-    } finally {
-      setBusy(null)
-    }
-  }
-  const ready = requests.data?.filter((r) => r.status === 'ready').length ?? 0
-  return (
-    <div className="page-content">
-      <div className="page-heading">
-        <span className="eyebrow">GOOD THINGS TO LOOK FORWARD TO</span>
-        <h1>Your next movie nights.</h1>
-        <p>Everything you’ve asked for, with a place to pick it up when it’s ready.</p>
-      </div>
-      <div className="request-summary">
-        <span className="request-summary-icon">
-          <Ticket size={25} />
-        </span>
-        <div>
-          <strong>
-            {ready
-              ? `${ready} ${ready === 1 ? 'story is' : 'stories are'} ready for you.`
-              : 'Your next favourite might be one request away.'}
-          </strong>
-          <p>Requests belong to {app.profile?.name}. The library belongs to everyone.</p>
-        </div>
-        <Link to="/discover" className="text-button">
-          Find something new
-          <ArrowRight size={17} />
-        </Link>
-      </div>
-      <div className="request-tabs">
-        {[
-          ['all', 'All requests'],
-          ['ready', 'Ready to watch'],
-          ['requested', 'Requested'],
-        ].map(([value, label]) => (
-          <button
-            key={value}
-            className={filter === value ? 'selected' : ''}
-            onClick={() => setFilter(value)}
-          >
-            {label}
-            <span>
-              {value === 'all'
-                ? (requests.data?.length ?? 0)
-                : value === 'ready'
-                  ? ready
-                  : (requests.data?.length ?? 0) - ready}
-            </span>
-          </button>
-        ))}
-      </div>
-      {requests.isPending ? (
-        <Loading />
-      ) : requests.error ? (
-        <ErrorState error={requests.error} />
-      ) : requests.data.filter((r) => filter === 'all' || r.status === filter).length ? (
-        <div className="request-list">
-          {requests.data
-            .filter((r) => filter === 'all' || r.status === filter)
-            .map((r) => (
-              <article className="request-row" key={r.id}>
-                <Link to="/title/$id" params={{ id: r.title.id }} className="request-art">
-                  <Artwork title={r.title} />
-                </Link>
-                <div className="request-info">
-                  <Link to="/title/$id" params={{ id: r.title.id }}>
-                    <h2>{r.title.name}</h2>
-                  </Link>
-                  <span>
-                    {r.title.year} · {r.title.kind === 'movie' ? 'Film' : 'Series'} ·{' '}
-                    {r.title.genres[0]}
-                  </span>
-                  <p className={r.status === 'ready' ? 'ready-text' : ''}>
-                    {r.status === 'ready' ? <CheckCircle2 size={14} /> : <Clock3 size={14} />}
-                    {r.status === 'ready'
-                      ? 'Ready to watch'
-                      : 'Requested · awaiting acquisition connection'}
-                  </p>
-                </div>
-                <div className="request-row-actions">
-                  {r.status === 'ready' ? (
-                    <Link
-                      to="/watch/$id"
-                      params={{ id: r.title.id }}
-                      search={{ episode: undefined }}
-                      className="button secondary compact"
-                    >
-                      <Play size={15} fill="currentColor" />
-                      Watch
-                    </Link>
-                  ) : (
-                    <span className="request-date">
-                      {new Date(r.requestedAt.replace(' ', 'T') + 'Z').toLocaleDateString(
-                        undefined,
-                        { month: 'short', day: 'numeric' },
-                      )}
-                    </span>
-                  )}
-                  <button
-                    className="subtle-button"
-                    disabled={busy === r.title.id}
-                    onClick={() => remove(r.title.id)}
-                  >
-                    Withdraw
-                  </button>
-                </div>
-              </article>
-            ))}
-        </div>
-      ) : (
-        <Empty
-          title={
-            filter === 'ready'
-              ? 'Something to look forward to.'
-              : 'Your next movie night starts here.'
-          }
-          description={
-            filter === 'ready'
-              ? 'Your ready requests will appear here as soon as they are available.'
-              : 'Find a story you like and request it. We’ll save your interest here.'
-          }
-        >
-          <Link to="/discover" className="button primary">
-            Discover something
-            <ArrowRight size={17} />
-          </Link>
-        </Empty>
-      )}
-    </div>
-  )
-}
 export function ListPage() {
   return (
     <Shell>

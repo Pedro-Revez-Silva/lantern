@@ -123,11 +123,16 @@ export function useApp() {
   if (!value) throw new Error('Missing AppProvider')
   return value
 }
-export function useData<T>(key: string, path = key) {
+export function useData<T>(
+  key: string,
+  path = key,
+  options: { refetchInterval?: number | false } = {},
+) {
   const app = useApp()
   return useQuery({
     queryKey: [key, app.profile?.id, path],
     queryFn: () => app.request<T>(path),
     enabled: !!app.profile && !app.needsPicker,
+    refetchInterval: options.refetchInterval,
   })
 }

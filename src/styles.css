@@ -1076,6 +1076,439 @@ form .button.full {
   color: #818791;
   font-size: 11px;
 }
+.request-permission-note {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: #b3bac5;
+}
+.request-quota-line {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: #aab1bd;
+  font-size: 12px;
+  line-height: 1.7;
+  margin-top: 16px;
+}
+.requests-page .request-tabs {
+  flex-wrap: wrap;
+  gap: 12px 25px;
+}
+.request-list-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 22px;
+}
+.request-list-tools .search-field {
+  flex: 1;
+  min-width: 180px;
+  margin: 0;
+}
+.request-sort {
+  display: flex;
+  align-items: center;
+  flex-direction: row;
+  gap: 8px;
+  font-size: 12px;
+  margin: 0;
+  color: #aab1bd;
+}
+.request-sort select {
+  padding: 10px;
+  font-size: 12px;
+}
+.request-info {
+  min-width: 0;
+}
+.request-row-status {
+  margin-top: 12px;
+}
+.request-status {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  color: #d0bc98;
+  font-size: 12px;
+  line-height: 1.7;
+}
+.request-status.status-ready {
+  color: #bbd5ad;
+}
+.request-status.status-failed {
+  color: #f0b2a5;
+}
+.request-status.status-withdrawn {
+  color: #a0a9b7;
+}
+.request-status small {
+  font-size: 10px;
+  border: 1px solid #6a5a3c;
+  border-radius: 4px;
+  padding: 0 5px;
+  color: #e1c795;
+}
+.request-info > p.request-short-description {
+  color: #9da6b4;
+  font-size: 12px;
+  line-height: 1.6;
+  margin-top: 6px;
+}
+.request-download {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 290px;
+  margin-top: 10px;
+}
+.request-download > span {
+  font-size: 12px;
+  color: #cdbb9b;
+}
+.request-download-track {
+  height: 4px;
+  background: #343434;
+  border-radius: 3px;
+  overflow: hidden;
+  flex: 1;
+  min-width: 65px;
+}
+.request-download-track > span {
+  display: block;
+  height: 4px;
+  background: var(--amber);
+}
+.request-confirm-title {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 18px 0;
+}
+.request-confirm-title > svg {
+  color: var(--amber);
+  flex-shrink: 0;
+}
+.request-confirm-title h3 {
+  font-size: 17px;
+  line-height: 1.4;
+}
+.request-confirm-title p {
+  color: #adb6c4;
+  font-size: 12px;
+  margin-top: 4px;
+}
+.request-profile {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 15px 0 20px;
+}
+.request-profile strong {
+  display: block;
+  font-size: 13px;
+}
+.request-profile div > span {
+  display: block;
+  font-size: 12px;
+  color: #a5aebc;
+  margin-top: 5px;
+}
+.request-allowance {
+  display: grid;
+  gap: 7px;
+  padding: 16px;
+  background: #ffffff04;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin: 16px 0;
+}
+.request-allowance strong {
+  font-size: 13px;
+}
+.request-allowance > span {
+  font-size: 12px;
+  color: #adb6c4;
+  line-height: 1.8;
+}
+.request-shared-note {
+  color: #c7d5bc;
+  font-size: 12px;
+  line-height: 1.8;
+  margin-bottom: 16px;
+}
+.request-connection-note {
+  font-size: 12px;
+  line-height: 1.8;
+  color: #c8b18b;
+  margin: 16px 0;
+}
+.request-loading {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  color: #b5bdc9;
+  font-size: 13px;
+  padding: 20px 0;
+}
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 24px;
+}
+.danger-button {
+  color: #f0b2a5;
+}
+.request-detail-page {
+  max-width: 1250px;
+  margin: auto;
+}
+.request-detail-heading {
+  display: grid;
+  grid-template-columns: 155px minmax(0, 1fr);
+  gap: 32px;
+  align-items: start;
+}
+.request-detail-art {
+  width: 100%;
+  aspect-ratio: 2/3;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.request-detail-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.request-detail-heading h1 {
+  font-size: clamp(25px, 3.2vw, 40px);
+  line-height: 1.2;
+  margin: 12px 0 16px;
+  letter-spacing: -1px;
+}
+.request-detail-heading .request-status {
+  margin-top: 20px;
+}
+.request-detail-heading p {
+  font-size: 13px;
+  color: #b1bac7;
+  margin-top: 10px;
+  line-height: 1.8;
+}
+.request-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+  margin-top: 22px;
+}
+.request-detail-grid {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: 60px;
+  margin-top: 45px;
+  padding-top: 28px;
+  border-top: 1px solid var(--line);
+}
+.request-detail-grid h2 {
+  font-size: 18px;
+  margin-bottom: 22px;
+  font-weight: 600;
+}
+.request-facts {
+  display: grid;
+  gap: 17px;
+  font-size: 13px;
+  margin: 0 0 35px;
+}
+.request-facts > div {
+  display: grid;
+  grid-template-columns: 115px minmax(0, 1fr);
+  gap: 15px;
+  line-height: 1.7;
+}
+.request-facts dt {
+  color: #939eae;
+}
+.request-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.request-timeline,
+.request-milestones {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.request-timeline li {
+  display: flex;
+  gap: 15px;
+  padding: 0 0 24px;
+}
+.timeline-dot {
+  width: 8px;
+  height: 8px;
+  background: #a6b89a;
+  margin-top: 5px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.timeline-dot.simulated {
+  background: #d0b07c;
+}
+.request-timeline strong {
+  display: block;
+  font-size: 13px;
+  line-height: 1.7;
+  font-weight: 500;
+}
+.request-timeline time {
+  display: block;
+  font-size: 12px;
+  color: #939eae;
+  margin-top: 4px;
+}
+.request-milestones li {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  margin-bottom: 21px;
+  color: #949ca8;
+}
+.request-milestones li > span {
+  display: flex;
+  width: 28px;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #3a3d42;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.milestone-dot {
+  width: 5px;
+  height: 5px;
+  background: #777e89;
+  border-radius: 50%;
+}
+.request-milestones li.reported {
+  color: #becbb4;
+}
+.request-milestones li.current {
+  color: var(--amber);
+}
+.request-milestones li.current > span {
+  border-color: #b28c53;
+  background: #edbc7510;
+}
+.request-milestones strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+}
+.request-milestones small {
+  display: block;
+  font-size: 12px;
+  color: #949eac;
+  margin-top: 5px;
+}
+.request-detail-grid .field-hint {
+  font-size: 12px;
+}
+.request-demo-controls {
+  margin-top: 28px;
+  border-top: 1px solid var(--line);
+  padding-top: 20px;
+}
+.request-demo-controls summary {
+  display: list-item;
+  font-size: 12px;
+  color: #d1b785;
+  cursor: pointer;
+  line-height: 1.8;
+}
+.request-demo-controls summary svg {
+  vertical-align: middle;
+  margin: 0 6px;
+}
+.request-demo-controls p {
+  font-size: 12px;
+  line-height: 1.8;
+  color: #a4aebe;
+  margin: 15px 0;
+}
+.request-demo-controls form {
+  margin-top: 17px;
+}
+.request-demo-controls label {
+  font-size: 12px;
+}
+.request-demo-controls select,
+.request-demo-controls input {
+  font-size: 13px;
+}
+@media (max-width: 700px) {
+  .request-list-tools .search-field {
+    flex-basis: 100%;
+    min-width: 0;
+  }
+  .request-sort {
+    margin-right: auto;
+  }
+  .requests-page .request-tabs button {
+    min-height: 44px;
+    font-size: 12px;
+  }
+  .requests-page .request-row-actions .subtle-button {
+    min-height: 44px;
+  }
+  .modal-actions .button {
+    min-height: 44px;
+  }
+  .request-detail-grid {
+    grid-template-columns: 1fr;
+    gap: 30px;
+  }
+  .request-detail-heading {
+    grid-template-columns: 90px minmax(0, 1fr);
+    gap: 18px;
+  }
+  .request-detail-heading .eyebrow {
+    font-size: 9px;
+  }
+  .request-detail-actions .button {
+    font-size: 12px;
+  }
+  .requests-page .request-row {
+    flex-wrap: wrap;
+    gap: 14px;
+  }
+  .requests-page .request-info {
+    flex: 1;
+    min-width: 150px;
+  }
+  .requests-page .request-row-actions {
+    flex-basis: 100%;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 20px;
+  }
+  .requests-page .request-row-actions .button {
+    padding: 10px 14px;
+    min-height: 40px;
+    font-size: 12px;
+  }
+  .requests-page .request-row-actions .button > svg {
+    display: inline;
+  }
+  .requests-page .request-row-actions .subtle-button {
+    font-size: 12px;
+  }
+}
 .detail-hero {
   position: relative;
   min-height: 540px;

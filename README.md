@@ -25,9 +25,18 @@ Artwork, fonts and trailers are served locally after setup; the app does not nee
 - Household-password checks for profile creation and optional profile PIN protection. The server enforces household permission ceilings and profile restrictions, including on direct media and subtitle URLs.
 - Independent catalogue, read-only folder scanning, conservative filename matching, series/episode identification and administrator age classification. Missing files do not remove catalogue or personal history.
 - Profile-owned requests and watchlists; one acquisition intent can have several interested profiles. Daily request allowances are shared across the household, and withdrawing a request preserves its history.
+- Request confirmation with the household’s rolling 24-hour allowance, personal tracking pages and activity history, search/sort/status filters, withdrawal confirmation and re-requesting. Demo acquisition stages exercise progress, failures and retry without contacting a downloader.
 - A personal home feed using requests, saved interests and viewing history, with explainable genre-based recommendations.
 - Authenticated original-file playback with byte-range seeking, profile/episode resume, completion, next-episode playback, external VTT/SRT subtitles and subtitle-language preference persistence.
 - Responsive layouts, reduced-motion support, visible focus states and directional keyboard navigation outside native video controls.
+
+## Try the request journey
+
+Choose Pedro, open an unavailable title, then **Request to watch**. The confirmation identifies the profile and household, checks the shared allowance and explains whether the title uses an additional request. **Track request** opens its status, activity and availability. **My requests** includes active, ready, in-progress, attention and withdrawn-history filters, search and sorting.
+
+On an unavailable request’s tracking page, the demo household owner can expand **PoC controls · simulate acquisition** and select searching, downloading with a percentage, checking files, or a failure. A failed demo request can be retried. These explicit controls update persistent demo state shared by interested profiles; they do not download or validate media. A request becomes ready only when a file is present. Existing Sintel requests demonstrate the ready-to-play path with the official trailer.
+
+Withdraw a request to move it into **History**, then open it and **Request again**. The same personal request identity and activity are retained. Withdrawing does not refund the rolling allowance or remove another profile’s interest. Existing requests receive an initial activity entry using their saved request timestamp; earlier unrecorded transitions are not reconstructed.
 
 ## Use a local media folder
 

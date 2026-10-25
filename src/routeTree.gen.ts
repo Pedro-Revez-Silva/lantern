@@ -17,6 +17,7 @@ import { Route as ProfilesRouteImport } from './routes/profiles'
 import { Route as RequestsRouteImport } from './routes/requests'
 import { Route as SigninRouteImport } from './routes/signin'
 import { Route as ApiSplatRouteImport } from './routes/api.$'
+import { Route as RequestIdRouteImport } from './routes/request.$id'
 import { Route as TitleIdRouteImport } from './routes/title.$id'
 import { Route as WatchIdRouteImport } from './routes/watch.$id'
 
@@ -60,6 +61,11 @@ const ApiSplatRoute = ApiSplatRouteImport.update({
   path: '/api/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const RequestIdRoute = RequestIdRouteImport.update({
+  id: '/request/$id',
+  path: '/request/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const TitleIdRoute = TitleIdRouteImport.update({
   id: '/title/$id',
   path: '/title/$id',
@@ -80,6 +86,7 @@ export interface FileRoutesByFullPath {
   '/requests': typeof RequestsRoute
   '/signin': typeof SigninRoute
   '/api/$': typeof ApiSplatRoute
+  '/request/$id': typeof RequestIdRoute
   '/title/$id': typeof TitleIdRoute
   '/watch/$id': typeof WatchIdRoute
 }
@@ -92,6 +99,7 @@ export interface FileRoutesByTo {
   '/requests': typeof RequestsRoute
   '/signin': typeof SigninRoute
   '/api/$': typeof ApiSplatRoute
+  '/request/$id': typeof RequestIdRoute
   '/title/$id': typeof TitleIdRoute
   '/watch/$id': typeof WatchIdRoute
 }
@@ -105,6 +113,7 @@ export interface FileRoutesById {
   '/requests': typeof RequestsRoute
   '/signin': typeof SigninRoute
   '/api/$': typeof ApiSplatRoute
+  '/request/$id': typeof RequestIdRoute
   '/title/$id': typeof TitleIdRoute
   '/watch/$id': typeof WatchIdRoute
 }
@@ -119,6 +128,7 @@ export interface FileRouteTypes {
     | '/requests'
     | '/signin'
     | '/api/$'
+    | '/request/$id'
     | '/title/$id'
     | '/watch/$id'
   fileRoutesByTo: FileRoutesByTo
@@ -131,6 +141,7 @@ export interface FileRouteTypes {
     | '/requests'
     | '/signin'
     | '/api/$'
+    | '/request/$id'
     | '/title/$id'
     | '/watch/$id'
   id:
@@ -143,6 +154,7 @@ export interface FileRouteTypes {
     | '/requests'
     | '/signin'
     | '/api/$'
+    | '/request/$id'
     | '/title/$id'
     | '/watch/$id'
   fileRoutesById: FileRoutesById
@@ -156,6 +168,7 @@ export interface RootRouteChildren {
   RequestsRoute: typeof RequestsRoute
   SigninRoute: typeof SigninRoute
   ApiSplatRoute: typeof ApiSplatRoute
+  RequestIdRoute: typeof RequestIdRoute
   TitleIdRoute: typeof TitleIdRoute
   WatchIdRoute: typeof WatchIdRoute
 }
@@ -218,6 +231,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/request/$id': {
+      id: '/request/$id'
+      path: '/request/$id'
+      fullPath: '/request/$id'
+      preLoaderRoute: typeof RequestIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/title/$id': {
       id: '/title/$id'
       path: '/title/$id'
@@ -244,6 +264,7 @@ const rootRouteChildren: RootRouteChildren = {
   RequestsRoute: RequestsRoute,
   SigninRoute: SigninRoute,
   ApiSplatRoute: ApiSplatRoute,
+  RequestIdRoute: RequestIdRoute,
   TitleIdRoute: TitleIdRoute,
   WatchIdRoute: WatchIdRoute,
 }

@@ -30,6 +30,10 @@ Real scanned media is unclassified by default. Unknown age ratings are not silen
 
 There is no downloader connector in this PoC. Availability follows actual present/readable files rather than an optimistic request status. The UI distinguishes available media, recorded requests and an unconfigured acquisition connection. Future adapters need explicit states for search, download, validation, language, subtitle readiness and failures.
 
+Request confirmation queries the same rolling household allowance enforced on submission. Personal request activity records creation, withdrawal and re-requesting, retaining the interest ID. History/detail endpoints filter by the active profile and current content restrictions. Shared acquisition events omit other profiles’ personal activity; aggregate interest counts expose no names. Only known request timestamps are backfilled for older interests.
+
+`acquisition_previews` stores demo stages separately from acquisitions and physical files. Only the demo household owner can simulate stages for sample titles with an active personal request. The preview schema/API cannot report ready or 100% completion. A present file takes precedence over simulated status; withdrawal takes precedence for that profile alone. Retry is an explicit demo operation restricted to failed requests. Production acquisition adapters remain unimplemented. The request list polls every 15 seconds and tracking pages every 10 seconds while active; query keys and requests remain profile-scoped.
+
 Recommendations use only that profile’s explicit requests, saved list and known viewing state. Missing history is unknown. Scores are heuristic and explained; they confer no authority to delete, restrict, or override explicit interests.
 
 ## Playback contract

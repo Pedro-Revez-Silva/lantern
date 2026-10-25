@@ -19,6 +19,10 @@ import {
   createAccount,
   feed,
   profiles,
+  previewAcquisition,
+  requestAllowance,
+  requestContext,
+  requestDetails,
   requestTitle,
   requests,
   requireManager,
@@ -27,6 +31,7 @@ import {
   signIn,
   titleDto,
   titleRow,
+  withdrawRequest,
 } from './domain.ts'
 import { libraryStatus, scanLibrary, streamFile, subtitleFile } from './library.ts'
 
@@ -245,7 +250,10 @@ export async function handleRequest(store: Store, request: Request): Promise<Res
     if (path === 'feed' && method === 'GET') return json(feed(store, current))
     if (path === 'catalogue' && method === 'GET')
       return json(catalogue(store, current, Object.fromEntries(url.searchParams)))
-    if (path === 'requests' && method === 'GET') return json(requests(store, current))
+    if (path === 'requests' && method === 'GET')
+      return json(requests(store, current, url.searchParams.get('history') === 'true'))
+    if (path === 'requests/allowance' && method === 'GET')
+      return json(requestAllowance(store, current))
     if (path === 'list' && method === 'GET')
       return json(catalogue(store, current).filter((t) => t.inList))
     if (path === 'preferences' && method === 'GET')
@@ -276,7 +284,7 @@ export async function handleRequest(store: Store, request: Request): Promise<Res
         scanning = false
       }
     }
-    const [resource, itemId] = path.split('/')
+    const [resource, itemId, action] = path.split('/')
     if (!itemId) return fail(404, 'Unknown endpoint.')
     if (resource === 'titles' && method === 'GET')
       return json(titleDto(store, current, titleRow(store, current, itemId)))
@@ -287,18 +295,33 @@ export async function handleRequest(store: Store, request: Request): Promise<Res
       store.run('UPDATE titles SET age_rating=? WHERE id=?', input.ageRating, itemId)
       return json({ ok: true })
     }
+    if (resource === 'requests' && action === 'context' && method === 'GET')
+      return json(requestContext(store, current, itemId))
+    if (resource === 'requests' && action === 'demo' && method === 'PATCH') {
+      const input = await body(
+        request,
+        z.object({
+          status: z.enum(['requested', 'searching', 'downloading', 'validating', 'failed']),
+          progress: z.number().int().min(0).max(99).nullable().default(null),
+        }),
+      )
+      previewAcquisition(store, current, itemId, input.status, input.progress)
+      return json(requestDetails(store, current, itemId))
+    }
+    if (resource === 'requests' && action === 'retry' && method === 'POST') {
+      previewAcquisition(store, current, itemId, 'requested', null, true)
+      return json(requestDetails(store, current, itemId))
+    }
+    if (resource === 'requests' && action) return fail(404, 'Unknown endpoint.')
+    if (resource === 'requests' && method === 'GET')
+      return json(requestDetails(store, current, itemId))
     if (resource === 'requests' && method === 'POST') {
       requestTitle(store, current, itemId)
-      return json({ ok: true }, 201)
+      return json(requestDetails(store, current, itemId), 201)
     }
     if (resource === 'requests' && method === 'DELETE') {
-      titleRow(store, current, itemId)
-      store.run(
-        'UPDATE interests SET withdrawn=1 WHERE profile_id=? AND title_id=?',
-        current.id,
-        itemId,
-      )
-      return json({ ok: true })
+      withdrawRequest(store, current, itemId)
+      return json(requestDetails(store, current, itemId))
     }
     if (resource === 'list' && method === 'POST') {
       titleRow(store, current, itemId)

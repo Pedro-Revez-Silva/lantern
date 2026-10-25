@@ -5,7 +5,10 @@ import type {
   Episode,
   Feed,
   Profile,
+  RequestAllowance,
+  RequestContext,
   RequestItem,
+  RequestStatus,
   Title,
 } from '../lib/types.ts'
 import { Store, type Row, checkPassword, digest, fail, hashPassword, id } from './store.ts'
@@ -382,24 +385,87 @@ export function requestTitle(store: Store, profile: Profile, titleId: string) {
       titleId,
     )
     store.run('INSERT OR IGNORE INTO acquisitions (id,title_id) VALUES (?,?)', id(), titleId)
+    store.run(
+      'INSERT INTO request_events (id,title_id,profile_id,kind) VALUES (?,?,?,?)',
+      id(),
+      titleId,
+      profile.id,
+      'requested',
+    )
   })
 }
-export function requests(store: Store, profile: Profile): RequestItem[] {
+export function requestAllowance(store: Store, profile: Profile): RequestAllowance {
+  const limit = store.one(
+    'SELECT request_limit FROM accounts WHERE id=?',
+    profile.accountId,
+  )!.request_limit
+  const recent = store.all(
+    `SELECT i.title_id,MAX(i.requested_at) latest FROM interests i JOIN profiles p ON p.id=i.profile_id
+     WHERE p.account_id=? AND i.requested_at>datetime('now','-1 day') GROUP BY i.title_id ORDER BY latest`,
+    profile.accountId,
+  )
+  return {
+    limit,
+    used: recent.length,
+    remaining: Math.max(0, limit - recent.length),
+    resetsAt: recent.length
+      ? new Date(Date.parse(`${recent[0].latest.replace(' ', 'T')}Z`) + 86400000).toISOString()
+      : null,
+  }
+}
+export function requests(store: Store, profile: Profile, includeWithdrawn = false): RequestItem[] {
   return store
     .all(
-      'SELECT * FROM interests WHERE profile_id=? AND withdrawn=0 ORDER BY requested_at DESC',
+      'SELECT * FROM interests WHERE profile_id=? AND (?=1 OR withdrawn=0) ORDER BY requested_at DESC,id',
       profile.id,
+      includeWithdrawn ? 1 : 0,
     )
     .flatMap((interest) => {
       const row = store.one('SELECT * FROM titles WHERE id=?', interest.title_id)
       if (!row || !visible(profile, row)) return []
       const title = titleDto(store, profile, row)
+      const preview = store.one('SELECT * FROM acquisition_previews WHERE title_id=?', title.id)
+      const firstRequest =
+        store.one(
+          "SELECT MIN(occurred_at) first_at FROM request_events WHERE title_id=? AND profile_id=? AND kind='requested'",
+          title.id,
+          profile.id,
+        )?.first_at ?? interest.requested_at
       return [
         {
           id: interest.id,
           title,
           requestedAt: interest.requested_at,
-          status: title.available ? 'ready' : 'requested',
+          status: interest.withdrawn
+            ? 'withdrawn'
+            : title.available
+              ? 'ready'
+              : ((preview?.status ?? 'requested') as RequestStatus),
+          progress:
+            !interest.withdrawn && !title.available && preview?.status === 'downloading'
+              ? preview.progress
+              : null,
+          simulated: !title.available && Boolean(preview),
+          canSimulate: Boolean(
+            store.options.demo &&
+            profile.accountId === 'demo-household' &&
+            profile.isManager &&
+            row.sample,
+          ),
+          events: store
+            .all(
+              `SELECT * FROM request_events WHERE title_id=? AND
+             (profile_id=? OR (profile_id IS NULL AND occurred_at>=?)) ORDER BY occurred_at,rowid`,
+              title.id,
+              profile.id,
+              firstRequest,
+            )
+            .map((e) => ({
+              id: e.id,
+              kind: e.kind,
+              at: e.occurred_at,
+              simulated: Boolean(e.simulated),
+            })),
           alsoWanted: store.one(
             'SELECT COUNT(*) count FROM interests WHERE title_id=? AND profile_id<>? AND withdrawn=0',
             title.id,
@@ -408,6 +474,88 @@ export function requests(store: Store, profile: Profile): RequestItem[] {
         },
       ]
     })
+}
+export function requestDetails(store: Store, profile: Profile, titleId: string): RequestItem {
+  titleRow(store, profile, titleId)
+  return (
+    requests(store, profile, true).find((r) => r.title.id === titleId) ??
+    fail(404, 'This profile has not requested this title.')
+  )
+}
+export function requestContext(store: Store, profile: Profile, titleId: string): RequestContext {
+  titleRow(store, profile, titleId)
+  const allowance = requestAllowance(store, profile)
+  const counted = store.one(
+    `SELECT i.id FROM interests i JOIN profiles p ON p.id=i.profile_id
+     WHERE p.account_id=? AND i.title_id=? AND i.requested_at>datetime('now','-1 day')`,
+    profile.accountId,
+    titleId,
+  )
+  const reason = !profile.canRequest
+    ? 'Requests are disabled for this profile.'
+    : !counted && allowance.remaining === 0
+      ? 'Your household has reached its request allowance. You can still save this title to your list.'
+      : null
+  return {
+    allowance,
+    countsAgainstAllowance: !counted,
+    canRequest: !reason,
+    reason,
+    existing: requests(store, profile, true).find((r) => r.title.id === titleId) ?? null,
+    alsoWanted: store.one(
+      'SELECT COUNT(*) count FROM interests WHERE title_id=? AND profile_id<>? AND withdrawn=0',
+      titleId,
+      profile.id,
+    )!.count,
+  }
+}
+export function withdrawRequest(store: Store, profile: Profile, titleId: string) {
+  const current = requestDetails(store, profile, titleId)
+  if (current.status === 'withdrawn') return
+  store.transaction(() => {
+    store.run(
+      'UPDATE interests SET withdrawn=1 WHERE profile_id=? AND title_id=?',
+      profile.id,
+      titleId,
+    )
+    store.run(
+      'INSERT INTO request_events (id,title_id,profile_id,kind) VALUES (?,?,?,?)',
+      id(),
+      titleId,
+      profile.id,
+      'withdrawn',
+    )
+  })
+}
+export function previewAcquisition(
+  store: Store,
+  profile: Profile,
+  titleId: string,
+  status: Exclude<RequestStatus, 'ready' | 'withdrawn'>,
+  progress: number | null,
+  retry = false,
+) {
+  const request = requestDetails(store, profile, titleId)
+  if (!request.canSimulate)
+    fail(403, 'Acquisition previews are only available to the demo household owner.')
+  if (request.status === 'withdrawn' || request.title.available)
+    fail(409, 'Only active requests without a playable file can be simulated.')
+  if (retry && request.status !== 'failed') fail(409, 'This request does not need a retry.')
+  store.transaction(() => {
+    store.run(
+      `INSERT INTO acquisition_previews (title_id,status,progress) VALUES (?,?,?)
+       ON CONFLICT(title_id) DO UPDATE SET status=excluded.status,progress=excluded.progress,updated_at=CURRENT_TIMESTAMP`,
+      titleId,
+      status,
+      status === 'downloading' ? progress : null,
+    )
+    store.run(
+      'INSERT INTO request_events (id,title_id,kind,simulated) VALUES (?,?,?,1)',
+      id(),
+      titleId,
+      retry ? 'retry' : status,
+    )
+  })
 }
 export function saveProgress(
   store: Store,

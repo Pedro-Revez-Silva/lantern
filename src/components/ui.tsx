@@ -86,15 +86,22 @@ export function Modal({
     label = useId()
   useEffect(() => {
     const previous = document.activeElement as HTMLElement
-    ref.current?.showModal()
-    return () => previous?.focus()
+    const dialog = ref.current
+    dialog?.showModal()
+    return () => {
+      dialog?.close()
+      if (previous?.isConnected) previous.focus()
+    }
   }, [])
   return (
     <dialog
       ref={ref}
       className={`modal ${wide ? 'modal-wide' : ''}`}
       aria-labelledby={label}
-      onCancel={onClose}
+      onCancel={(event) => {
+        event.preventDefault()
+        onClose()
+      }}
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           const r = e.currentTarget.getBoundingClientRect()

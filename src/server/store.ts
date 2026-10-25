@@ -98,6 +98,16 @@ export class Store {
         id TEXT PRIMARY KEY, title_id TEXT UNIQUE NOT NULL REFERENCES titles(id), status TEXT NOT NULL DEFAULT 'requested',
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
+      CREATE TABLE IF NOT EXISTS acquisition_previews (
+        title_id TEXT PRIMARY KEY REFERENCES titles(id),
+        status TEXT NOT NULL CHECK(status IN ('requested','searching','downloading','validating','failed')),
+        progress INTEGER, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE IF NOT EXISTS request_events (
+        id TEXT PRIMARY KEY, title_id TEXT NOT NULL REFERENCES titles(id),
+        profile_id TEXT REFERENCES profiles(id), kind TEXT NOT NULL,
+        simulated INTEGER NOT NULL DEFAULT 0, occurred_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
       CREATE TABLE IF NOT EXISTS watchlist (
         profile_id TEXT NOT NULL REFERENCES profiles(id), title_id TEXT NOT NULL REFERENCES titles(id),
         PRIMARY KEY(profile_id,title_id)
@@ -111,7 +121,14 @@ export class Store {
       CREATE INDEX IF NOT EXISTS interests_profile ON interests(profile_id,withdrawn);
       CREATE INDEX IF NOT EXISTS progress_profile ON progress(profile_id,updated_at);
       CREATE INDEX IF NOT EXISTS files_title ON files(title_id,present);
+      CREATE INDEX IF NOT EXISTS request_events_title ON request_events(title_id,occurred_at);
     `)
+    this.backfillRequestEvents()
+  }
+  backfillRequestEvents() {
+    this.db.exec(`INSERT OR IGNORE INTO request_events (id,title_id,profile_id,kind,occurred_at)
+      SELECT 'initial-' || i.id,i.title_id,i.profile_id,'requested',i.requested_at FROM interests i
+      WHERE NOT EXISTS (SELECT 1 FROM request_events e WHERE e.title_id=i.title_id AND e.profile_id=i.profile_id AND e.kind='requested')`)
   }
   one<T = Row>(sql: string, ...values: SQLInputValue[]) {
     return this.db.prepare(sql).get(...values) as T | undefined
@@ -220,6 +237,7 @@ export async function seedDemo(store: Store) {
       52,
     )
   })
+  store.backfillRequestEvents()
 }
 
 export function registerDemoFiles(store: Store) {

@@ -52,12 +52,38 @@ export type Title = {
   sample: boolean
   episodes: Episode[]
 }
+export type RequestStatus =
+  'requested' | 'searching' | 'downloading' | 'validating' | 'failed' | 'ready' | 'withdrawn'
+export type RequestEvent = {
+  id: string
+  kind: RequestStatus | 'retry'
+  at: string
+  simulated: boolean
+}
+export type RequestAllowance = {
+  limit: number
+  used: number
+  remaining: number
+  resetsAt: string | null
+}
+export type RequestContext = {
+  allowance: RequestAllowance
+  countsAgainstAllowance: boolean
+  canRequest: boolean
+  reason: string | null
+  existing: RequestItem | null
+  alsoWanted: number
+}
 export type RequestItem = {
   id: string
   title: Title
   requestedAt: string
-  status: 'ready' | 'requested'
+  status: RequestStatus
   alsoWanted: number
+  progress: number | null
+  simulated: boolean
+  canSimulate: boolean
+  events: RequestEvent[]
 }
 export type Bootstrap = {
   accounts: Account[]
