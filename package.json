@@ -17,10 +17,12 @@
     "format:check": "prettier --check ."
   },
   "dependencies": {
+    "@hono/node-server": "latest",
     "@tanstack/react-query": "^5.90.0",
     "@tanstack/react-router": "latest",
     "@tanstack/react-start": "latest",
-    "@hono/node-server": "latest",
+    "fast-xml-parser": "^5.11.2",
+    "hls.js": "^1.7.3",
     "lucide-react": "latest",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",

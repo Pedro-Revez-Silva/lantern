@@ -9,6 +9,9 @@ export const requestStages = [
 ] as const
 
 export function statusLabel(status: RequestStatus) {
+  if (status === 'pending-approval') return 'Awaiting approval'
+  if (status === 'declined') return 'Declined'
+  if (status === 'partial') return 'Partially available'
   return status === 'failed'
     ? 'Needs attention'
     : status === 'withdrawn'
@@ -17,6 +20,14 @@ export function statusLabel(status: RequestStatus) {
 }
 export function requestDescription(request: RequestItem) {
   switch (request.status) {
+    case 'pending-approval':
+      return 'Your request is waiting for an administrator’s decision.'
+    case 'declined':
+      return (
+        request.review.note || 'This request was declined. You can change it and request again.'
+      )
+    case 'partial':
+      return 'Some requested episodes are available. Your remaining interest is kept.'
     case 'ready':
       return request.title.sample
         ? 'An official trailer is available to play.'
@@ -38,6 +49,8 @@ export function requestDescription(request: RequestItem) {
   }
 }
 export function eventLabel(event: RequestEvent) {
+  if (event.kind === 'approved') return 'Request approved'
+  if (event.kind === 'scope-updated') return 'You changed the requested seasons'
   if (event.kind === 'requested')
     return event.simulated ? 'Demo request queued' : 'You requested this title'
   if (event.kind === 'withdrawn') return 'You withdrew your request'

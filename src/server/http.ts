@@ -23,17 +23,30 @@ import {
   requestAllowance,
   requestContext,
   requestDetails,
+  requestHouseholds,
+  managedRequests,
+  reviewRequest,
+  setRequestPolicy,
   requestTitle,
   requests,
   requireManager,
   saveProgress,
   selectProfile,
   signIn,
+  setWatched,
   titleDto,
   titleRow,
   withdrawRequest,
 } from './domain.ts'
 import { libraryStatus, scanLibrary, streamFile, subtitleFile } from './library.ts'
+import {
+  classifyChannel,
+  favoriteChannel,
+  refreshTv,
+  streamChannel,
+  tvChannel,
+  tvGuide,
+} from './tv.ts'
 
 const age = z.number().int().min(0).max(21).nullable()
 const username = z.string().trim().min(1).max(100)
@@ -248,6 +261,57 @@ export async function handleRequest(store: Store, request: Request): Promise<Res
     if (expectedProfile && expectedProfile !== current.id)
       fail(409, 'The active profile changed. Choose your profile again.')
     if (path === 'feed' && method === 'GET') return json(feed(store, current))
+    if (path === 'manage/requests' && method === 'GET') return json(managedRequests(store, current))
+    if (path === 'manage/households' && method === 'GET')
+      return json(requestHouseholds(store, current))
+    if (path.startsWith('manage/policy/') && method === 'POST') {
+      const input = await body(request, z.object({ requiresApproval: z.boolean() }))
+      setRequestPolicy(store, current, path.split('/')[2], input.requiresApproval)
+      return json({ ok: true })
+    }
+    if (path.startsWith('manage/review/') && method === 'POST') {
+      const input = await body(
+        request,
+        z.object({
+          state: z.enum(['approved', 'declined']),
+          note: z.string().max(1000).default(''),
+        }),
+      )
+      reviewRequest(store, current, path.split('/')[2], input.state, input.note)
+      return json({ ok: true })
+    }
+    if (path === 'catalogue/facets' && method === 'GET') {
+      const titles = catalogue(store, current)
+      return json({
+        genres: [...new Set(titles.flatMap((t) => t.genres))].sort(),
+        years: [...new Set(titles.map((t) => t.year).filter(Boolean))].sort((a, b) => b - a),
+      })
+    }
+    if (path === 'tv' && method === 'GET')
+      return json(await tvGuide(store, current, Object.fromEntries(url.searchParams)))
+    if (path === 'tv/refresh' && method === 'POST') {
+      requireManager(store, current, true)
+      await refreshTv(store, true)
+      return json(await tvGuide(store, current))
+    }
+    if (path.startsWith('tv/')) {
+      const [, section, channelId] = path.split('/')
+      if (section === 'channel' && channelId && method === 'GET')
+        return json(await tvChannel(store, current, channelId))
+      if (section === 'stream' && channelId && ['GET', 'HEAD'].includes(method))
+        return await streamChannel(store, current, channelId, request)
+      if (section === 'favorite' && channelId && method === 'POST') {
+        const input = await body(request, z.object({ favorite: z.boolean() }))
+        favoriteChannel(store, current, channelId, input.favorite)
+        return json({ ok: true })
+      }
+      if (section === 'channel' && channelId && method === 'PATCH') {
+        const input = await body(request, z.object({ ageRating: age }))
+        classifyChannel(store, current, channelId, input.ageRating)
+        return json({ ok: true })
+      }
+      return fail(404, 'Unknown endpoint.')
+    }
     if (path === 'catalogue' && method === 'GET')
       return json(catalogue(store, current, Object.fromEntries(url.searchParams)))
     if (path === 'requests' && method === 'GET')
@@ -295,6 +359,22 @@ export async function handleRequest(store: Store, request: Request): Promise<Res
       store.run('UPDATE titles SET age_rating=? WHERE id=?', input.ageRating, itemId)
       return json({ ok: true })
     }
+    if (resource === 'watched' && method === 'POST') {
+      const input = await body(
+        request,
+        z.object({ watched: z.boolean(), episodeId: z.string().optional() }),
+      )
+      setWatched(store, current, itemId, input.watched, input.episodeId)
+      return json({ ok: true })
+    }
+    if (resource === 'favorites' && method === 'POST') {
+      titleRow(store, current, itemId)
+      const input = await body(request, z.object({ favorite: z.boolean() }))
+      if (input.favorite)
+        store.run('INSERT OR IGNORE INTO favorites VALUES (?,?)', current.id, itemId)
+      else store.run('DELETE FROM favorites WHERE profile_id=? AND title_id=?', current.id, itemId)
+      return json({ ok: true })
+    }
     if (resource === 'requests' && action === 'context' && method === 'GET')
       return json(requestContext(store, current, itemId))
     if (resource === 'requests' && action === 'demo' && method === 'PATCH') {
@@ -316,7 +396,13 @@ export async function handleRequest(store: Store, request: Request): Promise<Res
     if (resource === 'requests' && method === 'GET')
       return json(requestDetails(store, current, itemId))
     if (resource === 'requests' && method === 'POST') {
-      requestTitle(store, current, itemId)
+      const input = await body(
+        request,
+        z.object({
+          seasons: z.array(z.number().int().min(0).max(999)).max(100).nullable().optional(),
+        }),
+      )
+      requestTitle(store, current, itemId, input.seasons ?? null)
       return json(requestDetails(store, current, itemId), 201)
     }
     if (resource === 'requests' && method === 'DELETE') {
@@ -384,6 +470,11 @@ export function getStore() {
         allowSignup:
           process.env.LANTERN_ALLOW_SIGNUP === 'true' ||
           (demo && process.env.LANTERN_ALLOW_SIGNUP !== 'false'),
+        iptvPlaylist: process.env.LANTERN_IPTV_PLAYLIST,
+        iptvGuide: process.env.LANTERN_IPTV_GUIDE,
+        iptvAllowedOrigins: process.env.LANTERN_IPTV_ALLOWED_ORIGINS?.split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
       })
       if (demo) {
         await seedDemo(store)

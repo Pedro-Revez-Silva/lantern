@@ -10,6 +10,8 @@ import type {
   RequestItem,
   RequestStatus,
   Title,
+  ManagedRequest,
+  RequestHousehold,
 } from '../lib/types.ts'
 import { Store, type Row, checkPassword, digest, fail, hashPassword, id } from './store.ts'
 
@@ -242,8 +244,7 @@ export function titleDto(store: Store, profile: Profile, row: Row): Title {
         subtitles: captions(store, file?.id ?? null),
       }
     })
-  const nextEpisode =
-    episodes.find((e) => !e.completed && e.fileId) ?? episodes.find((e) => e.fileId)
+  const nextEpisode = episodes.find((e) => !e.completed) ?? episodes.find((e) => e.fileId)
   const file =
     row.kind === 'series'
       ? files.find((f) => f.episode_id === nextEpisode?.id)
@@ -253,6 +254,12 @@ export function titleDto(store: Store, profile: Profile, row: Row): Title {
       ? states.find((s) => s.item_id === nextEpisode?.id)
       : states.find((s) => s.item_id === row.id)
   const duration = file?.duration || row.duration
+  const available = row.kind === 'series' ? episodes.some((e) => e.fileId) : Boolean(file)
+  const interest = store.one(
+    `SELECT i.id,d.seasons FROM interests i LEFT JOIN request_decisions d ON d.interest_id=i.id WHERE i.profile_id=? AND i.title_id=? AND i.withdrawn=0`,
+    profile.id,
+    row.id,
+  )
   return {
     id: row.id,
     name: row.name,
@@ -264,19 +271,23 @@ export function titleDto(store: Store, profile: Profile, row: Row): Title {
     duration,
     poster: row.poster,
     backdrop: row.backdrop,
-    available: Boolean(file),
+    available,
     fileId: file?.id ?? null,
     resolution: file?.resolution ?? null,
-    requested: Boolean(
+    requested: Boolean(interest),
+    requestAvailability: interest
+      ? scopeAvailability(row.kind, episodes, available, JSON.parse(interest.seasons ?? 'null'))
+      : null,
+    inList: Boolean(
       store.one(
-        'SELECT id FROM interests WHERE profile_id=? AND title_id=? AND withdrawn=0',
+        'SELECT title_id FROM watchlist WHERE profile_id=? AND title_id=?',
         profile.id,
         row.id,
       ),
     ),
-    inList: Boolean(
+    favorite: Boolean(
       store.one(
-        'SELECT title_id FROM watchlist WHERE profile_id=? AND title_id=?',
+        'SELECT title_id FROM favorites WHERE profile_id=? AND title_id=?',
         profile.id,
         row.id,
       ),
@@ -292,10 +303,34 @@ export function titleDto(store: Store, profile: Profile, row: Row): Title {
     episodes,
   }
 }
+function scopeAvailability(
+  kind: string,
+  episodes: Episode[],
+  available: boolean,
+  seasons: number[] | null,
+): RequestItem['availability'] {
+  if (kind === 'movie') return available ? 'ready' : 'unavailable'
+  const relevant = episodes.filter((e) => seasons == null || seasons.includes(e.season))
+  return relevant.length > 0 && relevant.every((e) => e.fileId)
+    ? 'ready'
+    : relevant.some((e) => e.fileId)
+      ? 'partial'
+      : 'unavailable'
+}
 export function catalogue(
   store: Store,
   profile: Profile,
-  filters: { q?: string; kind?: string; available?: string; genre?: string } = {},
+  filters: {
+    q?: string
+    kind?: string
+    available?: string
+    genre?: string
+    favorite?: string
+    watched?: string
+    sort?: string
+    year?: string
+    library?: string
+  } = {},
 ) {
   return store
     .all('SELECT * FROM titles ORDER BY year DESC,name')
@@ -309,14 +344,39 @@ export function catalogue(
     .map((row) => titleDto(store, profile, row))
     .filter((t) => filters.available !== 'true' || t.available)
     .filter((t) => !filters.genre || t.genres.includes(filters.genre))
+    .filter((t) => filters.favorite !== 'true' || t.favorite)
+    .filter(
+      (t) =>
+        filters.library !== 'true' ||
+        Boolean(store.one('SELECT id FROM files WHERE title_id=?', t.id)),
+    )
+    .filter((t) => !filters.year || t.year === Number(filters.year))
+    .filter((t) =>
+      filters.watched === 'watched'
+        ? t.completed
+        : filters.watched === 'unwatched'
+          ? !t.completed
+          : filters.watched === 'progress'
+            ? t.position > 0 && !t.completed
+            : true,
+    )
+    .sort((a, b) =>
+      filters.sort === 'name'
+        ? a.name.localeCompare(b.name)
+        : filters.sort === 'oldest'
+          ? a.year - b.year
+          : b.year - a.year || a.name.localeCompare(b.name),
+    )
 }
 export function feed(store: Store, profile: Profile): Feed {
   const all = catalogue(store, profile)
-  const interests = all.filter((t) => t.requested || t.inList || t.completed || t.progress > 0)
+  const interests = all.filter(
+    (t) => t.requested || t.inList || t.favorite || t.completed || t.progress > 0,
+  )
   const weights = new Map<string, number>()
   for (const t of interests)
     for (const genre of t.genres)
-      weights.set(genre, (weights.get(genre) ?? 0) + (t.requested ? 3 : 1))
+      weights.set(genre, (weights.get(genre) ?? 0) + (t.favorite ? 4 : t.requested ? 3 : 1))
   const recommended = all
     .filter((t) => !t.completed && t.progress === 0 && !(t.available && t.requested))
     .map((t) => {
@@ -343,26 +403,87 @@ export function feed(store: Store, profile: Profile): Feed {
   const continuing = all.filter(
     (t) => t.available && !t.completed && t.progress > 0.01 && t.progress < 0.98,
   )
-  const ready = all.filter((t) => t.available && t.requested && !t.completed)
+  const ready = all.filter((t) => t.requestAvailability === 'ready' && !t.completed)
+  const nextUp = all.filter(
+    (t) =>
+      t.kind === 'series' &&
+      t.available &&
+      !t.completed &&
+      t.position === 0 &&
+      Boolean(t.episodes.find((e) => !e.completed)?.fileId) &&
+      t.episodes.some((e) => e.completed),
+  )
   return {
-    featured: continuing[0] ?? ready[0] ?? all.find((t) => t.available) ?? all[0] ?? null,
+    featured:
+      continuing[0] ?? nextUp[0] ?? ready[0] ?? all.find((t) => t.available) ?? all[0] ?? null,
     continuing,
+    nextUp,
     ready,
     recommended,
     family: all.filter((t) => t.ageRating != null && t.ageRating < 12).slice(0, 8),
     recent: all.filter((t) => t.available).slice(0, 10),
   }
 }
-export function requestTitle(store: Store, profile: Profile, titleId: string) {
-  titleRow(store, profile, titleId)
+export function setWatched(
+  store: Store,
+  profile: Profile,
+  titleId: string,
+  watched: boolean,
+  episodeId?: string,
+) {
+  const title = titleDto(store, profile, titleRow(store, profile, titleId))
+  const episodes = episodeId ? title.episodes.filter((e) => e.id === episodeId) : title.episodes
+  if (episodeId && !episodes.length) fail(404, 'This episode is unavailable.')
+  const items =
+    title.kind === 'series'
+      ? episodes.map((e) => ({ id: e.id, duration: e.duration }))
+      : [{ id: title.id, duration: title.duration }]
+  store.transaction(() => {
+    for (const item of items)
+      store.run(
+        `INSERT INTO progress (profile_id,item_id,title_id,position,duration,completed) VALUES (?,?,?,?,?,?)
+       ON CONFLICT(profile_id,item_id) DO UPDATE SET position=excluded.position,duration=excluded.duration,completed=excluded.completed,updated_at=CURRENT_TIMESTAMP`,
+        profile.id,
+        item.id,
+        title.id,
+        watched ? item.duration : 0,
+        item.duration,
+        watched ? 1 : 0,
+      )
+  })
+}
+export function requestTitle(
+  store: Store,
+  profile: Profile,
+  titleId: string,
+  seasons: number[] | null = null,
+) {
+  const title = titleRow(store, profile, titleId)
+  if (seasons != null) {
+    const known = store
+      .all('SELECT DISTINCT season FROM episodes WHERE title_id=?', titleId)
+      .map((e) => e.season)
+    if (
+      title.kind !== 'series' ||
+      !seasons.length ||
+      seasons.some((s) => !Number.isInteger(s) || !known.includes(s))
+    )
+      fail(400, 'Choose valid seasons from this series.')
+    seasons = [...new Set(seasons)].sort((a, b) => a - b)
+  }
+  const scope = JSON.stringify(seasons)
   if (!profile.canRequest) return fail(403, 'Requests are disabled for this profile.')
   store.transaction(() => {
+    const existing = store.one(
+      'SELECT i.id,i.withdrawn,d.seasons,d.state FROM interests i LEFT JOIN request_decisions d ON d.interest_id=i.id WHERE i.profile_id=? AND i.title_id=?',
+      profile.id,
+      titleId,
+    )
     if (
-      store.one(
-        'SELECT id FROM interests WHERE profile_id=? AND title_id=? AND withdrawn=0',
-        profile.id,
-        titleId,
-      )
+      existing &&
+      !existing.withdrawn &&
+      (existing.seasons ?? 'null') === scope &&
+      existing.state !== 'declined'
     )
       return
     const account = store.one('SELECT request_limit FROM accounts WHERE id=?', profile.accountId)!
@@ -385,13 +506,38 @@ export function requestTitle(store: Store, profile: Profile, titleId: string) {
       titleId,
     )
     store.run('INSERT OR IGNORE INTO acquisitions (id,title_id) VALUES (?,?)', id(), titleId)
+    const interest = store.one(
+      'SELECT id FROM interests WHERE profile_id=? AND title_id=?',
+      profile.id,
+      titleId,
+    )!
+    const approval = store.one(
+      'SELECT requires_approval FROM request_policies WHERE account_id=?',
+      profile.accountId,
+    )?.requires_approval
+    store.run(
+      `INSERT INTO request_decisions (interest_id,state,seasons) VALUES (?,?,?) ON CONFLICT(interest_id) DO UPDATE SET state=excluded.state,seasons=excluded.seasons,note='',reviewed_by=NULL,updated_at=CURRENT_TIMESTAMP`,
+      interest.id,
+      approval ? 'pending' : 'approved',
+      scope,
+    )
     store.run(
       'INSERT INTO request_events (id,title_id,profile_id,kind) VALUES (?,?,?,?)',
       id(),
       titleId,
       profile.id,
-      'requested',
+      existing && !existing.withdrawn && existing.state !== 'declined'
+        ? 'scope-updated'
+        : 'requested',
     )
+    if (approval)
+      store.run(
+        'INSERT INTO request_events (id,title_id,profile_id,kind) VALUES (?,?,?,?)',
+        id(),
+        titleId,
+        profile.id,
+        'pending-approval',
+      )
   })
 }
 export function requestAllowance(store: Store, profile: Profile): RequestAllowance {
@@ -424,6 +570,13 @@ export function requests(store: Store, profile: Profile, includeWithdrawn = fals
       const row = store.one('SELECT * FROM titles WHERE id=?', interest.title_id)
       if (!row || !visible(profile, row)) return []
       const title = titleDto(store, profile, row)
+      const decision = store.one('SELECT * FROM request_decisions WHERE interest_id=?', interest.id)
+      const seasons: number[] | null = JSON.parse(decision?.seasons ?? 'null')
+      const availability = scopeAvailability(title.kind, title.episodes, title.available, seasons)
+      const review: RequestItem['review'] = {
+        state: decision?.state ?? 'approved',
+        note: decision?.note ?? '',
+      }
       const preview = store.one('SELECT * FROM acquisition_previews WHERE title_id=?', title.id)
       const firstRequest =
         store.one(
@@ -436,20 +589,32 @@ export function requests(store: Store, profile: Profile, includeWithdrawn = fals
           id: interest.id,
           title,
           requestedAt: interest.requested_at,
+          seasons,
+          availability,
+          review,
           status: interest.withdrawn
             ? 'withdrawn'
-            : title.available
+            : availability === 'ready'
               ? 'ready'
-              : ((preview?.status ?? 'requested') as RequestStatus),
+              : review.state === 'pending'
+                ? 'pending-approval'
+                : review.state === 'declined'
+                  ? 'declined'
+                  : ((preview?.status ??
+                      (availability === 'partial' ? 'partial' : 'requested')) as RequestStatus),
           progress:
-            !interest.withdrawn && !title.available && preview?.status === 'downloading'
+            !interest.withdrawn &&
+            availability !== 'ready' &&
+            review.state === 'approved' &&
+            preview?.status === 'downloading'
               ? preview.progress
               : null,
-          simulated: !title.available && Boolean(preview),
+          simulated: availability !== 'ready' && review.state === 'approved' && Boolean(preview),
           canSimulate: Boolean(
             store.options.demo &&
             profile.accountId === 'demo-household' &&
             profile.isManager &&
+            review.state === 'approved' &&
             row.sample,
           ),
           events: store
@@ -497,6 +662,12 @@ export function requestContext(store: Store, profile: Profile, titleId: string):
       ? 'Your household has reached its request allowance. You can still save this title to your list.'
       : null
   return {
+    requiresApproval: Boolean(
+      store.one(
+        'SELECT requires_approval FROM request_policies WHERE account_id=?',
+        profile.accountId,
+      )?.requires_approval,
+    ),
     allowance,
     countsAgainstAllowance: !counted,
     canRequest: !reason,
@@ -508,6 +679,77 @@ export function requestContext(store: Store, profile: Profile, titleId: string):
       profile.id,
     )!.count,
   }
+}
+export function requestHouseholds(store: Store, profile: Profile): RequestHousehold[] {
+  requireManager(store, profile, true)
+  return store
+    .all(
+      "SELECT a.id,a.name,p.requires_approval FROM accounts a LEFT JOIN request_policies p ON p.account_id=a.id WHERE (?=1 OR a.id<>'demo-household') ORDER BY a.name",
+      store.options.demo ? 1 : 0,
+    )
+    .map((a) => ({ id: a.id, name: a.name, requiresApproval: Boolean(a.requires_approval) }))
+}
+export function setRequestPolicy(
+  store: Store,
+  profile: Profile,
+  accountId: string,
+  required: boolean,
+) {
+  requireManager(store, profile, true)
+  if (!store.one('SELECT id FROM accounts WHERE id=?', accountId))
+    fail(404, 'Household unavailable.')
+  store.run(
+    'INSERT INTO request_policies VALUES (?,?) ON CONFLICT(account_id) DO UPDATE SET requires_approval=excluded.requires_approval',
+    accountId,
+    required ? 1 : 0,
+  )
+}
+export function managedRequests(store: Store, profile: Profile): ManagedRequest[] {
+  requireManager(store, profile, true)
+  return store
+    .all(
+      `SELECT p.*,a.name account_name,a.age_limit account_age_limit,a.can_request account_can_request FROM profiles p JOIN accounts a ON a.id=p.account_id WHERE (?=1 OR a.id<>'demo-household')`,
+      store.options.demo ? 1 : 0,
+    )
+    .flatMap((row) =>
+      requests(store, profileDto(row))
+        .filter((r) => visible(profile, store.one('SELECT * FROM titles WHERE id=?', r.title.id)!))
+        .map((r) => ({ ...r, requestedBy: { name: row.name, accountName: row.account_name } })),
+    )
+    .sort((a, b) => b.requestedAt.localeCompare(a.requestedAt))
+}
+export function reviewRequest(
+  store: Store,
+  profile: Profile,
+  interestId: string,
+  state: 'approved' | 'declined',
+  note: string,
+) {
+  requireManager(store, profile, true)
+  const interest =
+    store.one('SELECT * FROM interests WHERE id=?', interestId) ?? fail(404, 'Request unavailable.')
+  titleRow(store, profile, interest.title_id)
+  if (interest.withdrawn) fail(409, 'This request was withdrawn.')
+  if (state === 'declined' && !note.trim())
+    fail(400, 'Add a reason so the requester knows what to change.')
+  const previous = store.one('SELECT * FROM request_decisions WHERE interest_id=?', interestId)
+  if (previous?.state === state && previous.note === note.trim()) return
+  store.transaction(() => {
+    store.run(
+      `INSERT INTO request_decisions (interest_id,state,note,reviewed_by) VALUES (?,?,?,?) ON CONFLICT(interest_id) DO UPDATE SET state=excluded.state,note=excluded.note,reviewed_by=excluded.reviewed_by,updated_at=CURRENT_TIMESTAMP`,
+      interestId,
+      state,
+      note.trim(),
+      profile.id,
+    )
+    store.run(
+      'INSERT INTO request_events (id,title_id,profile_id,kind) VALUES (?,?,?,?)',
+      id(),
+      interest.title_id,
+      interest.profile_id,
+      state,
+    )
+  })
 }
 export function withdrawRequest(store: Store, profile: Profile, titleId: string) {
   const current = requestDetails(store, profile, titleId)
@@ -531,14 +773,14 @@ export function previewAcquisition(
   store: Store,
   profile: Profile,
   titleId: string,
-  status: Exclude<RequestStatus, 'ready' | 'withdrawn'>,
+  status: 'requested' | 'searching' | 'downloading' | 'validating' | 'failed',
   progress: number | null,
   retry = false,
 ) {
   const request = requestDetails(store, profile, titleId)
   if (!request.canSimulate)
     fail(403, 'Acquisition previews are only available to the demo household owner.')
-  if (request.status === 'withdrawn' || request.title.available)
+  if (request.status === 'withdrawn' || request.availability === 'ready')
     fail(409, 'Only active requests without a playable file can be simulated.')
   if (retry && request.status !== 'failed') fail(409, 'This request does not need a retry.')
   store.transaction(() => {

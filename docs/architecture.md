@@ -56,6 +56,16 @@ The present audio selector exposes only tracks actually provided by the browser.
 - Unlinking a library hardlink may free zero bytes. Actual allocated/reclaimable bytes must account for every physical backing path/inode, downloader reference, shared payload and MergerFS placement.
 - Future removal must coordinate acquisition monitoring and download clients to prevent immediate reacquisition. Catalogue and personal history survive removal. No automatic deletion policy is currently approved or enabled.
 
+## Movie, series and IPTV parity increment
+
+Native favourites and played controls are profile-owned. Series controls operate on known episodes; marking unwatched resets that profile’s resume positions. Next-up and automatic progression respect chronological gaps rather than skipping an unavailable episode. A separate request-scope availability value is shared by title, home feed and request DTOs, so partial series do not appear in the fully ready request shelf.
+
+`request_decisions` retains each interest’s selected seasons (or null for all seasons including future additions), review state and reviewer note. `request_policies` controls approval of new/scope-changed requests by household. Existing records default to approved; policy changes do not rewrite them. Only the native administrator’s manager profile can inspect the cross-household queue, alter policies or review requests. Requester histories remain separate; decisions do not become playback access restrictions and no acquisition action is dispatched yet.
+
+IPTV is native: channel metadata, guide entries and favourites belong to Lantern. Stream addresses/configuration are not returned in DTOs or persisted in the catalogue. The server resolves configured M3U/XMLTV sources, retains stream addresses in memory and checks explicit HTTP origins on redirects and HLS resources. Source credentials use runtime-only requests; relative resources preserve same-origin Basic authentication. Opaque AES-GCM resource tokens bind channel/profile/expiry, with an independently bounded cache keeping playlist resource addresses stable across refreshes. Every media request still authenticates the active profile and checks channel restrictions. Process restart requires a channel retry.
+
+The guide loads bounded pages and now/next payloads; detailed schedules are separate. Import builds a guide-ID index rather than scanning the complete programme list for each channel. Failed refresh preserves the last successful data. HLS.js is dynamically loaded only for HLS playback and transmuxes in a separate worker; native HLS is a fallback. Codec support, transport-stream remuxing, DVR, provider connection limits, hardware and real-bandwidth adaptation remain distinct acceptance criteria in the parity tracker.
+
 ## Next evidence needed
 
 Real Samsung model/year and device tests; HEVC and audio codec coverage; external subtitles and episode transition behaviour on the actual hardware; authentication migration against a disposable real Jellyfin instance; provider metadata and existing history mappings; acquisition policy adapters; server-side adaptive stream generation and measurement. None of these are established by a Chromium demo.

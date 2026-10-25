@@ -10,6 +10,7 @@ import {
   Search,
   Settings2,
   Ticket,
+  Tv,
 } from 'lucide-react'
 import { useApp } from '../lib/client'
 import { Avatar, Brand } from './ui'
@@ -17,7 +18,9 @@ import { Gate } from './auth'
 
 const navigation = [
   { to: '/' as const, label: 'Home', icon: Home },
+  { to: '/browse' as const, label: 'Library', icon: Film },
   { to: '/discover' as const, label: 'Discover', icon: Compass },
+  { to: '/tv' as const, label: 'Live TV', icon: Tv },
   { to: '/requests' as const, label: 'My requests', icon: Ticket },
   { to: '/list' as const, label: 'My list', icon: Bookmark },
 ]
@@ -126,23 +129,25 @@ export function Shell({
           </span>
         </footer>
         <nav className="mobile-nav" aria-label="Mobile navigation">
-          {navigation.map((n) => (
-            <Link
-              key={n.to}
-              to={n.to}
-              activeOptions={{ exact: n.to === '/' }}
-              activeProps={{ className: 'active' }}
-            >
-              <n.icon size={21} />
-              <span>
-                {n.label === 'My requests'
-                  ? 'Requests'
-                  : n.label === 'My list'
-                    ? 'My list'
-                    : n.label}
-              </span>
-            </Link>
-          ))}
+          {navigation
+            .filter((n) => !['/discover', '/list'].includes(n.to))
+            .map((n) => (
+              <Link
+                key={n.to}
+                to={n.to}
+                activeOptions={{ exact: n.to === '/' }}
+                activeProps={{ className: 'active' }}
+              >
+                <n.icon size={21} />
+                <span>
+                  {n.label === 'My requests'
+                    ? 'Requests'
+                    : n.label === 'My list'
+                      ? 'My list'
+                      : n.label}
+                </span>
+              </Link>
+            ))}
         </nav>
       </div>
     </Gate>

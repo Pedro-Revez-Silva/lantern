@@ -38,6 +38,9 @@ export type StoreOptions = {
   demoRoot?: string
   jellyfinUrl?: string
   allowSignup?: boolean
+  iptvPlaylist?: string
+  iptvGuide?: string
+  iptvAllowedOrigins?: string[]
 }
 
 export class Store {
@@ -103,6 +106,13 @@ export class Store {
         status TEXT NOT NULL CHECK(status IN ('requested','searching','downloading','validating','failed')),
         progress INTEGER, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
+      CREATE TABLE IF NOT EXISTS request_policies (
+        account_id TEXT PRIMARY KEY REFERENCES accounts(id),requires_approval INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE IF NOT EXISTS request_decisions (
+        interest_id TEXT PRIMARY KEY REFERENCES interests(id),state TEXT NOT NULL CHECK(state IN ('pending','approved','declined')),
+        seasons TEXT NOT NULL DEFAULT 'null',note TEXT NOT NULL DEFAULT '',reviewed_by TEXT REFERENCES profiles(id),updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
       CREATE TABLE IF NOT EXISTS request_events (
         id TEXT PRIMARY KEY, title_id TEXT NOT NULL REFERENCES titles(id),
         profile_id TEXT REFERENCES profiles(id), kind TEXT NOT NULL,
@@ -111,6 +121,23 @@ export class Store {
       CREATE TABLE IF NOT EXISTS watchlist (
         profile_id TEXT NOT NULL REFERENCES profiles(id), title_id TEXT NOT NULL REFERENCES titles(id),
         PRIMARY KEY(profile_id,title_id)
+      );
+      CREATE TABLE IF NOT EXISTS favorites (
+        profile_id TEXT NOT NULL REFERENCES profiles(id),title_id TEXT NOT NULL REFERENCES titles(id),
+        PRIMARY KEY(profile_id,title_id)
+      );
+      CREATE TABLE IF NOT EXISTS tv_channels (
+        id TEXT PRIMARY KEY,guide_id TEXT NOT NULL,name TEXT NOT NULL,number INTEGER NOT NULL,
+        channel_group TEXT NOT NULL DEFAULT '',age_rating INTEGER, sample INTEGER NOT NULL DEFAULT 0,
+        present INTEGER NOT NULL DEFAULT 1
+      );
+      CREATE TABLE IF NOT EXISTS tv_programmes (
+        id TEXT PRIMARY KEY,channel_id TEXT NOT NULL REFERENCES tv_channels(id),title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',starts_at TEXT NOT NULL,ends_at TEXT,category TEXT NOT NULL DEFAULT ''
+      );
+      CREATE TABLE IF NOT EXISTS tv_favorites (
+        profile_id TEXT NOT NULL REFERENCES profiles(id),channel_id TEXT NOT NULL REFERENCES tv_channels(id),
+        PRIMARY KEY(profile_id,channel_id)
       );
       CREATE TABLE IF NOT EXISTS progress (
         profile_id TEXT NOT NULL REFERENCES profiles(id), item_id TEXT NOT NULL, title_id TEXT NOT NULL REFERENCES titles(id),
@@ -122,6 +149,7 @@ export class Store {
       CREATE INDEX IF NOT EXISTS progress_profile ON progress(profile_id,updated_at);
       CREATE INDEX IF NOT EXISTS files_title ON files(title_id,present);
       CREATE INDEX IF NOT EXISTS request_events_title ON request_events(title_id,occurred_at);
+      CREATE INDEX IF NOT EXISTS tv_programmes_channel ON tv_programmes(channel_id,starts_at,ends_at);
     `)
     this.backfillRequestEvents()
   }

@@ -51,18 +51,18 @@ function PlayerContent({ id, episode }: { id: string; episode?: string }) {
     t?.kind === 'series'
       ? episode
         ? t.episodes.find((e) => e.id === episode)
-        : (t.episodes.find((e) => !e.completed && e.fileId) ?? t.episodes.find((e) => e.fileId))
+        : (t.episodes.find((e) => !e.completed) ?? t.episodes.find((e) => e.fileId))
       : undefined
   const itemId = currentEpisode?.id ?? id,
     fileId = currentEpisode?.fileId ?? (t?.kind === 'movie' ? t.fileId : null),
     tracks = currentEpisode?.subtitles ?? t?.subtitles ?? []
-  const nextEpisode = t?.episodes.find(
+  const followingEpisode = t?.episodes.find(
     (e) =>
-      e.fileId &&
       currentEpisode &&
       (e.season > currentEpisode.season ||
         (e.season === currentEpisode.season && e.number > currentEpisode.number)),
   )
+  const nextEpisode = followingEpisode?.fileId ? followingEpisode : undefined
   const preferred = preferences.data?.subtitleLanguage ?? 'en'
   const selected = subtitle ?? tracks.find((track) => track.language === preferred)?.id ?? 'off'
   const applySubtitles = useCallback(() => {

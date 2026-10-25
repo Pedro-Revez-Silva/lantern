@@ -43,7 +43,9 @@ export type Title = {
   fileId: string | null
   resolution: string | null
   requested: boolean
+  requestAvailability: 'ready' | 'partial' | 'unavailable' | null
   inList: boolean
+  favorite: boolean
   progress: number
   position: number
   completed: boolean
@@ -53,10 +55,19 @@ export type Title = {
   episodes: Episode[]
 }
 export type RequestStatus =
-  'requested' | 'searching' | 'downloading' | 'validating' | 'failed' | 'ready' | 'withdrawn'
+  | 'requested'
+  | 'searching'
+  | 'downloading'
+  | 'validating'
+  | 'failed'
+  | 'ready'
+  | 'withdrawn'
+  | 'pending-approval'
+  | 'declined'
+  | 'partial'
 export type RequestEvent = {
   id: string
-  kind: RequestStatus | 'retry'
+  kind: RequestStatus | 'retry' | 'approved' | 'scope-updated'
   at: string
   simulated: boolean
 }
@@ -67,6 +78,7 @@ export type RequestAllowance = {
   resetsAt: string | null
 }
 export type RequestContext = {
+  requiresApproval: boolean
   allowance: RequestAllowance
   countsAgainstAllowance: boolean
   canRequest: boolean
@@ -84,7 +96,12 @@ export type RequestItem = {
   simulated: boolean
   canSimulate: boolean
   events: RequestEvent[]
+  seasons: number[] | null
+  availability: 'unavailable' | 'partial' | 'ready'
+  review: { state: 'pending' | 'approved' | 'declined'; note: string }
 }
+export type ManagedRequest = RequestItem & { requestedBy: { name: string; accountName: string } }
+export type RequestHousehold = { id: string; name: string; requiresApproval: boolean }
 export type Bootstrap = {
   accounts: Account[]
   profiles: Profile[]
@@ -96,10 +113,43 @@ export type Bootstrap = {
 export type Feed = {
   featured: Title | null
   continuing: Title[]
+  nextUp: Title[]
   ready: Title[]
   recommended: Title[]
   family: Title[]
   recent: Title[]
+}
+
+export type TvProgramme = {
+  id: string
+  title: string
+  description: string
+  start: string
+  end: string | null
+  category: string
+}
+export type TvChannel = {
+  id: string
+  name: string
+  number: number
+  group: string
+  ageRating: number | null
+  favorite: boolean
+  sample: boolean
+  available: boolean
+  now: TvProgramme | null
+  format: 'hls' | 'file' | 'transport'
+  next: TvProgramme | null
+  programmes: TvProgramme[]
+}
+export type TvGuide = {
+  channels: TvChannel[]
+  groups: string[]
+  total: number
+  more: boolean
+  source: 'demo' | 'configured' | 'not-configured'
+  updatedAt: string | null
+  warning: string | null
 }
 export type LibraryStatus = {
   mediaRootConfigured: boolean

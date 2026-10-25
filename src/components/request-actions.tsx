@@ -10,16 +10,18 @@ export function RequestButton({
   title,
   label,
   hideTracking = false,
+  force = false,
 }: {
   title: Title
   label?: string
   hideTracking?: boolean
+  force?: boolean
 }) {
   const app = useApp()
   const [open, setOpen] = useState(false)
   return (
     <>
-      {title.requested ? (
+      {title.requested && !force ? (
         hideTracking ? null : (
           <Link to="/request/$id" params={{ id: title.id }} className="button requested">
             <CheckCircle2 size={18} /> Track request
@@ -42,6 +44,7 @@ export function RequestButton({
         <RequestDialog
           key={`${app.profile?.id}:${title.id}`}
           title={title}
+          force={force}
           onClose={() => setOpen(false)}
         />
       )}
@@ -49,20 +52,35 @@ export function RequestButton({
   )
 }
 
-function RequestDialog({ title, onClose }: { title: Title; onClose: () => void }) {
+function RequestDialog({
+  title,
+  onClose,
+  force,
+}: {
+  title: Title
+  onClose: () => void
+  force: boolean
+}) {
   const app = useApp()
   const context = useData<RequestContext>('request-context', `requests/${title.id}/context`)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [saved, setSaved] = useState(false)
+  const [saved, setSaved] = useState<RequestItem | null>(null)
+  const [seasonChoice, setSeasonChoice] = useState<number[] | null | undefined>(undefined)
   const existing = context.data?.existing
-  const complete = saved || (existing && existing.status !== 'withdrawn')
+  const chosen = seasonChoice === undefined ? (existing?.seasons ?? null) : seasonChoice
+  const knownSeasons = [...new Set(title.episodes.map((e) => e.season))]
+  const complete =
+    saved || (!force && existing && !['withdrawn', 'declined'].includes(existing.status))
   const submit = async () => {
     setBusy(true)
     setError('')
     try {
-      await app.request(`requests/${title.id}`, { method: 'POST', body: '{}' })
-      setSaved(true)
+      const result = await app.request<RequestItem>(`requests/${title.id}`, {
+        method: 'POST',
+        body: JSON.stringify({ seasons: title.kind === 'series' ? chosen : null }),
+      })
+      setSaved(result)
       await app.refresh()
     } catch (e) {
       setError((e as Error).message)
@@ -72,7 +90,13 @@ function RequestDialog({ title, onClose }: { title: Title; onClose: () => void }
   }
   return (
     <Modal
-      title={complete ? 'It’s on your request list.' : 'Make room for a good story.'}
+      title={
+        complete
+          ? saved?.review.state === 'pending'
+            ? 'Your request is awaiting approval.'
+            : 'It’s on your request list.'
+          : 'Make room for a good story.'
+      }
       onClose={() => {
         if (!busy) onClose()
       }}
@@ -82,7 +106,12 @@ function RequestDialog({ title, onClose }: { title: Title; onClose: () => void }
         <div>
           <h3>{title.name}</h3>
           <p>
-            {title.year} · {title.kind === 'series' ? 'Series · whole show' : 'Film'}
+            {title.year} ·{' '}
+            {title.kind === 'series'
+              ? chosen === null
+                ? 'Series · all seasons'
+                : `Series · ${chosen.map((s) => (s === 0 ? 'Specials' : `Season ${s}`)).join(', ')}`
+              : 'Film'}
           </p>
         </div>
       </div>
@@ -102,8 +131,11 @@ function RequestDialog({ title, onClose }: { title: Title; onClose: () => void }
       ) : complete ? (
         <>
           <p className="modal-description">
-            Your interest is saved for this profile. You’ll find this story in your requests and on
-            your home screen when a playable version is available.
+            {saved?.review.state === 'pending'
+              ? 'Your interest is saved and an administrator must approve the acquisition request.'
+              : 'Your interest is saved for this profile.'}{' '}
+            You’ll find this story in your requests and on your home screen when a playable version
+            is available.
           </p>
           <p className="request-connection-note">
             Acquisition is not connected in this PoC. Saving a request does not start a download.
@@ -129,6 +161,57 @@ function RequestDialog({ title, onClose }: { title: Title; onClose: () => void }
             This request belongs to {app.profile?.name}. Once available, the title is shared with
             everyone who can access it.
           </p>
+          {title.kind === 'series' && (
+            <fieldset className="request-season-picker">
+              <legend>Which seasons?</legend>
+              <label className="checkbox-label">
+                <input
+                  type="radio"
+                  name="request-scope"
+                  checked={chosen === null}
+                  onChange={() => setSeasonChoice(null)}
+                />
+                All seasons, including future additions
+              </label>
+              <label className="checkbox-label">
+                <input
+                  type="radio"
+                  name="request-scope"
+                  checked={chosen !== null}
+                  disabled={!knownSeasons.length}
+                  onChange={() => setSeasonChoice(existing?.seasons ?? knownSeasons)}
+                />
+                Choose seasons
+              </label>
+              {chosen !== null &&
+                knownSeasons.map((s) => {
+                  const episodes = title.episodes.filter((e) => e.season === s),
+                    available = episodes.filter((e) => e.fileId).length
+                  return (
+                    <label className="checkbox-label" key={s}>
+                      <input
+                        type="checkbox"
+                        checked={chosen.includes(s)}
+                        onChange={(e) =>
+                          setSeasonChoice(
+                            e.target.checked ? [...chosen, s] : chosen.filter((v) => v !== s),
+                          )
+                        }
+                      />
+                      {s === 0 ? 'Specials' : `Season ${s}`}
+                      <span className="field-hint">
+                        {available} of {episodes.length} episodes available
+                      </span>
+                    </label>
+                  )
+                })}
+            </fieldset>
+          )}
+          {context.data!.requiresApproval && (
+            <p className="request-connection-note">
+              New or changed requests in this household need administrator approval.
+            </p>
+          )}
           {context.data!.alsoWanted > 0 && (
             <p className="request-shared-note">
               {context.data!.alsoWanted} other{' '}
@@ -174,10 +257,16 @@ function RequestDialog({ title, onClose }: { title: Title; onClose: () => void }
             <button
               className="button primary"
               onClick={submit}
-              disabled={busy || !context.data!.canRequest}
+              disabled={busy || !context.data!.canRequest || (chosen !== null && !chosen.length)}
             >
               {busy ? <LoaderCircle className="spin" size={17} /> : <Plus size={17} />}
-              {busy ? 'Saving request…' : existing ? 'Request again' : 'Confirm request'}
+              {busy
+                ? 'Saving request…'
+                : force && existing && !['declined', 'withdrawn'].includes(existing.status)
+                  ? 'Update request'
+                  : existing
+                    ? 'Request again'
+                    : 'Confirm request'}
             </button>
           </div>
         </>

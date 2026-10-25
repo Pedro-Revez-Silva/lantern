@@ -27,6 +27,9 @@ Artwork, fonts and trailers are served locally after setup; the app does not nee
 - Profile-owned requests and watchlists; one acquisition intent can have several interested profiles. Daily request allowances are shared across the household, and withdrawing a request preserves its history.
 - Request confirmation with the household’s rolling 24-hour allowance, personal tracking pages and activity history, search/sort/status filters, withdrawal confirmation and re-requesting. Demo acquisition stages exercise progress, failures and retry without contacting a downloader.
 - A personal home feed using requests, saved interests and viewing history, with explainable genre-based recommendations.
+- A dedicated library with personal favourites, viewing/year/genre/type filters and sorting. Movies and episodes can be marked watched/unwatched; series have season browsing and next-up. Missing episodes are not silently skipped by automatic playback.
+- Whole-series or selected-season requests, partial availability, native administrator approval/decline with requester notes, a management queue and per-household approval policies. Existing library access is independent of request decisions.
+- Live TV with server-configured M3U/XMLTV import, gzip guides, channel groups/search/favourites, now/next and schedule browsing, age classification and authenticated HLS playback. HLS.js and its worker load on demand; native HLS is a fallback when MSE playback is unavailable.
 - Authenticated original-file playback with byte-range seeking, profile/episode resume, completion, next-episode playback, external VTT/SRT subtitles and subtitle-language preference persistence.
 - Responsive layouts, reduced-motion support, visible focus states and directional keyboard navigation outside native video controls.
 
@@ -51,6 +54,26 @@ Restart Lantern, choose the owner profile, open **Library and settings**, then *
 Examples: `Sintel.2010.mp4`, `Our.Show.S01E01.mp4`. Sidecars use the same base name, followed by `.en.srt`, `.en.vtt`, `.pt-PT.srt` or `.pt-PT.vtt`. Generic Portuguese and Brazilian Portuguese do not silently satisfy Portugal Portuguese. Only explicit recognised sidecars are exposed in this PoC.
 
 Unknown scanned titles have no age classification and stay hidden from restricted profiles until an administrator classifies them. Filename matching is a limited PoC mechanism, not a replacement for provider identities, editions, or scene/broadcast episode mappings.
+
+## IPTV and programme guides
+
+**Live TV** includes two labelled demo channels that loop the existing official trailers. They are not third-party live broadcasts. Real IPTV uses server configuration:
+
+```dotenv
+LANTERN_IPTV_PLAYLIST=/absolute/path/outside/the/repository/channels.m3u
+LANTERN_IPTV_GUIDE=/absolute/path/outside/the/repository/guide.xml
+LANTERN_IPTV_ALLOWED_ORIGINS=https://streams.example,https://cdn.example
+```
+
+Playlist and guide sources may also be HTTP(S) URLs. Keep real provider credentials in runtime secret injection or private source files outside the repository; do not copy credentials from maintenance conversations. The source origins are allowed automatically. Each additional stream/CDN origin must be listed explicitly, including its port when applicable. Origins are checked on redirects and nested playlists.
+
+Lantern stores channel/programme metadata and personal favourites. Provider stream URLs stay in server memory; HLS child playlists, segments, encryption keys and initialization files use opaque, authenticated, profile-bound addresses. Those addresses are cached within a bounded process-local map, expire after six hours and reset on server restart; retrying the channel obtains fresh addresses. This PoC does not pool tuner connections or enforce a provider subscription’s simultaneous-stream limit.
+
+Channels match guide programmes by exact `tvg-id`. Restricted profiles cannot see or stream unclassified channels. An administrator classifies a channel’s content ceiling on its channel screen. Per-programme rating enforcement and manual guide remapping remain future work. Failed source refreshes preserve previous channels/guide data; refresh is available to administrators and occurs on use when the cached source is over an hour old.
+
+M3U import is limited to 5,000 channels/8 MB; XMLTV to 100,000 programmes/40 MB decompressed and 250,000 mapped programme rows. Gzip guide/playlist files are supported. Channel lists return 60 items initially, support filtering and load-more, and include only now/next payloads; detailed schedules load on the channel screen. Raw MPEG-TS streams require the future remux/transcode service. HLS quality caps apply to variants actually supplied by the provider. DVR, recording, catch-up and server-generated adaptive movie/series streams are not implemented.
+
+See the [parity tracker](docs/parity.md) for the implemented scope and remaining replacement criteria.
 
 ## Migrate a Jellyfin login
 

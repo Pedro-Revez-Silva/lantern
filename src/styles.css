@@ -1076,6 +1076,453 @@ form .button.full {
   color: #818791;
   font-size: 11px;
 }
+.personal-media-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 24px;
+  margin-top: 22px;
+}
+.request-season-picker {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 16px;
+  margin: 18px 0;
+}
+.request-season-picker legend {
+  font-size: 13px;
+  padding: 0 6px;
+  color: #c6cdd6;
+}
+.request-season-picker label {
+  margin-bottom: 14px;
+}
+.request-season-picker label:last-child {
+  margin-bottom: 0;
+}
+.request-season-picker .field-hint {
+  margin-left: auto;
+}
+.management-page {
+  max-width: 1250px;
+  margin: auto;
+}
+.management-search {
+  margin: 25px 0 12px;
+}
+.management-list article {
+  display: flex;
+  align-items: center;
+  gap: 25px;
+  padding: 24px 0;
+  border-bottom: 1px solid var(--line);
+}
+.management-list article > div:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.management-list h2 {
+  font-size: 17px;
+  margin-bottom: 10px;
+}
+.management-list p {
+  font-size: 13px;
+  color: #a9b3c1;
+  line-height: 1.8;
+  margin-bottom: 5px;
+}
+.management-list small {
+  font-size: 12px;
+  color: #929dac;
+}
+.management-actions {
+  display: flex;
+  gap: 12px;
+}
+.review-note {
+  color: #d4bc99 !important;
+  margin-top: 10px;
+}
+.household-request-policies {
+  border-top: 1px solid var(--line);
+  margin-top: 35px;
+  padding-top: 25px;
+}
+.household-request-policies summary {
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1.7;
+}
+.household-request-policies summary svg {
+  vertical-align: middle;
+  margin-right: 10px;
+}
+.household-request-policies > p {
+  font-size: 13px;
+  color: #9ba7b7;
+  line-height: 1.8;
+  margin: 18px 0;
+}
+.modal textarea {
+  resize: vertical;
+  background: #15181d;
+  color: #e4e7eb;
+  border: 1px solid #424954;
+  border-radius: 6px;
+  padding: 12px;
+  font: inherit;
+  font-size: 13px;
+  width: 100%;
+}
+@media (max-width: 700px) {
+  .management-list article {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .management-actions {
+    justify-content: flex-end;
+  }
+  .management-page .request-tabs {
+    flex-wrap: wrap;
+    gap: 15px;
+  }
+  .request-season-picker .checkbox-label {
+    flex-wrap: wrap;
+  }
+  .request-season-picker .field-hint {
+    margin-left: 24px;
+  }
+}
+.personal-media-actions .text-button {
+  color: #b5bdc9;
+  font-size: 12px;
+}
+.is-favorite,
+.personal-media-actions .is-favorite {
+  color: #edb7a8;
+}
+.episode-watched {
+  color: #bdd3aa;
+}
+.library-shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+  margin-top: 22px;
+}
+.filter-controls {
+  flex-wrap: wrap;
+}
+.filter-controls > select {
+  width: auto;
+  font-size: 12px;
+  padding: 10px;
+}
+.tv-page,
+.tv-live-page {
+  max-width: 1500px;
+  margin: auto;
+}
+.tv-source-note {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px;
+  border: 1px solid #443b2c;
+  background: #c6a66709;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.8;
+  color: #d4bc97;
+  margin-bottom: 24px;
+}
+.tv-source-note svg {
+  flex-shrink: 0;
+}
+.tv-time-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 20px;
+  font-size: 13px;
+}
+.tv-time-controls > span {
+  margin-left: auto;
+  color: #969fac;
+}
+.tv-guide {
+  display: grid;
+}
+.tv-guide-row {
+  display: grid;
+  grid-template-columns: minmax(210px, 1.1fr) minmax(180px, 1fr) minmax(180px, 1fr) 36px;
+  gap: 22px;
+  align-items: center;
+  padding: 24px 0;
+  border-bottom: 1px solid var(--line);
+}
+.tv-channel-name {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  min-width: 0;
+}
+.tv-channel-name > div {
+  min-width: 0;
+  flex: 1;
+}
+.tv-channel-name a {
+  font-size: 14px;
+  font-weight: 600;
+}
+.tv-channel-name small {
+  display: block;
+  color: #909baa;
+  font-size: 12px;
+  margin-top: 6px;
+}
+.tv-channel-number {
+  display: inline-flex;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: #292b30;
+  color: var(--amber);
+  font-size: 13px;
+}
+.tv-programme > span {
+  display: block;
+  color: #a4aebb;
+  font-size: 12px;
+  line-height: 1.6;
+  margin-bottom: 8px;
+}
+.tv-programme strong {
+  display: block;
+  font-size: 14px;
+  line-height: 1.6;
+  font-weight: 500;
+}
+.tv-programme small {
+  display: block;
+  color: #8e9aa9;
+  font-size: 12px;
+  margin-top: 5px;
+}
+.tv-guide-slot {
+  min-width: 0;
+  padding: 12px 14px;
+  background: #ffffff03;
+  border-radius: 6px;
+}
+.tv-guide-slot:hover {
+  background: #edbc7509;
+}
+.tv-channel-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 22px;
+}
+.tv-channel-card {
+  min-width: 0;
+  border: 1px solid var(--line);
+  background: #181a1d;
+  border-radius: 10px;
+  padding: 24px;
+}
+.tv-channel-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 24px;
+}
+.tv-channel-card > svg {
+  color: #cbb385;
+}
+.tv-channel-card h2 {
+  font-size: 20px;
+  margin: 15px 0 8px;
+}
+.tv-channel-card > p {
+  font-size: 12px;
+  color: #9aa5b3;
+  margin-bottom: 25px;
+}
+.tv-channel-card > .button {
+  margin-top: 26px;
+}
+.tv-setup-help {
+  border-top: 1px solid var(--line);
+  padding-top: 28px;
+  margin-top: 38px;
+  max-width: 900px;
+}
+.tv-setup-help h2,
+.tv-schedule h2 {
+  font-size: 19px;
+  font-weight: 500;
+  margin-bottom: 17px;
+}
+.tv-setup-help p,
+.tv-programme-description {
+  font-size: 13px;
+  color: #9faaba;
+  line-height: 1.9;
+  margin-bottom: 18px;
+}
+.tv-load-more {
+  margin-top: 28px;
+}
+.tv-live-heading {
+  display: flex;
+  align-items: center;
+  gap: 25px;
+  margin-bottom: 24px;
+}
+.tv-live-heading h1 {
+  font-size: 32px;
+  line-height: 1.3;
+  letter-spacing: -1px;
+  margin: 12px 0;
+}
+.tv-live-heading p {
+  font-size: 13px;
+  color: #98a3b2;
+}
+.tv-live-heading > button {
+  margin-left: auto;
+}
+.tv-player {
+  overflow: hidden;
+  border: 1px solid #30353c;
+  border-radius: 9px;
+  background: #080a0c;
+}
+.tv-player video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16/9;
+  max-height: 680px;
+  object-fit: contain;
+}
+.tv-playback-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 20px;
+  padding: 18px 22px;
+  background: #181b1f;
+}
+.tv-playback-controls > span {
+  color: #98a6b6;
+  font-size: 12px;
+}
+.tv-playback-controls label {
+  display: flex;
+  align-items: center;
+  flex-direction: row;
+  gap: 10px;
+  margin: 0;
+  font-size: 12px;
+}
+.tv-playback-controls select {
+  font-size: 12px;
+  padding: 8px;
+}
+.tv-playback-error {
+  padding: 22px;
+  color: #e0b6aa;
+  font-size: 13px;
+  line-height: 1.8;
+}
+.tv-playback-error p {
+  margin-bottom: 14px;
+}
+.tv-now-next {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 30px;
+  padding: 28px 0;
+}
+.tv-schedule {
+  margin-top: 32px;
+}
+.tv-schedule article {
+  display: flex;
+  gap: 25px;
+  padding: 20px 0;
+  border-top: 1px solid var(--line);
+}
+.tv-schedule time {
+  font-size: 12px;
+  color: #b5a080;
+  flex-shrink: 0;
+  min-width: 90px;
+  line-height: 1.8;
+}
+.tv-schedule h3 {
+  font-size: 14px;
+  line-height: 1.6;
+  font-weight: 500;
+}
+.tv-schedule p {
+  color: #929eae;
+  font-size: 12px;
+  line-height: 1.8;
+  margin-top: 7px;
+}
+@media (max-width: 1000px) {
+  .tv-guide-row {
+    grid-template-columns: minmax(170px, 1fr) 1fr 36px;
+  }
+  .tv-guide-slot:nth-last-child(2) {
+    display: none;
+  }
+  .tv-channel-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .desktop-nav {
+    gap: 18px;
+  }
+}
+@media (max-width: 600px) {
+  .tv-guide-row {
+    grid-template-columns: minmax(0, 1fr) 36px;
+    gap: 15px;
+  }
+  .tv-channel-name {
+    grid-column: 1 / -1;
+  }
+  .tv-guide-slot {
+    min-width: 0;
+  }
+  .tv-channel-grid {
+    grid-template-columns: 1fr;
+  }
+  .tv-source-note {
+    font-size: 12px;
+    padding: 14px;
+  }
+  .tv-now-next {
+    gap: 20px;
+  }
+  .tv-live-heading h1 {
+    font-size: 26px;
+  }
+  .tv-schedule article {
+    gap: 15px;
+  }
+  .tv-player video {
+    min-height: 190px;
+  }
+  .personal-media-actions .text-button {
+    min-height: 44px;
+  }
+}
 .request-permission-note {
   flex-basis: 100%;
   font-size: 12px;

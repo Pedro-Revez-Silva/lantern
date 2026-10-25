@@ -11,6 +11,7 @@ import {
   FolderOpen,
   Globe,
   HardDrive,
+  Heart,
   Layers,
   Play,
   Plus,
@@ -27,6 +28,7 @@ import { Shell } from './shell'
 import { Artwork, Availability, Meta, Shelf, TitleActions, TitleCard } from './media'
 import { Empty, ErrorState, Loading, Modal, timeLabel } from './ui'
 import { CreateProfile, ProtectProfile } from './auth'
+import { EpisodeWatched, PersonalMediaActions } from './personal-media'
 
 export function HomePage() {
   return (
@@ -81,6 +83,16 @@ function HomeContent() {
         <span className="hero-side-note">FIND YOUR NEXT GOOD WATCH</span>
       </section>
       <div className="home-shelves">
+        {feed.data.nextUp.length > 0 && (
+          <Shelf
+            title="The next episode is waiting."
+            subtitle="Carry on with the series you’ve started."
+          >
+            {feed.data.nextUp.map((t) => (
+              <TitleCard key={t.id} title={t} landscape />
+            ))}
+          </Shelf>
+        )}
         {feed.data.continuing.length > 0 && (
           <Shelf title="Pick up where you left off" subtitle="The good part is still ahead.">
             {feed.data.continuing.map((t) => (
@@ -141,12 +153,33 @@ export function DiscoverPage({ initialQuery = '' }: { initialQuery?: string }) {
     </Shell>
   )
 }
-function BrowseContent({ initialQuery }: { initialQuery: string }) {
+export function LibraryBrowsePage() {
+  return (
+    <Shell>
+      <BrowseContent initialQuery="" libraryOnly />
+    </Shell>
+  )
+}
+function BrowseContent({
+  initialQuery,
+  libraryOnly = false,
+}: {
+  initialQuery: string
+  libraryOnly?: boolean
+}) {
   const [q, setQ] = useState(initialQuery),
     [debounced, setDebounced] = useState(initialQuery),
     [kind, setKind] = useState('all'),
     [available, setAvailable] = useState(false),
-    [genre, setGenre] = useState('')
+    [genre, setGenre] = useState(''),
+    [favorite, setFavorite] = useState(false),
+    [watched, setWatched] = useState('all'),
+    [sort, setSort] = useState('newest'),
+    [year, setYear] = useState('')
+  const facets = useData<{ genres: string[]; years: number[] }>(
+    'catalogue-facets',
+    'catalogue/facets',
+  )
   useEffect(() => {
     setQ(initialQuery)
     setDebounced(initialQuery)
@@ -155,14 +188,42 @@ function BrowseContent({ initialQuery }: { initialQuery: string }) {
     const timer = setTimeout(() => setDebounced(q), 200)
     return () => clearTimeout(timer)
   }, [q])
-  const params = new URLSearchParams({ q: debounced, kind, available: String(available), genre })
+  const params = new URLSearchParams({
+    q: debounced,
+    kind,
+    available: String(available),
+    genre,
+    favorite: String(favorite),
+    watched,
+    sort,
+    year,
+    library: String(libraryOnly),
+  })
   const titles = useData<Title[]>('catalogue', `catalogue?${params}`)
   return (
     <div className="page-content">
       <div className="page-heading">
-        <span className="eyebrow">FOLLOW YOUR CURIOSITY</span>
-        <h1>Find your next favourite.</h1>
-        <p>Already here or still on your wish list. It all starts with a story.</p>
+        <span className="eyebrow">
+          {libraryOnly ? 'YOUR STORIES, TOGETHER' : 'FOLLOW YOUR CURIOSITY'}
+        </span>
+        <h1>{libraryOnly ? 'A library for your kind of evening.' : 'Find your next favourite.'}</h1>
+        <p>
+          {libraryOnly
+            ? 'Films and series from your library, with your own favourites and viewing progress.'
+            : 'Already here or still on your wish list. It all starts with a story.'}
+        </p>
+        {libraryOnly && (
+          <div className="library-shortcuts">
+            <Link to="/discover" className="text-button">
+              Discover and request
+              <ArrowRight size={16} />
+            </Link>
+            <Link to="/list" className="text-button">
+              My watchlist
+              <Bookmark size={16} />
+            </Link>
+          </div>
+        )}
       </div>
       <div className="catalogue-tools">
         <label className="search-field">
@@ -200,7 +261,7 @@ function BrowseContent({ initialQuery }: { initialQuery: string }) {
             <SlidersHorizontal size={15} />
             <select aria-label="Genre" value={genre} onChange={(e) => setGenre(e.target.value)}>
               <option value="">All genres</option>
-              {['Adventure', 'Animation', 'Comedy', 'Fantasy', 'Science fiction'].map((g) => (
+              {(facets.data?.genres ?? []).map((g) => (
                 <option key={g}>{g}</option>
               ))}
             </select>
@@ -213,6 +274,37 @@ function BrowseContent({ initialQuery }: { initialQuery: string }) {
             <span className="status-dot" />
             Ready to watch{available && <Check size={14} />}
           </button>
+          <button
+            className={`filter-pill ${favorite ? 'selected' : ''}`}
+            aria-pressed={favorite}
+            onClick={() => setFavorite(!favorite)}
+          >
+            <Heart size={14} />
+            Favourites
+          </button>
+          <select
+            aria-label="Viewing status"
+            value={watched}
+            onChange={(e) => setWatched(e.target.value)}
+          >
+            <option value="all">All viewing states</option>
+            <option value="unwatched">Unwatched</option>
+            <option value="progress">In progress</option>
+            <option value="watched">Watched</option>
+          </select>
+          <select aria-label="Release year" value={year} onChange={(e) => setYear(e.target.value)}>
+            <option value="">All years</option>
+            {facets.data?.years.map((y) => (
+              <option key={y} value={y}>
+                {y}
+              </option>
+            ))}
+          </select>
+          <select aria-label="Sort library" value={sort} onChange={(e) => setSort(e.target.value)}>
+            <option value="newest">Newest first</option>
+            <option value="oldest">Oldest first</option>
+            <option value="name">Title A–Z</option>
+          </select>
         </div>
       </div>
       {titles.isPending ? (
@@ -295,7 +387,8 @@ function TitleContent({ id }: { id: string }) {
   const app = useApp(),
     title = useData<Title>('title', `titles/${id}`),
     [rating, setRating] = useState<string | null>(null),
-    [busy, setBusy] = useState(false)
+    [busy, setBusy] = useState(false),
+    [season, setSeason] = useState<number | null>(null)
   if (title.isPending) return <Loading />
   if (title.error) return <ErrorState error={title.error} />
   const t = title.data,
@@ -336,6 +429,7 @@ function TitleContent({ id }: { id: string }) {
           <Meta title={t} />
           <p className="detail-overview">{t.overview}</p>
           <TitleActions title={t} detail />
+          <PersonalMediaActions title={t} />
           {t.sample && (
             <p className="hero-footnote">
               Preview catalogue · Playable samples are official trailers, with sample captions.
@@ -348,38 +442,56 @@ function TitleContent({ id }: { id: string }) {
       </section>
       <div className="detail-body">
         {t.kind === 'series' && (
-          <section className="episodes-section">
+          <section id="episodes" className="episodes-section">
             <div className="section-heading">
               <div>
                 <h2>Settle in for the next one.</h2>
-                <p>Season 1 · {t.episodes.length} episodes</p>
+                <p>
+                  {t.episodes.length} episodes across{' '}
+                  {new Set(t.episodes.map((e) => e.season)).size}{' '}
+                  {new Set(t.episodes.map((e) => e.season)).size === 1 ? 'season' : 'seasons'}
+                </p>
               </div>
+              <select
+                aria-label="Season"
+                value={season ?? t.episodes[0]?.season ?? 1}
+                onChange={(e) => setSeason(Number(e.target.value))}
+              >
+                {[...new Set(t.episodes.map((e) => e.season))].map((s) => (
+                  <option key={s} value={s}>
+                    {s === 0 ? 'Specials' : `Season ${s}`}
+                  </option>
+                ))}
+              </select>
             </div>
-            {t.episodes.map((ep) => (
-              <div className="episode-row" key={ep.id}>
-                <span className="episode-number">{String(ep.number).padStart(2, '0')}</span>
-                <div>
-                  <h3>{ep.name}</h3>
-                  <span>
-                    {ep.duration ? timeLabel(ep.duration) : 'Not available yet'}
-                    {ep.completed ? ' · Watched' : ep.position > 0 ? ' · In progress' : ''}
-                  </span>
+            {t.episodes
+              .filter((e) => e.season === (season ?? t.episodes[0]?.season ?? 1))
+              .map((ep) => (
+                <div className="episode-row" key={ep.id}>
+                  <span className="episode-number">{String(ep.number).padStart(2, '0')}</span>
+                  <div>
+                    <h3>{ep.name}</h3>
+                    <span>
+                      {ep.duration ? timeLabel(ep.duration) : 'Not available yet'}
+                      {ep.completed ? ' · Watched' : ep.position > 0 ? ' · In progress' : ''}
+                    </span>
+                  </div>
+                  {ep.fileId ? (
+                    <Link
+                      to="/watch/$id"
+                      params={{ id: t.id }}
+                      search={{ episode: ep.id }}
+                      className="icon-button"
+                      aria-label={`Play ${ep.name}`}
+                    >
+                      <Play size={21} />
+                    </Link>
+                  ) : (
+                    <span className="muted">Unavailable</span>
+                  )}
+                  <EpisodeWatched titleId={t.id} episode={ep} />
                 </div>
-                {ep.fileId ? (
-                  <Link
-                    to="/watch/$id"
-                    params={{ id: t.id }}
-                    search={{ episode: ep.id }}
-                    className="icon-button"
-                    aria-label={`Play ${ep.name}`}
-                  >
-                    <Play size={21} />
-                  </Link>
-                ) : (
-                  <span className="muted">Unavailable</span>
-                )}
-              </div>
-            ))}
+              ))}
           </section>
         )}
         <section className="title-information">
@@ -582,6 +694,29 @@ function LibraryContent() {
           </div>
         </div>
       </section>
+      {admin && (
+        <section className="settings-section">
+          <div className="settings-section-title">
+            <ShieldCheck size={21} />
+            <h2>Request management</h2>
+          </div>
+          <div className="settings-card">
+            <div className="setting-row">
+              <div>
+                <h3>Requests and approval policies</h3>
+                <p>
+                  Review requests from all households, approve or decline with a reason, and manage
+                  automatic approval.
+                </p>
+              </div>
+              <Link to="/manage-requests" className="button secondary compact">
+                Manage requests
+                <ChevronRight size={16} />
+              </Link>
+            </div>
+          </div>
+        </section>
+      )}
       <section className="settings-section">
         <div className="settings-section-title">
           <FolderOpen size={21} />

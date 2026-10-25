@@ -10,13 +10,17 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as BrowseRouteImport } from './routes/browse'
 import { Route as DiscoverRouteImport } from './routes/discover'
 import { Route as LibraryRouteImport } from './routes/library'
 import { Route as ListRouteImport } from './routes/list'
+import { Route as ManageRequestsRouteImport } from './routes/manage-requests'
 import { Route as ProfilesRouteImport } from './routes/profiles'
 import { Route as RequestsRouteImport } from './routes/requests'
 import { Route as SigninRouteImport } from './routes/signin'
+import { Route as TvRouteImport } from './routes/tv'
 import { Route as ApiSplatRouteImport } from './routes/api.$'
+import { Route as LiveIdRouteImport } from './routes/live.$id'
 import { Route as RequestIdRouteImport } from './routes/request.$id'
 import { Route as TitleIdRouteImport } from './routes/title.$id'
 import { Route as WatchIdRouteImport } from './routes/watch.$id'
@@ -24,6 +28,11 @@ import { Route as WatchIdRouteImport } from './routes/watch.$id'
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BrowseRoute = BrowseRouteImport.update({
+  id: '/browse',
+  path: '/browse',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DiscoverRoute = DiscoverRouteImport.update({
@@ -41,6 +50,11 @@ const ListRoute = ListRouteImport.update({
   path: '/list',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ManageRequestsRoute = ManageRequestsRouteImport.update({
+  id: '/manage-requests',
+  path: '/manage-requests',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ProfilesRoute = ProfilesRouteImport.update({
   id: '/profiles',
   path: '/profiles',
@@ -56,9 +70,19 @@ const SigninRoute = SigninRouteImport.update({
   path: '/signin',
   getParentRoute: () => rootRouteImport,
 } as any)
+const TvRoute = TvRouteImport.update({
+  id: '/tv',
+  path: '/tv',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiSplatRoute = ApiSplatRouteImport.update({
   id: '/api/$',
   path: '/api/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LiveIdRoute = LiveIdRouteImport.update({
+  id: '/live/$id',
+  path: '/live/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
 const RequestIdRoute = RequestIdRouteImport.update({
@@ -79,26 +103,34 @@ const WatchIdRoute = WatchIdRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/browse': typeof BrowseRoute
   '/discover': typeof DiscoverRoute
   '/library': typeof LibraryRoute
   '/list': typeof ListRoute
+  '/manage-requests': typeof ManageRequestsRoute
   '/profiles': typeof ProfilesRoute
   '/requests': typeof RequestsRoute
   '/signin': typeof SigninRoute
+  '/tv': typeof TvRoute
   '/api/$': typeof ApiSplatRoute
+  '/live/$id': typeof LiveIdRoute
   '/request/$id': typeof RequestIdRoute
   '/title/$id': typeof TitleIdRoute
   '/watch/$id': typeof WatchIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/browse': typeof BrowseRoute
   '/discover': typeof DiscoverRoute
   '/library': typeof LibraryRoute
   '/list': typeof ListRoute
+  '/manage-requests': typeof ManageRequestsRoute
   '/profiles': typeof ProfilesRoute
   '/requests': typeof RequestsRoute
   '/signin': typeof SigninRoute
+  '/tv': typeof TvRoute
   '/api/$': typeof ApiSplatRoute
+  '/live/$id': typeof LiveIdRoute
   '/request/$id': typeof RequestIdRoute
   '/title/$id': typeof TitleIdRoute
   '/watch/$id': typeof WatchIdRoute
@@ -106,13 +138,17 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/browse': typeof BrowseRoute
   '/discover': typeof DiscoverRoute
   '/library': typeof LibraryRoute
   '/list': typeof ListRoute
+  '/manage-requests': typeof ManageRequestsRoute
   '/profiles': typeof ProfilesRoute
   '/requests': typeof RequestsRoute
   '/signin': typeof SigninRoute
+  '/tv': typeof TvRoute
   '/api/$': typeof ApiSplatRoute
+  '/live/$id': typeof LiveIdRoute
   '/request/$id': typeof RequestIdRoute
   '/title/$id': typeof TitleIdRoute
   '/watch/$id': typeof WatchIdRoute
@@ -121,39 +157,51 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/browse'
     | '/discover'
     | '/library'
     | '/list'
+    | '/manage-requests'
     | '/profiles'
     | '/requests'
     | '/signin'
+    | '/tv'
     | '/api/$'
+    | '/live/$id'
     | '/request/$id'
     | '/title/$id'
     | '/watch/$id'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/browse'
     | '/discover'
     | '/library'
     | '/list'
+    | '/manage-requests'
     | '/profiles'
     | '/requests'
     | '/signin'
+    | '/tv'
     | '/api/$'
+    | '/live/$id'
     | '/request/$id'
     | '/title/$id'
     | '/watch/$id'
   id:
     | '__root__'
     | '/'
+    | '/browse'
     | '/discover'
     | '/library'
     | '/list'
+    | '/manage-requests'
     | '/profiles'
     | '/requests'
     | '/signin'
+    | '/tv'
     | '/api/$'
+    | '/live/$id'
     | '/request/$id'
     | '/title/$id'
     | '/watch/$id'
@@ -161,13 +209,17 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  BrowseRoute: typeof BrowseRoute
   DiscoverRoute: typeof DiscoverRoute
   LibraryRoute: typeof LibraryRoute
   ListRoute: typeof ListRoute
+  ManageRequestsRoute: typeof ManageRequestsRoute
   ProfilesRoute: typeof ProfilesRoute
   RequestsRoute: typeof RequestsRoute
   SigninRoute: typeof SigninRoute
+  TvRoute: typeof TvRoute
   ApiSplatRoute: typeof ApiSplatRoute
+  LiveIdRoute: typeof LiveIdRoute
   RequestIdRoute: typeof RequestIdRoute
   TitleIdRoute: typeof TitleIdRoute
   WatchIdRoute: typeof WatchIdRoute
@@ -180,6 +232,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/browse': {
+      id: '/browse'
+      path: '/browse'
+      fullPath: '/browse'
+      preLoaderRoute: typeof BrowseRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/discover': {
@@ -203,6 +262,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ListRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/manage-requests': {
+      id: '/manage-requests'
+      path: '/manage-requests'
+      fullPath: '/manage-requests'
+      preLoaderRoute: typeof ManageRequestsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/profiles': {
       id: '/profiles'
       path: '/profiles'
@@ -224,11 +290,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SigninRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/tv': {
+      id: '/tv'
+      path: '/tv'
+      fullPath: '/tv'
+      preLoaderRoute: typeof TvRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/$': {
       id: '/api/$'
       path: '/api/$'
       fullPath: '/api/$'
       preLoaderRoute: typeof ApiSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/live/$id': {
+      id: '/live/$id'
+      path: '/live/$id'
+      fullPath: '/live/$id'
+      preLoaderRoute: typeof LiveIdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/request/$id': {
@@ -257,13 +337,17 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  BrowseRoute: BrowseRoute,
   DiscoverRoute: DiscoverRoute,
   LibraryRoute: LibraryRoute,
   ListRoute: ListRoute,
+  ManageRequestsRoute: ManageRequestsRoute,
   ProfilesRoute: ProfilesRoute,
   RequestsRoute: RequestsRoute,
   SigninRoute: SigninRoute,
+  TvRoute: TvRoute,
   ApiSplatRoute: ApiSplatRoute,
+  LiveIdRoute: LiveIdRoute,
   RequestIdRoute: RequestIdRoute,
   TitleIdRoute: TitleIdRoute,
   WatchIdRoute: WatchIdRoute,

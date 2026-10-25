@@ -159,7 +159,15 @@ export function TitleActions({ title, detail = false }: { title: Title; detail?:
   }
   return (
     <div className="title-actions">
-      {title.available ? (
+      {title.available &&
+      title.kind === 'series' &&
+      title.episodes.find((e) => !e.completed) &&
+      !title.episodes.find((e) => !e.completed)?.fileId ? (
+        <Link to="/title/$id" params={{ id: title.id }} hash="episodes" className="button primary">
+          Choose an episode
+          <ArrowRight size={17} />
+        </Link>
+      ) : title.available ? (
         <Link
           to="/watch/$id"
           params={{ id: title.id }}
@@ -169,9 +177,13 @@ export function TitleActions({ title, detail = false }: { title: Title; detail?:
           <Play size={19} fill="currentColor" />
           {title.progress > 0 && !title.completed
             ? 'Continue watching'
-            : title.sample && title.kind === 'movie'
-              ? 'Play trailer'
-              : 'Watch now'}
+            : title.completed
+              ? 'Watch again'
+              : title.kind === 'series' && title.episodes.some((e) => e.completed)
+                ? 'Continue series'
+                : title.sample && title.kind === 'movie'
+                  ? 'Play trailer'
+                  : 'Watch now'}
         </Link>
       ) : (
         <RequestButton title={title} />
@@ -190,6 +202,9 @@ export function TitleActions({ title, detail = false }: { title: Title; detail?:
           <ArrowRight size={17} />
         </Link>
       )}
+      {detail && title.kind === 'series' && (title.available || title.requested) && (
+        <RequestButton title={title} label="Request seasons" force />
+      )}
     </div>
   )
 }
@@ -198,9 +213,11 @@ export function Availability({ title }: { title: Title }) {
     <span className={`availability ${title.available ? 'ready' : ''}`}>
       {title.available ? <CircleCheck size={15} /> : <Clock3 size={15} />}
       {title.available
-        ? title.requested
+        ? title.requestAvailability === 'ready'
           ? 'Your request is ready to watch'
-          : 'In your library'
+          : title.requestAvailability === 'partial'
+            ? 'Some requested episodes are available'
+            : 'In your library'
         : title.requested
           ? 'On your request list'
           : 'Something to look forward to'}

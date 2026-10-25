@@ -34,6 +34,8 @@ const requestFilters = [
   ['ready', 'Ready to watch'],
   ['pending', 'In progress'],
   ['failed', 'Needs attention'],
+  ['pending-approval', 'Awaiting approval'],
+  ['declined', 'Declined'],
   ['history', 'History'],
 ] as const
 type Filter = (typeof requestFilters)[number][0]
@@ -41,7 +43,9 @@ function matches(request: RequestItem, filter: Filter) {
   if (filter === 'history') return request.status === 'withdrawn'
   if (filter === 'all') return request.status !== 'withdrawn'
   if (filter === 'pending')
-    return ['requested', 'searching', 'downloading', 'validating'].includes(request.status)
+    return ['requested', 'searching', 'downloading', 'validating', 'partial'].includes(
+      request.status,
+    )
   return request.status === filter
 }
 function Status({ request }: { request: RequestItem }) {
@@ -225,7 +229,7 @@ function RequestsContent() {
                 <p className="request-short-description">{requestDescription(r)}</p>
               </div>
               <div className="request-row-actions">
-                {r.status === 'ready' ? (
+                {r.title.available && r.status !== 'withdrawn' ? (
                   <Link
                     to="/watch/$id"
                     params={{ id: r.title.id }}
@@ -233,7 +237,11 @@ function RequestsContent() {
                     className="button secondary compact"
                   >
                     <Play size={15} fill="currentColor" />
-                    {r.title.sample && r.title.kind === 'movie' ? 'Play trailer' : 'Watch'}
+                    {r.title.sample && r.title.kind === 'movie'
+                      ? 'Play trailer'
+                      : r.availability === 'partial'
+                        ? 'Watch available'
+                        : 'Watch'}
                   </Link>
                 ) : (
                   <Link to="/request/$id" params={{ id: r.title.id }} className="text-button">
@@ -353,7 +361,7 @@ function RequestDetail({ id }: { id: string }) {
           <p>{requestDescription(request)}</p>
           <DownloadProgress request={request} />
           <div className="request-detail-actions">
-            {request.status === 'ready' && (
+            {request.title.available && request.status !== 'withdrawn' && (
               <Link
                 to="/watch/$id"
                 params={{ id }}
@@ -366,7 +374,12 @@ function RequestDetail({ id }: { id: string }) {
                   : 'Watch now'}
               </Link>
             )}
-            <RequestButton title={request.title} label="Request again" hideTracking />
+            <RequestButton
+              title={request.title}
+              label="Request again"
+              hideTracking
+              force={request.status === 'declined'}
+            />
             {request.status === 'failed' && request.canSimulate && (
               <button className="button primary" onClick={retry} disabled={busy}>
                 <RefreshCw size={17} />
@@ -394,6 +407,27 @@ function RequestDetail({ id }: { id: string }) {
         <section>
           <h2>Your request</h2>
           <dl className="request-facts">
+            {request.title.kind === 'series' && (
+              <div>
+                <dt>Requested scope</dt>
+                <dd>
+                  {request.seasons === null
+                    ? 'All seasons, including future additions'
+                    : request.seasons.map((s) => (s === 0 ? 'Specials' : `Season ${s}`)).join(', ')}
+                </dd>
+              </div>
+            )}
+            <div>
+              <dt>Review</dt>
+              <dd>
+                {request.review.state === 'pending'
+                  ? 'Awaiting approval'
+                  : request.review.state === 'declined'
+                    ? 'Declined'
+                    : 'Approved'}
+                {request.review.note && <p>{request.review.note}</p>}
+              </dd>
+            </div>
             <div>
               <dt>Requested for</dt>
               <dd>
