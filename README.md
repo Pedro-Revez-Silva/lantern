@@ -1,0 +1,82 @@
+# Lantern
+
+A web-first media home for watching and requesting, with household accounts and personal profiles. This is a working, local proof of concept. Its catalogue, requests, recommendations, users and viewing state belong to Lantern.
+
+## Try it
+
+Requires Node.js 24 or newer, Bun, and FFmpeg/ffprobe for sample setup and media probing.
+
+```sh
+bun install
+bun run demo:media
+bun run dev
+```
+
+Open **http://localhost:4317**, choose **Explore the demo**, then choose a profile. The demo has Pedro, Sofia and an age-restricted Kids profile. The publicly documented fixture account is `demo` / `lantern-demo`; use that password when trying household management. Never reuse it for real accounts.
+
+The sample library includes **official Sintel and Big Buck Bunny trailers**, not the complete films. Blender Film Club arranges those trailers as two demo episodes to exercise automatic episode transitions. Other sample titles are discoverable and requestable, but have no playable file. Demo captions are explicitly labelled sample captions and are not a subtitle-quality benchmark. Sample ages illustrate profile filtering; they are not official certifications.
+
+Artwork, fonts and trailers are served locally after setup; the app does not need third-party image or font requests. The two trailers use about 12 MB of disk. Media downloads and the SQLite database live in ignored `.data/`.
+
+## What works
+
+- Native password authentication and first-login migration from Jellyfin when configured. Upstream passwords and access tokens are never stored; the supplied password is hashed for subsequent native sign-ins.
+- Several household accounts on one device, each with its own profiles. The picker appears on a fresh visit when multiple profiles exist; a single unlocked profile is selected automatically.
+- Household-password checks for profile creation and optional profile PIN protection. The server enforces household permission ceilings and profile restrictions, including on direct media and subtitle URLs.
+- Independent catalogue, read-only folder scanning, conservative filename matching, series/episode identification and administrator age classification. Missing files do not remove catalogue or personal history.
+- Profile-owned requests and watchlists; one acquisition intent can have several interested profiles. Daily request allowances are shared across the household, and withdrawing a request preserves its history.
+- A personal home feed using requests, saved interests and viewing history, with explainable genre-based recommendations.
+- Authenticated original-file playback with byte-range seeking, profile/episode resume, completion, next-episode playback, external VTT/SRT subtitles and subtitle-language preference persistence.
+- Responsive layouts, reduced-motion support, visible focus states and directional keyboard navigation outside native video controls.
+
+## Use a local media folder
+
+Copy `.env.example` to `.env` and set:
+
+```dotenv
+LANTERN_MEDIA_ROOT=/absolute/path/to/a/test/media/folder
+```
+
+Restart Lantern, choose the owner profile, open **Library and settings**, then **Scan library**. The PoC scans at most 500 media files per folder tree. It never moves, modifies or deletes media files. Symlinks are skipped, and streams revalidate their physical paths against configured roots.
+
+Examples: `Sintel.2010.mp4`, `Our.Show.S01E01.mp4`. Sidecars use the same base name, followed by `.en.srt`, `.en.vtt`, `.pt-PT.srt` or `.pt-PT.vtt`. Generic Portuguese and Brazilian Portuguese do not silently satisfy Portugal Portuguese. Only explicit recognised sidecars are exposed in this PoC.
+
+Unknown scanned titles have no age classification and stay hidden from restricted profiles until an administrator classifies them. Filename matching is a limited PoC mechanism, not a replacement for provider identities, editions, or scene/broadcast episode mappings.
+
+## Migrate a Jellyfin login
+
+Set `JELLYFIN_URL` on the server and restart. A username not already held by Lantern can sign in using its existing Jellyfin password. Lantern verifies it upstream once, stores a native scrypt hash and a stable source/user link, and attempts to end the temporary upstream session. Later logins use Lantern alone. Failed local logins never fall back to another identity source. Existing server administration privileges are not imported.
+
+This path has been tested against a mock Jellyfin API, **not a live Jellyfin server**. It does not import viewing history, requests, metadata or household policy. There is no bulk password-hash importer. Old histories cannot be assigned to new household profiles without an explicit mapping.
+
+## Production-shaped build
+
+```sh
+bun run build
+bun run start
+```
+
+Both servers bind to loopback by default. `PORT` selects a port for the built server. The server uses SQLite WAL and private session cookies; there is no browser password/token store.
+
+For a non-demo evaluation, use a **separate database**, set `LANTERN_DEMO=false`, and temporarily set `LANTERN_ALLOW_SIGNUP=true` to create the first native owner account. Turn registration off afterwards. The first real native account is the local administrator. A migrated Jellyfin account is never promoted automatically. Disabling demo access also blocks existing demo sessions and its public native login; sample catalogue entries already present in an old demo database are intentionally not deleted.
+
+This remains a PoC: Internet exposure, operational account recovery, device revocation, session expiry/idle-lock policy, metadata integration and a production security review need further work. Two tabs on the same browser share the device’s selected profile; changing it invalidates stale profile writes, and a fresh app visit clears a previous selection when the picker is required.
+
+## Checks
+
+```sh
+bun run typecheck
+bun run test
+bun run build
+bun run format:check
+```
+
+See [architecture and retained requirements](docs/architecture.md), [verification](docs/verification.md) and [third-party credits](docs/attribution.md).
+
+## Deliberate boundaries
+
+Acquisition is **not connected**. A request records real native state and stays requested; it does not pretend to download anything.
+
+Playback is **original-file direct playback**, using the browser’s supported codecs. There is no adaptive bitrate ladder, server transcoding, Samsung AVPlay adapter or Tizen package yet. Multiple audio tracks are selectable only if the browser exposes them; cross-platform audio preference persistence needs the future playback adapters. Browser tests are not evidence of real Samsung/HEVC compatibility.
+
+Retention and automatic removal are **not implemented or enabled**. No OpenAI or other paid AI API is used.

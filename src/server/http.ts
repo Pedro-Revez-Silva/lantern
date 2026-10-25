@@ -1,0 +1,372 @@
+import { resolve } from 'node:path'
+import { z } from 'zod'
+import {
+  Store,
+  HttpError,
+  checkPassword,
+  digest,
+  fail,
+  hashPassword,
+  id,
+  registerDemoFiles,
+  seedDemo,
+} from './store.ts'
+import {
+  active,
+  attachAccount,
+  bootstrap,
+  catalogue,
+  createAccount,
+  feed,
+  profiles,
+  requestTitle,
+  requests,
+  requireManager,
+  saveProgress,
+  selectProfile,
+  signIn,
+  titleDto,
+  titleRow,
+} from './domain.ts'
+import { libraryStatus, scanLibrary, streamFile, subtitleFile } from './library.ts'
+
+const age = z.number().int().min(0).max(21).nullable()
+const username = z.string().trim().min(1).max(100)
+const password = z.string().min(1).max(256)
+const tokenName = 'lantern_device'
+const rateLimits = new Map<string, { count: number; expires: number }>()
+let scanning = false
+function rateLimit(key: string) {
+  const now = Date.now()
+  if (rateLimits.size > 5000)
+    for (const [k, v] of rateLimits) if (v.expires < now) rateLimits.delete(k)
+  const bucket = rateLimits.get(key)
+  if (!bucket || bucket.expires < now) rateLimits.set(key, { count: 1, expires: now + 60000 })
+  else if (++bucket.count > 10) fail(429, 'Too many attempts. Please try again in a minute.')
+}
+async function body<T>(request: Request, schema: z.ZodType<T>): Promise<T> {
+  if (Number(request.headers.get('content-length')) > 16384) return fail(413, 'Request too large.')
+  const text = await request.text()
+  if (text.length > 16384) return fail(413, 'Request too large.')
+  try {
+    return schema.parse(JSON.parse(text || '{}'))
+  } catch {
+    return fail(400, 'Check the fields and try again.')
+  }
+}
+function session(store: Store, request: Request) {
+  const token = request.headers
+    .get('Cookie')
+    ?.split(';')
+    .map((c) => c.trim())
+    .find((c) => c.startsWith(`${tokenName}=`))
+    ?.slice(tokenName.length + 1)
+  if (!token || !/^[a-f0-9]{64}$/.test(token)) return null
+  const hashed = digest(token)
+  return store.one('SELECT token FROM devices WHERE token=? AND expires_at>?', hashed, Date.now())
+    ? hashed
+    : null
+}
+function newSession(store: Store, request: Request) {
+  const existing = session(store, request)
+  if (existing) return { device: existing, cookie: null }
+  const raw = id() + id(),
+    device = digest(raw)
+  store.run(
+    'INSERT INTO devices (token,expires_at) VALUES (?,?)',
+    device,
+    Date.now() + 30 * 86400000,
+  )
+  const secure =
+    new URL(request.url).protocol === 'https:' || process.env.LANTERN_SECURE_COOKIES === 'true'
+  return {
+    device,
+    cookie: `${tokenName}=${raw}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${secure ? '; Secure' : ''}`,
+  }
+}
+const json = (value: unknown, status = 200, headers?: HeadersInit) =>
+  Response.json(value, {
+    status,
+    headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers },
+  })
+
+export async function handleRequest(store: Store, request: Request): Promise<Response> {
+  try {
+    const url = new URL(request.url),
+      path = url.pathname.replace(/^\/api\//, '').replace(/\/$/, '')
+    const method = request.method
+    if (!['GET', 'HEAD'].includes(method)) {
+      if (request.headers.get('X-Lantern-Request') !== '1')
+        fail(403, 'This request must originate from Lantern.')
+      const origin = request.headers.get('Origin')
+      if (origin && origin !== url.origin) fail(403, 'Cross-origin requests are not allowed.')
+    }
+    const device = session(store, request)
+    if (path === 'bootstrap' && method === 'GET') return json(bootstrap(store, device))
+    if (path.startsWith('auth/') && method === 'POST') {
+      let accountId: string
+      if (path === 'auth/demo') {
+        if (!store.options.demo) fail(404, 'Demo access is disabled.')
+        accountId = 'demo-household'
+      } else if (path === 'auth/login') {
+        const input = await body(request, z.object({ username, password }))
+        rateLimit(`login:${input.username.toLowerCase()}`)
+        accountId = await signIn(store, input.username, input.password)
+      } else if (path === 'auth/register') {
+        if (!store.options.allowSignup) fail(403, 'Household registration is disabled.')
+        const input = await body(
+          request,
+          z.object({
+            username: username.min(3),
+            password: password.min(8),
+            name: z.string().trim().min(1).max(60),
+          }),
+        )
+        rateLimit('registration')
+        accountId = await createAccount(store, input.username, input.password, input.name)
+      } else if (path === 'auth/logout') {
+        if (!device) fail(401, 'Sign in to continue.')
+        const input = await body(request, z.object({ accountId: z.string() }))
+        store.transaction(() => {
+          const current = store.one(
+            'SELECT p.account_id FROM devices d JOIN profiles p ON p.id=d.active_profile_id WHERE d.token=?',
+            device,
+          )
+          store.run(
+            'DELETE FROM device_accounts WHERE device_token=? AND account_id=?',
+            device,
+            input.accountId,
+          )
+          if (current?.account_id === input.accountId)
+            store.run('UPDATE devices SET active_profile_id=NULL WHERE token=?', device)
+        })
+        return json(bootstrap(store, device))
+      } else return fail(404, 'Unknown endpoint.')
+      const next = newSession(store, request)
+      attachAccount(store, next.device, accountId)
+      return json(
+        bootstrap(store, next.device),
+        200,
+        next.cookie ? { 'Set-Cookie': next.cookie } : undefined,
+      )
+    }
+    if (!device) return fail(401, 'Sign in to continue.')
+    if (path === 'profiles/select' && method === 'POST') {
+      const input = await body(
+        request,
+        z.object({ profileId: z.string(), pin: z.string().max(20).optional() }),
+      )
+      rateLimit(`profile:${device}:${input.profileId}`)
+      await selectProfile(store, device, input.profileId, input.pin)
+      return json(bootstrap(store, device))
+    }
+    if (path === 'profiles/clear' && method === 'POST') {
+      store.run('UPDATE devices SET active_profile_id=NULL WHERE token=?', device)
+      return json(bootstrap(store, device))
+    }
+    if (path === 'profiles/create' && method === 'POST') {
+      const input = await body(
+        request,
+        z.object({
+          accountId: z.string(),
+          password,
+          name: z.string().trim().min(1).max(40),
+          avatar: z.enum(['amber', 'sage', 'blue', 'rose', 'violet']),
+          ageLimit: age,
+          canRequest: z.boolean(),
+          pin: z
+            .string()
+            .regex(/^\d{4,8}$/)
+            .optional(),
+        }),
+      )
+      const account =
+        store.one(
+          'SELECT a.* FROM accounts a JOIN device_accounts da ON da.account_id=a.id WHERE da.device_token=? AND a.id=?',
+          device,
+          input.accountId,
+        ) ?? fail(403, 'Sign in to that household first.')
+      rateLimit(`manage:${device}`)
+      if (!(await checkPassword(input.password, account.password)))
+        fail(403, 'The household password is incorrect.')
+      if (account.age_limit != null && input.ageLimit != null && input.ageLimit > account.age_limit)
+        fail(403, 'A profile cannot exceed the household age limit.')
+      if (input.canRequest && !account.can_request)
+        fail(403, 'Requests are disabled for this household.')
+      if (
+        store.one('SELECT COUNT(*) count FROM profiles WHERE account_id=?', account.id)!.count >= 12
+      )
+        fail(400, 'This household already has 12 profiles.')
+      const profileId = id(),
+        pin = input.pin ? await hashPassword(input.pin) : null
+      store.run(
+        'INSERT INTO profiles (id,account_id,name,avatar,age_limit,can_request,pin) VALUES (?,?,?,?,?,?,?)',
+        profileId,
+        account.id,
+        input.name,
+        input.avatar,
+        input.ageLimit,
+        input.canRequest ? 1 : 0,
+        pin,
+      )
+      return json(bootstrap(store, device), 201)
+    }
+    if (path === 'profiles/protect' && method === 'POST') {
+      const input = await body(
+        request,
+        z.object({
+          profileId: z.string(),
+          password,
+          pin: z
+            .string()
+            .regex(/^\d{4,8}$/)
+            .nullable(),
+        }),
+      )
+      const profile =
+        profiles(store, device).find((p) => p.id === input.profileId) ??
+        fail(403, 'Profile unavailable.')
+      const account = store.one('SELECT password FROM accounts WHERE id=?', profile.accountId)!
+      rateLimit(`manage:${device}`)
+      if (!(await checkPassword(input.password, account.password)))
+        fail(403, 'The household password is incorrect.')
+      store.run(
+        'UPDATE profiles SET pin=? WHERE id=?',
+        input.pin ? await hashPassword(input.pin) : null,
+        profile.id,
+      )
+      return json(bootstrap(store, device))
+    }
+    const current = active(store, device)
+    const expectedProfile =
+      request.headers.get('X-Lantern-Profile') || url.searchParams.get('profile')
+    if (expectedProfile && expectedProfile !== current.id)
+      fail(409, 'The active profile changed. Choose your profile again.')
+    if (path === 'feed' && method === 'GET') return json(feed(store, current))
+    if (path === 'catalogue' && method === 'GET')
+      return json(catalogue(store, current, Object.fromEntries(url.searchParams)))
+    if (path === 'requests' && method === 'GET') return json(requests(store, current))
+    if (path === 'list' && method === 'GET')
+      return json(catalogue(store, current).filter((t) => t.inList))
+    if (path === 'preferences' && method === 'GET')
+      return json(
+        JSON.parse(
+          store.one('SELECT preferences FROM profiles WHERE id=?', current.id)!.preferences,
+        ),
+      )
+    if (path === 'preferences' && method === 'POST') {
+      const input = await body(
+        request,
+        z.object({
+          subtitleLanguage: z.enum(['en', 'pt-PT', 'off']),
+          audioLanguage: z.literal('original'),
+        }),
+      )
+      store.run('UPDATE profiles SET preferences=? WHERE id=?', JSON.stringify(input), current.id)
+      return json(input)
+    }
+    if (path === 'library/status' && method === 'GET') return json(libraryStatus(store))
+    if (path === 'library/scan' && method === 'POST') {
+      requireManager(store, current, true)
+      if (scanning) fail(409, 'A library scan is already running.')
+      scanning = true
+      try {
+        return json(await scanLibrary(store))
+      } finally {
+        scanning = false
+      }
+    }
+    const [resource, itemId] = path.split('/')
+    if (!itemId) return fail(404, 'Unknown endpoint.')
+    if (resource === 'titles' && method === 'GET')
+      return json(titleDto(store, current, titleRow(store, current, itemId)))
+    if (resource === 'titles' && method === 'PATCH') {
+      requireManager(store, current, true)
+      titleRow(store, current, itemId)
+      const input = await body(request, z.object({ ageRating: age }))
+      store.run('UPDATE titles SET age_rating=? WHERE id=?', input.ageRating, itemId)
+      return json({ ok: true })
+    }
+    if (resource === 'requests' && method === 'POST') {
+      requestTitle(store, current, itemId)
+      return json({ ok: true }, 201)
+    }
+    if (resource === 'requests' && method === 'DELETE') {
+      titleRow(store, current, itemId)
+      store.run(
+        'UPDATE interests SET withdrawn=1 WHERE profile_id=? AND title_id=?',
+        current.id,
+        itemId,
+      )
+      return json({ ok: true })
+    }
+    if (resource === 'list' && method === 'POST') {
+      titleRow(store, current, itemId)
+      store.transaction(() => {
+        if (
+          store.one(
+            'SELECT title_id FROM watchlist WHERE profile_id=? AND title_id=?',
+            current.id,
+            itemId,
+          )
+        )
+          store.run('DELETE FROM watchlist WHERE profile_id=? AND title_id=?', current.id, itemId)
+        else store.run('INSERT INTO watchlist VALUES (?,?)', current.id, itemId)
+      })
+      return json({ ok: true })
+    }
+    if (resource === 'progress' && method === 'POST') {
+      const input = await body(
+        request,
+        z.object({
+          itemId: z.string(),
+          position: z.number().finite().min(0).max(1000000),
+          duration: z.number().finite().positive().max(1000000),
+          completed: z.boolean(),
+        }),
+      )
+      saveProgress(
+        store,
+        current,
+        itemId,
+        input.itemId,
+        input.position,
+        input.duration,
+        input.completed,
+      )
+      return json({ ok: true })
+    }
+    if (resource === 'stream' && (method === 'GET' || method === 'HEAD'))
+      return await streamFile(store, current, itemId, request)
+    if (resource === 'subtitles' && method === 'GET')
+      return await subtitleFile(store, current, itemId)
+    return fail(404, 'Unknown endpoint.')
+  } catch (error) {
+    if (error instanceof HttpError) return json({ error: error.message }, error.status)
+    console.error('Lantern request failed:', error instanceof Error ? error.name : 'Unknown error')
+    return json({ error: 'Lantern could not complete this request.' }, 500)
+  }
+}
+
+const globalStore = globalThis as typeof globalThis & { __lanternStore?: Promise<Store> }
+export function getStore() {
+  if (!globalStore.__lanternStore)
+    globalStore.__lanternStore = (async () => {
+      const demo = process.env.LANTERN_DEMO !== 'false'
+      const store = new Store(process.env.LANTERN_DB || resolve('.data/lantern.sqlite'), {
+        demo,
+        mediaRoot: process.env.LANTERN_MEDIA_ROOT,
+        demoRoot: resolve('.data/demo-media'),
+        jellyfinUrl: process.env.JELLYFIN_URL,
+        allowSignup:
+          process.env.LANTERN_ALLOW_SIGNUP === 'true' ||
+          (demo && process.env.LANTERN_ALLOW_SIGNUP !== 'false'),
+      })
+      if (demo) {
+        await seedDemo(store)
+        registerDemoFiles(store)
+      }
+      return store
+    })()
+  return globalStore.__lanternStore
+}

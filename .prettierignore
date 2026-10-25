@@ -1,0 +1,7 @@
+node_modules
+dist
+.data
+.tanstack
+bun.lock
+src/routeTree.gen.ts
+public

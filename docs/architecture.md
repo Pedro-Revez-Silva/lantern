@@ -1,0 +1,57 @@
+# Lantern PoC architecture
+
+## Product boundary
+
+Lantern replaces the user-facing watching and requesting experience of Jellyfin and Seerr. TanStack Start/React supplies the web application and HTTP transport. A separate server domain layer owns native SQLite state, so a later Go service or other clients can use the same explicit HTTP contract. This PoC does not make a backend-language migration necessary to test the interface.
+
+Jellyfin is an optional first-login credential verifier, not the catalogue, user-state database, recommendation system or playback interface. Existing acquisition services can later attach through adapters, while Lantern continues to own request attribution and state.
+
+## Accounts, profiles and devices
+
+- An account is a household: credentials, content ceiling, request permissions and an aggregate request allowance.
+- A profile is a person: independent media progress, interests, requests, list and language preferences. Profile limits are intersected with account permissions on every request.
+- A device is an opaque, hashed server session associated with several authenticated accounts. Only the selected, unlocked profile can read/write personal media state. A fresh app visit returns to the picker and clears the old selection when multiple profiles exist or a PIN is configured.
+- A default owner profile can administer its household; being a household member does not automatically grant library administration. Creating/protecting a profile requires its own household’s password.
+- A profile PIN protects profile selection. Household authentication remains the authority for profile management. The current PoC shares one selection across tabs in a browser; stale requests explicitly tagged with a different profile are rejected.
+
+## Catalogue and physical files
+
+Titles and episodes have native, stable identities separate from files. Filename discovery uses conservative name/year and explicit SxxExx matching. Production matching must add provider IDs and retain scene/broadcast aliases; do not force broadcast numbering into provider searches.
+
+Files and sidecars are separate records linked to their title/episode. The scanner reads only the configured folder and does not follow symlinks. A complete successful scan refreshes file presence without deleting catalogue entries or personal history. If a scan fails or reaches the 500-file PoC limit, it does not mark previously known files absent. The streamer checks both profile visibility and the file’s current physical path. Content URLs contain file IDs, never arbitrary paths.
+
+The demo anthology deliberately reuses the same two trailer payloads as the movie entries. Playback-source counts are catalogue references, not a physical file count or a storage estimate. There is no reclaimable-space calculation in this PoC.
+
+Real scanned media is unclassified by default. Unknown age ratings are not silently treated as child-safe. Administrator classification is native. Demonstration ages have no authority outside the sample library.
+
+## Personal interests and requests
+
+`interests` associates a title with a requesting profile; `acquisitions` deduplicates title-level acquisition intent. Withdrawal retains the interest record and does not remove anyone else’s interest. Limits count distinct household titles requested during the day, including withdrawn requests. More profiles do not multiply a household’s allowance.
+
+There is no downloader connector in this PoC. Availability follows actual present/readable files rather than an optimistic request status. The UI distinguishes available media, recorded requests and an unconfigured acquisition connection. Future adapters need explicit states for search, download, validation, language, subtitle readiness and failures.
+
+Recommendations use only that profile’s explicit requests, saved list and known viewing state. Missing history is unknown. Scores are heuristic and explained; they confer no authority to delete, restrict, or override explicit interests.
+
+## Playback contract
+
+The browser adapter receives an authorised original-file URL, optional episode identity, resume state and exact-language subtitles. Range requests support seeking. Completion and resume are stored per person and per episode, independently of the files’ lifetimes. The two demo trailer episodes exercise next-episode transitions.
+
+This adapter cannot turn one original file into adaptive variants. The future highest-stable-quality Auto mode needs usable variants, buffer/throughput feedback, decoder capability and server throughput. It must respect a user cap, drop promptly and rise cautiously. AVPlay and other platform players can implement that shared product contract without sharing the same decoder.
+
+The present audio selector exposes only tracks actually provided by the browser. Subtitle preference persistence is implemented for English, Portugal Portuguese and Off; these are a PoC allowlist, not a final hardcoded language policy. Local caption serving does not perform subtitle acquisition, synchronisation verification or repair. Subtitler remains separate and unchanged.
+
+## Requirements retained for later acquisition/retention work
+
+- Families can share a library while keeping independent ranking and history. Request attribution is not a per-request access restriction.
+- Children/family films below age 12 require Portugal Portuguese audio and explicit PT-PT release evidence, sourced only from the PT-PT indexer through Prowlarr. Missing certifications require classification/fallback, including the established exceptions. No connector may send such requests until those rules are represented and enforced.
+- Older-audience films use original audio. Subtitler owns subtitle workflows, not audio tracks. Subtitle languages remain configurable, with pt-PT distinct from pt-BR and generic Portuguese.
+- Preserve existing subtitle provenance, rejection history and feedback. Inspect/verify existing captions, repair synchronisation, search configured providers, verify candidates, then generate only as a last resort and verify again.
+- No paid model integration is part of this PoC. The existing $2-per-UTC-day fallback authorisation belongs to the existing subtitle workflow, not a new unlimited app budget. Never copy maintenance credentials into this repository.
+- Retention requires an administrator KEEP PERMANENTLY override, explicit interests and trustworthy activity. Unknown history must block assumptions of inactivity.
+- Seed ratio/time and per-tracker obligations need explicit policy. Titles, editions, episodes, payloads, season packs and cross-seeds need mapping before removal can be considered.
+- Unlinking a library hardlink may free zero bytes. Actual allocated/reclaimable bytes must account for every physical backing path/inode, downloader reference, shared payload and MergerFS placement.
+- Future removal must coordinate acquisition monitoring and download clients to prevent immediate reacquisition. Catalogue and personal history survive removal. No automatic deletion policy is currently approved or enabled.
+
+## Next evidence needed
+
+Real Samsung model/year and device tests; HEVC and audio codec coverage; external subtitles and episode transition behaviour on the actual hardware; authentication migration against a disposable real Jellyfin instance; provider metadata and existing history mappings; acquisition policy adapters; server-side adaptive stream generation and measurement. None of these are established by a Chromium demo.

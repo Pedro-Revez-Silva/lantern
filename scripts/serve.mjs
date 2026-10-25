@@ -1,0 +1,61 @@
+import { serve } from '@hono/node-server'
+import { createReadStream, existsSync, statSync } from 'node:fs'
+import { resolve, relative, isAbsolute, extname } from 'node:path'
+import { Readable } from 'node:stream'
+import { pathToFileURL } from 'node:url'
+
+if (existsSync('.env')) process.loadEnvFile('.env')
+
+const entry = existsSync('dist/server/server.js') ? 'dist/server/server.js' : 'dist/server/index.js'
+const handler = (await import(pathToFileURL(resolve(entry)).href)).default
+const publicRoot = resolve('dist/client')
+const mime = {
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.jpg': 'image/jpeg',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.webmanifest': 'application/manifest+json',
+}
+serve(
+  {
+    hostname: process.env.HOST || '127.0.0.1',
+    port: Number(process.env.PORT || 4317),
+    fetch: async (request) => {
+      const url = new URL(request.url)
+      let path
+      try {
+        path = resolve(publicRoot, `.${decodeURIComponent(url.pathname)}`)
+      } catch {
+        return new Response('Invalid URL', { status: 400 })
+      }
+      const rel = relative(publicRoot, path)
+      if (
+        !rel.startsWith('..') &&
+        !isAbsolute(rel) &&
+        existsSync(path) &&
+        statSync(path).isFile() &&
+        ['GET', 'HEAD'].includes(request.method)
+      ) {
+        const info = statSync(path)
+        return new Response(
+          request.method === 'HEAD' ? null : Readable.toWeb(createReadStream(path)),
+          {
+            headers: {
+              'Content-Type': mime[extname(path)] || 'application/octet-stream',
+              'Content-Length': String(info.size),
+              'Cache-Control': url.pathname.startsWith('/assets/')
+                ? 'public,max-age=31536000,immutable'
+                : 'public,max-age=3600',
+              'X-Content-Type-Options': 'nosniff',
+            },
+          },
+        )
+      }
+      return handler.fetch(request)
+    },
+  },
+  (info) => console.log(`Lantern is running at http://127.0.0.1:${info.port}`),
+)

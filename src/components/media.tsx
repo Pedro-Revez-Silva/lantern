@@ -1,0 +1,220 @@
+import { Link } from '@tanstack/react-router'
+import { ArrowRight, Check, CircleCheck, Clock3, Play, Plus } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
+import { useApp } from '../lib/client'
+import type { Title } from '../lib/types'
+import { timeLabel } from './ui'
+
+export function Artwork({
+  title,
+  backdrop = false,
+  eager = false,
+}: {
+  title: Title
+  backdrop?: boolean
+  eager?: boolean
+}) {
+  const [failed, setFailed] = useState(false)
+  const source =
+    backdrop && title.id === 'sintel'
+      ? '/art/sintel-backdrop.jpg'
+      : backdrop
+        ? title.backdrop
+        : title.poster
+  return source && !failed ? (
+    <img
+      src={source}
+      alt=""
+      loading={eager ? 'eager' : 'lazy'}
+      decoding="async"
+      onError={() => setFailed(true)}
+    />
+  ) : (
+    <div
+      className={`artwork-fallback genre-${title.genres[0]?.replaceAll(' ', '-').toLowerCase()}`}
+    >
+      <span>✦</span>
+      <strong>{title.name}</strong>
+    </div>
+  )
+}
+export function Meta({ title }: { title: Title }) {
+  return (
+    <div className="title-meta">
+      <span>{title.year || 'From your library'}</span>
+      <span className="age-badge">
+        {title.ageRating == null ? 'Unrated' : `${title.ageRating}+`}
+      </span>
+      <span>
+        {title.kind === 'series' ? `${title.episodes.length} episodes` : timeLabel(title.duration)}
+      </span>
+      <span>{title.genres[0]}</span>
+      {title.resolution && <span className="quality-badge">{title.resolution}</span>}
+    </div>
+  )
+}
+export function TitleCard({ title, landscape = false }: { title: Title; landscape?: boolean }) {
+  return (
+    <Link
+      to="/title/$id"
+      params={{ id: title.id }}
+      className={`title-card ${landscape ? 'landscape-card' : 'poster-card'}`}
+      aria-label={`${title.name}${title.available ? ', available to watch' : ''}`}
+    >
+      <div className="card-art">
+        <Artwork title={title} backdrop={landscape} />
+        <span className={`card-availability ${title.available ? 'available' : ''}`}>
+          {title.available ? (
+            <>
+              <span />
+              Watch now
+            </>
+          ) : title.requested ? (
+            <>
+              <Check size={11} />
+              Requested
+            </>
+          ) : (
+            <>
+              <Plus size={11} />
+              Request
+            </>
+          )}
+        </span>
+        {landscape && (
+          <span className="card-play">
+            <Play size={21} fill="currentColor" />
+          </span>
+        )}
+        {title.progress > 0 && !title.completed && (
+          <div className="progress-track">
+            <span style={{ width: `${title.progress * 100}%` }} />
+          </div>
+        )}
+      </div>
+      <div className="card-caption">
+        <h3>{title.name}</h3>
+        <span>
+          {landscape && title.progress > 0
+            ? `${timeLabel(Math.max(0, title.duration - title.position))} left`
+            : title.kind === 'series'
+              ? 'Series'
+              : title.year}
+        </span>
+      </div>
+      {title.reason && <p className="card-reason">{title.reason}</p>}
+    </Link>
+  )
+}
+export function Shelf({
+  title,
+  subtitle,
+  children,
+  link,
+}: {
+  title: string
+  subtitle?: string
+  children: ReactNode
+  link?: 'discover' | 'requests' | 'list'
+}) {
+  return (
+    <section className="shelf">
+      <div className="section-heading">
+        <div>
+          <h2>{title}</h2>
+          {subtitle && <p>{subtitle}</p>}
+        </div>
+        {link && (
+          <Link to={`/${link}`} className="see-all">
+            View all
+            <ArrowRight size={15} />
+          </Link>
+        )}
+      </div>
+      <div className="media-rail">{children}</div>
+    </section>
+  )
+}
+export function TitleActions({ title, detail = false }: { title: Title; detail?: boolean }) {
+  const app = useApp(),
+    [busy, setBusy] = useState(false)
+  const action = async (path: string, method = 'POST') => {
+    setBusy(true)
+    try {
+      await app.request(path, { method, body: '{}' })
+      await app.refresh()
+      app.notify(
+        path.startsWith('list/')
+          ? title.inList
+            ? 'Removed from your list.'
+            : 'Saved to your list.'
+          : 'Request saved. We’ll keep it here for you.',
+      )
+    } catch (e) {
+      app.notify((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="title-actions">
+      {title.available ? (
+        <Link
+          to="/watch/$id"
+          params={{ id: title.id }}
+          search={{ episode: undefined }}
+          className="button primary"
+        >
+          <Play size={19} fill="currentColor" />
+          {title.progress > 0 && !title.completed
+            ? 'Continue watching'
+            : title.sample && title.kind === 'movie'
+              ? 'Play trailer'
+              : 'Watch now'}
+        </Link>
+      ) : title.requested ? (
+        <button className="button requested" disabled>
+          <CircleCheck size={19} />
+          Requested
+        </button>
+      ) : (
+        <button
+          className="button primary"
+          disabled={busy || !app.profile?.canRequest}
+          onClick={() => action(`requests/${title.id}`)}
+        >
+          <Plus size={19} />
+          {busy ? 'Requesting…' : 'Request to watch'}
+        </button>
+      )}
+      {detail ? (
+        <button
+          className="button secondary"
+          disabled={busy}
+          onClick={() => action(`list/${title.id}`)}
+        >
+          {title.inList ? <Check size={19} /> : <Plus size={19} />}My list
+        </button>
+      ) : (
+        <Link to="/title/$id" params={{ id: title.id }} className="button secondary">
+          More info
+          <ArrowRight size={17} />
+        </Link>
+      )}
+    </div>
+  )
+}
+export function Availability({ title }: { title: Title }) {
+  return (
+    <span className={`availability ${title.available ? 'ready' : ''}`}>
+      {title.available ? <CircleCheck size={15} /> : <Clock3 size={15} />}
+      {title.available
+        ? title.requested
+          ? 'Your request is ready to watch'
+          : 'In your library'
+        : title.requested
+          ? 'On your request list'
+          : 'Something to look forward to'}
+    </span>
+  )
+}

@@ -1,0 +1,269 @@
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
+import { mkdirSync, chmodSync, existsSync, realpathSync, readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
+import { promisify } from 'node:util'
+import { demoTitles } from './seed.ts'
+
+export class HttpError extends Error {
+  status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+export const fail = (status: number, message: string): never => {
+  throw new HttpError(status, message)
+}
+export const id = () => randomBytes(16).toString('hex')
+export const digest = (value: string) => createHash('sha256').update(value).digest('hex')
+const derive = promisify(scrypt)
+export async function hashPassword(password: string) {
+  const salt = randomBytes(16).toString('hex')
+  const key = (await derive(password, salt, 64)) as Buffer
+  return `scrypt:${salt}:${key.toString('hex')}`
+}
+export async function checkPassword(password: string, encoded: string) {
+  const [algorithm, salt, hash] = encoded.split(':')
+  if (algorithm !== 'scrypt' || !salt || !hash) return false
+  const expected = Buffer.from(hash, 'hex')
+  const actual = (await derive(password, salt, 64)) as Buffer
+  return expected.length === actual.length && timingSafeEqual(actual, expected)
+}
+
+export type Row = Record<string, any>
+export type StoreOptions = {
+  demo?: boolean
+  mediaRoot?: string
+  demoRoot?: string
+  jellyfinUrl?: string
+  allowSignup?: boolean
+}
+
+export class Store {
+  db: DatabaseSync
+  options: StoreOptions
+  constructor(path: string, options: StoreOptions = {}) {
+    this.options = options
+    if (path !== ':memory:') mkdirSync(dirname(resolve(path)), { recursive: true, mode: 0o700 })
+    this.db = new DatabaseSync(path)
+    if (path !== ':memory:') chmodSync(path, 0o600)
+    this.db.exec(`
+      PRAGMA journal_mode = WAL;
+      PRAGMA foreign_keys = ON;
+      PRAGMA busy_timeout = 5000;
+      CREATE TABLE IF NOT EXISTS accounts (
+        id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, name TEXT NOT NULL, password TEXT NOT NULL,
+        is_admin INTEGER NOT NULL DEFAULT 0, can_request INTEGER NOT NULL DEFAULT 1,
+        age_limit INTEGER, request_limit INTEGER NOT NULL DEFAULT 20, external_id TEXT UNIQUE, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE IF NOT EXISTS profiles (
+        id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id), name TEXT NOT NULL, avatar TEXT NOT NULL,
+        age_limit INTEGER, can_request INTEGER NOT NULL DEFAULT 1, pin TEXT, is_manager INTEGER NOT NULL DEFAULT 0,
+        preferences TEXT NOT NULL DEFAULT '{"subtitleLanguage":"en","audioLanguage":"original"}'
+      );
+      CREATE TABLE IF NOT EXISTS devices (
+        token TEXT PRIMARY KEY, active_profile_id TEXT REFERENCES profiles(id), expires_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS device_accounts (
+        device_token TEXT NOT NULL REFERENCES devices(token) ON DELETE CASCADE,
+        account_id TEXT NOT NULL REFERENCES accounts(id), PRIMARY KEY(device_token, account_id)
+      );
+      CREATE TABLE IF NOT EXISTS titles (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'movie' CHECK(kind IN ('movie','series')),
+        year INTEGER NOT NULL DEFAULT 0, overview TEXT NOT NULL DEFAULT '', genres TEXT NOT NULL DEFAULT '[]',
+        age_rating INTEGER, duration REAL NOT NULL DEFAULT 0, poster TEXT NOT NULL DEFAULT '', backdrop TEXT NOT NULL DEFAULT '',
+        sample INTEGER NOT NULL DEFAULT 0, external_ids TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE IF NOT EXISTS episodes (
+        id TEXT PRIMARY KEY, title_id TEXT NOT NULL REFERENCES titles(id), season INTEGER NOT NULL, number INTEGER NOT NULL,
+        name TEXT NOT NULL, UNIQUE(title_id,season,number)
+      );
+      CREATE TABLE IF NOT EXISTS files (
+        id TEXT PRIMARY KEY, title_id TEXT NOT NULL REFERENCES titles(id), episode_id TEXT REFERENCES episodes(id),
+        path TEXT NOT NULL, mime TEXT NOT NULL, duration REAL NOT NULL DEFAULT 0, resolution TEXT,
+        present INTEGER NOT NULL DEFAULT 1, source TEXT NOT NULL DEFAULT 'library',
+        UNIQUE(title_id,path)
+      );
+      CREATE TABLE IF NOT EXISTS subtitles (
+        id TEXT PRIMARY KEY, file_id TEXT NOT NULL REFERENCES files(id), path TEXT NOT NULL, language TEXT NOT NULL,
+        label TEXT NOT NULL, UNIQUE(file_id,path)
+      );
+      CREATE TABLE IF NOT EXISTS interests (
+        id TEXT PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profiles(id), title_id TEXT NOT NULL REFERENCES titles(id),
+        requested_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, withdrawn INTEGER NOT NULL DEFAULT 0,
+        UNIQUE(profile_id,title_id)
+      );
+      CREATE TABLE IF NOT EXISTS acquisitions (
+        id TEXT PRIMARY KEY, title_id TEXT UNIQUE NOT NULL REFERENCES titles(id), status TEXT NOT NULL DEFAULT 'requested',
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE IF NOT EXISTS watchlist (
+        profile_id TEXT NOT NULL REFERENCES profiles(id), title_id TEXT NOT NULL REFERENCES titles(id),
+        PRIMARY KEY(profile_id,title_id)
+      );
+      CREATE TABLE IF NOT EXISTS progress (
+        profile_id TEXT NOT NULL REFERENCES profiles(id), item_id TEXT NOT NULL, title_id TEXT NOT NULL REFERENCES titles(id),
+        position REAL NOT NULL DEFAULT 0, duration REAL NOT NULL DEFAULT 0, completed INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(profile_id,item_id)
+      );
+      CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS interests_profile ON interests(profile_id,withdrawn);
+      CREATE INDEX IF NOT EXISTS progress_profile ON progress(profile_id,updated_at);
+      CREATE INDEX IF NOT EXISTS files_title ON files(title_id,present);
+    `)
+  }
+  one<T = Row>(sql: string, ...values: SQLInputValue[]) {
+    return this.db.prepare(sql).get(...values) as T | undefined
+  }
+  all<T = Row>(sql: string, ...values: SQLInputValue[]) {
+    return this.db.prepare(sql).all(...values) as T[]
+  }
+  run(sql: string, ...values: SQLInputValue[]) {
+    return this.db.prepare(sql).run(...values)
+  }
+  transaction<T>(fn: () => T) {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const result = fn()
+      this.db.exec('COMMIT')
+      return result
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+  close() {
+    this.db.close()
+  }
+}
+
+export async function seedDemo(store: Store) {
+  if (store.one('SELECT id FROM accounts WHERE id = ?', 'demo-household')) return
+  const password = await hashPassword('lantern-demo') // Public fixture, never a real credential.
+  store.transaction(() => {
+    store.run(
+      'INSERT OR IGNORE INTO accounts (id,username,name,password,is_admin) VALUES (?,?,?,?,1)',
+      'demo-household',
+      'demo',
+      'Demo household',
+      password,
+    )
+    for (const [profileId, name, avatar, age, manager] of [
+      ['pedro', 'Pedro', 'amber', null, 1],
+      ['sofia', 'Sofia', 'sage', null, 0],
+      ['kids', 'Kids', 'blue', 8, 0],
+    ] as const)
+      store.run(
+        'INSERT OR IGNORE INTO profiles (id,account_id,name,avatar,age_limit,is_manager) VALUES (?,?,?,?,?,?)',
+        profileId,
+        'demo-household',
+        name,
+        avatar,
+        age,
+        manager,
+      )
+    for (const title of demoTitles) {
+      store.run(
+        'INSERT OR IGNORE INTO titles (id,name,kind,year,overview,genres,age_rating,duration,poster,backdrop,sample) VALUES (?,?,?,?,?,?,?,?,?,?,1)',
+        title.id,
+        title.name,
+        'kind' in title ? title.kind : 'movie',
+        title.year,
+        title.overview,
+        JSON.stringify(title.genres),
+        title.age,
+        title.duration,
+        `/art/${title.art}.jpg`,
+        `/art/${title.art}.jpg`,
+      )
+    }
+    store.run(
+      'INSERT OR IGNORE INTO episodes VALUES (?,?,?,?,?)',
+      'film-club-1',
+      'film-club',
+      1,
+      1,
+      'Sintel · official trailer',
+    )
+    store.run(
+      'INSERT OR IGNORE INTO episodes VALUES (?,?,?,?,?)',
+      'film-club-2',
+      'film-club',
+      1,
+      2,
+      'Big Buck Bunny · official trailer',
+    )
+    for (const [profileId, titleId] of [
+      ['pedro', 'sintel'],
+      ['pedro', 'film-club'],
+      ['pedro', 'charge'],
+      ['sofia', 'spring'],
+      ['sofia', 'big-buck-bunny'],
+      ['kids', 'big-buck-bunny'],
+    ] as const) {
+      store.run(
+        'INSERT OR IGNORE INTO interests (id,profile_id,title_id) VALUES (?,?,?)',
+        id(),
+        profileId,
+        titleId,
+      )
+      store.run('INSERT OR IGNORE INTO acquisitions (id,title_id) VALUES (?,?)', id(), titleId)
+    }
+    store.run('INSERT OR IGNORE INTO watchlist VALUES (?,?)', 'pedro', 'spring')
+    store.run(
+      'INSERT OR IGNORE INTO progress (profile_id,item_id,title_id,position,duration) VALUES (?,?,?,?,?)',
+      'pedro',
+      'sintel',
+      'sintel',
+      14,
+      52,
+    )
+  })
+}
+
+export function registerDemoFiles(store: Store) {
+  if (!store.options.demo || !store.options.demoRoot) return
+  let manifest: Record<string, { duration: number; resolution: string }> = {}
+  try {
+    manifest = JSON.parse(readFileSync(resolve(store.options.demoRoot, 'manifest.json'), 'utf8'))
+  } catch {
+    /* The media setup script can be run later. */
+  }
+  for (const [titleId, name, episodeId] of [
+    ['sintel', 'sintel.mp4', null],
+    ['big-buck-bunny', 'big-buck-bunny.mp4', null],
+    ['film-club', 'sintel.mp4', 'film-club-1'],
+    ['film-club', 'big-buck-bunny.mp4', 'film-club-2'],
+  ] as const) {
+    const path = resolve(store.options.demoRoot, name)
+    if (!existsSync(path)) continue
+    const fileId = `demo-${episodeId ?? titleId}`
+    store.run(
+      'INSERT INTO files (id,title_id,episode_id,path,mime,duration,resolution,source) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET path=excluded.path,present=1',
+      fileId,
+      titleId,
+      episodeId,
+      realpathSync(path),
+      'video/mp4',
+      manifest[name.replace('.mp4', '')]?.duration ?? 0,
+      manifest[name.replace('.mp4', '')]?.resolution ?? null,
+      'demo',
+    )
+    for (const [language, label] of [
+      ['en', 'English · sample captions'],
+      ['pt-PT', 'Português (Portugal) · legendas de demonstração'],
+    ] as const) {
+      const captionPath = resolve(store.options.demoRoot, `${name}.${language}.vtt`)
+      if (existsSync(captionPath))
+        store.run(
+          'INSERT OR IGNORE INTO subtitles (id,file_id,path,language,label) VALUES (?,?,?,?,?)',
+          `${fileId}-${language}`,
+          fileId,
+          captionPath,
+          language,
+          label,
+        )
+    }
+  }
+}
