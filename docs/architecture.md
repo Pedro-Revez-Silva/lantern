@@ -69,3 +69,11 @@ The guide loads bounded pages and now/next payloads; detailed schedules are sepa
 ## Next evidence needed
 
 Real Samsung model/year and device tests; HEVC and audio codec coverage; external subtitles and episode transition behaviour on the actual hardware; authentication migration against a disposable real Jellyfin instance; provider metadata and existing history mappings; acquisition policy adapters; server-side adaptive stream generation and measurement. None of these are established by a Chromium demo.
+
+## Provider metadata and native identities
+
+TMDB is a metadata adapter, independent of Jellyfin. Search/detail calls use server-side bearer authentication with bounded responses, request timeouts, no credential-bearing redirects and a bounded five-minute shared promise cache. Provider errors never echo upstream response bodies. Client DTOs contain normalized metadata and fixed-CDN artwork addresses, not provider tokens.
+
+`title_metadata` uniquely links a native title to a provider kind/ID; `title_seasons` records expected episode counts independently of loaded episode rows. Native episode IDs survive repeated season loads. Concurrent imports converge on one native identity; explicit links cannot steal another title's identity. Files already scanned retain their path/title/episode mapping when metadata renames a title. Ambiguous matches stop scanning instead of selecting an arbitrary catalogue entry.
+
+Admin `title_overrides` preserve explicit age decisions across refresh. Only recognized certifications from the configured territory establish an automatic age classification. Unknown certifications remain unknown; children cannot import or discover unclassified titles. Existing locally numbered series require a future explicit scene/broadcast mapping, rather than silently replacing local numbering with provider numbering.

@@ -25,3 +25,7 @@ Artwork is cached locally and resized for the interface. The captions written by
 ## Fonts and icons
 
 DM Sans and Manrope are served locally. Their SIL Open Font Licenses are included in `public/fonts/DM-Sans-OFL.txt` and `public/fonts/Manrope-OFL.txt`. Source: [Google Fonts](https://github.com/google/fonts). Interface icons come from [Lucide](https://lucide.dev/), under its ISC licence in the installed package.
+
+## TMDB metadata
+
+Optional movie/series metadata and artwork use [TMDB](https://www.themoviedb.org/). Discovery and imported title screens include the required attribution notice and the official, unmodified TMDB logo from [its approved logo collection](https://www.themoviedb.org/about/logos-attribution), stored at `public/art/tmdb.svg`. API authentication and integration follow [the official developer documentation](https://developer.themoviedb.org/docs/authentication-application).

@@ -10,6 +10,7 @@ import type {
   RequestItem,
   RequestStatus,
   Title,
+  Season,
   ManagedRequest,
   RequestHousehold,
 } from '../lib/types.ts'
@@ -244,6 +245,25 @@ export function titleDto(store: Store, profile: Profile, row: Row): Title {
         subtitles: captions(store, file?.id ?? null),
       }
     })
+  const seasonMetadata = store.all(
+    'SELECT * FROM title_seasons WHERE title_id=? ORDER BY number',
+    row.id,
+  )
+  const seasons: Season[] = [
+    ...new Set([...seasonMetadata.map((s) => s.number), ...episodes.map((e) => e.season)]),
+  ]
+    .sort((a, b) => a - b)
+    .map((number) => {
+      const stored = seasonMetadata.find((s) => s.number === number)
+      const known = episodes.filter((e) => e.season === number).length
+      return {
+        number,
+        name: stored?.name || (number === 0 ? 'Specials' : `Season ${number}`),
+        episodeCount: Math.max(stored?.episode_count ?? 0, known),
+        loaded: stored ? Boolean(stored.loaded) && known >= stored.episode_count : true,
+      }
+    })
+  const metadata = store.one('SELECT details FROM title_metadata WHERE title_id=?', row.id)
   const nextEpisode = episodes.find((e) => !e.completed) ?? episodes.find((e) => e.fileId)
   const file =
     row.kind === 'series'
@@ -276,7 +296,13 @@ export function titleDto(store: Store, profile: Profile, row: Row): Title {
     resolution: file?.resolution ?? null,
     requested: Boolean(interest),
     requestAvailability: interest
-      ? scopeAvailability(row.kind, episodes, available, JSON.parse(interest.seasons ?? 'null'))
+      ? scopeAvailability(
+          row.kind,
+          episodes,
+          available,
+          JSON.parse(interest.seasons ?? 'null'),
+          seasons,
+        )
       : null,
     inList: Boolean(
       store.one(
@@ -296,11 +322,17 @@ export function titleDto(store: Store, profile: Profile, row: Row): Title {
     position: state?.position ?? 0,
     completed:
       row.kind === 'series'
-        ? episodes.length > 0 && episodes.every((e) => e.completed)
+        ? episodes.length > 0 &&
+          episodes.every((e) => e.completed) &&
+          seasons.every(
+            (s) => episodes.filter((e) => e.season === s.number).length >= s.episodeCount,
+          )
         : Boolean(state?.completed),
     subtitles: captions(store, file?.id ?? null),
     sample: Boolean(row.sample),
     episodes,
+    seasons,
+    metadata: metadata ? JSON.parse(metadata.details) : null,
   }
 }
 function scopeAvailability(
@@ -308,10 +340,14 @@ function scopeAvailability(
   episodes: Episode[],
   available: boolean,
   seasons: number[] | null,
+  summaries: Season[],
 ): RequestItem['availability'] {
   if (kind === 'movie') return available ? 'ready' : 'unavailable'
   const relevant = episodes.filter((e) => seasons == null || seasons.includes(e.season))
-  return relevant.length > 0 && relevant.every((e) => e.fileId)
+  const expected = summaries
+    .filter((s) => seasons == null || seasons.includes(s.number))
+    .reduce((n, s) => n + s.episodeCount, 0)
+  return relevant.length > 0 && relevant.length >= expected && relevant.every((e) => e.fileId)
     ? 'ready'
     : relevant.some((e) => e.fileId)
       ? 'partial'
@@ -461,7 +497,11 @@ export function requestTitle(
   const title = titleRow(store, profile, titleId)
   if (seasons != null) {
     const known = store
-      .all('SELECT DISTINCT season FROM episodes WHERE title_id=?', titleId)
+      .all(
+        'SELECT season FROM episodes WHERE title_id=? UNION SELECT number AS season FROM title_seasons WHERE title_id=?',
+        titleId,
+        titleId,
+      )
       .map((e) => e.season)
     if (
       title.kind !== 'series' ||
@@ -572,7 +612,13 @@ export function requests(store: Store, profile: Profile, includeWithdrawn = fals
       const title = titleDto(store, profile, row)
       const decision = store.one('SELECT * FROM request_decisions WHERE interest_id=?', interest.id)
       const seasons: number[] | null = JSON.parse(decision?.seasons ?? 'null')
-      const availability = scopeAvailability(title.kind, title.episodes, title.available, seasons)
+      const availability = scopeAvailability(
+        title.kind,
+        title.episodes,
+        title.available,
+        seasons,
+        title.seasons,
+      )
       const review: RequestItem['review'] = {
         state: decision?.state ?? 'approved',
         note: decision?.note ?? '',

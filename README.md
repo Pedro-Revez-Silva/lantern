@@ -55,6 +55,18 @@ Examples: `Sintel.2010.mp4`, `Our.Show.S01E01.mp4`. Sidecars use the same base n
 
 Unknown scanned titles have no age classification and stay hidden from restricted profiles until an administrator classifies them. Filename matching is a limited PoC mechanism, not a replacement for provider identities, editions, or scene/broadcast episode mappings.
 
+## Movie and series discovery
+
+Optional TMDB integration expands **Discover** beyond the native catalogue with paged movie/series search and trending titles. Configure `LANTERN_TMDB_TOKEN` using runtime-only secret injection (TMDB API Read Access Token), then restart Lantern. Do not put a real token in tracked files. `LANTERN_METADATA_LANGUAGE` defaults to `en`; `LANTERN_METADATA_COUNTRY` defaults to `PT` for certifications.
+
+Opening a provider result imports a native title, its stable provider identity, cast, official trailer link and season summaries. The first regular season's episode metadata loads initially; other seasons have a **Load episode details** action. Requests can select every known season even before individual episode details load. Whole-series readiness uses the expected season counts; a downloaded first season does not make the entire series ready.
+
+On a title screen, an administrator can explicitly link a TMDB identifier or refresh an established match. Native IDs, files, requests and viewing progress stay intact. Explicit age classifications, including an explicit unclassified state, survive refresh. Existing series with local episode numbering refuse provider linking until a scene/broadcast mapping is available; this PoC does not guess that mapping or change media files.
+
+Missing local certifications remain unclassified. Restricted profiles can discover only provider results already imported and classified within their limit; they cannot use a provider's genre or `adult=false` flag as permission to access an unknown title. This conservative discovery limitation, live-token validation and richer metadata matching remain in the parity tracker.
+
+API credentials stay on the server. Artwork loads from TMDB's fixed image CDN; official trailers open externally when selected. Integration checks use a local HTTP fixture; no real TMDB credentials are configured in the demo.
+
 ## IPTV and programme guides
 
 **Live TV** includes two labelled demo channels that loop the existing official trailers. They are not third-party live broadcasts. Real IPTV uses server configuration:

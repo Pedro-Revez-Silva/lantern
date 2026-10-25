@@ -41,6 +41,11 @@ export type StoreOptions = {
   iptvPlaylist?: string
   iptvGuide?: string
   iptvAllowedOrigins?: string[]
+  metadataToken?: string
+  metadataLanguage?: string
+  metadataCountry?: string
+  /** Test transport only. Production always uses the official TMDB API. */
+  metadataBaseUrl?: string
 }
 
 export class Store {
@@ -77,6 +82,19 @@ export class Store {
         year INTEGER NOT NULL DEFAULT 0, overview TEXT NOT NULL DEFAULT '', genres TEXT NOT NULL DEFAULT '[]',
         age_rating INTEGER, duration REAL NOT NULL DEFAULT 0, poster TEXT NOT NULL DEFAULT '', backdrop TEXT NOT NULL DEFAULT '',
         sample INTEGER NOT NULL DEFAULT 0, external_ids TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE IF NOT EXISTS title_metadata (
+        title_id TEXT PRIMARY KEY REFERENCES titles(id), provider_id INTEGER NOT NULL,
+        kind TEXT NOT NULL CHECK(kind IN ('movie','series')), details TEXT NOT NULL,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(kind,provider_id)
+      );
+      CREATE TABLE IF NOT EXISTS title_seasons (
+        title_id TEXT NOT NULL REFERENCES titles(id), number INTEGER NOT NULL, name TEXT NOT NULL,
+        episode_count INTEGER NOT NULL, loaded INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY(title_id,number)
+      );
+      CREATE TABLE IF NOT EXISTS title_overrides (
+        title_id TEXT PRIMARY KEY REFERENCES titles(id), age_locked INTEGER NOT NULL DEFAULT 1
       );
       CREATE TABLE IF NOT EXISTS episodes (
         id TEXT PRIMARY KEY, title_id TEXT NOT NULL REFERENCES titles(id), season INTEGER NOT NULL, number INTEGER NOT NULL,

@@ -28,6 +28,36 @@ export type Account = {
   canRequest: boolean
   ageLimit: number | null
 }
+export type Season = { number: number; name: string; episodeCount: number; loaded: boolean }
+export type TitleMetadata = {
+  providerId: number
+  originalName: string
+  originalLanguage: string
+  certification: string | null
+  certificationCountry: string
+  tagline: string
+  status: string
+  cast: { name: string; character: string }[]
+  directors: string[]
+  trailer: string | null
+  refreshedAt: string
+}
+export type DiscoveryItem = {
+  providerId: number
+  kind: 'movie' | 'series'
+  name: string
+  year: number
+  overview: string
+  poster: string
+  titleId: string | null
+}
+export type Discovery = {
+  configured: boolean
+  page: number
+  pages: number
+  results: DiscoveryItem[]
+  restricted: boolean
+}
 export type Title = {
   id: string
   name: string
@@ -53,6 +83,8 @@ export type Title = {
   subtitles: { id: string; language: string; label: string }[]
   sample: boolean
   episodes: Episode[]
+  seasons: Season[]
+  metadata: TitleMetadata | null
 }
 export type RequestStatus =
   | 'requested'

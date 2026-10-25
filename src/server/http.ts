@@ -48,6 +48,8 @@ import {
   tvGuide,
 } from './tv.ts'
 
+import { discover, importMetadata, loadSeason } from './metadata.ts'
+
 const age = z.number().int().min(0).max(21).nullable()
 const username = z.string().trim().min(1).max(100)
 const password = z.string().min(1).max(256)
@@ -260,6 +262,27 @@ export async function handleRequest(store: Store, request: Request): Promise<Res
       request.headers.get('X-Lantern-Profile') || url.searchParams.get('profile')
     if (expectedProfile && expectedProfile !== current.id)
       fail(409, 'The active profile changed. Choose your profile again.')
+    if (path === 'discovery' && method === 'GET')
+      return json(await discover(store, current, url.searchParams))
+    if (path === 'metadata/import' && method === 'POST') {
+      rateLimit(`metadata:${current.accountId}`)
+      const input = await body(
+        request,
+        z.object({
+          kind: z.enum(['movie', 'series']),
+          providerId: z.number().int().positive().max(2147483647),
+          targetId: z.string().max(100).optional(),
+        }),
+      )
+      return json(
+        await importMetadata(store, current, input.kind, input.providerId, input.targetId),
+      )
+    }
+    const seasonMatch = /^metadata\/([^/]+)\/seasons\/(\d{1,3})$/.exec(path)
+    if (seasonMatch && method === 'POST') {
+      rateLimit(`metadata-season:${current.accountId}`)
+      return json(await loadSeason(store, current, seasonMatch[1], Number(seasonMatch[2])))
+    }
     if (path === 'feed' && method === 'GET') return json(feed(store, current))
     if (path === 'manage/requests' && method === 'GET') return json(managedRequests(store, current))
     if (path === 'manage/households' && method === 'GET')
@@ -356,7 +379,10 @@ export async function handleRequest(store: Store, request: Request): Promise<Res
       requireManager(store, current, true)
       titleRow(store, current, itemId)
       const input = await body(request, z.object({ ageRating: age }))
-      store.run('UPDATE titles SET age_rating=? WHERE id=?', input.ageRating, itemId)
+      store.transaction(() => {
+        store.run('UPDATE titles SET age_rating=? WHERE id=?', input.ageRating, itemId)
+        store.run('INSERT OR IGNORE INTO title_overrides (title_id) VALUES (?)', itemId)
+      })
       return json({ ok: true })
     }
     if (resource === 'watched' && method === 'POST') {
@@ -470,6 +496,9 @@ export function getStore() {
         allowSignup:
           process.env.LANTERN_ALLOW_SIGNUP === 'true' ||
           (demo && process.env.LANTERN_ALLOW_SIGNUP !== 'false'),
+        metadataToken: process.env.LANTERN_TMDB_TOKEN,
+        metadataLanguage: process.env.LANTERN_METADATA_LANGUAGE,
+        metadataCountry: process.env.LANTERN_METADATA_COUNTRY,
         iptvPlaylist: process.env.LANTERN_IPTV_PLAYLIST,
         iptvGuide: process.env.LANTERN_IPTV_GUIDE,
         iptvAllowedOrigins: process.env.LANTERN_IPTV_ALLOWED_ORIGINS?.split(',')

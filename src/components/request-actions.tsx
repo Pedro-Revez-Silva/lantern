@@ -69,7 +69,7 @@ function RequestDialog({
   const [seasonChoice, setSeasonChoice] = useState<number[] | null | undefined>(undefined)
   const existing = context.data?.existing
   const chosen = seasonChoice === undefined ? (existing?.seasons ?? null) : seasonChoice
-  const knownSeasons = [...new Set(title.episodes.map((e) => e.season))]
+  const knownSeasons = title.seasons.map((s) => s.number)
   const complete =
     saved || (!force && existing && !['withdrawn', 'declined'].includes(existing.status))
   const submit = async () => {
@@ -200,7 +200,10 @@ function RequestDialog({
                       />
                       {s === 0 ? 'Specials' : `Season ${s}`}
                       <span className="field-hint">
-                        {available} of {episodes.length} episodes available
+                        {available} of{' '}
+                        {title.seasons.find((season) => season.number === s)?.episodeCount ??
+                          episodes.length}{' '}
+                        episodes available
                       </span>
                     </label>
                   )

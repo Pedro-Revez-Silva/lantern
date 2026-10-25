@@ -28,6 +28,7 @@ import { Shell } from './shell'
 import { Artwork, Availability, Meta, Shelf, TitleActions, TitleCard } from './media'
 import { Empty, ErrorState, Loading, Modal, timeLabel } from './ui'
 import { CreateProfile, ProtectProfile } from './auth'
+import { ProviderDiscovery, MetadataCredit, SeasonLoader, MetadataManager } from './discovery'
 import { EpisodeWatched, PersonalMediaActions } from './personal-media'
 
 export function HomePage() {
@@ -331,6 +332,9 @@ function BrowseContent({
           description="No stories match those filters. Try another title or a different genre."
         />
       )}
+      {!libraryOnly && !available && !favorite && watched === 'all' && !genre && !year && (
+        <ProviderDiscovery key={`${debounced}:${kind}`} q={debounced} kind={kind} />
+      )}
     </div>
   )
 }
@@ -447,25 +451,40 @@ function TitleContent({ id }: { id: string }) {
               <div>
                 <h2>Settle in for the next one.</h2>
                 <p>
-                  {t.episodes.length} episodes across{' '}
-                  {new Set(t.episodes.map((e) => e.season)).size}{' '}
-                  {new Set(t.episodes.map((e) => e.season)).size === 1 ? 'season' : 'seasons'}
+                  {t.seasons.reduce((n, s) => n + s.episodeCount, 0)} episodes across{' '}
+                  {t.seasons.length} {t.seasons.length === 1 ? 'season' : 'seasons'}
                 </p>
               </div>
               <select
                 aria-label="Season"
-                value={season ?? t.episodes[0]?.season ?? 1}
+                value={
+                  season ?? t.seasons.find((s) => s.number > 0)?.number ?? t.seasons[0]?.number ?? 1
+                }
                 onChange={(e) => setSeason(Number(e.target.value))}
               >
-                {[...new Set(t.episodes.map((e) => e.season))].map((s) => (
-                  <option key={s} value={s}>
-                    {s === 0 ? 'Specials' : `Season ${s}`}
+                {t.seasons.map((s) => (
+                  <option key={s.number} value={s.number}>
+                    {s.name} ({s.episodeCount})
                   </option>
                 ))}
               </select>
             </div>
+            <SeasonLoader
+              key={`${t.id}:${season}`}
+              title={t}
+              number={
+                season ?? t.seasons.find((s) => s.number > 0)?.number ?? t.seasons[0]?.number ?? 1
+              }
+            />
             {t.episodes
-              .filter((e) => e.season === (season ?? t.episodes[0]?.season ?? 1))
+              .filter(
+                (e) =>
+                  e.season ===
+                  (season ??
+                    t.seasons.find((s) => s.number > 0)?.number ??
+                    t.seasons[0]?.number ??
+                    1),
+              )
               .map((ep) => (
                 <div className="episode-row" key={ep.id}>
                   <span className="episode-number">{String(ep.number).padStart(2, '0')}</span>
@@ -535,6 +554,44 @@ function TitleContent({ id }: { id: string }) {
             )}
           </div>
         </section>
+        {t.metadata && (
+          <section className="metadata-details">
+            {t.metadata.tagline && <p className="metadata-tagline">{t.metadata.tagline}</p>}
+            <h2>Cast and production</h2>
+            {t.metadata.directors.length > 0 && (
+              <p>Directed by {t.metadata.directors.join(', ')}</p>
+            )}
+            <p>
+              {t.metadata.originalName} · Original language:{' '}
+              {t.metadata.originalLanguage.toUpperCase()} · {t.metadata.status}
+            </p>
+            <p>
+              {t.metadata.certification
+                ? `${t.metadata.certificationCountry} certification: ${t.metadata.certification}`
+                : `No ${t.metadata.certificationCountry} certification available. An administrator can classify this title.`}
+            </p>
+            <div className="cast-grid">
+              {t.metadata.cast.map((person, i) => (
+                <div key={`${person.name}:${i}`}>
+                  <strong>{person.name}</strong>
+                  <span>{person.character}</span>
+                </div>
+              ))}
+            </div>
+            {t.metadata.trailer && (
+              <a
+                className="button secondary compact"
+                href={t.metadata.trailer}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Watch official trailer
+              </a>
+            )}
+            <MetadataCredit />
+          </section>
+        )}
+        {isAdmin && <MetadataManager key={t.id} title={t} />}
         {isAdmin && (
           <form onSubmit={classify} className="classification-form">
             <label>

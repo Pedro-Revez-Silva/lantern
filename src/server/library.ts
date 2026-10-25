@@ -118,19 +118,42 @@ export async function scanLibrary(store: Store) {
     const name =
       filename.slice(0, end).replace(/[._]/g, ' ').replace(/\s+/g, ' ').trim() || filename
     const year = yearMatch ? Number(yearMatch[1]) : 0
-    const existing = store
+    const matches = store
       .all('SELECT id,name,year,kind FROM titles')
-      .find(
+      .filter(
         (t) =>
           t.name.toLocaleLowerCase() === name.toLocaleLowerCase() &&
           (!year || t.year === year) &&
           t.kind === (episode ? 'series' : 'movie'),
       )
+    if (matches.length > 1)
+      fail(
+        409,
+        `Ambiguous library match for ${name}. Resolve the duplicate catalogue identities before scanning.`,
+      )
+    const knownFiles = store.all('SELECT title_id,episode_id FROM files WHERE path=?', verified)
+    if (knownFiles.length > 1)
+      fail(
+        409,
+        'This library path is mapped to multiple catalogue identities. Resolve the mapping before scanning.',
+      )
+    const knownFile = knownFiles[0]
+    const existing = matches[0]
     const titleId =
+      knownFile?.title_id ??
       existing?.id ??
       `library-${digest(`${name.toLocaleLowerCase()}|${year}|${episode ? 'series' : 'movie'}`).slice(0, 24)}`
     const fileId = `file-${digest(verified).slice(0, 24)}`
-    const episodeId = episode ? `${titleId}-s${Number(episode[1])}e${Number(episode[2])}` : null
+    const episodeId =
+      knownFile?.episode_id ??
+      (episode
+        ? (store.one(
+            'SELECT id FROM episodes WHERE title_id=? AND season=? AND number=?',
+            titleId,
+            Number(episode[1]),
+            Number(episode[2]),
+          )?.id ?? `${titleId}-s${Number(episode[1])}e${Number(episode[2])}`)
+        : null)
     const subtitles: { path: string; language: string; label: string }[] = []
     const siblings = await readdir(dirname(path))
     for (const sibling of siblings) {

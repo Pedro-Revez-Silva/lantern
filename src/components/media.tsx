@@ -15,20 +15,20 @@ export function Artwork({
   backdrop?: boolean
   eager?: boolean
 }) {
-  const [failed, setFailed] = useState(false)
+  const [failed, setFailed] = useState<string | null>(null)
   const source =
     backdrop && title.id === 'sintel'
       ? '/art/sintel-backdrop.jpg'
       : backdrop
         ? title.backdrop
         : title.poster
-  return source && !failed ? (
+  return source && failed !== source ? (
     <img
       src={source}
       alt=""
       loading={eager ? 'eager' : 'lazy'}
       decoding="async"
-      onError={() => setFailed(true)}
+      onError={() => setFailed(source)}
     />
   ) : (
     <div
@@ -47,7 +47,9 @@ export function Meta({ title }: { title: Title }) {
         {title.ageRating == null ? 'Unrated' : `${title.ageRating}+`}
       </span>
       <span>
-        {title.kind === 'series' ? `${title.episodes.length} episodes` : timeLabel(title.duration)}
+        {title.kind === 'series'
+          ? `${title.seasons.reduce((n, s) => n + s.episodeCount, 0)} episodes`
+          : timeLabel(title.duration)}
       </span>
       <span>{title.genres[0]}</span>
       {title.resolution && <span className="quality-badge">{title.resolution}</span>}

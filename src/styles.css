@@ -3852,3 +3852,86 @@ form .button.full {
     gap: 9px;
   }
 }
+
+.provider-discovery {
+  margin-top: 3rem;
+  border-top: 1px solid var(--line);
+  padding-top: 2rem;
+}
+.discovery-card {
+  text-align: left;
+  width: 100%;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  font: inherit;
+}
+.discovery-card:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+.discovery-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1.25rem;
+  margin-top: 2rem;
+}
+.metadata-credit {
+  font-size: 0.75rem;
+  color: var(--muted);
+  margin-top: 1.5rem;
+}
+.metadata-credit a {
+  color: inherit;
+}
+.discovery-setup,
+.season-loader {
+  padding: 1.5rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin-bottom: 1rem;
+}
+.metadata-details {
+  padding: 2rem 0;
+  border-top: 1px solid var(--line);
+}
+.metadata-tagline {
+  font-size: 1.3rem;
+}
+.cast-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 1.25rem;
+  margin: 1.5rem 0;
+}
+.cast-grid span {
+  display: block;
+  color: var(--muted);
+  font-size: 0.85rem;
+  margin-top: 0.25rem;
+}
+
+.metadata-logo {
+  display: inline-block;
+  width: 70px;
+  height: auto;
+  vertical-align: middle;
+  margin-right: 0.5rem;
+}
+
+.metadata-management {
+  padding: 1.5rem 0;
+  border-top: 1px solid var(--line);
+}
+.metadata-management label {
+  display: inline-flex;
+  align-items: center;
+  gap: 1rem;
+  margin: 1rem 1rem 1rem 0;
+}
+.metadata-management input {
+  width: 150px;
+}
