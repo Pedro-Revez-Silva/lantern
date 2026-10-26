@@ -48,6 +48,18 @@ import {
   tvGuide,
 } from './tv.ts'
 
+import {
+  acquisitionContext,
+  requireAcquisitionAdmin,
+  searchReleases,
+  dispatchRelease,
+  refreshJob,
+  reviewDownloadPolicy,
+  downloadDetails,
+  importDownload,
+  refreshDownloads,
+} from './acquisition.ts'
+import { updateAcquisitionPolicy } from './acquisition-policy.ts'
 import { viewingHistory } from './history.ts'
 import { inbox, readNotifications, mediaIssues, reportIssue, commentIssue } from './activity.ts'
 import { discover, importMetadata, loadSeason } from './metadata.ts'
@@ -285,6 +297,93 @@ export async function handleRequest(store: Store, request: Request): Promise<Res
       rateLimit(`metadata-season:${current.accountId}`)
       return json(await loadSeason(store, current, seasonMatch[1], Number(seasonMatch[2])))
     }
+    const acquisitionMatch = /^acquisition\/([^/]+)(?:\/(search|dispatch|policy))?$/.exec(path)
+    if (acquisitionMatch) {
+      const [, titleId, action] = acquisitionMatch
+      if (!action && method === 'GET') {
+        acquisitionContext(store, current, titleId)
+        await refreshDownloads(store, current, [titleId])
+        return json(acquisitionContext(store, current, titleId))
+      }
+      if (action === 'search' && method === 'POST') {
+        rateLimit(`acquisition-search:${current.accountId}`)
+        const input = await body(
+          request,
+          z.object({ query: z.string().trim().min(1).max(200).optional() }),
+        )
+        return json(await searchReleases(store, current, titleId, input.query))
+      }
+      if (action === 'dispatch' && method === 'POST') {
+        const input = await body(
+          request,
+          z.object({
+            candidateId: z.string().max(100),
+            evidence: z.string().trim().max(2000).default(''),
+            seasons: z.array(z.number().int().min(0).max(999)).max(100).nullable().default(null),
+          }),
+        )
+        return json(
+          await dispatchRelease(
+            store,
+            current,
+            titleId,
+            input.candidateId,
+            input.evidence,
+            input.seasons,
+          ),
+        )
+      }
+      if (action === 'policy' && method === 'POST') {
+        requireAcquisitionAdmin(store, current)
+        const input = await body(
+          request,
+          z.object({
+            audioMode: z.enum(['auto', 'pt-PT']),
+            originalLanguage: z
+              .string()
+              .trim()
+              .toLowerCase()
+              .regex(/^(?:[a-z]{2}|)$/),
+            minHeight: z.number().int().min(0).max(4320),
+            maxHeight: z.number().int().min(1).max(4320).nullable(),
+            note: z.string().trim().max(1000),
+          }),
+        )
+        return json(updateAcquisitionPolicy(store, titleRow(store, current, titleId), input))
+      }
+    }
+    const downloadMatch = /^downloads\/([^/]+)(?:\/(refresh|import|policy))?$/.exec(path)
+    if (downloadMatch) {
+      const [, jobId, action] = downloadMatch
+      if (!action && method === 'GET') return json(await downloadDetails(store, current, jobId))
+      if (action === 'policy' && method === 'POST') {
+        const input = await body(
+          request,
+          z.object({ evidence: z.string().trim().min(5).max(2000) }),
+        )
+        return json(await reviewDownloadPolicy(store, current, jobId, input.evidence))
+      }
+      if (action === 'refresh' && method === 'POST')
+        return json(await refreshJob(store, current, jobId))
+      if (action === 'import' && method === 'POST') {
+        const input = await body(
+          request,
+          z.object({
+            files: z
+              .array(
+                z.object({
+                  index: z.number().int().min(0),
+                  episodeId: z.string().max(100).optional(),
+                  audioEvidence: z.string().trim().max(2000).default(''),
+                }),
+              )
+              .min(1)
+              .max(100),
+          }),
+        )
+        return json(await importDownload(store, current, jobId, input.files))
+      }
+    }
     if (path === 'history' && method === 'GET') return json(viewingHistory(store, current))
     if (path === 'notifications' && method === 'GET') return json(inbox(store, current))
     if (path === 'notifications/read' && method === 'POST') {
@@ -386,8 +485,15 @@ export async function handleRequest(store: Store, request: Request): Promise<Res
     }
     if (path === 'catalogue' && method === 'GET')
       return json(catalogue(store, current, Object.fromEntries(url.searchParams)))
-    if (path === 'requests' && method === 'GET')
+    if (path === 'requests' && method === 'GET') {
+      const own = requests(store, current)
+      await refreshDownloads(
+        store,
+        current,
+        own.map((r) => r.title.id),
+      )
       return json(requests(store, current, url.searchParams.get('history') === 'true'))
+    }
     if (path === 'requests/allowance' && method === 'GET')
       return json(requestAllowance(store, current))
     if (path === 'list' && method === 'GET')
@@ -468,8 +574,11 @@ export async function handleRequest(store: Store, request: Request): Promise<Res
       return json(requestDetails(store, current, itemId))
     }
     if (resource === 'requests' && action) return fail(404, 'Unknown endpoint.')
-    if (resource === 'requests' && method === 'GET')
+    if (resource === 'requests' && method === 'GET') {
+      requestDetails(store, current, itemId)
+      await refreshDownloads(store, current, [itemId])
       return json(requestDetails(store, current, itemId))
+    }
     if (resource === 'requests' && method === 'POST') {
       const input = await body(
         request,
@@ -550,6 +659,14 @@ export function getStore() {
         allowSignup:
           process.env.LANTERN_ALLOW_SIGNUP === 'true' ||
           (demo && process.env.LANTERN_ALLOW_SIGNUP !== 'false'),
+        prowlarrUrl: process.env.LANTERN_PROWLARR_URL,
+        prowlarrKey: process.env.LANTERN_PROWLARR_KEY,
+        ptPtIndexerId: Number(process.env.LANTERN_PT_PT_INDEXER_ID) || undefined,
+        qbittorrentUrl: process.env.LANTERN_QBITTORRENT_URL,
+        qbittorrentUsername: process.env.LANTERN_QBITTORRENT_USERNAME,
+        qbittorrentPassword: process.env.LANTERN_QBITTORRENT_PASSWORD,
+        downloadRoot: process.env.LANTERN_DOWNLOAD_ROOT,
+        downloadClientPath: process.env.LANTERN_DOWNLOAD_CLIENT_PATH,
         metadataToken: process.env.LANTERN_TMDB_TOKEN,
         metadataLanguage: process.env.LANTERN_METADATA_LANGUAGE,
         metadataCountry: process.env.LANTERN_METADATA_COUNTRY,

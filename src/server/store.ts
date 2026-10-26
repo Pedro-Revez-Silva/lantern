@@ -41,6 +41,16 @@ export type StoreOptions = {
   iptvPlaylist?: string
   iptvGuide?: string
   iptvAllowedOrigins?: string[]
+  /** Isolated fixtures only; public demo profiles never access configured acquisition services. */
+  allowDemoAcquisition?: boolean
+  prowlarrUrl?: string
+  prowlarrKey?: string
+  ptPtIndexerId?: number
+  qbittorrentUrl?: string
+  qbittorrentUsername?: string
+  qbittorrentPassword?: string
+  downloadRoot?: string
+  downloadClientPath?: string
   metadataToken?: string
   metadataLanguage?: string
   metadataCountry?: string
@@ -119,6 +129,28 @@ export class Store {
         id TEXT PRIMARY KEY, title_id TEXT UNIQUE NOT NULL REFERENCES titles(id), status TEXT NOT NULL DEFAULT 'requested',
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
+      CREATE TABLE IF NOT EXISTS acquisition_policies (
+        title_id TEXT PRIMARY KEY REFERENCES titles(id),audio_mode TEXT NOT NULL DEFAULT 'auto',
+        original_language TEXT NOT NULL DEFAULT '',min_height INTEGER NOT NULL DEFAULT 0,
+        max_height INTEGER,note TEXT NOT NULL DEFAULT ''
+      );
+      CREATE TABLE IF NOT EXISTS download_jobs (
+        id TEXT PRIMARY KEY,title_id TEXT NOT NULL REFERENCES titles(id),info_hash TEXT NOT NULL,
+        release_title TEXT NOT NULL,indexer_id INTEGER NOT NULL,indexer_name TEXT NOT NULL,
+        policy TEXT NOT NULL,scope TEXT NOT NULL DEFAULT 'null',state TEXT NOT NULL,progress REAL NOT NULL DEFAULT 0,
+        message TEXT NOT NULL DEFAULT '',selected_by TEXT NOT NULL REFERENCES profiles(id),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(title_id,info_hash)
+      );
+      CREATE TABLE IF NOT EXISTS acquisition_audit (
+        id TEXT PRIMARY KEY,job_id TEXT NOT NULL REFERENCES download_jobs(id),actor_id TEXT NOT NULL REFERENCES profiles(id),
+        action TEXT NOT NULL,details TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE IF NOT EXISTS download_files (
+        job_id TEXT NOT NULL REFERENCES download_jobs(id),file_index INTEGER NOT NULL,file_id TEXT NOT NULL REFERENCES files(id),
+        evidence TEXT NOT NULL,verified_by TEXT NOT NULL REFERENCES profiles(id),PRIMARY KEY(job_id,file_index)
+      );
+      CREATE INDEX IF NOT EXISTS download_jobs_title ON download_jobs(title_id,updated_at);
       CREATE TABLE IF NOT EXISTS acquisition_previews (
         title_id TEXT PRIMARY KEY REFERENCES titles(id),
         status TEXT NOT NULL CHECK(status IN ('requested','searching','downloading','validating','failed')),

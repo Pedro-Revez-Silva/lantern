@@ -35,13 +35,21 @@ export function requestDescription(request: RequestItem) {
     case 'withdrawn':
       return 'Your interest is withdrawn. Your history and other people’s requests are kept.'
     case 'searching':
-      return 'Demo: looking for a suitable release.'
+      return request.simulated
+        ? 'Demo: looking for a suitable release.'
+        : request.acquisition?.message || 'A release is being prepared for the downloader.'
     case 'downloading':
-      return 'Demo: a download is in progress.'
+      return request.simulated
+        ? 'Demo: a download is in progress.'
+        : request.acquisition?.message || 'A download is in progress.'
     case 'validating':
-      return 'Demo: checking the downloaded files before playback.'
+      return request.simulated
+        ? 'Demo: checking the downloaded files before playback.'
+        : request.acquisition?.message || 'Downloaded files are awaiting review.'
     case 'failed':
-      return 'Demo: the download was interrupted. You can try the demo request again.'
+      return request.simulated
+        ? 'Demo: the download was interrupted. You can try the demo request again.'
+        : request.acquisition?.message || 'The acquisition needs administrator attention.'
     default:
       return request.simulated
         ? 'Demo: queued for another attempt.'

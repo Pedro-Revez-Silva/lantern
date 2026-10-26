@@ -1,3 +1,4 @@
+import { acquisitionMissing } from './acquisition-config.ts'
 import { createReadStream } from 'node:fs'
 import { readdir, realpath, stat, readFile } from 'node:fs/promises'
 import { basename, dirname, extname, resolve, relative, isAbsolute } from 'node:path'
@@ -27,6 +28,7 @@ export async function permittedPath(store: Store, path: string) {
   }
   const roots = [
     store.options.mediaRoot,
+    store.options.downloadRoot,
     store.options.demo ? store.options.demoRoot : undefined,
   ].filter((r): r is string => Boolean(r))
   for (const root of roots) {
@@ -83,12 +85,16 @@ export async function scanLibrary(store: Store) {
   const root = await realpath(store.options.mediaRoot).catch(() =>
     fail(400, 'The configured library folder is unavailable.'),
   )
+  const downloadRoot = store.options.downloadRoot
+    ? await realpath(store.options.downloadRoot).catch(() => null)
+    : null
   const candidates: string[] = []
   async function walk(directory: string, depth = 0) {
     if (depth > 12) return
     for (const entry of await readdir(directory, { withFileTypes: true })) {
       if (entry.name.startsWith('.') || entry.isSymbolicLink()) continue
       const path = resolve(directory, entry.name)
+      if (downloadRoot && inside(downloadRoot, path)) continue
       if (entry.isDirectory()) await walk(path, depth + 1)
       else if (entry.isFile() && mimeTypes[extname(path).toLowerCase()]) candidates.push(path)
       if (candidates.length > 500)
@@ -236,7 +242,7 @@ export function libraryStatus(store: Store): LibraryStatus {
     titles: store.one('SELECT COUNT(*) count FROM titles')!.count,
     lastScan: store.one("SELECT value FROM settings WHERE key='last_scan'")?.value ?? null,
     demoMediaReady: Boolean(store.one("SELECT id FROM files WHERE source='demo' AND present=1")),
-    acquisition: 'not-configured',
+    acquisition: acquisitionMissing(store.options).length === 0 ? 'configured' : 'not-configured',
     playback: 'direct',
     subtitleLanguages: ['en', 'pt-PT'],
   }

@@ -1,3 +1,4 @@
+import { acquisitionMissing } from './acquisition-config.ts'
 import { recordViewing } from './history.ts'
 import { existsSync } from 'node:fs'
 import type {
@@ -92,6 +93,7 @@ export function bootstrap(store: Store, device: string | null): Bootstrap {
     activeProfile: availableProfiles.find((p) => p.id === current) ?? null,
     demo: Boolean(store.options.demo),
     jellyfinMigration: Boolean(store.options.jellyfinUrl),
+    acquisition: acquisitionMissing(store.options).length === 0,
     allowSignup: Boolean(store.options.allowSignup),
   }
 }
@@ -654,7 +656,43 @@ export function requests(store: Store, profile: Profile, includeWithdrawn = fals
         state: decision?.state ?? 'approved',
         note: decision?.note ?? '',
       }
-      const preview = store.one('SELECT * FROM acquisition_previews WHERE title_id=?', title.id)
+      const jobs = store
+        .all(
+          'SELECT * FROM download_jobs WHERE title_id=? ORDER BY updated_at DESC,rowid DESC',
+          title.id,
+        )
+        .filter((j) => {
+          const scope: number[] | null = JSON.parse(j.scope)
+          return (
+            title.kind === 'movie' ||
+            seasons == null ||
+            scope == null ||
+            scope.some((s) => seasons.includes(s))
+          )
+        })
+      const native = jobs.find((j) => j.state !== 'imported') ?? jobs[0]
+      const importedMissing =
+        native?.state === 'imported' &&
+        store
+          .all(
+            'SELECT f.path,f.present FROM download_files d JOIN files f ON f.id=d.file_id WHERE d.job_id=?',
+            native.id,
+          )
+          .some((f) => !f.present || !existsSync(f.path))
+      const nativeStage = native
+        ? ['unknown', 'failed'].includes(native.state)
+          ? 'failed'
+          : native.state === 'submitting'
+            ? 'searching'
+            : native.state === 'imported'
+              ? importedMissing
+                ? 'failed'
+                : null
+              : native.state
+        : null
+      const preview = !native
+        ? store.one('SELECT * FROM acquisition_previews WHERE title_id=?', title.id)
+        : null
       const firstRequest =
         store.one(
           "SELECT MIN(occurred_at) first_at FROM request_events WHERE title_id=? AND profile_id=? AND kind='requested'",
@@ -677,17 +715,29 @@ export function requests(store: Store, profile: Profile, includeWithdrawn = fals
                 ? 'pending-approval'
                 : review.state === 'declined'
                   ? 'declined'
-                  : ((preview?.status ??
+                  : ((nativeStage ??
+                      preview?.status ??
                       (availability === 'partial' ? 'partial' : 'requested')) as RequestStatus),
           progress:
             !interest.withdrawn &&
             availability !== 'ready' &&
             review.state === 'approved' &&
-            preview?.status === 'downloading'
-              ? preview.progress
+            (nativeStage === 'downloading' || preview?.status === 'downloading')
+              ? native
+                ? Math.round(native.progress * 100)
+                : (preview?.progress ?? null)
               : null,
+          acquisition: native
+            ? {
+                message: importedMissing
+                  ? 'Previously imported media is no longer available. Your request and history are retained for another acquisition.'
+                  : native.message,
+                connected: true,
+              }
+            : null,
           simulated: availability !== 'ready' && review.state === 'approved' && Boolean(preview),
           canSimulate: Boolean(
+            !native &&
             store.options.demo &&
             profile.accountId === 'demo-household' &&
             profile.isManager &&

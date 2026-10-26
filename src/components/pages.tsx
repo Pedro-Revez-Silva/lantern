@@ -29,6 +29,7 @@ import { Artwork, Availability, Meta, Shelf, TitleActions, TitleCard } from './m
 import { Empty, ErrorState, Loading, Modal, timeLabel } from './ui'
 import { CreateProfile, ProtectProfile } from './auth'
 import { ProviderDiscovery, MetadataCredit, SeasonLoader, MetadataManager } from './discovery'
+import { AcquisitionPanel } from './acquisition'
 import { ReportProblem } from './activity'
 import { EpisodeWatched, PersonalMediaActions } from './personal-media'
 
@@ -550,8 +551,9 @@ function TitleContent({ id }: { id: string }) {
             </p>
             {!t.available && (
               <p>
-                Requesting records your interest. Acquisition services are not connected in this
-                preview.
+                {app.data?.acquisition
+                  ? 'Requesting records your interest. An administrator can review and dispatch a suitable release.'
+                  : 'Requesting records your interest. Acquisition services are not connected in this preview.'}
               </p>
             )}
           </div>
@@ -593,6 +595,7 @@ function TitleContent({ id }: { id: string }) {
             <MetadataCredit />
           </section>
         )}
+        {isAdmin && <AcquisitionPanel key={`acquisition:${t.id}`} title={t} />}
         {isAdmin && <MetadataManager key={t.id} title={t} />}
         {isAdmin && (
           <form onSubmit={classify} className="classification-form">
@@ -846,7 +849,9 @@ function LibraryContent() {
             <div>
               <h3>Acquisition</h3>
               <p>
-                Requests are saved locally. No download or acquisition service receives them yet.
+                {app.data?.acquisition
+                  ? 'Requests are native to Lantern. Administrators can review policy-compliant Prowlarr releases and track them through qBittorrent.'
+                  : 'Requests are saved locally. No download or acquisition service receives them yet.'}
               </p>
             </div>
             <span className="setting-badge neutral">Not connected</span>

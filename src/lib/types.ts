@@ -126,6 +126,7 @@ export type RequestItem = {
   alsoWanted: number
   progress: number | null
   simulated: boolean
+  acquisition: { message: string; connected: boolean } | null
   canSimulate: boolean
   events: RequestEvent[]
   seasons: number[] | null
@@ -181,6 +182,7 @@ export type Bootstrap = {
   profiles: Profile[]
   activeProfile: Profile | null
   demo: boolean
+  acquisition: boolean
   jellyfinMigration: boolean
   allowSignup: boolean
 }
@@ -231,7 +233,50 @@ export type LibraryStatus = {
   titles: number
   lastScan: string | null
   demoMediaReady: boolean
-  acquisition: 'not-configured'
+  acquisition: 'configured' | 'not-configured'
   playback: 'direct'
   subtitleLanguages: string[]
+}
+
+export type AcquisitionPolicy = {
+  mode: 'auto' | 'pt-PT'
+  audio: 'pt-PT' | 'original' | 'blocked'
+  originalLanguage: string
+  minHeight: number
+  maxHeight: number | null
+  reasons: string[]
+  signature: string
+  note: string
+}
+export type ReleaseCandidate = {
+  id: string
+  name: string
+  indexer: string
+  size: number
+  seeders: number | null
+  height: number | null
+  rejected: string[]
+  warnings: string[]
+  evidence: string[]
+}
+export type DownloadJob = {
+  id: string
+  titleId: string
+  titleName: string
+  name: string
+  indexer: string
+  state: 'submitting' | 'unknown' | 'downloading' | 'validating' | 'imported' | 'failed'
+  progress: number
+  message: string
+  updatedAt: string
+  policy: AcquisitionPolicy
+  files?: { index: number; name: string; size: number; complete: boolean; imported: boolean }[]
+}
+export type AcquisitionContext = {
+  configured: boolean
+  missing: string[]
+  policy: AcquisitionPolicy
+  approvedInterest: boolean
+  requestedSeasons: number[] | null
+  jobs: DownloadJob[]
 }

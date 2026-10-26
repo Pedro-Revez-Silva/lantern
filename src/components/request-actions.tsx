@@ -138,7 +138,9 @@ function RequestDialog({
             is available.
           </p>
           <p className="request-connection-note">
-            Acquisition is not connected in this PoC. Saving a request does not start a download.
+            {app.data?.acquisition
+              ? 'An administrator selects a release after checking the acquisition policy. Saving your interest does not start a download automatically.'
+              : 'Acquisition is not connected in this PoC. Saving a request does not start a download.'}
           </p>
           <div className="modal-actions">
             <button className="button secondary" onClick={onClose}>
@@ -246,7 +248,9 @@ function RequestDialog({
             </p>
           )}
           <p className="request-connection-note">
-            PoC · This saves your request. Acquisition is not connected yet.
+            {app.data?.acquisition
+              ? 'This saves your request. Approved requests can be dispatched by an administrator after release review.'
+              : 'PoC · This saves your request. Acquisition is not connected yet.'}
           </p>
           {error && (
             <p className="form-error" role="alert">
