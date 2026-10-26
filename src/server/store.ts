@@ -116,6 +116,25 @@ export class Store {
         id TEXT PRIMARY KEY, title_id TEXT NOT NULL REFERENCES titles(id), season INTEGER NOT NULL, number INTEGER NOT NULL,
         name TEXT NOT NULL, UNIQUE(title_id,season,number)
       );
+      CREATE TABLE IF NOT EXISTS series_sources (
+        id TEXT PRIMARY KEY,title_id TEXT NOT NULL REFERENCES titles(id),kind TEXT NOT NULL,indexer_id INTEGER NOT NULL DEFAULT 0,
+        release_group TEXT NOT NULL DEFAULT '',name TEXT NOT NULL,mode TEXT NOT NULL,evidence TEXT NOT NULL,
+        revision TEXT NOT NULL,actor_id TEXT NOT NULL REFERENCES profiles(id),updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(title_id,kind,indexer_id,release_group)
+      );
+      CREATE TABLE IF NOT EXISTS episode_aliases (
+        source_id TEXT NOT NULL REFERENCES series_sources(id),season INTEGER NOT NULL,number INTEGER NOT NULL,
+        episode_id TEXT REFERENCES episodes(id),evidence TEXT NOT NULL,PRIMARY KEY(source_id,season,number)
+      );
+      CREATE TABLE IF NOT EXISTS series_source_seasons (
+        source_id TEXT NOT NULL REFERENCES series_sources(id),season INTEGER NOT NULL,episode_count INTEGER NOT NULL,
+        evidence TEXT NOT NULL,PRIMARY KEY(source_id,season)
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS episode_aliases_target ON episode_aliases(source_id,episode_id) WHERE episode_id IS NOT NULL;
+      CREATE TABLE IF NOT EXISTS series_matching_audit (
+        id TEXT PRIMARY KEY,title_id TEXT NOT NULL REFERENCES titles(id),source_id TEXT NOT NULL REFERENCES series_sources(id),
+        actor_id TEXT NOT NULL REFERENCES profiles(id),action TEXT NOT NULL,details TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
       CREATE TABLE IF NOT EXISTS files (
         id TEXT PRIMARY KEY, title_id TEXT NOT NULL REFERENCES titles(id), episode_id TEXT REFERENCES episodes(id),
         path TEXT NOT NULL, mime TEXT NOT NULL, duration REAL NOT NULL DEFAULT 0, resolution TEXT,
@@ -125,6 +144,11 @@ export class Store {
       CREATE TABLE IF NOT EXISTS subtitles (
         id TEXT PRIMARY KEY, file_id TEXT NOT NULL REFERENCES files(id), path TEXT NOT NULL, language TEXT NOT NULL,
         label TEXT NOT NULL, UNIQUE(file_id,path)
+      );
+      CREATE TABLE IF NOT EXISTS file_episode_sources (
+        file_id TEXT PRIMARY KEY REFERENCES files(id),source_id TEXT REFERENCES series_sources(id),source_revision TEXT,
+        source_season INTEGER,source_episode INTEGER,episode_id TEXT NOT NULL REFERENCES episodes(id),
+        evidence TEXT NOT NULL,origin TEXT NOT NULL,actor_id TEXT REFERENCES profiles(id),created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
       CREATE TABLE IF NOT EXISTS interests (
         id TEXT PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profiles(id), title_id TEXT NOT NULL REFERENCES titles(id),

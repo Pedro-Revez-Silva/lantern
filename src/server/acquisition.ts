@@ -2,26 +2,35 @@ import { existsSync } from 'node:fs'
 import { realpath, stat } from 'node:fs/promises'
 import { resolve, relative, isAbsolute, extname } from 'node:path'
 import { spawn } from 'node:child_process'
-import type {
-  AcquisitionContext,
-  AcquisitionPolicy,
-  DownloadJob,
-  Profile,
-  ReleaseCandidate,
-} from '../lib/types.ts'
+import type { AcquisitionContext, DownloadJob, Profile, ReleaseCandidate } from '../lib/types.ts'
 import { Store, id, digest, fail, HttpError, type Row } from './store.ts'
 import { titleDto, titleRow, requireManager, visible } from './domain.ts'
 import { acquisitionPolicy, assessRelease, audioLanguageMatches } from './acquisition-policy.ts'
 import { acquisitionMissing } from './acquisition-config.ts'
 import { resolutionHeight } from './media-quality.ts'
 import { prowlarr, qbJson, downloadArtifact, addTorrent } from './acquisition-connectors.ts'
-import { checkpoint, executionSignal, linkDownload } from './execution.ts'
+import { checkpoint, executionSignal, linkDownload, isBackgroundExecution } from './execution.ts'
+import { LOCAL_MEDIA_FORMATS } from './media-paths.ts'
+import {
+  seriesReleaseMatch,
+  matchDownloadedEpisode,
+  sourceNumbers,
+  SERIES_WARNING,
+} from './series-matching.ts'
 
 const caches = new WeakMap<
   Store,
   Map<string, { titleId: string; release: Row; policy: string; expires: number }>
 >()
 const refreshing = new WeakMap<Store, Map<string, { until: number; pending: Promise<void> }>>()
+export function retainReleaseCandidate(store: Store, key: string) {
+  const cache = caches.get(store),
+    entry = cache?.get(key)
+  if (entry) {
+    cache!.delete(key)
+    cache!.set(key, { ...entry, expires: Date.now() + 900000 })
+  }
+}
 export const acquisitionConfiguration = (store: Store) => acquisitionMissing(store.options)
 export function requireAcquisitionAdmin(store: Store, profile: Profile) {
   requireManager(store, profile, true)
@@ -106,6 +115,7 @@ export async function searchReleases(
   profile: Profile,
   titleId: string,
   query?: string,
+  indexerId?: number,
 ) {
   requireAcquisitionAdmin(store, profile)
   const title = acquisitionTitle(store, profile, titleId),
@@ -121,7 +131,7 @@ export async function searchReleases(
     if (!store.options.ptPtIndexerId)
       fail(409, 'Configure the PT-PT Prowlarr indexer ID before searching PT-PT acquisitions.')
     params.set('indexerIds', String(store.options.ptPtIndexerId))
-  }
+  } else if (indexerId) params.set('indexerIds', String(indexerId))
   const [raw, releases] = await Promise.all([
     prowlarr(store, 'api/v1/indexer'),
     prowlarr(store, `api/v1/search?${params}`),
@@ -140,10 +150,23 @@ export async function searchReleases(
       (raw as Row[]).find((i) => i.id === release.indexerId),
       store.options.ptPtIndexerId,
     )
+    let series: ReturnType<typeof seriesReleaseMatch> | undefined
+    if (title.kind === 'series') {
+      series = seriesReleaseMatch(store, titleId, release, approvedScope(store, titleId).seasons)
+      if (series.automatic) {
+        candidate.warnings = candidate.warnings.filter((w) => w !== SERIES_WARNING)
+        candidate.evidence.push(series.message)
+      } else candidate.warnings.push(series.message)
+    }
     const key = id()
     if (cache.size >= 400) cache.delete(cache.keys().next().value!)
     cache.set(key, { titleId, release, policy: policy.signature, expires: Date.now() + 900000 })
-    candidates.push({ id: key, ...candidate })
+    candidates.push({
+      id: key,
+      ...candidate,
+      indexerId: release.indexerId,
+      ...(series ? { series } : {}),
+    })
   }
   return {
     policy,
@@ -184,6 +207,12 @@ export async function dispatchRelease(
     store.options.ptPtIndexerId,
   )
   if (assessed.rejected.length) fail(409, assessed.rejected.join(' '))
+  const seriesMatch =
+    title.kind === 'series'
+      ? seriesReleaseMatch(store, titleId, selected.release, approvedScope(store, titleId).seasons)
+      : undefined
+  if (seriesMatch?.automatic)
+    assessed.warnings = assessed.warnings.filter((w) => w !== SERIES_WARNING)
   if (assessed.warnings.length && evidence.trim().length < 5)
     fail(400, 'Record release-language/season evidence before dispatching this candidate.')
   const scope = approvedScope(store, titleId)
@@ -201,6 +230,12 @@ export async function dispatchRelease(
     )
       fail(400, 'Choose seasons covered by an active approved request.')
     if (scope.seasons != null && seasons == null) fail(400, 'Select the requested season scope.')
+    if (
+      seriesMatch?.automatic &&
+      seasons &&
+      seriesMatch.nativeSeasons.some((s) => !seasons!.includes(s))
+    )
+      fail(400, 'The selected native scope does not cover this release.')
   }
   const root = await realpath(store.options.downloadRoot!).catch(() =>
     fail(409, 'The local download root is unavailable. Restore its mapping before dispatch.'),
@@ -262,6 +297,7 @@ export async function dispatchRelease(
       seeders: selected.release.seeders,
     },
     note: [policy.note, evidence.trim()].filter(Boolean).join('\n'),
+    ...(seriesMatch ? { series: seriesMatch } : {}),
   }
   store.transaction(() => {
     if (
@@ -469,6 +505,18 @@ export async function downloadDetails(store: Store, profile: Profile, jobId: str
         name: String(f.name).slice(0, 500),
         size: Number(f.size) || 0,
         complete: Number(f.progress) >= 1,
+        selected: Number(f.priority) > 0,
+        ...(store.one('SELECT kind FROM titles WHERE id=?', job.title_id)?.kind === 'series'
+          ? (() => {
+              const match = matchDownloadedEpisode(
+                store,
+                job.title_id,
+                JSON.parse(job.policy).release ?? {},
+                String(f.name),
+              )
+              return { suggestedEpisodeId: match.episodeId, matchingMessage: match.message }
+            })()
+          : {}),
         imported: store
           .all(
             'SELECT f.path FROM download_files d JOIN files f ON f.id=d.file_id WHERE d.job_id=? AND d.file_index=? AND f.present=1',
@@ -485,7 +533,19 @@ async function inspect(store: Store, path: string): Promise<Row> {
   return new Promise((resolveResult, reject) => {
     const child = spawn(
       'ffprobe',
-      ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', path],
+      [
+        '-v',
+        'error',
+        '-protocol_whitelist',
+        'file,pipe',
+        '-format_whitelist',
+        LOCAL_MEDIA_FORMATS,
+        '-show_streams',
+        '-show_format',
+        '-of',
+        'json',
+        path,
+      ],
       { stdio: ['ignore', 'pipe', 'ignore'] },
     )
     let output = '',
@@ -662,11 +722,29 @@ export async function importDownload(
       evidence: proven
         ? `Explicit audio stream language: ${tags.join(', ')}.`
         : mapping.audioEvidence.trim(),
+      numbering:
+        title.kind === 'series'
+          ? matchDownloadedEpisode(store, title.id, JSON.parse(job.policy).release ?? {}, file.name)
+          : null,
     })
   }
   if (acquisitionPolicy(store, titleRow(store, profile, title.id)).signature !== policy.signature)
     fail(409, 'The policy changed during inspection. Review the files again.')
   checkpoint(store)
+  if (isBackgroundExecution() && title.kind === 'series') {
+    const current = approvedScope(store, title.id)
+    if (
+      !current.approved ||
+      prepared.some(
+        (f) =>
+          current.seasons != null &&
+          !current.seasons.includes(
+            store.one('SELECT season FROM episodes WHERE id=?', f.episodeId)!.season,
+          ),
+      )
+    )
+      fail(409, 'The approved season scope changed during validation.')
+  }
   store.transaction(() => {
     for (const file of prepared) {
       store.run(
@@ -692,8 +770,28 @@ export async function importDownload(
           audioEvidence: file.evidence,
           quality: file.height,
           policy: policy.signature,
+          numbering: file.numbering,
         }),
       )
+      if (file.episodeId) {
+        const numbering = file.numbering,
+          raw = sourceNumbers(String(files.find((f) => f.index === file.index)?.name || '')),
+          matches = numbering?.episodeId === file.episodeId
+        store.run(
+          'INSERT OR IGNORE INTO file_episode_sources (file_id,source_id,source_revision,source_season,source_episode,episode_id,evidence,origin,actor_id) VALUES (?,?,?,?,?,?,?,?,?)',
+          file.fileId,
+          matches ? (numbering.sourceId ?? null) : null,
+          matches ? (numbering.sourceRevision ?? null) : null,
+          matches ? numbering.sourceSeason : raw.kind === 'episode' ? raw.season : null,
+          matches ? numbering.sourceEpisode : raw.kind === 'episode' ? raw.number : null,
+          file.episodeId,
+          matches
+            ? numbering.message
+            : 'Explicit per-file native episode selection; no reusable source rule was inferred.',
+          'download',
+          profile.id,
+        )
+      }
       store.run(
         'INSERT INTO download_files (job_id,file_index,file_id,evidence,verified_by) VALUES (?,?,?,?,?) ON CONFLICT(job_id,file_index) DO UPDATE SET evidence=excluded.evidence,verified_by=excluded.verified_by',
         jobId,
@@ -774,6 +872,16 @@ export async function reviewDownloadPolicy(
       JSON.stringify({
         ...policy,
         release: old.release,
+        ...(title.kind === 'series'
+          ? {
+              series: seriesReleaseMatch(
+                store,
+                title.id,
+                old.release,
+                approvedScope(store, title.id).seasons,
+              ),
+            }
+          : {}),
         note: [policy.note, evidence.trim()].filter(Boolean).join('\n'),
       }),
       jobId,

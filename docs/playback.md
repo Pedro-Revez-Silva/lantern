@@ -1,6 +1,6 @@
 # Native movie and series playback
 
-Lantern owns playback sessions independently of Jellyfin. A session is bound to a native file, source fingerprint, active profile and device. Title age restrictions and current physical roots are checked again for every manifest, segment, caption and original/remux response. A changed file or profile requires reopening playback. Sessions expire after 30 minutes without resource activity; each device has four active slots, with 256 per server. Stream URLs contain opaque IDs, never physical paths.
+Lantern owns playback sessions independently of Jellyfin. A session is bound to a native file, source fingerprint, active profile and device. Title age restrictions and current physical roots are checked again for every manifest, segment, caption and original/remux response. File decoders accept supported media containers and local file/pipe protocols; nested playlists/concat scripts are rejected. A permitted filename does not authorize secondary filesystem references. A changed file or profile requires reopening playback. Sessions expire after 30 minutes without resource activity; each device has four active slots, with 256 per server. Stream URLs contain opaque IDs, never physical paths.
 
 ## Modes and preferences
 

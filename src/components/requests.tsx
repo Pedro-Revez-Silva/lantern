@@ -21,6 +21,7 @@ import {
   eventLabel,
   requestDate,
   requestDescription,
+  requestEpisode,
   requestStages,
   statusLabel,
 } from '../lib/requests'
@@ -229,11 +230,12 @@ function RequestsContent() {
                 <p className="request-short-description">{requestDescription(r)}</p>
               </div>
               <div className="request-row-actions">
-                {r.title.available && r.status !== 'withdrawn' ? (
+                {(r.title.kind === 'movie' ? r.title.available : !!requestEpisode(r)) &&
+                r.status !== 'withdrawn' ? (
                   <Link
                     to="/watch/$id"
                     params={{ id: r.title.id }}
-                    search={{ episode: undefined }}
+                    search={{ episode: requestEpisode(r) }}
                     className="button secondary compact"
                   >
                     <Play size={15} fill="currentColor" />
@@ -361,19 +363,22 @@ function RequestDetail({ id }: { id: string }) {
           <p>{requestDescription(request)}</p>
           <DownloadProgress request={request} />
           <div className="request-detail-actions">
-            {request.title.available && request.status !== 'withdrawn' && (
-              <Link
-                to="/watch/$id"
-                params={{ id }}
-                search={{ episode: undefined }}
-                className="button primary"
-              >
-                <Play size={17} fill="currentColor" />
-                {request.title.sample && request.title.kind === 'movie'
-                  ? 'Play trailer'
-                  : 'Watch now'}
-              </Link>
-            )}
+            {(request.title.kind === 'movie'
+              ? request.title.available
+              : !!requestEpisode(request)) &&
+              request.status !== 'withdrawn' && (
+                <Link
+                  to="/watch/$id"
+                  params={{ id }}
+                  search={{ episode: requestEpisode(request) }}
+                  className="button primary"
+                >
+                  <Play size={17} fill="currentColor" />
+                  {request.title.sample && request.title.kind === 'movie'
+                    ? 'Play trailer'
+                    : 'Watch now'}
+                </Link>
+              )}
             <RequestButton
               title={request.title}
               label="Request again"

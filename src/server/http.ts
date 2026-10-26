@@ -61,6 +61,12 @@ import {
 } from './acquisition.ts'
 import { updateAcquisitionPolicy } from './acquisition-policy.ts'
 import {
+  matchingContext,
+  saveSeriesSource,
+  saveEpisodeAlias,
+  saveSourceSeason,
+} from './series-matching.ts'
+import {
   automationStatus,
   configureAutomation,
   retryBackgroundJob,
@@ -357,6 +363,56 @@ export async function handleRequest(store: Store, request: Request): Promise<Res
     if (seasonMatch && method === 'POST') {
       rateLimit(`metadata-season:${current.accountId}`)
       return json(await loadSeason(store, current, seasonMatch[1], Number(seasonMatch[2])))
+    }
+    const matching = /^series\/([^/]+)\/matching(?:\/(sources|aliases|seasons))?$/.exec(path)
+    if (matching) {
+      requireAcquisitionAdmin(store, current)
+      const title = titleRow(store, current, matching[1])
+      if (title.kind !== 'series') fail(400, 'Episode numbering belongs to a series.')
+      if (method === 'GET' && !matching[2]) return json(matchingContext(store, title.id))
+      if (method === 'POST' && matching[2] === 'sources') {
+        const input = await body(
+          request,
+          z.object({
+            kind: z.enum(['library', 'prowlarr']),
+            indexerId: z.number().int().min(0).max(2147483647),
+            group: z
+              .string()
+              .max(40)
+              .regex(/^(?:[a-z][a-z0-9-]{0,39})?$/i)
+              .default(''),
+            name: z.string().trim().min(1).max(80),
+            mode: z.enum(['review', 'native', 'aliases']),
+            evidence: z.string().trim().min(5).max(2000),
+          }),
+        )
+        return json(saveSeriesSource(store, title, current.id, input))
+      }
+      if (method === 'POST' && matching[2] === 'aliases') {
+        const input = await body(
+          request,
+          z.object({
+            sourceId: z.string().max(100),
+            season: z.number().int().min(0).max(1000),
+            number: z.number().int().min(0).max(9999),
+            episodeId: z.string().max(100).nullable(),
+            evidence: z.string().trim().min(5).max(2000),
+          }),
+        )
+        return json(saveEpisodeAlias(store, title.id, current.id, input))
+      }
+      if (method === 'POST' && matching[2] === 'seasons') {
+        const input = await body(
+          request,
+          z.object({
+            sourceId: z.string().max(100),
+            season: z.number().int().min(0).max(1000),
+            episodeCount: z.number().int().min(1).max(500),
+            evidence: z.string().trim().min(5).max(2000),
+          }),
+        )
+        return json(saveSourceSeason(store, title.id, current.id, input))
+      }
     }
     const acquisitionMatch = /^acquisition\/([^/]+)(?:\/(search|dispatch|policy))?$/.exec(path)
     if (acquisitionMatch) {

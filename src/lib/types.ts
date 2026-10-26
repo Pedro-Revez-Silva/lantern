@@ -269,17 +269,46 @@ export type AcquisitionPolicy = {
   reasons: string[]
   signature: string
   note: string
+  matchingSignature?: string
+}
+export type SeriesSource = {
+  id: string
+  kind: 'library' | 'prowlarr'
+  indexerId: number
+  group: string
+  name: string
+  mode: 'review' | 'native' | 'aliases'
+  evidence: string
+  revision: string
+  aliases: { season: number; number: number; episodeId: string | null; evidence: string }[]
+  seasons: { season: number; episodeCount: number; evidence: string }[]
+}
+export type SeriesMatch = {
+  sourceId: string | null
+  revision: string | null
+  sourceName: string
+  automatic: boolean
+  message: string
+  nativeSeasons: number[]
+  episodeIds: string[]
+  sourceSeasons: number[]
+}
+export type SeriesMatching = {
+  sources: SeriesSource[]
+  audit: { action: string; details: string; createdAt: string }[]
 }
 export type ReleaseCandidate = {
   id: string
   name: string
   indexer: string
+  indexerId?: number
   size: number
   seeders: number | null
   height: number | null
   rejected: string[]
   warnings: string[]
   evidence: string[]
+  series?: SeriesMatch
 }
 export type DownloadJob = {
   id: string
@@ -292,7 +321,16 @@ export type DownloadJob = {
   message: string
   updatedAt: string
   policy: AcquisitionPolicy
-  files?: { index: number; name: string; size: number; complete: boolean; imported: boolean }[]
+  files?: {
+    index: number
+    name: string
+    size: number
+    complete: boolean
+    imported: boolean
+    selected?: boolean
+    suggestedEpisodeId?: string | null
+    matchingMessage?: string
+  }[]
 }
 export type AcquisitionContext = {
   configured: boolean

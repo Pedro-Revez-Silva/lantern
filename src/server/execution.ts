@@ -21,6 +21,9 @@ export function executionSignal(store: Store, milliseconds: number) {
 export function linkDownload(id: string) {
   execution.getStore()?.linkDownload(id)
 }
+export function isBackgroundExecution() {
+  return !!execution.getStore()
+}
 export function withExecution<T>(context: Execution, action: () => Promise<T>) {
   return execution.run(context, action)
 }

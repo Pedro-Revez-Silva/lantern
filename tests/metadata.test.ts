@@ -19,6 +19,7 @@ import {
 import { discover, importMetadata, loadSeason } from '../src/server/metadata.ts'
 import { handleRequest } from '../src/server/http.ts'
 import { scanLibrary } from '../src/server/library.ts'
+import { saveSeriesSource } from '../src/server/series-matching.ts'
 
 async function fixture(t: TestContext) {
   const calls: { path: string; query: URLSearchParams; authorization?: string }[] = []
@@ -286,6 +287,15 @@ test('scanner reuses provider episode identities so files, requests and progress
   const dir = await media(t)
   store.options.mediaRoot = dir
   await writeFile(join(dir, 'Shared Seasons S01E01.mp4'), 'ffprobe-unreadable-presence-fixture')
+  await assert.rejects(scanLibrary(store), /Review library source numbering/)
+  saveSeriesSource(store, titleRow(store, pedro, title.id), pedro.id, {
+    kind: 'library',
+    indexerId: 0,
+    group: '',
+    name: 'Native library metadata',
+    mode: 'native',
+    evidence: 'These filenames use the provider episode order.',
+  })
   await scanLibrary(store)
   store.run('UPDATE titles SET name=? WHERE id=?', 'Localized title', title.id)
   await scanLibrary(store)

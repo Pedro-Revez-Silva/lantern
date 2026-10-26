@@ -8,6 +8,7 @@ import type {
   Title,
 } from '../lib/types'
 import { ErrorState, Loading } from './ui'
+import { SeriesMatchingPanel } from './series-matching'
 
 const bytes = (n: number) =>
   n >= 1073741824
@@ -75,6 +76,9 @@ export function AcquisitionPanel({ title }: { title: Title }) {
         </p>
       )}
       {!data.approvedInterest && <p>An active approved request is required before dispatch.</p>}
+      {title.kind === 'series' && app.profile?.accountId !== 'demo-household' && (
+        <SeriesMatchingPanel title={title} />
+      )}
       <form className="release-search" onSubmit={search}>
         <label>
           Release search
@@ -242,6 +246,7 @@ function Candidate({
         {candidate.indexer} · {bytes(candidate.size)} ·{' '}
         {candidate.seeders == null ? 'Unknown seed count' : `${candidate.seeders} seeders`}
       </p>
+      {candidate.indexerId != null && <small>Prowlarr indexer {candidate.indexerId}</small>}
       {candidate.evidence.map((e) => (
         <p className="release-evidence" key={e}>
           {e}
@@ -393,13 +398,14 @@ function ImportFile({
   file: NonNullable<DownloadJob['files']>[number]
 }) {
   const app = useApp(),
-    [episode, setEpisode] = useState(''),
+    [episode, setEpisode] = useState(file.suggestedEpisodeId ?? ''),
     [evidence, setEvidence] = useState(''),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
   return (
     <div className="download-file">
       <strong>{file.name}</strong>
+      {file.matchingMessage && <p>{file.matchingMessage}</p>}
       <p>
         {bytes(file.size)} ·{' '}
         {file.imported ? 'Imported' : file.complete ? 'Downloaded' : 'Incomplete'}

@@ -1,5 +1,6 @@
 import type { AcquisitionPolicy, ReleaseCandidate } from '../lib/types.ts'
 import { Store, digest, fail, type Row } from './store.ts'
+import { matchingSignature, SERIES_WARNING } from './series-matching.ts'
 
 export const normalName = (value: string) =>
   value
@@ -67,6 +68,7 @@ export function acquisitionPolicy(store: Store, title: Row): AcquisitionPolicy {
     maxHeight: override?.max_height ?? null,
     reasons,
     note: override?.note ?? '',
+    ...(title.kind === 'series' ? { matchingSignature: matchingSignature(store, title.id) } : {}),
   }
   return { ...policy, signature: digest(JSON.stringify(policy)) }
 }
@@ -198,10 +200,7 @@ export function assessRelease(
         'Original audio is not explicit in the release name. Record release-page evidence before dispatch.',
       )
   }
-  if (title.kind === 'series')
-    warnings.push(
-      'Confirm the requested season scope. Scene/broadcast numbers require explicit file-to-episode mapping after download.',
-    )
+  if (title.kind === 'series') warnings.push(SERIES_WARNING)
   return {
     name,
     indexer: String(indexer?.name || release.indexer || 'Unknown indexer').slice(0, 100),

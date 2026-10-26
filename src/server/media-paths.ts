@@ -2,6 +2,8 @@ import { realpathSync, statSync, accessSync, constants } from 'node:fs'
 import { relative, isAbsolute } from 'node:path'
 import type { Store } from './store.ts'
 import { fail } from './store.ts'
+// File playback/import accepts containers, not nested playlists or concat scripts.
+export const LOCAL_MEDIA_FORMATS = 'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mpegts,avi'
 export const inside = (root: string, path: string) => {
   const rel = relative(root, path)
   return rel !== '..' && !rel.startsWith('../') && !isAbsolute(rel)

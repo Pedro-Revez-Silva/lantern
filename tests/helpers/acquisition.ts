@@ -36,6 +36,11 @@ export async function fixture(t: TestContext, persistent = false) {
     beforeArtifact: null as null | (() => Promise<void>),
     beforeLogin: null as null | (() => Promise<void>),
     searchFailure: false,
+    searchResults: null as Row[] | null,
+    artifact: torrent,
+    infoHash: hash,
+    torrents: [] as Row[],
+    beforeFiles: null as null | (() => Promise<void>),
     indexers: [
       { id: 7, name: 'PT-PT Indexer', definitionName: 'PT-PT Indexer', enable: true, protocol: 'torrent' },
       { id: 8, name: 'Public', definitionName: 'Other', enable: true, protocol: 'torrent' },
@@ -70,26 +75,28 @@ export async function fixture(t: TestContext, persistent = false) {
       }
       state.searchQueries.push(u.searchParams)
       res.end(
-        JSON.stringify([
-          {
-            guid: 'private-guid',
-            title: state.releaseTitle,
-            indexerId: state.indexerId,
-            tmdbId: state.tmdbId,
-            size: 1000000,
-            seeders: 5,
-            protocol: state.protocol,
-            infoHash: hash,
-            downloadUrl: `http://127.0.0.1:${(server.address() as { port: number }).port}/prowlarr/${state.indexerId}/download?apikey=fixture-prowlarr-key&link=private`,
-          },
-        ]),
+        JSON.stringify(
+          state.searchResults ?? [
+            {
+              guid: 'private-guid',
+              title: state.releaseTitle,
+              indexerId: state.indexerId,
+              tmdbId: state.tmdbId,
+              size: 1000000,
+              seeders: 5,
+              protocol: state.protocol,
+              infoHash: state.infoHash,
+              downloadUrl: `http://127.0.0.1:${(server.address() as { port: number }).port}/prowlarr/${state.indexerId}/download?apikey=fixture-prowlarr-key&link=private`,
+            },
+          ],
+        ),
       )
       return
     }
     if (/^\/prowlarr\/\d+\/download$/.test(u.pathname)) {
       await state.beforeArtifact?.()
       res.setHeader('Content-Type', 'application/x-bittorrent')
-      res.end(torrent)
+      res.end(state.artifact)
       return
     }
     if (u.pathname === '/qb/api/v2/auth/login') {
@@ -106,10 +113,15 @@ export async function fixture(t: TestContext, persistent = false) {
       return
     }
     if (u.pathname === '/qb/api/v2/torrents/info') {
-      res.end(JSON.stringify(state.torrent ? [state.torrent] : []))
+      res.end(
+        JSON.stringify(
+          state.torrents.length ? state.torrents : state.torrent ? [state.torrent] : [],
+        ),
+      )
       return
     }
     if (u.pathname === '/qb/api/v2/torrents/files') {
+      await state.beforeFiles?.()
       res.end(JSON.stringify(state.files))
       return
     }
@@ -121,12 +133,13 @@ export async function fixture(t: TestContext, persistent = false) {
         return
       }
       state.torrent = {
-        hash,
+        hash: state.infoHash,
         progress: 0.25,
         amount_left: 750000,
         state: 'downloading',
         save_path: '/downloads',
       }
+      if (state.torrents.length) state.torrents.push(state.torrent)
       if (state.dropAdd) {
         res.destroy()
         return
@@ -186,7 +199,7 @@ export async function fixture(t: TestContext, persistent = false) {
       maxHeight: null,
       note: '',
     })
-  return { store, pedro, sofia, state, root, req, policy }
+  return { store, pedro, sofia, state, root, req, policy, device }
 }
 export async function video(
   root: string,

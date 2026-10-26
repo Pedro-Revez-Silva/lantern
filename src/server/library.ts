@@ -1,9 +1,10 @@
-import { mediaPath, inside } from './media-paths.ts'
+import { mediaPath, inside, LOCAL_MEDIA_FORMATS } from './media-paths.ts'
 import { checkpoint, executionSignal } from './execution.ts'
+import { sourceNumbers, findSeriesSource, mapSourceEpisode } from './series-matching.ts'
 import { acquisitionMissing } from './acquisition-config.ts'
 import { createReadStream } from 'node:fs'
 import { readdir, realpath, stat, readFile } from 'node:fs/promises'
-import { basename, dirname, extname, resolve, relative, isAbsolute } from 'node:path'
+import { basename, dirname, extname, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
 import { Readable } from 'node:stream'
 import { Store, digest, fail, type Row } from './store.ts'
@@ -31,7 +32,19 @@ export async function probe(
     }
     const child = spawn(
       'ffprobe',
-      ['-v', 'error', '-show_entries', 'format=duration:stream=height', '-of', 'json', path],
+      [
+        '-v',
+        'error',
+        '-protocol_whitelist',
+        'file,pipe',
+        '-format_whitelist',
+        LOCAL_MEDIA_FORMATS,
+        '-show_entries',
+        'format=duration:stream=height',
+        '-of',
+        'json',
+        path,
+      ],
       { stdio: ['ignore', 'pipe', 'ignore'] },
     )
     let output = ''
@@ -99,18 +112,32 @@ export async function scanLibrary(store: Store) {
     year: number
     titleId: string
     fileId: string
-    episode: RegExpExecArray | null
+    episode: { season: number; number: number; index: number } | null
     episodeId: string | null
     subtitles: { path: string; language: string; label: string }[]
     duration: number
     resolution: string | null
+    numbering: {
+      sourceId: string | null
+      revision: string | null
+      season: number
+      number: number
+      evidence: string
+    } | null
   }[] = []
   for (const path of candidates) {
     const verified = await permittedPath(store, path)
     checkpoint(store)
     const info = await probe(verified, executionSignal(store, 10000))
     const filename = basename(path, extname(path))
-    const episode = /[ ._-]S(\d{1,2})E(\d{1,3})\b/i.exec(filename)
+    const marker = /[ ._-](?:S\d{1,3}[ ._-]*E\d{1,4}|\d{1,3}x\d{1,4})/i.exec(filename),
+      numbers = sourceNumbers(filename)
+    if (marker && numbers.kind !== 'episode')
+      fail(409, 'Combined or ambiguous episode files need explicit segment review before scanning.')
+    const episode =
+      marker && numbers.kind === 'episode'
+        ? { season: numbers.season, number: numbers.number, index: marker.index }
+        : null
     const yearMatch = /[ (._-]((?:19|20)\d{2})(?:[ )._-]|$)/.exec(filename)
     const end = episode?.index ?? yearMatch?.index ?? filename.length
     const name =
@@ -142,16 +169,56 @@ export async function scanLibrary(store: Store) {
       existing?.id ??
       `library-${digest(`${name.toLocaleLowerCase()}|${year}|${episode ? 'series' : 'movie'}`).slice(0, 24)}`
     const fileId = `file-${digest(verified).slice(0, 24)}`
-    const episodeId =
+    let episodeId =
       knownFile?.episode_id ??
       (episode
         ? (store.one(
             'SELECT id FROM episodes WHERE title_id=? AND season=? AND number=?',
             titleId,
-            Number(episode[1]),
-            Number(episode[2]),
-          )?.id ?? `${titleId}-s${Number(episode[1])}e${Number(episode[2])}`)
+            episode.season,
+            episode.number,
+          )?.id ?? `${titleId}-s${episode.season}e${episode.number}`)
         : null)
+    let numbering =
+      episode && numbers.kind === 'episode'
+        ? {
+            sourceId: null as string | null,
+            revision: null as string | null,
+            season: numbers.season,
+            number: numbers.number,
+            evidence: knownFile?.episode_id
+              ? 'Existing file binding retained; source numbering was not reinterpreted.'
+              : 'Local catalogue numbering from filename; provider linking remains a separate explicit review.',
+          }
+        : null
+    if (episode && !knownFile?.episode_id) {
+      const source = findSeriesSource(store, titleId, 'library', 0, filename),
+        provider = store.one('SELECT title_id FROM title_metadata WHERE title_id=?', titleId)
+      if (source || provider) {
+        const mapped =
+          (source ? mapSourceEpisode(store, source, episode.season, episode.number) : null) ??
+          fail(
+            409,
+            `Review library source numbering and native metadata for ${name} before scanning. Existing file presence was retained.`,
+          )
+        episodeId = mapped.id
+        numbering = {
+          sourceId: source!.id,
+          revision: source!.revision,
+          season: numbers.kind === 'episode' ? numbers.season : episode.season,
+          number: numbers.kind === 'episode' ? numbers.number : episode.number,
+          evidence:
+            store.one(
+              'SELECT evidence FROM episode_aliases WHERE source_id=? AND season=? AND number=?',
+              source!.id,
+              numbering!.season,
+              numbering!.number,
+            )?.evidence ?? source!.evidence,
+        }
+        episode.season = mapped.season
+        episode.number = mapped.number
+      }
+    }
     const subtitles: { path: string; language: string; label: string }[] = []
     const siblings = await readdir(dirname(path))
     for (const sibling of siblings) {
@@ -174,6 +241,7 @@ export async function scanLibrary(store: Store) {
       episode,
       episodeId,
       subtitles,
+      numbering,
       ...info,
     })
   }
@@ -195,9 +263,9 @@ export async function scanLibrary(store: Store) {
           'INSERT OR IGNORE INTO episodes VALUES (?,?,?,?,?)',
           item.episodeId,
           item.titleId,
-          Number(item.episode[1]),
-          Number(item.episode[2]),
-          `Episode ${Number(item.episode[2])}`,
+          item.episode.season,
+          item.episode.number,
+          `Episode ${item.episode.number}`,
         )
       store.run(
         `INSERT INTO files (id,title_id,episode_id,path,mime,duration,resolution,present,source) VALUES (?,?,?,?,?,?,?,1,'library')
@@ -210,6 +278,18 @@ export async function scanLibrary(store: Store) {
         item.duration,
         item.resolution,
       )
+      if (item.episodeId && item.numbering)
+        store.run(
+          'INSERT OR IGNORE INTO file_episode_sources (file_id,source_id,source_revision,source_season,source_episode,episode_id,evidence,origin) VALUES (?,?,?,?,?,?,?,?)',
+          item.fileId,
+          item.numbering.sourceId,
+          item.numbering.revision,
+          item.numbering.season,
+          item.numbering.number,
+          item.episodeId,
+          item.numbering.evidence,
+          'library',
+        )
       store.run('DELETE FROM subtitles WHERE file_id=?', item.fileId)
       for (const sub of item.subtitles)
         store.run(

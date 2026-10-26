@@ -1,6 +1,6 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, writeFile, readFile, rm, rename, utimes } from 'node:fs/promises'
+import { mkdir, mkdtemp, writeFile, readFile, rm, rename, utimes, symlink } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -417,6 +417,105 @@ test('software conversion makes a local HEVC source decodable as H.264 and prese
   ])
   assert.equal(JSON.parse(output.stdout).streams[0].codec_name, 'h264')
   assert.equal(JSON.parse(output.stdout).streams[0].r_frame_rate, '25/1')
+})
+
+test('an allowed filename cannot make playback follow a playlist to media outside its authorized root', async (t) => {
+  const { store, pedro, device, path, root, media } = await fixture(t)
+  const outside = join(root, 'outside.ts'),
+    wrapper = join(media, 'wrapper.mp4')
+  await run('ffmpeg', [
+    '-v',
+    'error',
+    '-i',
+    path,
+    '-t',
+    '1',
+    '-map',
+    '0:v:0',
+    '-map',
+    '0:a:0',
+    '-c',
+    'copy',
+    '-f',
+    'mpegts',
+    '-y',
+    outside,
+  ])
+  await symlink(outside, join(media, 'link.ts'))
+  await writeFile(wrapper, "ffconcat version 1.0\nfile 'link.ts'\nduration 1.0\n")
+  const unrestricted = await run('ffprobe', [
+    '-v',
+    'error',
+    '-protocol_whitelist',
+    'file,pipe',
+    '-show_format',
+    '-of',
+    'json',
+    wrapper,
+  ])
+  assert.equal(JSON.parse(unrestricted.stdout).format.format_name, 'concat')
+  store.run(
+    'INSERT INTO files (id,title_id,path,mime,duration,resolution) VALUES (?,?,?,?,?,?)',
+    'playlist-wrapper',
+    'sintel',
+    wrapper,
+    'video/mp4',
+    1,
+    '720p',
+  )
+  await assert.rejects(
+    startPlayback(store, pedro, device, { fileId: 'playlist-wrapper', mode: 'auto', cap: null }),
+    /could not|media|convert|format/,
+  )
+})
+
+test('container restrictions still allow real Matroska video, audio and embedded text captions', async (t) => {
+  const { store, pedro, device, path, media, resource } = await fixture(t),
+    mkv = join(media, 'fixture.mkv')
+  await run('ffmpeg', [
+    '-v',
+    'error',
+    '-i',
+    path,
+    '-map',
+    '0:v:0',
+    '-map',
+    '0:a:0',
+    '-map',
+    '0:s:0',
+    '-c:v',
+    'copy',
+    '-c:a',
+    'copy',
+    '-c:s',
+    'srt',
+    '-y',
+    mkv,
+  ])
+  store.run(
+    'INSERT INTO files (id,title_id,path,mime,duration,resolution) VALUES (?,?,?,?,?,?)',
+    'matroska',
+    'sintel',
+    mkv,
+    'video/x-matroska',
+    18,
+    '720p',
+  )
+  const s = await startPlayback(store, pedro, device, {
+    fileId: 'matroska',
+    mode: 'auto',
+    cap: 360,
+  })
+  assert.equal(s.sourceCodec, 'h264')
+  assert.equal(s.audio[0].language, 'en')
+  assert.equal(s.subtitles[0].codec, 'subrip')
+  const response = await resource(s.id, 'segment/360/0.ts')
+  assert.equal(response.status, 200)
+  assert.ok((await response.arrayBuffer()).byteLength > 1000)
+  assert.match(
+    await (await resource(s.id, `subtitle/${s.subtitles[0].index}.vtt`)).text(),
+    /Embedded caption fixture/,
+  )
 })
 
 test('cache recovery counts recent partials, removes abandoned outputs and preserves foreign files', async (t) => {

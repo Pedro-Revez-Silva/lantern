@@ -5,7 +5,7 @@ import { pipeline } from 'node:stream/promises'
 import type { PlaybackLevel, PlaybackSession, PlaybackTrack, Profile } from '../lib/types.ts'
 import { Store, id, digest, fail, HttpError, type Row } from './store.ts'
 import { titleRow, active } from './domain.ts'
-import { mediaPath } from './media-paths.ts'
+import { mediaPath, LOCAL_MEDIA_FORMATS } from './media-paths.ts'
 import { PlaybackCache } from './playback-cache.ts'
 import { streamFile } from './library.ts'
 import { resolutionHeight } from './media-quality.ts'
@@ -85,7 +85,9 @@ function processFile(
       reject(new HttpError(499, 'Playback was cancelled.'))
       return
     }
-    const child = spawn(program, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(program, ['-format_whitelist', LOCAL_MEDIA_FORMATS, ...args], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
     let output = '',
       failure: Error | undefined,
       settled = false
@@ -644,6 +646,8 @@ export async function playbackResource(
         '-loglevel',
         'error',
         '-nostdin',
+        '-format_whitelist',
+        LOCAL_MEDIA_FORMATS,
         '-ss',
         String(start),
         '-protocol_whitelist',

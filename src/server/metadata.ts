@@ -1,6 +1,7 @@
 import type { Discovery, DiscoveryItem, Profile, TitleMetadata } from '../lib/types.ts'
 import { id, fail, HttpError, Store } from './store.ts'
 import { requireManager, titleDto, titleRow, visible } from './domain.ts'
+import { checkpoint, executionSignal } from './execution.ts'
 
 type Kind = 'movie' | 'series'
 type Json = Record<string, any>
@@ -32,7 +33,7 @@ async function provider(store: Store, path: string, query: Record<string, string
           Accept: 'application/json',
         },
         redirect: 'error',
-        signal: AbortSignal.timeout(12000),
+        signal: executionSignal(store, 12000),
       })
       if (!response.ok) {
         await response.body?.cancel()
@@ -355,6 +356,8 @@ export async function loadSeason(store: Store, profile: Profile, titleId: string
   )
   if (!metadata || !season) return fail(404, 'This season does not have a provider mapping.')
   const data = await provider(store, `tv/${metadata.provider_id}/season/${number}`)
+  checkpoint(store)
+  titleRow(store, profile, titleId)
   store.transaction(() => writeEpisodes(store, titleId, number, data))
   return titleDto(store, profile, titleRow(store, profile, titleId))
 }

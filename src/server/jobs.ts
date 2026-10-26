@@ -337,7 +337,8 @@ export class BackgroundWorker {
               : current.iptv
       if (!enabled || current.revision !== config.revision)
         fail(499, 'Automation configuration changed.')
-      actorFor(store, current.actorId)
+      const liveActor = actorFor(store, current.actorId)
+      if (row.title_id) titleRow(store, liveActor, row.title_id)
       if (row.kind === 'acquire' && !approvedScope(store, row.target).approved)
         fail(409, 'No active approved request remains.')
     }
