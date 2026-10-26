@@ -20,7 +20,10 @@ import {
   managedRequests,
   reviewRequest,
   withdrawRequest,
+  saveProgress,
 } from '../src/server/domain.ts'
+import { followingEpisode } from '../src/lib/series.ts'
+import { requestEpisode } from '../src/lib/requests.ts'
 import { handleRequest } from '../src/server/http.ts'
 import {
   parseM3u,
@@ -176,6 +179,284 @@ test('next-up does not silently jump over a missing episode', async (t) => {
   assert.equal(title.requestAvailability, 'partial')
   assert.equal(title.fileId, null)
   assert.ok(!feed(store, pedro).nextUp.some((t) => t.id === 'film-club'))
+})
+
+async function laterSeasons(t: TestContext) {
+  const f = await fixture(t)
+  await files(t, f.store)
+  for (const [episode, season, number] of [
+    ['five-one', 5, 1],
+    ['five-two', 5, 2],
+    ['six-one', 6, 1],
+  ] as const)
+    f.store.run(
+      'INSERT INTO episodes VALUES (?,?,?,?,?)',
+      episode,
+      'film-club',
+      season,
+      number,
+      `Season ${season} episode ${number}`,
+    )
+  for (const [season, count] of [
+    [1, 2],
+    [5, 2],
+    [6, 1],
+  ])
+    f.store.run(
+      'INSERT INTO title_seasons VALUES (?,?,?,?,1)',
+      'film-club',
+      season,
+      `Season ${season}`,
+      count,
+    )
+  f.store.run("UPDATE files SET episode_id='five-one',duration=120 WHERE id='ep1'")
+  f.store.run("UPDATE files SET episode_id='five-two',duration=120 WHERE id='ep2'")
+  requestTitle(f.store, f.pedro, 'film-club', [5])
+  return { ...f, title: () => catalogue(f.store, f.pedro).find((x) => x.id === 'film-club')! }
+}
+
+test('later-season requests start in scope and actual profile activity owns resume and request links', async (t) => {
+  const { store, pedro, sofia, title } = await laterSeasons(t)
+  assert.equal(title().playEpisodeId, 'five-one')
+  assert.equal(title().playbackAction, 'start')
+  assert.equal(title().requestCompleted, false)
+  assert.ok(feed(store, pedro).ready.some((x) => x.id === 'film-club'))
+  assert.equal(
+    catalogue(store, sofia).find((x) => x.id === 'film-club')!.playEpisodeId,
+    'film-club-1',
+  )
+  saveProgress(store, pedro, 'film-club', 'five-two', 35, 120, false, 'later-two')
+  saveProgress(store, pedro, 'film-club', 'five-one', 12, 120, false, 'later-one')
+  saveProgress(store, pedro, 'film-club', 'five-two', 46, 120, false, 'later-two')
+  // Neither insertion order nor second-resolution timestamps can select the old episode.
+  store.run("UPDATE progress SET updated_at='2026-01-01 00:00:00' WHERE title_id='film-club'")
+  assert.equal(title().playEpisodeId, 'five-two')
+  assert.equal(title().position, 46)
+  assert.equal(title().fileId, 'ep2')
+  assert.equal(title().playbackAction, 'resume')
+  assert.equal(requestEpisode(requestDetails(store, pedro, 'film-club')), 'five-two')
+  const home = feed(store, pedro)
+  assert.equal(home.continuing.find((x) => x.id === 'film-club')!.playEpisodeId, 'five-two')
+  assert.equal(home.featured!.id, 'film-club')
+  assert.ok(!feed(store, sofia).continuing.some((x) => x.id === 'film-club'))
+  saveProgress(store, sofia, 'film-club', 'five-one', 9, 120, false)
+  assert.equal(catalogue(store, sofia).find((x) => x.id === 'film-club')!.playEpisodeId, 'five-one')
+  assert.equal(title().playEpisodeId, 'five-two')
+})
+
+test('later-season next-up follows chronology, stops at missing files and resumes replays', async (t) => {
+  const { store, pedro, title } = await laterSeasons(t)
+  saveProgress(store, pedro, 'film-club', 'five-one', 120, 120, true)
+  assert.equal(title().playEpisodeId, 'five-two')
+  assert.equal(title().playbackAction, 'next')
+  assert.ok(feed(store, pedro).nextUp.some((x) => x.id === 'film-club'))
+  store.run("UPDATE files SET present=0 WHERE id='ep2'")
+  assert.equal(title().playEpisodeId, 'five-two')
+  assert.equal(title().fileId, null)
+  assert.equal(title().playbackAction, 'choose')
+  assert.ok(!feed(store, pedro).nextUp.some((x) => x.id === 'film-club'))
+  store.run("UPDATE files SET present=1 WHERE id='ep2'")
+  saveProgress(store, pedro, 'film-club', 'five-two', 120, 120, true)
+  assert.equal(title().playEpisodeId, 'six-one')
+  assert.equal(title().playbackAction, 'choose')
+  saveProgress(store, pedro, 'film-club', 'five-one', 3, 120, false, 'rewatch')
+  assert.equal(title().playbackAction, 'resume')
+  assert.equal(title().position, 3)
+  assert.ok(feed(store, pedro).continuing.some((x) => x.id === 'film-club'))
+  for (const position of [0.5, 119.5]) {
+    saveProgress(store, pedro, 'film-club', 'five-one', position, 120, false, 'rewatch')
+    assert.equal(title().position, position)
+    assert.ok(feed(store, pedro).continuing.some((x) => x.id === 'film-club'))
+  }
+  store.run("UPDATE files SET present=0 WHERE id='ep1'")
+  assert.equal(title().position, 119.5)
+  assert.equal(title().playbackAction, 'choose')
+  assert.ok(!feed(store, pedro).continuing.some((x) => x.id === 'film-club'))
+  assert.equal(
+    store.one(
+      "SELECT COUNT(*) count FROM viewing_sessions WHERE profile_id='pedro' AND title_id='film-club'",
+    )!.count,
+    3,
+  )
+})
+
+test('the ready shelf tracks requested-season completion independently of shared availability and whole-series history', async (t) => {
+  const { store, pedro, sofia, title } = await laterSeasons(t)
+  requestTitle(store, sofia, 'film-club', [5])
+  setWatched(store, pedro, 'film-club', true, 'five-one')
+  setWatched(store, pedro, 'film-club', true, 'five-two')
+  assert.equal(title().requestCompleted, true)
+  assert.equal(title().completed, false)
+  assert.equal(title().requestAvailability, 'ready')
+  assert.equal(title().requested, true)
+  assert.equal(requestDetails(store, pedro, 'film-club').status, 'ready')
+  assert.ok(!feed(store, pedro).ready.some((x) => x.id === 'film-club'))
+  assert.ok(feed(store, sofia).ready.some((x) => x.id === 'film-club'))
+  setWatched(store, pedro, 'film-club', false, 'five-one')
+  assert.equal(title().playEpisodeId, 'five-one')
+  assert.equal(title().position, 0)
+  assert.equal(title().requestCompleted, false)
+  assert.ok(feed(store, pedro).ready.some((x) => x.id === 'film-club'))
+  setWatched(store, pedro, 'film-club', true, 'five-one')
+  requestTitle(store, pedro, 'film-club', [5, 6])
+  assert.equal(title().requestCompleted, false)
+  assert.equal(title().requestAvailability, 'partial')
+  store.run("UPDATE files SET present=0 WHERE title_id='film-club'")
+  assert.equal(title().episodes.find((e) => e.id === 'five-two')!.completed, true)
+  assert.equal(title().requested, true)
+})
+
+test('unloaded metadata blocks completion and next-up without skipping to another season', async (t) => {
+  const { store, pedro, title } = await laterSeasons(t)
+  setWatched(store, pedro, 'film-club', true, 'five-one')
+  setWatched(store, pedro, 'film-club', true, 'five-two')
+  store.run("UPDATE title_seasons SET loaded=0 WHERE title_id='film-club' AND number=5")
+  assert.equal(title().requestCompleted, false)
+  assert.equal(title().requestAvailability, 'partial')
+  assert.equal(title().playEpisodeId, null)
+  assert.equal(title().playbackAction, 'choose')
+  assert.equal(title().playSeason, 5)
+  assert.throws(() => setWatched(store, pedro, 'film-club', true), /Load all season/)
+  const current = title().episodes.find((e) => e.id === 'five-two')!
+  assert.equal(followingEpisode(title().episodes, title().seasons, current).episode, null)
+  store.run(
+    "UPDATE title_seasons SET loaded=1,episode_count=3 WHERE title_id='film-club' AND number=5",
+  )
+  assert.equal(title().requestCompleted, false)
+  assert.equal(title().playEpisodeId, null)
+  store.run("INSERT INTO episodes VALUES ('five-three','film-club',5,3,'Still missing')")
+  assert.equal(title().playEpisodeId, 'five-three')
+  assert.equal(title().fileId, null)
+  assert.equal(
+    followingEpisode(title().episodes, title().seasons, current).episode!.id,
+    'five-three',
+  )
+})
+
+test('whole-series resets start at the beginning and identical manual actions preserve activity order', async (t) => {
+  const { store, pedro, title } = await laterSeasons(t)
+  saveProgress(store, pedro, 'film-club', 'five-two', 27, 120, false)
+  setWatched(store, pedro, 'film-club', false)
+  assert.equal(title().playEpisodeId, 'film-club-1')
+  const before = store.all(
+    "SELECT * FROM progress WHERE profile_id='pedro' AND title_id='film-club' ORDER BY item_id",
+  )
+  const history = store.all(
+    "SELECT * FROM viewing_sessions WHERE profile_id='pedro' AND title_id='film-club'",
+  )
+  setWatched(store, pedro, 'film-club', false)
+  assert.deepEqual(
+    store.all(
+      "SELECT * FROM progress WHERE profile_id='pedro' AND title_id='film-club' ORDER BY item_id",
+    ),
+    before,
+  )
+  assert.deepEqual(
+    store.all("SELECT * FROM viewing_sessions WHERE profile_id='pedro' AND title_id='film-club'"),
+    history,
+  )
+})
+
+test('native next-up does not cross an unknown numbered episode even when later files exist', async (t) => {
+  const { store, pedro, title } = await laterSeasons(t)
+  store.run("UPDATE episodes SET number=3 WHERE id='five-two'")
+  saveProgress(store, pedro, 'film-club', 'five-one', 120, 120, true)
+  assert.equal(title().playEpisodeId, null)
+  assert.equal(title().playbackAction, 'choose')
+  assert.equal(title().playSeason, 5)
+  assert.ok(!feed(store, pedro).nextUp.some((x) => x.id === 'film-club'))
+  assert.equal(
+    followingEpisode(
+      title().episodes,
+      title().seasons,
+      title().episodes.find((e) => e.id === 'five-one')!,
+    ).blocked,
+    true,
+  )
+})
+
+test('ordinary resume can be outside the requested scope while request Watch remains personal', async (t) => {
+  const { store, pedro, title } = await laterSeasons(t)
+  saveProgress(store, pedro, 'film-club', 'five-two', 45, 120, false)
+  saveProgress(store, pedro, 'film-club', 'film-club-1', 15, 120, false)
+  assert.equal(title().playEpisodeId, 'film-club-1')
+  assert.equal(title().requestEpisodeId, 'five-two')
+  assert.equal(requestEpisode(requestDetails(store, pedro, 'film-club')), 'five-two')
+  assert.equal(title().position, 15)
+  assert.equal(title().playbackAction, 'choose')
+  assert.equal(requestDetails(store, pedro, 'film-club').availability, 'ready')
+})
+
+test('continue watching sorts by latest native activity rather than release year', async (t) => {
+  const { store, pedro } = await laterSeasons(t)
+  saveProgress(store, pedro, 'film-club', 'five-one', 7, 120, false, 'recent-series')
+  saveProgress(store, pedro, 'sintel', 'sintel', 5, 52, false, 'recent-movie')
+  assert.deepEqual(
+    feed(store, pedro)
+      .continuing.slice(0, 2)
+      .map((x) => x.id),
+    ['sintel', 'film-club'],
+  )
+  saveProgress(store, pedro, 'film-club', 'five-one', 8, 120, false, 'recent-series')
+  assert.deepEqual(
+    feed(store, pedro)
+      .continuing.slice(0, 2)
+      .map((x) => x.id),
+    ['film-club', 'sintel'],
+  )
+})
+
+test('existing SQLite progress migrates intact and new activity order survives restart', async (t) => {
+  const base = resolve('.data/test-tmp')
+  await mkdir(base, { recursive: true })
+  const root = await mkdtemp(join(base, 'progress-migration-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, 'lantern.db')
+  const original = new Store(path, { demo: true })
+  await seedDemo(original)
+  original.run(
+    "INSERT INTO progress (profile_id,item_id,title_id,position,duration,updated_at) VALUES ('pedro','film-club-1','film-club',12,120,'2026-01-01 00:00:00'),('pedro','film-club-2','film-club',31,120,'2026-01-02 00:00:00')",
+  )
+  original.db.exec('DROP INDEX progress_activity; ALTER TABLE progress DROP COLUMN activity_order')
+  original.close()
+  let store = new Store(path, { demo: true })
+  const actor = { id: 'pedro', ageLimit: null } as Awaited<ReturnType<typeof fixture>>['pedro']
+  assert.equal(
+    catalogue(store, actor).find((x) => x.id === 'film-club')!.playEpisodeId,
+    'film-club-2',
+  )
+  assert.deepEqual(
+    store
+      .all("SELECT item_id,position FROM progress WHERE title_id='film-club' ORDER BY item_id")
+      .map((r) => [r.item_id, r.position]),
+    [
+      ['film-club-1', 12],
+      ['film-club-2', 31],
+    ],
+  )
+  saveProgress(store, actor, 'film-club', 'film-club-1', 23, 120, false, 'new-native-session')
+  const order = store.one(
+    "SELECT activity_order FROM progress WHERE profile_id='pedro' AND item_id='film-club-1'",
+  )!.activity_order
+  assert.ok(order > 0)
+  store.close()
+  store = new Store(path, { demo: true })
+  t.after(() => store.close())
+  assert.equal(
+    catalogue(store, actor).find((x) => x.id === 'film-club')!.playEpisodeId,
+    'film-club-1',
+  )
+  assert.equal(
+    store.one(
+      "SELECT activity_order FROM progress WHERE profile_id='pedro' AND item_id='film-club-1'",
+    )!.activity_order,
+    order,
+  )
+  assert.equal(
+    store.one("SELECT position FROM viewing_sessions WHERE session_key='new-native-session'")!
+      .position,
+    23,
+  )
 })
 test('approval policy, reasoned decisions and re-requesting are native and admin enforced', async (t) => {
   const { store, pedro, sofia, cookie, device } = await fixture(t)

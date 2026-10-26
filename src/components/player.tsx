@@ -13,6 +13,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query'
 import { useApp, useData } from '../lib/client'
 import type { Title, PlaybackSession, PlaybackPreferences } from '../lib/types'
+import { followingEpisode } from '../lib/series'
 import { Gate } from './auth'
 import { ErrorState, Loading } from './ui'
 import { VodVideo } from './vod-video'
@@ -55,12 +56,7 @@ function PlayerContent({
     navigate = useNavigate(),
     video = useRef<HTMLVideoElement>(null)
   // Default episode identity stays fixed while progress/title queries refresh.
-  const [episodeId] = useState(
-    () =>
-      episode ??
-      title.episodes.find((e) => !e.completed)?.id ??
-      title.episodes.find((e) => e.fileId)?.id,
-  )
+  const [episodeId] = useState(() => episode ?? title.playEpisodeId ?? undefined)
   const ep = title.episodes.find((e) => e.id === episodeId),
     itemId = ep?.id ?? title.id,
     fileId = ep?.fileId ?? (title.kind === 'movie' ? title.fileId : null)
@@ -92,9 +88,7 @@ function PlayerContent({
     started = useRef(performance.now()),
     offset = useRef(0),
     timer = useRef<ReturnType<typeof setInterval> | null>(null)
-  const following = title.episodes.find(
-    (e) => ep && (e.season > ep.season || (e.season === ep.season && e.number > ep.number)),
-  )
+  const following = ep ? followingEpisode(title.episodes, title.seasons, ep).episode : null
   const next = following?.fileId ? following : null
   const sidecars = ep?.subtitles ?? title.subtitles
   const subtitles = [
@@ -218,7 +212,9 @@ function PlayerContent({
           mode={mode}
           audioTrack={audio}
           cap={cap}
-          initialPosition={ep?.position ?? title.position}
+          initialPosition={
+            (ep ? ep.completed : title.completed) ? 0 : (ep?.position ?? title.position)
+          }
           selectedSubtitle={selected}
           sidecars={sidecars}
           seek={seek}

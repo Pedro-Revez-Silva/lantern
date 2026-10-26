@@ -163,6 +163,9 @@ export const VodVideo = forwardRef<HTMLVideoElement, Props>(function VodVideo(pr
         return
       }
       session.current = data
+      // Completion is decided by the player. An unfinished position in the last
+      // second still resumes there; a completed replay arrives with position zero.
+      resume.current = Math.max(0, Math.min(sourcePosition, data.duration - 0.1))
       handlers.current.onSession(data)
       offset.current = mode === 'remux' ? data.startTime : 0
       handlers.current.onOffset(offset.current)
@@ -196,9 +199,7 @@ export const VodVideo = forwardRef<HTMLVideoElement, Props>(function VodVideo(pr
       engine.current = hls
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         applyCap()
-        hls.startLoad(
-          sourcePosition > 0 && sourcePosition < data.duration - 1 ? sourcePosition : -1,
-        )
+        hls.startLoad(resume.current > 0 ? resume.current : -1)
       })
       hls.on(Hls.Events.LEVEL_SWITCHED, (_, event) => {
         const level = data.levels[event.level]
@@ -238,12 +239,7 @@ export const VodVideo = forwardRef<HTMLVideoElement, Props>(function VodVideo(pr
       hls.attachMedia(el)
     }
     const metadata = () => {
-      if (
-        mode !== 'remux' &&
-        resume.current > 0 &&
-        resume.current < (session.current?.duration ?? el.duration) - 1
-      )
-        el.currentTime = resume.current
+      if (mode !== 'remux' && resume.current > 0) el.currentTime = resume.current
       applySubtitles()
       if (handlers.current.autoPlay !== false) el.play().catch(() => {})
     }

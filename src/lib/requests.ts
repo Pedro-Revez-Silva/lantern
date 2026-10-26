@@ -4,6 +4,10 @@ export function requestEpisode(request: RequestItem) {
   const available = request.title.episodes.filter(
     (e) => e.fileId && (request.seasons == null || request.seasons.includes(e.season)),
   )
+  const selected = available.find((e) => e.id === request.title.requestEpisodeId)
+  if (selected) return selected.id
+  // The explicit "Watch available" action may select a later available episode;
+  // automatic next-up and default playback never cross a missing episode.
   return (available.find((e) => !e.completed) ?? available[0])?.id
 }
 

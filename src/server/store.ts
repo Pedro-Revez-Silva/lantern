@@ -274,6 +274,11 @@ export class Store {
       CREATE INDEX IF NOT EXISTS request_events_title ON request_events(title_id,occurred_at);
       CREATE INDEX IF NOT EXISTS tv_programmes_channel ON tv_programmes(channel_id,starts_at,ends_at);
     `)
+    // Preserve old progress/history; new writes have an unambiguous order even
+    // when repeated updates occur within SQLite's timestamp resolution.
+    if (!this.all('PRAGMA table_info(progress)').some((c) => c.name === 'activity_order'))
+      this.db.exec('ALTER TABLE progress ADD COLUMN activity_order INTEGER NOT NULL DEFAULT 0')
+    this.db.exec('CREATE INDEX IF NOT EXISTS progress_activity ON progress(activity_order)')
     this.backfillRequestEvents()
   }
   backfillRequestEvents() {

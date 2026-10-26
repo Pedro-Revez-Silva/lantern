@@ -46,6 +46,9 @@ function HomeContent() {
   if (feed.isPending) return <Loading />
   if (feed.error) return <ErrorState error={feed.error} retry={() => feed.refetch()} />
   const featured = feed.data.featured
+  const ready = feed.data.ready.filter(
+    (t) => ![...feed.data.continuing, ...feed.data.nextUp].some((c) => c.id === t.id),
+  )
   if (!featured)
     return (
       <div className="page-content">
@@ -86,6 +89,13 @@ function HomeContent() {
         <span className="hero-side-note">FIND YOUR NEXT GOOD WATCH</span>
       </section>
       <div className="home-shelves">
+        {feed.data.continuing.length > 0 && (
+          <Shelf title="Pick up where you left off" subtitle="The good part is still ahead.">
+            {feed.data.continuing.map((t) => (
+              <TitleCard key={t.id} title={t} landscape />
+            ))}
+          </Shelf>
+        )}
         {feed.data.nextUp.length > 0 && (
           <Shelf
             title="The next episode is waiting."
@@ -96,25 +106,15 @@ function HomeContent() {
             ))}
           </Shelf>
         )}
-        {feed.data.continuing.length > 0 && (
-          <Shelf title="Pick up where you left off" subtitle="The good part is still ahead.">
-            {feed.data.continuing.map((t) => (
-              <TitleCard key={t.id} title={t} landscape />
-            ))}
-          </Shelf>
-        )}
-        {feed.data.ready.filter((t) => !feed.data.continuing.some((c) => c.id === t.id)).length >
-          0 && (
+        {ready.length > 0 && (
           <Shelf
             title="You asked. It’s here."
             subtitle="Your requests, ready for a good night in."
             link="requests"
           >
-            {feed.data.ready
-              .filter((t) => !feed.data.continuing.some((c) => c.id === t.id))
-              .map((t) => (
-                <TitleCard key={t.id} title={t} landscape />
-              ))}
+            {ready.map((t) => (
+              <TitleCard key={t.id} title={t} landscape />
+            ))}
           </Shelf>
         )}
         <Shelf
@@ -383,9 +383,10 @@ function ListContent() {
 }
 
 export function TitlePage({ id }: { id: string }) {
+  const app = useApp()
   return (
     <Shell cinematic>
-      <TitleContent id={id} />
+      <TitleContent key={`${app.profile?.id}:${id}`} id={id} />
     </Shell>
   )
 }
@@ -398,6 +399,12 @@ function TitleContent({ id }: { id: string }) {
   if (title.isPending) return <Loading />
   if (title.error) return <ErrorState error={title.error} />
   const t = title.data,
+    selectedSeason =
+      season ??
+      t.playSeason ??
+      t.seasons.find((s) => s.number > 0)?.number ??
+      t.seasons[0]?.number ??
+      1,
     isAdmin =
       app.profile?.isManager &&
       app.data?.accounts.find((a) => a.id === app.profile?.accountId)?.isAdmin
@@ -460,9 +467,7 @@ function TitleContent({ id }: { id: string }) {
               </div>
               <select
                 aria-label="Season"
-                value={
-                  season ?? t.seasons.find((s) => s.number > 0)?.number ?? t.seasons[0]?.number ?? 1
-                }
+                value={selectedSeason}
                 onChange={(e) => setSeason(Number(e.target.value))}
               >
                 {t.seasons.map((s) => (
@@ -472,22 +477,9 @@ function TitleContent({ id }: { id: string }) {
                 ))}
               </select>
             </div>
-            <SeasonLoader
-              key={`${t.id}:${season}`}
-              title={t}
-              number={
-                season ?? t.seasons.find((s) => s.number > 0)?.number ?? t.seasons[0]?.number ?? 1
-              }
-            />
+            <SeasonLoader key={`${t.id}:${selectedSeason}`} title={t} number={selectedSeason} />
             {t.episodes
-              .filter(
-                (e) =>
-                  e.season ===
-                  (season ??
-                    t.seasons.find((s) => s.number > 0)?.number ??
-                    t.seasons[0]?.number ??
-                    1),
-              )
+              .filter((e) => e.season === selectedSeason)
               .map((ep) => (
                 <div className="episode-row" key={ep.id}>
                   <span className="episode-number">{String(ep.number).padStart(2, '0')}</span>

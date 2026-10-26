@@ -75,6 +75,8 @@ Open **Episode numbering and source aliases** on a series acquisition panel to r
 
 Season packs need complete episode coverage. Unmapped, combined or conflicting files wait for review; known episode batches import through the normal audio/quality checks. File provenance retains original source coordinates and the rule revision independently of catalogue IDs. Existing files and viewing history are not silently renumbered. Request Watch links choose an available episode inside that person's requested seasons. See [series matching contracts and limits](docs/series-matching.md).
 
+Home and playback follow each profile’s actual episode, including later-season resumes and replays. Ready requests track watched requested seasons independently of the rest of a series. Missing episodes and unloaded metadata stop automatic advancement. See [personal series playback](docs/series-progress.md).
+
 ## Use a local media folder
 
 Copy `.env.example` to `.env` and set:

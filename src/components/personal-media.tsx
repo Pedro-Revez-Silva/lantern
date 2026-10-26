@@ -23,7 +23,8 @@ export function PersonalMediaActions({ title }: { title: Title }) {
   const missingEpisodeDetails =
     title.kind === 'series' &&
     title.seasons.some(
-      (s) => title.episodes.filter((e) => e.season === s.number).length < s.episodeCount,
+      (s) =>
+        !s.loaded || title.episodes.filter((e) => e.season === s.number).length < s.episodeCount,
     )
   return (
     <>

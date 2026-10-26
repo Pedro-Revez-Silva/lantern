@@ -1,6 +1,7 @@
 import { readableMedia } from './media-paths.ts'
 import { acquisitionMissing } from './acquisition-config.ts'
 import { recordViewing } from './history.ts'
+import { completeSeriesScope, selectSeriesEpisode } from '../lib/series.ts'
 import type {
   Account,
   Bootstrap,
@@ -227,7 +228,7 @@ export function titleDto(store: Store, profile: Profile, row: Row): Title {
     .all('SELECT * FROM files WHERE title_id=? AND present=1 ORDER BY rowid', row.id)
     .filter((f) => readableMedia(store, f.path))
   const states = store.all(
-    'SELECT * FROM progress WHERE profile_id=? AND title_id=?',
+    'SELECT * FROM progress WHERE profile_id=? AND title_id=? ORDER BY activity_order DESC,updated_at DESC,rowid DESC',
     profile.id,
     row.id,
   )
@@ -267,7 +268,17 @@ export function titleDto(store: Store, profile: Profile, row: Row): Title {
       }
     })
   const metadata = store.one('SELECT details FROM title_metadata WHERE title_id=?', row.id)
-  const nextEpisode = episodes.find((e) => !e.completed) ?? episodes.find((e) => e.fileId)
+  const interest = store.one(
+    `SELECT i.id,d.seasons FROM interests i LEFT JOIN request_decisions d ON d.interest_id=i.id WHERE i.profile_id=? AND i.title_id=? AND i.withdrawn=0`,
+    profile.id,
+    row.id,
+  )
+  const scope: number[] | null = JSON.parse(interest?.seasons ?? 'null')
+  const activity = states.map((s) => ({ itemId: s.item_id }))
+  const selection = selectSeriesEpisode(episodes, seasons, activity, interest ? scope : null)
+  // Existing viewing outside a request's scope still owns ordinary resume.
+  const playback = states.length ? selectSeriesEpisode(episodes, seasons, activity) : selection
+  const nextEpisode = playback.episode
   const file =
     row.kind === 'series'
       ? files.find((f) => f.episode_id === nextEpisode?.id)
@@ -278,11 +289,6 @@ export function titleDto(store: Store, profile: Profile, row: Row): Title {
       : states.find((s) => s.item_id === row.id)
   const duration = file?.duration || row.duration
   const available = row.kind === 'series' ? episodes.some((e) => e.fileId) : Boolean(file)
-  const interest = store.one(
-    `SELECT i.id,d.seasons FROM interests i LEFT JOIN request_decisions d ON d.interest_id=i.id WHERE i.profile_id=? AND i.title_id=? AND i.withdrawn=0`,
-    profile.id,
-    row.id,
-  )
   return {
     id: row.id,
     name: row.name,
@@ -298,14 +304,26 @@ export function titleDto(store: Store, profile: Profile, row: Row): Title {
     fileId: file?.id ?? null,
     resolution: file?.resolution ?? null,
     requested: Boolean(interest),
+    playEpisodeId: row.kind === 'series' ? (nextEpisode?.id ?? null) : null,
+    playSeason: row.kind === 'series' ? playback.season : null,
+    playbackAction:
+      row.kind === 'series'
+        ? playback.action
+        : !file
+          ? 'choose'
+          : state?.completed
+            ? 'replay'
+            : state?.position > 0
+              ? 'resume'
+              : 'start',
+    requestEpisodeId: row.kind === 'series' && interest ? (selection.episode?.id ?? null) : null,
+    requestCompleted: interest
+      ? row.kind === 'series'
+        ? completeSeriesScope(episodes, seasons, scope)
+        : Boolean(state?.completed)
+      : null,
     requestAvailability: interest
-      ? scopeAvailability(
-          row.kind,
-          episodes,
-          available,
-          JSON.parse(interest.seasons ?? 'null'),
-          seasons,
-        )
+      ? scopeAvailability(row.kind, episodes, available, scope, seasons)
       : null,
     inList: Boolean(
       store.one(
@@ -325,11 +343,7 @@ export function titleDto(store: Store, profile: Profile, row: Row): Title {
     position: state?.position ?? 0,
     completed:
       row.kind === 'series'
-        ? episodes.length > 0 &&
-          episodes.every((e) => e.completed) &&
-          seasons.every(
-            (s) => episodes.filter((e) => e.season === s.number).length >= s.episodeCount,
-          )
+        ? completeSeriesScope(episodes, seasons, null)
         : Boolean(state?.completed),
     subtitles: captions(store, file?.id ?? null),
     sample: Boolean(row.sample),
@@ -350,7 +364,12 @@ export function scopeAvailability(
   const expected = summaries
     .filter((s) => seasons == null || seasons.includes(s.number))
     .reduce((n, s) => n + s.episodeCount, 0)
-  return relevant.length > 0 && relevant.length >= expected && relevant.every((e) => e.fileId)
+  const known = summaries.filter((s) => seasons == null || seasons.includes(s.number))
+  return relevant.length > 0 &&
+    known.every((s) => s.loaded) &&
+    (seasons == null || seasons.every((n) => known.some((s) => s.number === n))) &&
+    relevant.length >= expected &&
+    relevant.every((e) => e.fileId)
     ? 'ready'
     : relevant.some((e) => e.fileId)
       ? 'partial'
@@ -409,6 +428,19 @@ export function catalogue(
 }
 export function feed(store: Store, profile: Profile): Feed {
   const all = catalogue(store, profile)
+  const activity = new Map(
+    store
+      .all(
+        'SELECT title_id,MAX(activity_order) activity_order,MAX(updated_at) updated_at FROM progress WHERE profile_id=? GROUP BY title_id',
+        profile.id,
+      )
+      .map((r) => [r.title_id, r]),
+  )
+  const recentActivity = (a: Title, b: Title) =>
+    (activity.get(b.id)?.activity_order ?? 0) - (activity.get(a.id)?.activity_order ?? 0) ||
+    String(activity.get(b.id)?.updated_at ?? '').localeCompare(
+      String(activity.get(a.id)?.updated_at ?? ''),
+    )
   const interests = all.filter(
     (t) => t.requested || t.inList || t.favorite || t.completed || t.progress > 0,
   )
@@ -439,19 +471,15 @@ export function feed(store: Store, profile: Profile): Feed {
     })
     .sort((a, b) => Number(b.available) - Number(a.available) || b.score - a.score)
     .slice(0, 10)
-  const continuing = all.filter(
-    (t) => t.available && !t.completed && t.progress > 0.01 && t.progress < 0.98,
-  )
-  const ready = all.filter((t) => t.requestAvailability === 'ready' && !t.completed)
-  const nextUp = all.filter(
-    (t) =>
-      t.kind === 'series' &&
-      t.available &&
-      !t.completed &&
-      t.position === 0 &&
-      Boolean(t.episodes.find((e) => !e.completed)?.fileId) &&
-      t.episodes.some((e) => e.completed),
-  )
+  const continuing = all
+    .filter((t) => t.fileId && t.playbackAction === 'resume')
+    .sort(recentActivity)
+  const ready = all.filter((t) => t.requestAvailability === 'ready' && !t.requestCompleted)
+  const nextUp = all
+    .filter(
+      (t) => t.kind === 'series' && t.available && t.playbackAction === 'next' && Boolean(t.fileId),
+    )
+    .sort(recentActivity)
   return {
     featured:
       continuing[0] ?? nextUp[0] ?? ready[0] ?? all.find((t) => t.available) ?? all[0] ?? null,
@@ -476,7 +504,8 @@ export function setWatched(
     watched &&
     !episodeId &&
     title.seasons.some(
-      (s) => title.episodes.filter((e) => e.season === s.number).length < s.episodeCount,
+      (s) =>
+        !s.loaded || title.episodes.filter((e) => e.season === s.number).length < s.episodeCount,
     )
   )
     fail(
@@ -490,12 +519,25 @@ export function setWatched(
       ? episodes.map((e) => ({ id: e.id, duration: e.duration }))
       : [{ id: title.id, duration: title.duration }]
   store.transaction(() => {
-    for (const item of items) {
-      const prior = store.one(
+    const updates = items.map((item) => ({
+      ...item,
+      prior: store.one(
         'SELECT completed,position FROM progress WHERE profile_id=? AND item_id=?',
         profile.id,
         item.id,
+      ),
+    }))
+    if (
+      !updates.some(
+        ({ prior }) =>
+          !prior || Boolean(prior.completed) !== watched || (!watched && prior.position > 0),
       )
+    )
+      return
+    // One whole-series reset selects the beginning, including episodes that were
+    // already unwatched; repeating the same operation is still a no-op.
+    for (const item of watched ? updates : [...updates].reverse()) {
+      const { prior } = item
       if (Boolean(prior?.completed) !== watched || (!watched && prior?.position > 0))
         recordViewing(
           store,
@@ -509,8 +551,8 @@ export function setWatched(
           'manual',
         )
       store.run(
-        `INSERT INTO progress (profile_id,item_id,title_id,position,duration,completed) VALUES (?,?,?,?,?,?)
-       ON CONFLICT(profile_id,item_id) DO UPDATE SET position=excluded.position,duration=excluded.duration,completed=excluded.completed,updated_at=CURRENT_TIMESTAMP`,
+        `INSERT INTO progress (profile_id,item_id,title_id,position,duration,completed,activity_order) VALUES (?,?,?,?,?,?,(SELECT COALESCE(MAX(activity_order),0)+1 FROM progress))
+       ON CONFLICT(profile_id,item_id) DO UPDATE SET position=excluded.position,duration=excluded.duration,completed=excluded.completed,activity_order=excluded.activity_order,updated_at=CURRENT_TIMESTAMP`,
         profile.id,
         item.id,
         title.id,
@@ -962,8 +1004,8 @@ export function saveProgress(
       sessionKey,
     )
     store.run(
-      `INSERT INTO progress (profile_id,item_id,title_id,position,duration,completed) VALUES (?,?,?,?,?,?)
-    ON CONFLICT(profile_id,item_id) DO UPDATE SET position=excluded.position,duration=excluded.duration,completed=excluded.completed,updated_at=CURRENT_TIMESTAMP`,
+      `INSERT INTO progress (profile_id,item_id,title_id,position,duration,completed,activity_order) VALUES (?,?,?,?,?,?,(SELECT COALESCE(MAX(activity_order),0)+1 FROM progress))
+    ON CONFLICT(profile_id,item_id) DO UPDATE SET position=excluded.position,duration=excluded.duration,completed=excluded.completed,activity_order=excluded.activity_order,updated_at=CURRENT_TIMESTAMP`,
       profile.id,
       itemId,
       titleId,

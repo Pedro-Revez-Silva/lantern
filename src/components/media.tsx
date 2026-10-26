@@ -33,9 +33,10 @@ export function Artwork({
   ) : (
     <div
       className={`artwork-fallback genre-${title.genres[0]?.replaceAll(' ', '-').toLowerCase()}`}
+      aria-hidden="true"
     >
       <span>✦</span>
-      <strong>{title.name}</strong>
+      {!backdrop && <strong>{title.name}</strong>}
     </div>
   )
 }
@@ -57,6 +58,7 @@ export function Meta({ title }: { title: Title }) {
   )
 }
 export function TitleCard({ title, landscape = false }: { title: Title; landscape?: boolean }) {
+  const episode = title.episodes.find((e) => e.id === title.playEpisodeId)
   return (
     <Link
       to="/title/$id"
@@ -89,7 +91,7 @@ export function TitleCard({ title, landscape = false }: { title: Title; landscap
             <Play size={21} fill="currentColor" />
           </span>
         )}
-        {title.progress > 0 && !title.completed && (
+        {title.playbackAction === 'resume' && (
           <div className="progress-track">
             <span style={{ width: `${title.progress * 100}%` }} />
           </div>
@@ -98,11 +100,13 @@ export function TitleCard({ title, landscape = false }: { title: Title; landscap
       <div className="card-caption">
         <h3>{title.name}</h3>
         <span>
-          {landscape && title.progress > 0
-            ? `${timeLabel(Math.max(0, title.duration - title.position))} left`
-            : title.kind === 'series'
-              ? 'Series'
-              : title.year}
+          {landscape && episode && ['resume', 'next'].includes(title.playbackAction)
+            ? `S${episode.season} · E${episode.number}${title.playbackAction === 'resume' ? ` · ${timeLabel(Math.max(0, title.duration - title.position))} left` : ''}`
+            : landscape && title.playbackAction === 'resume'
+              ? `${timeLabel(Math.max(0, title.duration - title.position))} left`
+              : title.kind === 'series'
+                ? 'Series'
+                : title.year}
         </span>
       </div>
       {title.reason && <p className="card-reason">{title.reason}</p>}
@@ -161,10 +165,7 @@ export function TitleActions({ title, detail = false }: { title: Title; detail?:
   }
   return (
     <div className="title-actions">
-      {title.available &&
-      title.kind === 'series' &&
-      title.episodes.find((e) => !e.completed) &&
-      !title.episodes.find((e) => !e.completed)?.fileId ? (
+      {title.available && title.kind === 'series' && (!title.playEpisodeId || !title.fileId) ? (
         <Link to="/title/$id" params={{ id: title.id }} hash="episodes" className="button primary">
           Choose an episode
           <ArrowRight size={17} />
@@ -173,15 +174,15 @@ export function TitleActions({ title, detail = false }: { title: Title; detail?:
         <Link
           to="/watch/$id"
           params={{ id: title.id }}
-          search={{ episode: undefined }}
+          search={{ episode: title.playEpisodeId ?? undefined }}
           className="button primary"
         >
           <Play size={19} fill="currentColor" />
-          {title.progress > 0 && !title.completed
+          {title.playbackAction === 'resume'
             ? 'Continue watching'
-            : title.completed
+            : title.playbackAction === 'replay'
               ? 'Watch again'
-              : title.kind === 'series' && title.episodes.some((e) => e.completed)
+              : title.playbackAction === 'next'
                 ? 'Continue series'
                 : title.sample && title.kind === 'movie'
                   ? 'Play trailer'

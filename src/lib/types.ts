@@ -74,6 +74,11 @@ export type Title = {
   resolution: string | null
   requested: boolean
   requestAvailability: 'ready' | 'partial' | 'unavailable' | null
+  requestCompleted: boolean | null
+  requestEpisodeId: string | null
+  playEpisodeId: string | null
+  playSeason: number | null
+  playbackAction: 'start' | 'resume' | 'next' | 'replay' | 'choose'
   inList: boolean
   favorite: boolean
   progress: number
