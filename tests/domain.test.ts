@@ -29,7 +29,11 @@ import { handleRequest } from '../src/server/http.ts'
 import { parseRange, scanLibrary, streamFile } from '../src/server/library.ts'
 
 async function fixture() {
-  const store = new Store(':memory:', { demo: true, allowSignup: true })
+  const store = new Store(':memory:', {
+    demo: true,
+    allowSignup: true,
+    allowDemoAdministration: true,
+  })
   await seedDemo(store)
   const raw = id() + id(),
     device = digest(raw)

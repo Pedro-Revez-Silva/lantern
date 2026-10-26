@@ -28,6 +28,37 @@ export type Account = {
   canRequest: boolean
   ageLimit: number | null
 }
+export type ManagedProfile = Profile & {
+  configuredAgeLimit: number | null
+  configuredCanRequest: boolean
+  disabled: boolean
+}
+export type DeviceSignIn = {
+  id: string
+  label: string
+  current: boolean
+  createdAt: number | null
+  lastSeenAt: number | null
+  expiresAt: number
+}
+export type HouseholdAccess = {
+  account: Account
+  profiles: ManagedProfile[]
+  devices: DeviceSignIn[]
+  events: {
+    id: string
+    kind: string
+    subjectId: string | null
+    at: number
+    detail: Record<string, unknown>
+  }[]
+}
+export type ManagedAccount = Account & {
+  disabled: boolean
+  requestLimit: number
+  requiresApproval: boolean
+  profiles: number
+}
 export type Season = { number: number; name: string; episodeCount: number; loaded: boolean }
 export type TitleMetadata = {
   providerId: number

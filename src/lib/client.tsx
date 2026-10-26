@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useCallback, type ReactNode } from 'react'
+import { createContext, useContext, useState, useCallback, useRef, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { Bootstrap, Profile } from './types'
 
@@ -50,6 +50,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     queryKey: ['bootstrap'],
     queryFn: async () => {
       const initial = await api<Bootstrap>('bootstrap')
+      if (!initial.activeProfile && initial.profiles.length === 1 && !initial.profiles[0].locked)
+        return api<Bootstrap>('profiles/select', {
+          method: 'POST',
+          body: JSON.stringify({ profileId: initial.profiles[0].id }),
+        })
       // A fresh app visit returns to the picker, and revokes the previously selected profile.
       if (initial.activeProfile && (initial.profiles.length > 1 || initial.activeProfile.locked))
         return api<Bootstrap>('profiles/clear', { method: 'POST', body: '{}' })
@@ -60,11 +65,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     retry: 1,
   })
   const [confirmed, setConfirmed] = useState(false)
+  const generation = useRef(0)
   const [notice, setNotice] = useState<{ message: string; id: number } | null>(null)
   const data = bootstrap.data,
     profile = data?.activeProfile ?? null
   const accept = useCallback(
     (next: Bootstrap, selected = false) => {
+      generation.current++
       client.cancelQueries({ predicate: (q) => q.queryKey[0] !== 'bootstrap' })
       client.removeQueries({ predicate: (q) => q.queryKey[0] !== 'bootstrap' })
       client.setQueryData(['bootstrap'], next)
@@ -72,19 +79,52 @@ export function AppProvider({ children }: { children: ReactNode }) {
     },
     [client],
   )
-  const select = async (profileId: string, pin?: string) =>
-    accept(
-      await api<Bootstrap>('profiles/select', {
-        method: 'POST',
-        body: JSON.stringify({ profileId, pin }),
-      }),
-      true,
-    )
+  const recoverAccess = useCallback(
+    async (error: unknown, started: number) => {
+      if (
+        !(error instanceof ApiError) ||
+        ![401, 403, 409].includes(error.status) ||
+        started !== generation.current
+      )
+        return
+      const next = await api<Bootstrap>('bootstrap').catch(() => null)
+      if (
+        next &&
+        started === generation.current &&
+        JSON.stringify(next) !== JSON.stringify(client.getQueryData(['bootstrap']))
+      )
+        accept(next, next.activeProfile?.id === profile?.id && confirmed)
+    },
+    [client, accept, profile?.id, confirmed],
+  )
+  const select = async (profileId: string, pin?: string) => {
+    const started = generation.current
+    try {
+      accept(
+        await api<Bootstrap>('profiles/select', {
+          method: 'POST',
+          body: JSON.stringify({ profileId, pin }),
+        }),
+        true,
+      )
+    } catch (error) {
+      await recoverAccess(error, started)
+      throw error
+    }
+  }
   const switchProfile = async () =>
     accept(await api<Bootstrap>('profiles/clear', { method: 'POST', body: '{}' }))
   const request = useCallback(
-    <T,>(path: string, options?: RequestInit) => api<T>(path, options, profile?.id),
-    [profile?.id],
+    async <T,>(path: string, options?: RequestInit) => {
+      const started = generation.current
+      try {
+        return await api<T>(path, options, profile?.id)
+      } catch (error) {
+        await recoverAccess(error, started)
+        throw error
+      }
+    },
+    [profile?.id, recoverAccess],
   )
   const notify = useCallback((message: string) => {
     const id = Date.now()

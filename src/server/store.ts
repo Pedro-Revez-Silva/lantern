@@ -46,6 +46,8 @@ export type StoreOptions = {
   iptvAllowedOrigins?: string[]
   /** Isolated fixtures only; public demo profiles never access configured acquisition services. */
   allowDemoAcquisition?: boolean
+  /** Isolated fixtures only. Public demo credentials never grant server administration. */
+  allowDemoAdministration?: boolean
   prowlarrUrl?: string
   prowlarrKey?: string
   ptPtIndexerId?: number
@@ -78,12 +80,12 @@ export class Store {
       PRAGMA busy_timeout = 5000;
       CREATE TABLE IF NOT EXISTS accounts (
         id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, name TEXT NOT NULL, password TEXT NOT NULL,
-        is_admin INTEGER NOT NULL DEFAULT 0, can_request INTEGER NOT NULL DEFAULT 1,
+        is_admin INTEGER NOT NULL DEFAULT 0, can_request INTEGER NOT NULL DEFAULT 1, disabled INTEGER NOT NULL DEFAULT 0,
         age_limit INTEGER, request_limit INTEGER NOT NULL DEFAULT 20, external_id TEXT UNIQUE, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
       CREATE TABLE IF NOT EXISTS profiles (
         id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id), name TEXT NOT NULL, avatar TEXT NOT NULL,
-        age_limit INTEGER, can_request INTEGER NOT NULL DEFAULT 1, pin TEXT, is_manager INTEGER NOT NULL DEFAULT 0,
+        age_limit INTEGER, can_request INTEGER NOT NULL DEFAULT 1, pin TEXT, is_manager INTEGER NOT NULL DEFAULT 0, disabled INTEGER NOT NULL DEFAULT 0,
         preferences TEXT NOT NULL DEFAULT '{"subtitleLanguage":"en","audioLanguage":"original"}'
       );
       CREATE TABLE IF NOT EXISTS devices (
@@ -93,6 +95,17 @@ export class Store {
         device_token TEXT NOT NULL REFERENCES devices(token) ON DELETE CASCADE,
         account_id TEXT NOT NULL REFERENCES accounts(id), PRIMARY KEY(device_token, account_id)
       );
+      CREATE TABLE IF NOT EXISTS account_sessions (
+        id TEXT PRIMARY KEY,device_token TEXT NOT NULL,account_id TEXT NOT NULL,
+        label TEXT NOT NULL DEFAULT 'Unnamed device',created_at INTEGER,last_seen_at INTEGER,expires_at INTEGER NOT NULL,
+        UNIQUE(device_token,account_id),FOREIGN KEY(device_token,account_id) REFERENCES device_accounts(device_token,account_id) ON DELETE CASCADE ON UPDATE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS account_sessions_account ON account_sessions(account_id,expires_at);
+      CREATE TABLE IF NOT EXISTS identity_events (
+        id TEXT PRIMARY KEY,account_id TEXT NOT NULL REFERENCES accounts(id),actor_id TEXT REFERENCES profiles(id),
+        kind TEXT NOT NULL,subject_id TEXT,detail TEXT NOT NULL DEFAULT '{}',at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS identity_events_account ON identity_events(account_id,at);
       CREATE TABLE IF NOT EXISTS titles (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'movie' CHECK(kind IN ('movie','series')),
         year INTEGER NOT NULL DEFAULT 0, overview TEXT NOT NULL DEFAULT '', genres TEXT NOT NULL DEFAULT '[]',
@@ -274,6 +287,21 @@ export class Store {
       CREATE INDEX IF NOT EXISTS request_events_title ON request_events(title_id,occurred_at);
       CREATE INDEX IF NOT EXISTS tv_programmes_channel ON tv_programmes(channel_id,starts_at,ends_at);
     `)
+    for (const table of ['accounts', 'profiles'])
+      if (!this.all(`PRAGMA table_info(${table})`).some((c) => c.name === 'disabled'))
+        this.db.exec(`ALTER TABLE ${table} ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0`)
+    // Existing grants retain their former expiry. Unknown creation/activity stays
+    // unknown rather than fabricating a recent login during migration.
+    for (const grant of this.all(
+      'SELECT da.*,d.expires_at FROM device_accounts da JOIN devices d ON d.token=da.device_token LEFT JOIN account_sessions s ON s.device_token=da.device_token AND s.account_id=da.account_id WHERE s.id IS NULL',
+    ))
+      this.run(
+        'INSERT INTO account_sessions (id,device_token,account_id,expires_at) VALUES (?,?,?,?)',
+        id(),
+        grant.device_token,
+        grant.account_id,
+        grant.expires_at,
+      )
     // Preserve old progress/history; new writes have an unambiguous order even
     // when repeated updates occur within SQLite's timestamp resolution.
     if (!this.all('PRAGMA table_info(progress)').some((c) => c.name === 'activity_order'))

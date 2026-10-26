@@ -10,9 +10,11 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AccountsRouteImport } from './routes/accounts'
 import { Route as ActivityRouteImport } from './routes/activity'
 import { Route as BrowseRouteImport } from './routes/browse'
 import { Route as DiscoverRouteImport } from './routes/discover'
+import { Route as HouseholdRouteImport } from './routes/household'
 import { Route as LibraryRouteImport } from './routes/library'
 import { Route as ListRouteImport } from './routes/list'
 import { Route as ManageRequestsRouteImport } from './routes/manage-requests'
@@ -31,6 +33,11 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AccountsRoute = AccountsRouteImport.update({
+  id: '/accounts',
+  path: '/accounts',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ActivityRoute = ActivityRouteImport.update({
   id: '/activity',
   path: '/activity',
@@ -44,6 +51,11 @@ const BrowseRoute = BrowseRouteImport.update({
 const DiscoverRoute = DiscoverRouteImport.update({
   id: '/discover',
   path: '/discover',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const HouseholdRoute = HouseholdRouteImport.update({
+  id: '/household',
+  path: '/household',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LibraryRoute = LibraryRouteImport.update({
@@ -109,9 +121,11 @@ const WatchIdRoute = WatchIdRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/accounts': typeof AccountsRoute
   '/activity': typeof ActivityRoute
   '/browse': typeof BrowseRoute
   '/discover': typeof DiscoverRoute
+  '/household': typeof HouseholdRoute
   '/library': typeof LibraryRoute
   '/list': typeof ListRoute
   '/manage-requests': typeof ManageRequestsRoute
@@ -127,9 +141,11 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/accounts': typeof AccountsRoute
   '/activity': typeof ActivityRoute
   '/browse': typeof BrowseRoute
   '/discover': typeof DiscoverRoute
+  '/household': typeof HouseholdRoute
   '/library': typeof LibraryRoute
   '/list': typeof ListRoute
   '/manage-requests': typeof ManageRequestsRoute
@@ -146,9 +162,11 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/accounts': typeof AccountsRoute
   '/activity': typeof ActivityRoute
   '/browse': typeof BrowseRoute
   '/discover': typeof DiscoverRoute
+  '/household': typeof HouseholdRoute
   '/library': typeof LibraryRoute
   '/list': typeof ListRoute
   '/manage-requests': typeof ManageRequestsRoute
@@ -166,9 +184,11 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/accounts'
     | '/activity'
     | '/browse'
     | '/discover'
+    | '/household'
     | '/library'
     | '/list'
     | '/manage-requests'
@@ -184,9 +204,11 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/accounts'
     | '/activity'
     | '/browse'
     | '/discover'
+    | '/household'
     | '/library'
     | '/list'
     | '/manage-requests'
@@ -202,9 +224,11 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/accounts'
     | '/activity'
     | '/browse'
     | '/discover'
+    | '/household'
     | '/library'
     | '/list'
     | '/manage-requests'
@@ -221,9 +245,11 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AccountsRoute: typeof AccountsRoute
   ActivityRoute: typeof ActivityRoute
   BrowseRoute: typeof BrowseRoute
   DiscoverRoute: typeof DiscoverRoute
+  HouseholdRoute: typeof HouseholdRoute
   LibraryRoute: typeof LibraryRoute
   ListRoute: typeof ListRoute
   ManageRequestsRoute: typeof ManageRequestsRoute
@@ -247,6 +273,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/accounts': {
+      id: '/accounts'
+      path: '/accounts'
+      fullPath: '/accounts'
+      preLoaderRoute: typeof AccountsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/activity': {
       id: '/activity'
       path: '/activity'
@@ -266,6 +299,13 @@ declare module '@tanstack/react-router' {
       path: '/discover'
       fullPath: '/discover'
       preLoaderRoute: typeof DiscoverRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/household': {
+      id: '/household'
+      path: '/household'
+      fullPath: '/household'
+      preLoaderRoute: typeof HouseholdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/library': {
@@ -357,9 +397,11 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AccountsRoute: AccountsRoute,
   ActivityRoute: ActivityRoute,
   BrowseRoute: BrowseRoute,
   DiscoverRoute: DiscoverRoute,
+  HouseholdRoute: HouseholdRoute,
   LibraryRoute: LibraryRoute,
   ListRoute: ListRoute,
   ManageRequestsRoute: ManageRequestsRoute,

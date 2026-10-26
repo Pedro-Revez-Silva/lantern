@@ -4346,3 +4346,38 @@ form .button.full {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+.access-person {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+.access-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+.access-form {
+  display: grid;
+  gap: 1rem;
+}
+.access-form > label {
+  margin: 0;
+}
+.settings-page .section-heading h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.access-device p {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+  .access-person {
+    align-items: flex-start;
+  }
+  .settings-page .section-heading {
+    flex-wrap: wrap;
+    gap: 1rem;
+  }
+}

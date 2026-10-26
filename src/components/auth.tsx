@@ -186,6 +186,7 @@ export function ProfilePicker() {
   const [add, setAdd] = useState(false),
     [create, setCreate] = useState(false),
     [locked, setLocked] = useState<Profile | null>(null),
+    [protect, setProtect] = useState<Profile | null>(null),
     [pin, setPin] = useState(''),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false)
@@ -323,6 +324,17 @@ export function ProfilePicker() {
                 {error}
               </p>
             )}
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => {
+                setProtect(locked)
+                setLocked(null)
+                setPin('')
+              }}
+            >
+              Reset PIN with household password
+            </button>
             <button className="button primary full" disabled={busy}>
               Continue
               <ArrowRight size={17} />
@@ -330,6 +342,7 @@ export function ProfilePicker() {
           </form>
         </Modal>
       )}
+      {protect && <ProtectProfile profile={protect} onClose={() => setProtect(null)} />}
     </main>
   )
 }
@@ -482,12 +495,13 @@ export function CreateProfile({ onClose }: { onClose: () => void }) {
     </Modal>
   )
 }
-export function ProtectProfile({ onClose }: { onClose: () => void }) {
+export function ProtectProfile({ onClose, profile }: { onClose: () => void; profile?: Profile }) {
   const app = useApp(),
     [pin, setPin] = useState(''),
     [password, setPassword] = useState(''),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
+  const target = profile ?? app.profile!
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     setBusy(true)
@@ -495,7 +509,7 @@ export function ProtectProfile({ onClose }: { onClose: () => void }) {
     try {
       const next = await api<Bootstrap>('profiles/protect', {
         method: 'POST',
-        body: JSON.stringify({ profileId: app.profile!.id, password, pin: pin || null }),
+        body: JSON.stringify({ profileId: target.id, password, pin: pin || null }),
       })
       app.accept(next, true)
       onClose()
@@ -507,7 +521,7 @@ export function ProtectProfile({ onClose }: { onClose: () => void }) {
     }
   }
   return (
-    <Modal title={`Protect ${app.profile?.name}’s profile.`} onClose={onClose}>
+    <Modal title={`Protect ${target.name}’s profile.`} onClose={onClose}>
       <p className="modal-description">
         Use a PIN to keep adult profiles protected on shared screens. Leave it empty to remove the
         current PIN.
@@ -536,7 +550,7 @@ export function ProtectProfile({ onClose }: { onClose: () => void }) {
             onChange={(e) => setPassword(e.target.value)}
           />
         </label>
-        {app.data?.demo && app.profile?.accountId === 'demo-household' && (
+        {app.data?.demo && target.accountId === 'demo-household' && (
           <p className="field-hint">
             Demo household password: <code>lantern-demo</code>
           </p>

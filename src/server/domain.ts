@@ -2,6 +2,7 @@ import { readableMedia } from './media-paths.ts'
 import { acquisitionMissing } from './acquisition-config.ts'
 import { recordViewing } from './history.ts'
 import { completeSeriesScope, selectSeriesEpisode } from '../lib/series.ts'
+import { attachGrant } from './sessions.ts'
 import type {
   Account,
   Bootstrap,
@@ -42,9 +43,11 @@ export function profiles(store: Store, device: string) {
   return store
     .all(
       `SELECT p.*, a.name account_name, a.age_limit account_age_limit, a.can_request account_can_request FROM profiles p
-    JOIN accounts a ON a.id=p.account_id JOIN device_accounts da ON da.account_id=a.id WHERE da.device_token=? AND (?=1 OR a.id<>'demo-household') ORDER BY a.created_at,p.rowid`,
+    JOIN accounts a ON a.id=p.account_id JOIN account_sessions da ON da.account_id=a.id JOIN devices d ON d.token=da.device_token WHERE da.device_token=? AND (?=1 OR a.id<>'demo-household') AND a.disabled=0 AND p.disabled=0 AND da.expires_at>? AND d.expires_at>? ORDER BY a.created_at,p.rowid`,
       device,
       store.options.demo ? 1 : 0,
+      Date.now(),
+      Date.now(),
     )
     .map(profileDto)
 }
@@ -62,24 +65,43 @@ export function active(store: Store, device: string | null): Profile {
   )
 }
 export function requireManager(store: Store, profile: Profile, admin = false) {
-  const account = store.one('SELECT * FROM accounts WHERE id=?', profile.accountId)!
-  if (!profile.isManager || (admin && !account.is_admin))
+  const account =
+    store.one(
+      'SELECT a.*,p.is_manager FROM accounts a JOIN profiles p ON p.account_id=a.id WHERE a.id=? AND p.id=? AND a.disabled=0 AND p.disabled=0',
+      profile.accountId,
+      profile.id,
+    ) ?? fail(403, 'This action requires the household owner.')
+  if (!account.is_manager || (admin && !account.is_admin))
     fail(403, 'This action requires the household owner.')
+  if (
+    admin &&
+    account.id === 'demo-household' &&
+    !store.options.allowDemoAdministration &&
+    !store.options.allowDemoAcquisition
+  )
+    fail(403, 'Demo profiles cannot use server administration. Use a native administrator account.')
   return account
 }
 export function bootstrap(store: Store, device: string | null): Bootstrap {
   const accounts: Account[] = device
     ? store
         .all(
-          `SELECT a.* FROM accounts a JOIN device_accounts da ON a.id=da.account_id WHERE da.device_token=? AND (?=1 OR a.id<>'demo-household')`,
+          `SELECT a.* FROM accounts a JOIN account_sessions da ON a.id=da.account_id JOIN devices d ON d.token=da.device_token WHERE da.device_token=? AND (?=1 OR a.id<>'demo-household') AND a.disabled=0 AND da.expires_at>? AND d.expires_at>?`,
           device,
           store.options.demo ? 1 : 0,
+          Date.now(),
+          Date.now(),
         )
         .map((a) => ({
           id: a.id,
           name: a.name,
           username: a.username,
-          isAdmin: Boolean(a.is_admin),
+          isAdmin: Boolean(
+            a.is_admin &&
+            (a.id !== 'demo-household' ||
+              store.options.allowDemoAdministration ||
+              store.options.allowDemoAcquisition),
+          ),
           canRequest: Boolean(a.can_request),
           ageLimit: a.age_limit,
         }))
@@ -99,7 +121,7 @@ export function bootstrap(store: Store, device: string | null): Bootstrap {
   }
 }
 export function attachAccount(store: Store, device: string, accountId: string) {
-  store.run('INSERT OR IGNORE INTO device_accounts VALUES (?,?)', device, accountId)
+  attachGrant(store, device, accountId)
   const availableProfiles = profiles(store, device)
   store.run(
     'UPDATE devices SET active_profile_id=? WHERE token=?',
@@ -144,15 +166,22 @@ export async function createAccount(
   })
 }
 
-export async function signIn(store: Store, username: string, password: string): Promise<string> {
+export async function authenticate(
+  store: Store,
+  username: string,
+  password: string,
+): Promise<{ accountId: string; credential: string }> {
   const normalized = username.normalize('NFKC').trim().toLowerCase()
   const existing = store.one('SELECT * FROM accounts WHERE username=?', normalized)
   if (existing) {
-    if (existing.id === 'demo-household' && !store.options.demo)
+    if (existing.disabled || (existing.id === 'demo-household' && !store.options.demo))
       return fail(401, 'The username or password is incorrect.')
     if (!(await checkPassword(password, existing.password)))
       return fail(401, 'The username or password is incorrect.')
-    return existing.id
+    const live = store.one('SELECT password,disabled FROM accounts WHERE id=?', existing.id)
+    if (!live || live.disabled || live.password !== existing.password)
+      return fail(401, 'The username or password is incorrect.')
+    return { accountId: existing.id, credential: existing.password }
   }
   if (!store.options.jellyfinUrl) return fail(401, 'The username or password is incorrect.')
   const base = store.options.jellyfinUrl.replace(/\/$/, '')
@@ -193,7 +222,20 @@ export async function signIn(store: Store, username: string, password: string): 
   const linked = store.one('SELECT id FROM accounts WHERE external_id=?', externalId)
   if (linked)
     return fail(409, 'This Jellyfin account was already migrated. Use its Lantern username.')
-  return createAccount(store, normalized, password, result.User.Name || username, externalId)
+  const accountId = await createAccount(
+    store,
+    normalized,
+    password,
+    result.User.Name || username,
+    externalId,
+  )
+  const migrated = store.one('SELECT password FROM accounts WHERE id=?', accountId)!
+  if (!(await checkPassword(password, migrated.password)))
+    return fail(401, 'Household access changed. Sign in again.')
+  return { accountId, credential: migrated.password }
+}
+export async function signIn(store: Store, username: string, password: string): Promise<string> {
+  return (await authenticate(store, username, password)).accountId
 }
 
 export async function selectProfile(store: Store, device: string, profileId: string, pin?: string) {
@@ -203,7 +245,14 @@ export async function selectProfile(store: Store, device: string, profileId: str
   const row = store.one('SELECT pin FROM profiles WHERE id=?', profileId)!
   if (row.pin && (!pin || !(await checkPassword(pin, row.pin))))
     fail(403, 'Enter the correct profile PIN.')
-  store.run('UPDATE devices SET active_profile_id=? WHERE token=?', profileId, device)
+  store.transaction(() => {
+    if (
+      !profiles(store, device).some((p) => p.id === profileId) ||
+      store.one('SELECT pin FROM profiles WHERE id=?', profileId)?.pin !== row.pin
+    )
+      fail(403, 'This profile changed. Choose it again.')
+    store.run('UPDATE devices SET active_profile_id=? WHERE token=?', profileId, device)
+  })
   return profile
 }
 

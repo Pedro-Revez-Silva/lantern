@@ -8,6 +8,7 @@
   },
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 4317 --strictPort",
+    "account:reset": "node --experimental-strip-types scripts/reset-password.mts",
     "build": "vite build",
     "start": "node scripts/serve.mjs",
     "typecheck": "tsc --noEmit",

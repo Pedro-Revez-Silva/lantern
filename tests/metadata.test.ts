@@ -111,6 +111,7 @@ async function fixture(t: TestContext) {
   const address = server.address() as { port: number }
   const store = new Store(':memory:', {
     demo: true,
+    allowDemoAdministration: true,
     metadataToken: 'fixture-token-must-not-leak',
     metadataBaseUrl: `http://127.0.0.1:${address.port}/3/`,
   })

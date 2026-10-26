@@ -12,7 +12,7 @@ bun run demo:media
 bun run dev
 ```
 
-Open **http://localhost:4317**, choose **Explore the demo**, then choose a profile. The demo has Pedro, Sofia and an age-restricted Kids profile. The publicly documented fixture account is `demo` / `lantern-demo`; use that password when trying household management. Never reuse it for real accounts.
+Open **http://localhost:4317**, choose **Explore the demo**, then choose a profile. The demo has Pedro, Sofia and an age-restricted Kids profile. The publicly documented fixture account is `demo` / `lantern-demo`; use that password when adding demo profiles or trying profile PIN protection. Never reuse it for real accounts. Server administration uses a native account; public demo credentials have no administrator access.
 
 The sample library includes **official Sintel and Big Buck Bunny trailers**, not the complete films. Blender Film Club arranges those trailers as two demo episodes to exercise automatic episode transitions. Other sample titles are discoverable and requestable, but have no playable file. Demo captions are explicitly labelled sample captions and are not a subtitle-quality benchmark. Sample ages illustrate profile filtering; they are not official certifications.
 
@@ -23,6 +23,7 @@ Artwork, fonts and trailers are served locally after setup; the app does not nee
 - Native password authentication and first-login migration from Jellyfin when configured. Upstream passwords and access tokens are never stored; the supplied password is hashed for subsequent native sign-ins.
 - Several household accounts on one device, each with its own profiles. The picker appears on a fresh visit when multiple profiles exist; a single unlocked profile is selected automatically.
 - Household-password checks for profile creation and optional profile PIN protection. The server enforces household permission ceilings and profile restrictions, including on direct media and subtitle URLs.
+- Native household/profile administration, independently revocable device sign-ins, password changes, administrator resets and local operator recovery. Disabled users retain their catalogue and personal history. See [household access and recovery](docs/access.md).
 - Independent catalogue, read-only folder scanning, conservative filename matching, series/episode identification and administrator age classification. Missing files do not remove catalogue or personal history.
 - Profile-owned requests and watchlists; one acquisition intent can have several interested profiles. Daily request allowances are shared across the household, and withdrawing a request preserves its history.
 - Request confirmation with the household’s rolling 24-hour allowance, personal tracking pages and activity history, search/sort/status filters, withdrawal confirmation and re-requesting. Demo acquisition stages exercise progress, failures and retry without contacting a downloader.

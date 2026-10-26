@@ -716,6 +716,18 @@ function LibraryContent() {
               <ChevronRight size={17} />
             </Link>
           </div>
+          {app.profile?.isManager && account?.id !== 'demo-household' && (
+            <div className="setting-row">
+              <div>
+                <h3>Household access</h3>
+                <p>Manage profiles, passwords and signed-in devices.</p>
+              </div>
+              <Link to="/household" className="text-button">
+                Manage household
+                <ChevronRight size={17} />
+              </Link>
+            </div>
+          )}
           <div className="setting-row">
             <div>
               <h3>Profile protection</h3>

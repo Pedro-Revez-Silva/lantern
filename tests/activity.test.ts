@@ -23,7 +23,7 @@ import {
 import { handleRequest } from '../src/server/http.ts'
 
 async function fixture(t: TestContext) {
-  const store = new Store(':memory:', { demo: true })
+  const store = new Store(':memory:', { demo: true, allowDemoAdministration: true })
   await seedDemo(store)
   t.after(() => store.close())
   const raw = id() + id(),

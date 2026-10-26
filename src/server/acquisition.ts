@@ -49,7 +49,7 @@ export function approvedScope(store: Store, titleId: string) {
   const interests = store.all(
     `SELECT d.seasons FROM interests i JOIN profiles p ON p.id=i.profile_id JOIN accounts a ON a.id=p.account_id JOIN titles t ON t.id=i.title_id
      LEFT JOIN request_decisions d ON d.interest_id=i.id WHERE i.title_id=? AND i.withdrawn=0 AND COALESCE(d.state,'approved')='approved'
-     AND (p.account_id<>'demo-household' OR ?=1) AND p.can_request=1 AND a.can_request=1
+     AND (p.account_id<>'demo-household' OR ?=1) AND p.disabled=0 AND a.disabled=0 AND p.can_request=1 AND a.can_request=1
      AND (p.age_limit IS NULL OR (t.age_rating IS NOT NULL AND t.age_rating<=p.age_limit))
      AND (a.age_limit IS NULL OR (t.age_rating IS NOT NULL AND t.age_rating<=a.age_limit))`,
     titleId,

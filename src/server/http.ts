@@ -32,7 +32,7 @@ import {
   requireManager,
   saveProgress,
   selectProfile,
-  signIn,
+  authenticate,
   setWatched,
   titleDto,
   titleRow,
@@ -83,10 +83,36 @@ import {
 import { viewingHistory } from './history.ts'
 import { inbox, readNotifications, mediaIssues, reportIssue, commentIssue } from './activity.ts'
 import { discover, importMetadata, loadSeason } from './metadata.ts'
+import {
+  attachedAccount,
+  detachGrant,
+  identityEvent,
+  rotateDevice,
+  touchGrant,
+} from './sessions.ts'
+import {
+  householdAccess,
+  editProfile,
+  changePassword,
+  deviceAction,
+  managedAccounts,
+  createManagedAccount,
+  editAccount,
+  resetAccountPassword,
+} from './identity.ts'
 
 const age = z.number().int().min(0).max(21).nullable()
 const username = z.string().trim().min(1).max(100)
 const password = z.string().min(1).max(256)
+const accountPolicy = {
+  name: z.string().trim().min(1).max(60),
+  canRequest: z.boolean(),
+  ageLimit: age,
+  isAdmin: z.boolean(),
+  disabled: z.boolean(),
+  requestLimit: z.number().int().min(0).max(10000),
+  requiresApproval: z.boolean(),
+}
 const tokenName = 'lantern_device'
 const rateLimits = new Map<string, { count: number; expires: number }>()
 let scanning = false
@@ -123,20 +149,15 @@ function session(store: Store, request: Request) {
 }
 function newSession(store: Store, request: Request) {
   const existing = session(store, request)
-  if (existing) return { device: existing, cookie: null }
   const raw = id() + id(),
     device = digest(raw)
-  store.run(
-    'INSERT INTO devices (token,expires_at) VALUES (?,?)',
-    device,
-    Date.now() + 30 * 86400000,
-  )
+  rotateDevice(store, existing, device)
+  return { device, cookie: sessionCookie(request, raw) }
+}
+function sessionCookie(request: Request, raw: string) {
   const secure =
     new URL(request.url).protocol === 'https:' || process.env.LANTERN_SECURE_COOKIES === 'true'
-  return {
-    device,
-    cookie: `${tokenName}=${raw}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${secure ? '; Secure' : ''}`,
-  }
+  return `${tokenName}=${raw}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${secure ? '; Secure' : ''}`
 }
 const json = (value: unknown, status = 200, headers?: HeadersInit) =>
   Response.json(value, {
@@ -161,13 +182,16 @@ export async function handleRequest(store: Store, request: Request): Promise<Res
     if (path === 'bootstrap' && method === 'GET') return json(bootstrap(store, device))
     if (path.startsWith('auth/') && method === 'POST') {
       let accountId: string
+      let credential: string | undefined
       if (path === 'auth/demo') {
         if (!store.options.demo) fail(404, 'Demo access is disabled.')
         accountId = 'demo-household'
       } else if (path === 'auth/login') {
         const input = await body(request, z.object({ username, password }))
-        rateLimit(`login:${input.username.toLowerCase()}`)
-        accountId = await signIn(store, input.username, input.password)
+        rateLimit(`login:${input.username.normalize('NFKC').trim().toLowerCase()}`)
+        const authenticated = await authenticate(store, input.username, input.password)
+        accountId = authenticated.accountId
+        credential = authenticated.credential
       } else if (path === 'auth/register') {
         if (!store.options.allowSignup) fail(403, 'Household registration is disabled.')
         const input = await body(
@@ -180,26 +204,33 @@ export async function handleRequest(store: Store, request: Request): Promise<Res
         )
         rateLimit('registration')
         accountId = await createAccount(store, input.username, input.password, input.name)
+        credential = (await authenticate(store, input.username, input.password)).credential
       } else if (path === 'auth/logout') {
         if (!device) fail(401, 'Sign in to continue.')
         const input = await body(request, z.object({ accountId: z.string() }))
         store.transaction(() => {
-          const current = store.one(
-            'SELECT p.account_id FROM devices d JOIN profiles p ON p.id=d.active_profile_id WHERE d.token=?',
-            device,
-          )
-          store.run(
-            'DELETE FROM device_accounts WHERE device_token=? AND account_id=?',
-            device,
-            input.accountId,
-          )
-          if (current?.account_id === input.accountId)
-            store.run('UPDATE devices SET active_profile_id=NULL WHERE token=?', device)
+          if (
+            store.one(
+              'SELECT account_id FROM device_accounts WHERE device_token=? AND account_id=?',
+              device,
+              input.accountId,
+            )
+          ) {
+            detachGrant(store, device!, input.accountId)
+            identityEvent(store, input.accountId, null, 'signed-out')
+          }
         })
         return json(bootstrap(store, device))
       } else return fail(404, 'Unknown endpoint.')
-      const next = newSession(store, request)
-      attachAccount(store, next.device, accountId)
+      const next = store.transaction(() => {
+        const live = store.one('SELECT password,disabled FROM accounts WHERE id=?', accountId)
+        if (!live || live.disabled || (credential && live.password !== credential))
+          fail(401, 'Household access changed. Sign in again.')
+        const next = newSession(store, request)
+        attachAccount(store, next.device, accountId)
+        identityEvent(store, accountId, null, 'signed-in')
+        return next
+      })
       return json(
         bootstrap(store, next.device),
         200,
@@ -236,12 +267,7 @@ export async function handleRequest(store: Store, request: Request): Promise<Res
             .optional(),
         }),
       )
-      const account =
-        store.one(
-          'SELECT a.* FROM accounts a JOIN device_accounts da ON da.account_id=a.id WHERE da.device_token=? AND a.id=?',
-          device,
-          input.accountId,
-        ) ?? fail(403, 'Sign in to that household first.')
+      const account = attachedAccount(store, device, input.accountId)
       rateLimit(`manage:${device}`)
       if (!(await checkPassword(input.password, account.password)))
         fail(403, 'The household password is incorrect.')
@@ -250,21 +276,49 @@ export async function handleRequest(store: Store, request: Request): Promise<Res
       if (input.canRequest && !account.can_request)
         fail(403, 'Requests are disabled for this household.')
       if (
-        store.one('SELECT COUNT(*) count FROM profiles WHERE account_id=?', account.id)!.count >= 12
+        store.one(
+          'SELECT COUNT(*) count FROM profiles WHERE account_id=? AND disabled=0',
+          account.id,
+        )!.count >= 12
       )
         fail(400, 'This household already has 12 profiles.')
       const profileId = id(),
         pin = input.pin ? await hashPassword(input.pin) : null
-      store.run(
-        'INSERT INTO profiles (id,account_id,name,avatar,age_limit,can_request,pin) VALUES (?,?,?,?,?,?,?)',
-        profileId,
-        account.id,
-        input.name,
-        input.avatar,
-        input.ageLimit,
-        input.canRequest ? 1 : 0,
-        pin,
-      )
+      store.transaction(() => {
+        const live = attachedAccount(store, device, input.accountId)
+        if (
+          live.password !== account.password ||
+          live.age_limit !== account.age_limit ||
+          live.can_request !== account.can_request
+        )
+          fail(409, 'Household access changed. Try again.')
+        if (
+          store.one(
+            'SELECT COUNT(*) count FROM profiles WHERE account_id=? AND disabled=0',
+            account.id,
+          )!.count >= 12
+        )
+          fail(409, 'This household already has 12 enabled profiles.')
+        store.run(
+          'INSERT INTO profiles (id,account_id,name,avatar,age_limit,can_request,pin) VALUES (?,?,?,?,?,?,?)',
+          profileId,
+          account.id,
+          input.name,
+          input.avatar,
+          input.ageLimit,
+          input.canRequest ? 1 : 0,
+          pin,
+        )
+        identityEvent(
+          store,
+          account.id,
+          store.one('SELECT active_profile_id FROM devices WHERE token=?', device)
+            ?.active_profile_id ?? null,
+          'profile-created',
+          profileId,
+          { name: input.name },
+        )
+      })
       return json(bootstrap(store, device), 201)
     }
     if (path === 'profiles/protect' && method === 'POST') {
@@ -286,18 +340,133 @@ export async function handleRequest(store: Store, request: Request): Promise<Res
       rateLimit(`manage:${device}`)
       if (!(await checkPassword(input.password, account.password)))
         fail(403, 'The household password is incorrect.')
-      store.run(
-        'UPDATE profiles SET pin=? WHERE id=?',
-        input.pin ? await hashPassword(input.pin) : null,
-        profile.id,
+      const encoded = input.pin ? await hashPassword(input.pin) : null
+      store.transaction(() => {
+        if (
+          attachedAccount(store, device, profile.accountId).password !== account.password ||
+          !profiles(store, device).some((p) => p.id === profile.id)
+        )
+          fail(409, 'Household access changed. Try again.')
+        const actorId =
+          store.one('SELECT active_profile_id FROM devices WHERE token=?', device)
+            ?.active_profile_id ?? null
+        store.run('UPDATE profiles SET pin=? WHERE id=?', encoded, profile.id)
+        store.run('UPDATE devices SET active_profile_id=NULL WHERE active_profile_id=?', profile.id)
+        identityEvent(store, profile.accountId, actorId, 'profile-pin-changed', profile.id)
+      })
+      return json(bootstrap(store, device))
+    }
+    if (path === 'profiles/edit' && method === 'POST') {
+      rateLimit(`manage:${device}`)
+      const input = await body(
+        request,
+        z
+          .object({
+            accountId: z.string(),
+            profileId: z.string(),
+            password,
+            name: z.string().trim().min(1).max(40),
+            avatar: z.enum(['amber', 'sage', 'blue', 'rose', 'violet']),
+            ageLimit: age,
+            canRequest: z.boolean(),
+            disabled: z.boolean(),
+            pin: z
+              .string()
+              .regex(/^\d{4,8}$/)
+              .nullable()
+              .optional(),
+          })
+          .strict(),
       )
+      await editProfile(store, device, input)
       return json(bootstrap(store, device))
     }
     const current = active(store, device)
+    touchGrant(store, device, current.accountId)
     const expectedProfile =
       request.headers.get('X-Lantern-Profile') || url.searchParams.get('profile')
     if (expectedProfile && expectedProfile !== current.id)
       fail(409, 'The active profile changed. Choose your profile again.')
+    if (path === 'household' && method === 'GET')
+      return json(householdAccess(store, device, current))
+    if (path === 'household/password' && method === 'POST') {
+      rateLimit(`manage:${device}`)
+      const input = await body(
+        request,
+        z.object({ password, newPassword: password.min(8) }).strict(),
+      )
+      const raw = id() + id(),
+        nextDevice = digest(raw)
+      await changePassword(store, device, current, input.password, input.newPassword, nextDevice)
+      return json(bootstrap(store, nextDevice), 200, { 'Set-Cookie': sessionCookie(request, raw) })
+    }
+    if (path === 'household/devices' && method === 'POST') {
+      rateLimit(`manage:${device}`)
+      const input = await body(
+        request,
+        z.discriminatedUnion('action', [
+          z
+            .object({
+              action: z.literal('rename'),
+              password,
+              sessionId: z.string(),
+              label: z.string().trim().min(1).max(60),
+            })
+            .strict(),
+          z.object({ action: z.literal('revoke'), password, sessionId: z.string() }).strict(),
+          z.object({ action: z.literal('revoke-others'), password }).strict(),
+        ]),
+      )
+      await deviceAction(
+        store,
+        device,
+        current,
+        input.password,
+        input.action,
+        'sessionId' in input ? input.sessionId : undefined,
+        'label' in input ? input.label : undefined,
+      )
+      return json(bootstrap(store, device))
+    }
+    if (path === 'manage/accounts' && method === 'GET') return json(managedAccounts(store, current))
+    if (path === 'manage/accounts' && method === 'POST') {
+      rateLimit(`manage:${device}`)
+      const input = await body(
+        request,
+        z
+          .object({
+            ...accountPolicy,
+            username: username.min(3),
+            password,
+            newPassword: password.min(8),
+          })
+          .strict(),
+      )
+      const accountId = await createManagedAccount(store, device, current, input.password, input)
+      return json({ accountId }, 201)
+    }
+    const accountMatch = path.match(/^manage\/accounts\/([a-f0-9]{32})(\/password)?$/)
+    if (accountMatch && method === 'POST') {
+      rateLimit(`manage:${device}`)
+      if (accountMatch[2]) {
+        const input = await body(
+          request,
+          z.object({ password, newPassword: password.min(8) }).strict(),
+        )
+        await resetAccountPassword(
+          store,
+          device,
+          current,
+          input.password,
+          accountMatch[1],
+          input.newPassword,
+        )
+      } else {
+        const input = await body(request, z.object({ ...accountPolicy, password }).strict())
+        await editAccount(store, device, current, input.password, accountMatch[1], input)
+      }
+      return json(bootstrap(store, device))
+    }
     if (path === 'playback' && method === 'POST') {
       rateLimit(`playback:${device}`, 30)
       const input = await body(
