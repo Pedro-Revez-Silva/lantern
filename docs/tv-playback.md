@@ -44,7 +44,7 @@ HLS keeps six approximately two-second entries and a small deletion tail, using 
 
 The last lease aborts the source, kills the worker, waits for process exit and deletes only that generated directory. The tuner is not reused until cleanup completes. Shutdown closes workers and releases ownership. Failed/ended workers are replaced on an explicit retry; no unattended endless reconnection loop is enabled.
 
-The rolling live window is not a recording archive or a DVR implementation. Scheduling, recording ownership, retention, catch-up and timeshift remain separate work.
+The rolling live window is temporary output. [Native DVR](dvr.md) now archives scheduled/manual captures separately and shares this tuner/transport pool. Dedicated live timeshift, catch-up and media retention remain separate work.
 
 ## Verification and remaining acceptance
 

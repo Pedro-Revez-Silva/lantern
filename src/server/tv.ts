@@ -17,6 +17,7 @@ import {
   channelProgrammes,
   playbackPolicy,
   classificationAge,
+  refreshRecordingClassifications,
   type GuideDocument,
 } from './tv-guide.ts'
 export { xmltvTime, parseXmltv } from './tv-guide.ts'
@@ -507,6 +508,7 @@ export function classifyChannel(store: Store, profile: Profile, id: string, age:
     playlistKey(store),
     id,
   )
+  refreshRecordingClassifications(store, id)
 }
 function seal(state: Runtime, value: object) {
   const iv = randomBytes(12),
@@ -618,6 +620,135 @@ export function touchTvPlayback(
   return liveDto(
     manager.use(token, sessionIdentity(store, profile, session.identity.channel, device)),
   )
+}
+export function recordingSourceKey(store: Store, channel: string) {
+  return digest(`${sourceSignature(store)}:${runtime(store).streams.get(channel)}`)
+}
+export function recordingConfigurationKey(store: Store, channel: string) {
+  const address = runtime(store).streams.get(channel)
+  return digest(`${sourceSignature(store)}:${channel}:${address ? httpUrl(address).origin : ''}`)
+}
+export async function recordingChannel(store: Store, profile: Profile, channel: string) {
+  await refreshTv(store)
+  return channelRow(store, profile, channel)
+}
+export async function openRecordingSource(
+  store: Store,
+  channel: string,
+  profileId: string,
+  recordingId: string,
+  expected: string,
+  checkOwner: () => Profile,
+  signal: AbortSignal,
+) {
+  await refreshTv(store)
+  const manager = liveManager(store)
+  const sourceKey = recordingSourceKey(store, channel)
+  const identity = {
+    channel,
+    profile: profileId,
+    device: `recording:${recordingId}`,
+    source: sourceKey,
+  }
+  const check = () => {
+    const actor = checkOwner()
+    channelRow(store, actor, channel, true)
+    if (
+      runtime(store).loadedKey !== sourceSignature(store) ||
+      recordingConfigurationKey(store, channel) !== expected ||
+      recordingSourceKey(store, channel) !== sourceKey
+    )
+      fail(409, 'The recording source changed. Schedule it again after reviewing the source.')
+  }
+  await manager.retry(identity)
+  const session = manager.claim(identity, check)
+  const fetchSource = async (sourceSignal: AbortSignal) => {
+    const result = await sourceFetch(
+      store,
+      runtime(store).streams.get(channel)!,
+      undefined,
+      sourceSignal,
+    )
+    manager.sweep()
+    if (
+      !session.slot.viewers.size ||
+      recordingConfigurationKey(store, channel) !== expected ||
+      recordingSourceKey(store, channel) !== sourceKey
+    ) {
+      await result.response.body?.cancel()
+      fail(409, 'The recording source changed or no viewer remains.')
+    }
+    return result
+  }
+  try {
+    let native =
+        !!session.slot.transport || /\.ts(?:\?|$)/i.test(runtime(store).streams.get(channel)!),
+      root = 'master.m3u8',
+      initial: Buffer | null = null
+    if (!native) {
+      const result = await fetchSource(AbortSignal.any([signal, session.slot.controller.signal]))
+      if (!result.response.ok) {
+        await result.response.body?.cancel()
+        fail(502, 'The recording source is unavailable.')
+      }
+      if (/(?:mp2t|mpegts)/i.test(result.response.headers.get('Content-Type') || '')) {
+        native = true
+        manager.transport(session, async () => result.response)
+      } else {
+        root = result.url
+        initial = await boundedBuffer(result.response, 4_000_000)
+      }
+    }
+    const output = native
+      ? manager.transport(session, async (s) => (await fetchSource(s)).response)
+      : null
+    return {
+      root,
+      touch: () => manager.use(session.id, identity),
+      close: () => manager.release(session.id),
+      read: async (uri: string, range?: { length: number; offset: number } | null) => {
+        check()
+        if (signal.aborted) fail(499, 'Recording stopped.')
+        let data: Buffer
+        if (output) data = await output.resource(uri)
+        else if (uri === root && initial) {
+          data = initial
+          initial = null
+        } else {
+          const headers = range
+            ? { Range: `bytes=${range.offset}-${range.offset + range.length - 1}` }
+            : undefined
+          const request = new Request('http://lantern-recording.invalid/', { headers })
+          const result = await sourceFetch(
+            store,
+            uri,
+            request,
+            AbortSignal.any([signal, session.slot.controller.signal]),
+          )
+          if (!result.response.ok || (range && result.response.status !== 206)) {
+            await result.response.body?.cancel()
+            fail(502, 'A recording resource is unavailable or does not support its byte range.')
+          }
+          data = await boundedBuffer(result.response, 24 * 1048576)
+          if (range && data.length !== range.length)
+            fail(502, 'A recording resource returned an incomplete byte range.')
+        }
+        manager.use(session.id, identity)
+        return data
+      },
+      resolve: (uri: string, base: string) => {
+        if (native) {
+          if (!/^(?:master\.m3u8|stream\d+\.m3u8|seg\d+-\d+\.ts)$/.test(uri))
+            fail(502, 'Invalid native recording resource.')
+          return uri
+        }
+        return httpUrl(uri, base).href
+      },
+    }
+  } catch (e) {
+    manager.release(session.id)
+    throw e
+  }
 }
 async function nativeTvResource(
   store: Store,

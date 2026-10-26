@@ -242,6 +242,7 @@ export type Bootstrap = {
   demo: boolean
   acquisition: boolean
   jellyfinMigration: boolean
+  recordingsConfigured: boolean
   allowSignup: boolean
 }
 export type Feed = {
@@ -468,4 +469,34 @@ export type PlaybackPreferences = {
   audioLanguage: string
   audioRole?: 'main' | 'commentary' | 'description'
   qualityCap?: number | null
+}
+
+export type Recording = {
+  id: string
+  title: string
+  description: string
+  channelId: string
+  channelName: string
+  ownerId: string
+  ownerName: string
+  own: boolean
+  canManage: boolean
+  restricted: boolean
+  startsAt: number
+  endsAt: number
+  state: string
+  message: string
+  ageRating: number | null
+  duration: number
+  position: number
+  completed: boolean
+  available: boolean
+  events: { kind: string; message: string; at: number }[]
+}
+export type Recordings = {
+  configured: boolean
+  items: Recording[]
+  more: boolean
+  usedBytes: number | null
+  maximumBytes: number | null
 }

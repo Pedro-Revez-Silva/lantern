@@ -12,6 +12,7 @@ import {
 } from '../../src/server/domain.ts'
 import { refreshTv, tvGuide, classifyChannel } from '../../src/server/tv.ts'
 import { settleLiveStreams } from '../../src/server/tv-sessions.ts'
+import { settleDvr } from '../../src/server/dvr.ts'
 
 export const xmlTime = (at: number) =>
   new Date(at)
@@ -37,6 +38,7 @@ export async function tvFixture(t: TestContext, persistent = false) {
   const store = new Store(path, { demo: false })
   t.after(async () => {
     store.close()
+    await settleDvr(store)
     await settleLiveStreams(store)
     await rm(root, { recursive: true, force: true })
   })
@@ -85,11 +87,24 @@ export async function tvFixture(t: TestContext, persistent = false) {
     rawRequests: 0,
     rawActive: 0,
     rawPeak: 0,
+    resources: new Map<string, Buffer | string>(),
   }
   const server = createServer(async (req, res) => {
     const u = new URL(req.url!, 'http://fixture')
     state.requests.push(u.pathname)
-    if (u.pathname.startsWith('/channels')) {
+    if (state.resources.has(u.pathname)) {
+      const data = Buffer.from(state.resources.get(u.pathname)!)
+      res.setHeader(
+        'Content-Type',
+        u.pathname.endsWith('.m3u8') ? 'application/vnd.apple.mpegurl' : 'application/octet-stream',
+      )
+      const range = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range ?? '')
+      if (range) {
+        res.statusCode = 206
+        res.setHeader('Content-Range', `bytes ${range[1]}-${range[2]}/${data.length}`)
+        res.end(data.subarray(Number(range[1]), Number(range[2]) + 1))
+      } else res.end(data)
+    } else if (u.pathname.startsWith('/channels')) {
       res.setHeader('Content-Type', 'text/plain')
       res.end(
         state.badPlaylist

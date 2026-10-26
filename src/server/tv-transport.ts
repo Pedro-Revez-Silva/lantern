@@ -100,6 +100,7 @@ export class LiveCache {
       fail(503, 'Use a physical live cache directory, not a symlink.')
     for (const root of [
       ...mediaRoots(this.store),
+      ...(this.store.options.recordingsRoot ? [this.store.options.recordingsRoot] : []),
       resolve(this.store.options.playbackCacheRoot || '.data/playback-cache'),
     ]) {
       const physical = existsSync(root) ? realpathSync(root) : resolve(root)

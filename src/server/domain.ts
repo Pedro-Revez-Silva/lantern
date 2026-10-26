@@ -116,6 +116,7 @@ export function bootstrap(store: Store, device: string | null): Bootstrap {
     activeProfile: availableProfiles.find((p) => p.id === current) ?? null,
     demo: Boolean(store.options.demo),
     jellyfinMigration: Boolean(store.options.jellyfinUrl),
+    recordingsConfigured: Boolean(store.options.recordingsRoot),
     acquisition: acquisitionMissing(store.options).length === 0,
     allowSignup: Boolean(store.options.allowSignup),
   }

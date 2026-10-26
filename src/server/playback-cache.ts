@@ -39,7 +39,10 @@ export class PlaybackCache {
   }
   private safe() {
     const actual = realpathSync(this.root)
-    for (const source of mediaRoots(this.store)) {
+    for (const source of [
+      ...mediaRoots(this.store),
+      ...(this.store.options.recordingsRoot ? [this.store.options.recordingsRoot] : []),
+    ]) {
       let physical: string
       try {
         physical = realpathSync(source)

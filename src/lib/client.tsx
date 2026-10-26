@@ -166,7 +166,7 @@ export function useApp() {
 export function useData<T>(
   key: string,
   path = key,
-  options: { refetchInterval?: number | false } = {},
+  options: { refetchInterval?: number | false; refetchOnMount?: boolean | 'always' } = {},
 ) {
   const app = useApp()
   return useQuery({
@@ -174,5 +174,6 @@ export function useData<T>(
     queryFn: () => app.request<T>(path),
     enabled: !!app.profile && !app.needsPicker,
     refetchInterval: options.refetchInterval,
+    refetchOnMount: options.refetchOnMount,
   })
 }

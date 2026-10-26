@@ -17,6 +17,7 @@ import type { TvChannel, TvGuide, TvProgramme } from '../lib/types'
 import { ErrorState, Empty, Loading } from './ui'
 import { Shell } from './shell'
 import { TvVideo } from './tv-video'
+import { RecordChannel } from './recordings'
 
 export function programmeTime(value: string) {
   return new Date(value).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
@@ -129,6 +130,9 @@ function TvContent() {
         </p>
       )}
       <div className="catalogue-tools">
+        <Link to="/recordings" className="text-button">
+          Recordings
+        </Link>
         <label className="search-field">
           <Search size={19} />
           <input
@@ -430,6 +434,7 @@ function LiveContent({ id }: { id: string }) {
           </p>
         </div>
         <ChannelFavorite channel={c} />
+        <RecordChannel channelId={c.id} name={c.name} />
       </div>
       {c.sample && (
         <p className="tv-source-note">
@@ -469,6 +474,7 @@ function LiveContent({ id }: { id: string }) {
                 <h3>{p.title}</h3>
                 <p>{p.description}</p>
               </div>
+              <RecordChannel channelId={c.id} name={c.name} programme={p} />
             </article>
           ))}
       </section>

@@ -47,6 +47,8 @@ export type StoreOptions = {
   iptvTuners?: number
   iptvCacheRoot?: string
   iptvCacheBytes?: number
+  recordingsRoot?: string
+  recordingsBytes?: number
   /** Isolated fixtures only; public demo profiles never access configured acquisition services. */
   allowDemoAcquisition?: boolean
   /** Isolated fixtures only. Public demo credentials never grant server administration. */
@@ -266,6 +268,33 @@ export class Store {
         position REAL NOT NULL DEFAULT 0, duration REAL NOT NULL DEFAULT 0, completed INTEGER NOT NULL DEFAULT 0,
         updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(profile_id,item_id)
       );
+      CREATE TABLE IF NOT EXISTS dvr_recordings (
+        id TEXT PRIMARY KEY,profile_id TEXT NOT NULL REFERENCES profiles(id),channel_id TEXT NOT NULL REFERENCES tv_channels(id),
+        programme_id TEXT,title TEXT NOT NULL,description TEXT NOT NULL DEFAULT '',starts_at INTEGER NOT NULL,ends_at INTEGER NOT NULL,
+        age_rating INTEGER,source_key TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'scheduled',message TEXT NOT NULL DEFAULT '',
+        master TEXT,lease_owner TEXT,lease_until INTEGER NOT NULL DEFAULT 0,retry_at INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS dvr_due ON dvr_recordings(state,retry_at,starts_at);
+      CREATE TABLE IF NOT EXISTS dvr_tracks (
+        id TEXT PRIMARY KEY,recording_id TEXT NOT NULL REFERENCES dvr_recordings(id),track_index INTEGER NOT NULL,
+        kind TEXT NOT NULL,attributes TEXT NOT NULL,UNIQUE(recording_id,track_index)
+      );
+      CREATE TABLE IF NOT EXISTS dvr_fragments (
+        id TEXT PRIMARY KEY,track_id TEXT NOT NULL REFERENCES dvr_tracks(id),run_id TEXT NOT NULL,source_key TEXT NOT NULL,
+        asset TEXT NOT NULL,duration REAL NOT NULL,starts_at INTEGER,discontinuity INTEGER NOT NULL DEFAULT 0,
+        init_asset TEXT,key_asset TEXT,iv TEXT,created_at INTEGER NOT NULL,UNIQUE(track_id,run_id,source_key)
+      );
+      CREATE INDEX IF NOT EXISTS dvr_fragment_track ON dvr_fragments(track_id,created_at);
+      CREATE TABLE IF NOT EXISTS dvr_progress (
+        recording_id TEXT NOT NULL REFERENCES dvr_recordings(id),profile_id TEXT NOT NULL REFERENCES profiles(id),
+        position REAL NOT NULL,duration REAL NOT NULL,completed INTEGER NOT NULL,updated_at INTEGER NOT NULL,
+        PRIMARY KEY(recording_id,profile_id)
+      );
+      CREATE TABLE IF NOT EXISTS dvr_events (
+        id TEXT PRIMARY KEY,recording_id TEXT NOT NULL REFERENCES dvr_recordings(id),kind TEXT NOT NULL,message TEXT NOT NULL,at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS dvr_events_recording ON dvr_events(recording_id,at);
       CREATE TABLE IF NOT EXISTS issues (
         id TEXT PRIMARY KEY,profile_id TEXT NOT NULL REFERENCES profiles(id),title_id TEXT NOT NULL REFERENCES titles(id),
         episode_id TEXT REFERENCES episodes(id),category TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'open',

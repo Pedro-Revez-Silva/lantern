@@ -248,6 +248,7 @@ export function rebuildGuide(store: Store) {
       state.guideId,
     )
   }
+  refreshRecordingClassifications(store)
 }
 function builtinAge(system: string, value: string): number | null {
   // Only explicit numeric age systems are automatic. Named classifications such
@@ -463,6 +464,7 @@ export function setRatingRule(
       reason: input.reason,
     })
   })
+  refreshRecordingClassifications(store)
 }
 export function tvManagement(
   store: Store,
@@ -550,5 +552,66 @@ export function tvManagement(
     events: store
       .all('SELECT * FROM tv_guide_events ORDER BY at DESC,rowid DESC LIMIT 30')
       .map((e) => ({ id: e.id, kind: e.kind, detail: JSON.parse(e.detail), at: e.at })),
+  }
+}
+
+/** Archive classifications may become stricter as guide/channel evidence is corrected. */
+export function recordingClassification(store: Store, recording: Row): number | null {
+  if (recording.age_rating == null) return null
+  const channel = store.one('SELECT * FROM tv_channels WHERE id=?', recording.channel_id)
+  if (!channel) return recording.age_rating
+  let age = Math.max(recording.age_rating, classificationAge(store, channel) ?? 0)
+  if (guideState(store, channel).status !== 'matched') return age
+  const bounds = store.one(
+    'SELECT MIN(f.starts_at) start,MAX(f.starts_at+f.duration*1000) end FROM dvr_fragments f JOIN dvr_tracks t ON t.id=f.track_id WHERE t.recording_id=? AND f.starts_at IS NOT NULL',
+    recording.id,
+  )!
+  const start =
+      bounds.start ??
+      (['scheduled', 'recording'].includes(recording.state) ? recording.starts_at : null),
+    end = bounds.end ?? recording.ends_at
+  if (start == null) return age
+  const programmes = store.all(
+    'SELECT p.*,r.ratings FROM tv_programmes p LEFT JOIN tv_programme_ratings r ON r.programme_id=p.id WHERE p.channel_id=? AND p.starts_at<? AND (p.ends_at>? OR p.ends_at IS NULL) LIMIT 101',
+    channel.id,
+    new Date(end).toISOString(),
+    new Date(start).toISOString(),
+  )
+  if (programmes.length > 100) return null
+  for (const row of programmes) {
+    const value = classifyProgramme(
+      store,
+      { ageLimit: null } as Profile,
+      channel,
+      storedProgramme(row),
+    ).ageRating
+    if (value == null) return null
+    age = Math.max(age, value)
+  }
+  return age
+}
+export function refreshRecordingClassifications(store: Store, channelId?: string) {
+  for (const r of store.all(
+    'SELECT * FROM dvr_recordings WHERE age_rating IS NOT NULL' +
+      (channelId ? ' AND channel_id=?' : ''),
+    ...(channelId ? [channelId] : []),
+  )) {
+    const age = recordingClassification(store, r)
+    if (age == null || age > r.age_rating) {
+      store.run(
+        'UPDATE dvr_recordings SET age_rating=?,updated_at=? WHERE id=?',
+        age,
+        Date.now(),
+        r.id,
+      )
+      store.run(
+        'INSERT INTO dvr_events VALUES (?,?,?,?,?)',
+        id(),
+        r.id,
+        'classification',
+        'A stricter channel or programme classification was applied. Captured media is retained.',
+        Date.now(),
+      )
+    }
   }
 }

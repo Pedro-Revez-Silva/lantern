@@ -32,6 +32,7 @@ import { ProviderDiscovery, MetadataCredit, SeasonLoader, MetadataManager } from
 import { AcquisitionPanel } from './acquisition'
 import { ReportProblem } from './activity'
 import { EpisodeWatched, PersonalMediaActions } from './personal-media'
+import { RecordingsHome } from './recordings'
 
 export function HomePage() {
   return (
@@ -52,6 +53,7 @@ function HomeContent() {
   if (!featured)
     return (
       <div className="page-content">
+        <RecordingsHome />
         <Empty
           title="Let’s make this place yours."
           description="Your library is waiting for its first story."
@@ -106,6 +108,7 @@ function HomeContent() {
             ))}
           </Shelf>
         )}
+        <RecordingsHome />
         {ready.length > 0 && (
           <Shelf
             title="You asked. It’s here."

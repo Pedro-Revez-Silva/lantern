@@ -40,6 +40,15 @@ import {
 } from './domain.ts'
 import { libraryStatus, scanLibrary, streamFile, subtitleFile } from './library.ts'
 import {
+  recordings,
+  recordingDetails,
+  scheduleRecording,
+  changeRecording,
+  saveRecordingProgress,
+  recordingResource,
+  startDvr,
+} from './dvr.ts'
+import {
   classifyChannel,
   favoriteChannel,
   refreshTv,
@@ -390,6 +399,55 @@ export async function handleRequest(store: Store, request: Request): Promise<Res
       request.headers.get('X-Lantern-Profile') || url.searchParams.get('profile')
     if (expectedProfile && expectedProfile !== current.id)
       fail(409, 'The active profile changed. Choose your profile again.')
+    if (path === 'recordings' && method === 'GET')
+      return json(recordings(store, current, Object.fromEntries(url.searchParams)))
+    if (path.startsWith('recordings/')) {
+      const [, recording, section, key] = path.split('/')
+      const fresh = () => {
+        const p = active(store, device)
+        if (p.id !== current.id) fail(409, 'The active profile changed.')
+        return p
+      }
+      if (!section && method === 'GET') return json(recordingDetails(store, current, recording))
+      if (section === 'schedule' && method === 'POST') {
+        const input = await body(
+          request,
+          z
+            .object({
+              programmeId: z.string().max(150).optional(),
+              durationSeconds: z.number().int().min(10).max(28800).optional(),
+            })
+            .strict(),
+        )
+        const result = await scheduleRecording(store, fresh(), recording, input, device)
+        startDvr(store).wake()
+        return json(result, 201)
+      }
+      if (section === 'control' && method === 'POST') {
+        const input = await body(request, z.object({ action: z.enum(['stop', 'retry']) }).strict())
+        return json(changeRecording(store, fresh(), recording, input.action))
+      }
+      if (section === 'progress' && method === 'POST') {
+        const input = await body(
+          request,
+          z
+            .object({ position: z.number().min(0).max(28800), completed: z.boolean().optional() })
+            .strict(),
+        )
+        return json(saveRecordingProgress(store, fresh(), recording, input))
+      }
+      if (['master.m3u8', 'track', 'asset'].includes(section) && ['GET', 'HEAD'].includes(method))
+        return await recordingResource(
+          store,
+          current,
+          recording,
+          section,
+          key ?? null,
+          request,
+          device,
+        )
+      return fail(404, 'Unknown recording endpoint.')
+    }
     if (path === 'household' && method === 'GET')
       return json(householdAccess(store, device, current))
     if (path === 'household/password' && method === 'POST') {
@@ -1052,6 +1110,11 @@ export function getStore() {
         metadataLanguage: process.env.LANTERN_METADATA_LANGUAGE,
         metadataCountry: process.env.LANTERN_METADATA_COUNTRY,
         iptvPlaylist: process.env.LANTERN_IPTV_PLAYLIST,
+        recordingsRoot: process.env.LANTERN_RECORDINGS_ROOT,
+        recordingsBytes:
+          Number(process.env.LANTERN_RECORDINGS_MB) > 0
+            ? Number(process.env.LANTERN_RECORDINGS_MB) * 1048576
+            : undefined,
         iptvTuners: Number(process.env.LANTERN_IPTV_TUNERS) || undefined,
         iptvCacheRoot: process.env.LANTERN_IPTV_CACHE_ROOT,
         iptvCacheBytes:

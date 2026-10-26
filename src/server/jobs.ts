@@ -7,6 +7,7 @@ import { automaticAcquisition, type JobOutcome } from './automatic-acquisition.t
 import { scanLibrary } from './library.ts'
 import { scheduledTvRefresh } from './tv.ts'
 import { withExecution } from './execution.ts'
+import { startDvr } from './dvr.ts'
 
 const defaults: AutomationSettings = {
   acquisition: false,
@@ -127,6 +128,7 @@ if (import.meta.hot)
     liveWorkers.clear()
   })
 export function startBackgroundJobs(store: Store) {
+  startDvr(store)
   let worker = workers.get(store)
   if (!worker) {
     worker = new BackgroundWorker(store)

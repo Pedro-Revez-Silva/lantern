@@ -19,12 +19,14 @@ import { Route as LibraryRouteImport } from './routes/library'
 import { Route as ListRouteImport } from './routes/list'
 import { Route as ManageRequestsRouteImport } from './routes/manage-requests'
 import { Route as ProfilesRouteImport } from './routes/profiles'
+import { Route as RecordingsRouteImport } from './routes/recordings'
 import { Route as RequestsRouteImport } from './routes/requests'
 import { Route as SigninRouteImport } from './routes/signin'
 import { Route as TvRouteImport } from './routes/tv'
 import { Route as TvSettingsRouteImport } from './routes/tv-settings'
 import { Route as ApiSplatRouteImport } from './routes/api.$'
 import { Route as LiveIdRouteImport } from './routes/live.$id'
+import { Route as RecordingIdRouteImport } from './routes/recording.$id'
 import { Route as RequestIdRouteImport } from './routes/request.$id'
 import { Route as TitleIdRouteImport } from './routes/title.$id'
 import { Route as WatchIdRouteImport } from './routes/watch.$id'
@@ -79,6 +81,11 @@ const ProfilesRoute = ProfilesRouteImport.update({
   path: '/profiles',
   getParentRoute: () => rootRouteImport,
 } as any)
+const RecordingsRoute = RecordingsRouteImport.update({
+  id: '/recordings',
+  path: '/recordings',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const RequestsRoute = RequestsRouteImport.update({
   id: '/requests',
   path: '/requests',
@@ -109,6 +116,11 @@ const LiveIdRoute = LiveIdRouteImport.update({
   path: '/live/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const RecordingIdRoute = RecordingIdRouteImport.update({
+  id: '/recording/$id',
+  path: '/recording/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const RequestIdRoute = RequestIdRouteImport.update({
   id: '/request/$id',
   path: '/request/$id',
@@ -136,12 +148,14 @@ export interface FileRoutesByFullPath {
   '/list': typeof ListRoute
   '/manage-requests': typeof ManageRequestsRoute
   '/profiles': typeof ProfilesRoute
+  '/recordings': typeof RecordingsRoute
   '/requests': typeof RequestsRoute
   '/signin': typeof SigninRoute
   '/tv': typeof TvRoute
   '/tv-settings': typeof TvSettingsRoute
   '/api/$': typeof ApiSplatRoute
   '/live/$id': typeof LiveIdRoute
+  '/recording/$id': typeof RecordingIdRoute
   '/request/$id': typeof RequestIdRoute
   '/title/$id': typeof TitleIdRoute
   '/watch/$id': typeof WatchIdRoute
@@ -157,12 +171,14 @@ export interface FileRoutesByTo {
   '/list': typeof ListRoute
   '/manage-requests': typeof ManageRequestsRoute
   '/profiles': typeof ProfilesRoute
+  '/recordings': typeof RecordingsRoute
   '/requests': typeof RequestsRoute
   '/signin': typeof SigninRoute
   '/tv': typeof TvRoute
   '/tv-settings': typeof TvSettingsRoute
   '/api/$': typeof ApiSplatRoute
   '/live/$id': typeof LiveIdRoute
+  '/recording/$id': typeof RecordingIdRoute
   '/request/$id': typeof RequestIdRoute
   '/title/$id': typeof TitleIdRoute
   '/watch/$id': typeof WatchIdRoute
@@ -179,12 +195,14 @@ export interface FileRoutesById {
   '/list': typeof ListRoute
   '/manage-requests': typeof ManageRequestsRoute
   '/profiles': typeof ProfilesRoute
+  '/recordings': typeof RecordingsRoute
   '/requests': typeof RequestsRoute
   '/signin': typeof SigninRoute
   '/tv': typeof TvRoute
   '/tv-settings': typeof TvSettingsRoute
   '/api/$': typeof ApiSplatRoute
   '/live/$id': typeof LiveIdRoute
+  '/recording/$id': typeof RecordingIdRoute
   '/request/$id': typeof RequestIdRoute
   '/title/$id': typeof TitleIdRoute
   '/watch/$id': typeof WatchIdRoute
@@ -202,12 +220,14 @@ export interface FileRouteTypes {
     | '/list'
     | '/manage-requests'
     | '/profiles'
+    | '/recordings'
     | '/requests'
     | '/signin'
     | '/tv'
     | '/tv-settings'
     | '/api/$'
     | '/live/$id'
+    | '/recording/$id'
     | '/request/$id'
     | '/title/$id'
     | '/watch/$id'
@@ -223,12 +243,14 @@ export interface FileRouteTypes {
     | '/list'
     | '/manage-requests'
     | '/profiles'
+    | '/recordings'
     | '/requests'
     | '/signin'
     | '/tv'
     | '/tv-settings'
     | '/api/$'
     | '/live/$id'
+    | '/recording/$id'
     | '/request/$id'
     | '/title/$id'
     | '/watch/$id'
@@ -244,12 +266,14 @@ export interface FileRouteTypes {
     | '/list'
     | '/manage-requests'
     | '/profiles'
+    | '/recordings'
     | '/requests'
     | '/signin'
     | '/tv'
     | '/tv-settings'
     | '/api/$'
     | '/live/$id'
+    | '/recording/$id'
     | '/request/$id'
     | '/title/$id'
     | '/watch/$id'
@@ -266,12 +290,14 @@ export interface RootRouteChildren {
   ListRoute: typeof ListRoute
   ManageRequestsRoute: typeof ManageRequestsRoute
   ProfilesRoute: typeof ProfilesRoute
+  RecordingsRoute: typeof RecordingsRoute
   RequestsRoute: typeof RequestsRoute
   SigninRoute: typeof SigninRoute
   TvRoute: typeof TvRoute
   TvSettingsRoute: typeof TvSettingsRoute
   ApiSplatRoute: typeof ApiSplatRoute
   LiveIdRoute: typeof LiveIdRoute
+  RecordingIdRoute: typeof RecordingIdRoute
   RequestIdRoute: typeof RequestIdRoute
   TitleIdRoute: typeof TitleIdRoute
   WatchIdRoute: typeof WatchIdRoute
@@ -349,6 +375,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProfilesRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/recordings': {
+      id: '/recordings'
+      path: '/recordings'
+      fullPath: '/recordings'
+      preLoaderRoute: typeof RecordingsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/requests': {
       id: '/requests'
       path: '/requests'
@@ -391,6 +424,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LiveIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/recording/$id': {
+      id: '/recording/$id'
+      path: '/recording/$id'
+      fullPath: '/recording/$id'
+      preLoaderRoute: typeof RecordingIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/request/$id': {
       id: '/request/$id'
       path: '/request/$id'
@@ -426,12 +466,14 @@ const rootRouteChildren: RootRouteChildren = {
   ListRoute: ListRoute,
   ManageRequestsRoute: ManageRequestsRoute,
   ProfilesRoute: ProfilesRoute,
+  RecordingsRoute: RecordingsRoute,
   RequestsRoute: RequestsRoute,
   SigninRoute: SigninRoute,
   TvRoute: TvRoute,
   TvSettingsRoute: TvSettingsRoute,
   ApiSplatRoute: ApiSplatRoute,
   LiveIdRoute: LiveIdRoute,
+  RecordingIdRoute: RecordingIdRoute,
   RequestIdRoute: RequestIdRoute,
   TitleIdRoute: TitleIdRoute,
   WatchIdRoute: WatchIdRoute,
