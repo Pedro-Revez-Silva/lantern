@@ -261,6 +261,9 @@ export type TvProgramme = {
   start: string
   end: string | null
   category: string
+  ratings: { system: string; value: string }[]
+  ageRating: number | null
+  restricted: boolean
 }
 export type TvChannel = {
   id: string
@@ -271,10 +274,43 @@ export type TvChannel = {
   favorite: boolean
   sample: boolean
   available: boolean
+  playbackAllowed: boolean
+  accessChangeAt: string | null
+  serverTime: string
+  guideStatus: 'matched' | 'unmapped' | 'disabled' | 'unavailable' | 'demo'
   now: TvProgramme | null
   format: 'hls' | 'file' | 'transport'
   next: TvProgramme | null
   programmes: TvProgramme[]
+}
+export type TvManagement = {
+  sourceRevision: string
+  configured: boolean
+  guideConfigured: boolean
+  guideCurrent: boolean
+  channels: {
+    id: string
+    name: string
+    providerGuideId: string
+    mode: 'auto' | 'manual' | 'none'
+    guideId: string | null
+    guideName: string | null
+    programmes: number
+    ageRating: number | null
+    classificationStale: boolean
+  }[]
+  total: number
+  guides: { id: string; name: string; programmes: number }[]
+  guideTotal: number
+  ratings: {
+    system: string
+    value: string
+    age: number | null
+    custom: boolean
+    programmes: number
+  }[]
+  ratingTotal: number
+  events: { id: string; kind: string; detail: Record<string, unknown>; at: number }[]
 }
 export type TvGuide = {
   channels: TvChannel[]

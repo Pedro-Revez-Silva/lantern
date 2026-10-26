@@ -2,21 +2,34 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { gunzipSync } from 'node:zlib'
-import { XMLParser, XMLValidator } from 'fast-xml-parser'
 import type { Profile, TvChannel, TvGuide, TvProgramme } from '../lib/types.ts'
 import { Store, digest, fail, HttpError } from './store.ts'
-import { requireManager } from './domain.ts'
+import { requireManager, active } from './domain.ts'
 import { streamFile } from './library.ts'
 import { checkpoint, executionSignal } from './execution.ts'
+import {
+  parseXmltvDocument,
+  playlistKey,
+  saveGuideDocument,
+  rebuildGuide,
+  guideState,
+  classifyProgramme,
+  channelProgrammes,
+  playbackPolicy,
+  classificationAge,
+  type GuideDocument,
+} from './tv-guide.ts'
+export { xmltvTime, parseXmltv } from './tv-guide.ts'
 
 type PlaylistChannel = { guideId: string; name: string; group: string; number: number; url: string }
-type GuideEntry = TvProgramme & { guideId: string }
 type Runtime = {
   resources: Map<string, { token: string; expires: number }>
   streams: Map<string, string>
   key: Buffer
   loadedAt: number
+  loadedKey: string
   attemptedAt: number
+  attemptedKey: string
   warning: string | null
   loading?: Promise<void>
 }
@@ -29,7 +42,9 @@ function runtime(store: Store) {
       resources: new Map(),
       key: randomBytes(32),
       loadedAt: 0,
+      loadedKey: '',
       attemptedAt: 0,
+      attemptedKey: '',
       warning: null,
     }
     runtimes.set(store, value)
@@ -46,6 +61,15 @@ function httpUrl(value: string, base?: string) {
   if (!['http:', 'https:'].includes(url.protocol))
     fail(400, 'Only HTTP and HTTPS IPTV streams are supported.')
   return url
+}
+function sourceSignature(store: Store) {
+  return digest(
+    JSON.stringify([
+      store.options.iptvPlaylist,
+      store.options.iptvGuide,
+      store.options.iptvAllowedOrigins,
+    ]),
+  )
 }
 export function parseM3u(contents: string, base?: string): PlaylistChannel[] {
   if (
@@ -88,6 +112,8 @@ export function parseM3u(contents: string, base?: string): PlaylistChannel[] {
         group: (attributes['group-title'] || 'Other').slice(0, 100),
         number: channels.length + 1,
       }
+      if (pending.guideId.length > 512)
+        fail(400, 'An IPTV channel identifier exceeds 512 characters.')
     } else if (line.startsWith('#EXTGRP:') && pending)
       pending.group = line.slice(8).trim().slice(0, 100)
     else if (line && !line.startsWith('#')) {
@@ -103,106 +129,6 @@ export function parseM3u(contents: string, base?: string): PlaylistChannel[] {
   }
   if (!channels.length) fail(400, 'No supported HTTP channels were found in the playlist.')
   return channels
-}
-export function xmltvTime(value: string): string | null {
-  const m =
-    /^(\d{8}(?:\d{2}){0,3})(?:\s*([+-]\d{4}|UTC|GMT|BST|CET|CEST|EST|EDT|PST|PDT|JST))?$/.exec(
-      value.trim(),
-    )
-  if (!m) return null
-  const d = m[1].padEnd(14, '0'),
-    y = +d.slice(0, 4),
-    month = +d.slice(4, 6),
-    day = +d.slice(6, 8),
-    hour = +d.slice(8, 10),
-    minute = +d.slice(10, 12),
-    second = +d.slice(12, 14)
-  if (
-    y < 1970 ||
-    month < 1 ||
-    month > 12 ||
-    day < 1 ||
-    day > 31 ||
-    hour > 23 ||
-    minute > 59 ||
-    second > 59
-  )
-    return null
-  const utc = Date.UTC(y, month - 1, day, hour, minute, second)
-  if (new Date(utc).getUTCMonth() !== month - 1 || new Date(utc).getUTCDate() !== day) return null
-  const tz = m[2] || 'UTC',
-    named: Record<string, number> = {
-      UTC: 0,
-      GMT: 0,
-      BST: 60,
-      CET: 60,
-      CEST: 120,
-      EST: -300,
-      EDT: -240,
-      PST: -480,
-      PDT: -420,
-      JST: 540,
-    }
-  let offset = named[tz]
-  if (offset == null) {
-    const hours = +tz.slice(1, 3),
-      minutes = +tz.slice(3, 5)
-    if (hours > 23 || minutes > 59) return null
-    offset = (hours * 60 + minutes) * (tz[0] === '-' ? -1 : 1)
-  }
-  return new Date(utc - offset * 60000).toISOString()
-}
-const array = (value: any): any[] => (value == null ? [] : Array.isArray(value) ? value : [value])
-function xmlText(value: any): string {
-  const first = array(value)[0]
-  return String(first?.['#text'] ?? first ?? '').replace(
-    /&(amp|lt|gt|quot|apos|#\d+|#x[\da-f]+);/gi,
-    (all, key: string) => {
-      const plain: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
-      if (plain[key]) return plain[key]
-      const code = key.startsWith('#x') ? parseInt(key.slice(2), 16) : parseInt(key.slice(1), 10)
-      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : all
-    },
-  )
-}
-export function parseXmltv(contents: string): GuideEntry[] {
-  if (contents.length > 40_000_000 || /<!ENTITY\b/i.test(contents))
-    fail(400, 'Use an XMLTV guide smaller than 40 MB without entity declarations.')
-  if (XMLValidator.validate(contents) !== true) fail(400, 'The XMLTV guide is not valid XML.')
-  const parsed = new XMLParser({
-    ignoreAttributes: false,
-    parseTagValue: false,
-    processEntities: false,
-  }).parse(contents)
-  if (!parsed.tv) fail(400, 'The guide must contain an XMLTV tv element.')
-  const result: GuideEntry[] = []
-  const entries = array(parsed.tv.programme)
-  if (entries.length > 100000) fail(400, 'This guide exceeds the 100,000-programme limit.')
-  for (const p of entries) {
-    const start = xmltvTime(String(p['@_start'] ?? '')),
-      end = p['@_stop'] ? xmltvTime(String(p['@_stop'])) : null,
-      title = xmlText(p.title).slice(0, 300),
-      guideId = String(p['@_channel'] ?? '')
-    if (!start || !title || !guideId || (p['@_stop'] && !end) || (end && end <= start)) continue
-    result.push({
-      id: digest(`${guideId}:${start}:${title}`).slice(0, 32),
-      guideId,
-      title,
-      description: xmlText(p.desc).slice(0, 3000),
-      start,
-      end,
-      category: xmlText(p.category).slice(0, 100),
-    })
-  }
-  result.sort((a, b) => a.guideId.localeCompare(b.guideId) || a.start.localeCompare(b.start))
-  for (let i = 0; i < result.length; i++)
-    if (
-      !result[i].end &&
-      result[i + 1]?.guideId === result[i].guideId &&
-      result[i + 1].start > result[i].start
-    )
-      result[i].end = result[i + 1].start
-  return result
 }
 function allowedOrigins(store: Store) {
   const origins = new Set<string>()
@@ -311,72 +237,57 @@ async function readSource(store: Store, source: string, limit: number) {
   return { text: decodeSource(await boundedBuffer(response, limit), limit), base: url }
 }
 export async function refreshTv(store: Store, force = false) {
-  const state = runtime(store)
+  const state = runtime(store),
+    signature = sourceSignature(store)
   if (!store.options.iptvPlaylist) return
   if (state.loading) return state.loading
-  if (!force && (Date.now() - state.loadedAt < 3600000 || Date.now() - state.attemptedAt < 60000))
+  if (
+    !force &&
+    ((state.loadedKey === signature && Date.now() - state.loadedAt < 3600000) ||
+      (state.attemptedKey === signature && Date.now() - state.attemptedAt < 60000))
+  )
     return
   state.attemptedAt = Date.now()
+  state.attemptedKey = signature
   state.loading = (async () => {
     try {
       const playlist = await readSource(store, store.options.iptvPlaylist!, 8_000_000)
       const channels = parseM3u(playlist.text, playlist.base)
-      let programmes: GuideEntry[] = [],
+      let guide: GuideDocument | null = { channels: [], programmes: [] },
         warning: string | null = null
       if (store.options.iptvGuide) {
         try {
-          programmes = parseXmltv(
+          guide = parseXmltvDocument(
             (await readSource(store, store.options.iptvGuide, 40_000_000)).text,
           )
         } catch {
+          guide = null
           warning =
             'Channels refreshed, but the programme guide could not be refreshed. Previous guide data is retained.'
         }
       }
       const streams = new Map<string, string>()
-      const byGuide = new Map<string, GuideEntry[]>()
-      for (const programme of programmes) {
-        const group = byGuide.get(programme.guideId) ?? []
-        group.push(programme)
-        byGuide.set(programme.guideId, group)
-      }
-      if (
-        channels.reduce(
-          (count, channel) => count + (byGuide.get(channel.guideId)?.length ?? 0),
-          0,
-        ) > 250000
-      )
-        fail(400, 'This guide produces too many channel programme entries.')
       checkpoint(store)
+      if (sourceSignature(store) !== signature)
+        fail(409, 'The IPTV configuration changed during refresh.')
       store.transaction(() => {
+        if (guide) saveGuideDocument(store, guide)
         store.run('UPDATE tv_channels SET present=0 WHERE sample=0')
         for (const c of channels) {
           const id = `tv-${digest(`${c.guideId}:${c.name}`).slice(0, 24)}`
           streams.set(id, c.url)
           store.run(
-            `INSERT INTO tv_channels (id,guide_id,name,number,channel_group) VALUES (?,?,?,?,?)
+            `INSERT INTO tv_channels (id,guide_id,name,number,channel_group,source_key) VALUES (?,?,?,?,?,?)
             ON CONFLICT(id) DO UPDATE SET guide_id=excluded.guide_id,name=excluded.name,number=excluded.number,channel_group=excluded.channel_group,present=1`,
             id,
             c.guideId,
             c.name,
             c.number,
             c.group,
+            playlistKey(store),
           )
-          if (!warning) {
-            store.run('DELETE FROM tv_programmes WHERE channel_id=?', id)
-            for (const p of byGuide.get(c.guideId) ?? [])
-              store.run(
-                'INSERT OR IGNORE INTO tv_programmes VALUES (?,?,?,?,?,?,?)',
-                `${id}-${p.id}`,
-                id,
-                p.title,
-                p.description,
-                p.start,
-                p.end,
-                p.category,
-              )
-          }
         }
+        rebuildGuide(store)
         store.run(
           "INSERT INTO settings (key,value) VALUES ('tv_updated_at',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
           new Date().toISOString(),
@@ -384,6 +295,7 @@ export async function refreshTv(store: Store, force = false) {
       })
       state.streams = streams
       state.loadedAt = Date.now()
+      state.loadedKey = signature
       state.warning = warning
     } catch {
       state.warning =
@@ -417,15 +329,18 @@ function ensureDemo(store: Store) {
       age,
     )
 }
-function channelRow(store: Store, profile: Profile, id: string) {
+function channelRow(store: Store, profile: Profile, id: string, playback = false) {
   const row = store.one('SELECT * FROM tv_channels WHERE id=? AND present=1', id)
   if (
     !row ||
     (row.sample && (!store.options.demo || store.options.iptvPlaylist)) ||
     (!row.sample && !store.options.iptvPlaylist) ||
-    (profile.ageLimit != null && (row.age_rating == null || row.age_rating > profile.ageLimit))
+    (profile.ageLimit != null &&
+      (classificationAge(store, row) == null || classificationAge(store, row)! > profile.ageLimit))
   )
     fail(404, 'This channel is unavailable for this profile.')
+  if (playback && !playbackPolicy(store, profile, row!).allowed)
+    fail(403, 'The current programme is unavailable for this profile.')
   return row!
 }
 function channelDto(
@@ -434,6 +349,7 @@ function channelDto(
   row: Record<string, any>,
   at: number,
 ): TvChannel {
+  const evaluatedAt = Date.now()
   let programmes: TvProgramme[]
   if (row.sample) {
     const start = Math.floor(at / 1800000) * 1800000
@@ -445,32 +361,22 @@ function channelDto(
       start: new Date(start + i * 1800000).toISOString(),
       end: new Date(start + (i + 1) * 1800000).toISOString(),
       category: 'Demo',
-    }))
-  } else
-    programmes = store
-      .all(
-        'SELECT * FROM tv_programmes WHERE channel_id=? AND (ends_at>? OR ends_at IS NULL) AND starts_at<? ORDER BY starts_at LIMIT 20',
-        row.id,
-        new Date(at).toISOString(),
-        new Date(at + 6 * 3600000).toISOString(),
-      )
-      .map((p) => ({
-        id: p.id,
-        title: p.title,
-        description: p.description,
-        start: p.starts_at,
-        end: p.ends_at,
-        category: p.category,
-      }))
+      ratings: [],
+      ageRating: row.age_rating,
+      restricted: false,
+    })).map((p) => classifyProgramme(store, profile, row, p))
+  } else programmes = channelProgrammes(store, profile, row, at)
   const stream = runtime(store).streams.get(row.id)
   const demoFile = store.one(
     'SELECT id FROM files WHERE id=? AND present=1',
     row.id === 'demo-family' ? 'demo-big-buck-bunny' : 'demo-sintel',
   )
-  let available = Boolean(row.sample ? demoFile : stream)
+  let available = Boolean(
+    row.sample ? demoFile : stream && runtime(store).loadedKey === sourceSignature(store),
+  )
   if (stream) {
     try {
-      available = allowedOrigins(store).has(httpUrl(stream).origin)
+      available = available && allowedOrigins(store).has(httpUrl(stream).origin)
     } catch {
       available = false
     }
@@ -481,12 +387,16 @@ function channelDto(
       : stream && /\.ts(?:\?|$)/i.test(stream)
         ? 'transport'
         : 'hls'
+  const policy = playbackPolicy(store, profile, row, evaluatedAt)
+  const current = programmes.filter(
+    (p) => Date.parse(p.start) <= at && (p.end == null || Date.parse(p.end) > at),
+  )
   return {
     id: row.id,
     name: row.name,
     number: row.number,
     group: row.channel_group,
-    ageRating: row.age_rating,
+    ageRating: classificationAge(store, row),
     sample: Boolean(row.sample),
     favorite: Boolean(
       store.one(
@@ -496,12 +406,13 @@ function channelDto(
       ),
     ),
     available,
+    playbackAllowed: policy.allowed,
+    accessChangeAt: policy.changeAt,
+    serverTime: new Date(evaluatedAt).toISOString(),
+    guideStatus: guideState(store, row).status,
     format,
     programmes,
-    now:
-      programmes.find(
-        (p) => Date.parse(p.start) <= at && p.end != null && Date.parse(p.end) > at,
-      ) ?? null,
+    now: current.find((p) => p.restricted) ?? current[0] ?? null,
     next: programmes.find((p) => Date.parse(p.start) > at) ?? null,
   }
 }
@@ -509,9 +420,11 @@ export async function tvGuide(
   store: Store,
   profile: Profile,
   filters: Record<string, string> = {},
+  device?: string,
 ): Promise<TvGuide> {
   ensureDemo(store)
   await refreshTv(store)
+  profile = currentViewer(store, profile, device)
   const at = filters.at ? Date.parse(filters.at) : Date.now()
   if (!Number.isFinite(at) || Math.abs(at - Date.now()) > 7 * 86400000)
     fail(400, 'Choose a guide time within seven days.')
@@ -523,7 +436,9 @@ export async function tvGuide(
         : Boolean(store.options.iptvPlaylist),
     )
     .filter(
-      (r) => profile.ageLimit == null || (r.age_rating != null && r.age_rating <= profile.ageLimit),
+      (r) =>
+        profile.ageLimit == null ||
+        (classificationAge(store, r) != null && classificationAge(store, r)! <= profile.ageLimit),
     )
   const groups = [...new Set(rows.map((r) => String(r.channel_group)))].sort()
   const filtered = rows.filter(
@@ -556,9 +471,16 @@ export async function tvGuide(
     warning: runtime(store).warning,
   }
 }
-export async function tvChannel(store: Store, profile: Profile, id: string) {
+function currentViewer(store: Store, profile: Profile, device?: string) {
+  if (!device) return profile
+  const live = active(store, device)
+  if (live.id !== profile.id) fail(409, 'The active profile changed. Reload the channel.')
+  return live
+}
+export async function tvChannel(store: Store, profile: Profile, id: string, device?: string) {
   ensureDemo(store)
   await refreshTv(store)
+  profile = currentViewer(store, profile, device)
   return channelDto(store, profile, channelRow(store, profile, id), Date.now())
 }
 export function favoriteChannel(store: Store, profile: Profile, id: string, favorite: boolean) {
@@ -569,7 +491,14 @@ export function favoriteChannel(store: Store, profile: Profile, id: string, favo
 export function classifyChannel(store: Store, profile: Profile, id: string, age: number | null) {
   requireManager(store, profile, true)
   channelRow(store, profile, id)
-  store.run('UPDATE tv_channels SET age_rating=? WHERE id=?', age, id)
+  if (store.options.iptvPlaylist && runtime(store).loadedKey !== sourceSignature(store))
+    fail(409, 'Refresh the current IPTV source before classifying channels.')
+  store.run(
+    'UPDATE tv_channels SET age_rating=?,source_key=? WHERE id=?',
+    age,
+    playlistKey(store),
+    id,
+  )
 }
 function seal(state: Runtime, value: object) {
   const iv = randomBytes(12),
@@ -577,12 +506,19 @@ function seal(state: Runtime, value: object) {
   const encrypted = Buffer.concat([cipher.update(JSON.stringify(value)), cipher.final()])
   return Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString('base64url')
 }
-function resourceToken(state: Runtime, url: string, channel: string, profile: string) {
-  const key = digest(`${profile}:${channel}:${url}`),
+function resourceToken(
+  store: Store,
+  state: Runtime,
+  url: string,
+  channel: string,
+  profile: string,
+) {
+  const sourceKey = digest(`${sourceSignature(store)}:${state.streams.get(channel)}`)
+  const key = digest(`${profile}:${channel}:${sourceKey}:${url}`),
     cached = state.resources.get(key)
   if (cached && cached.expires > Date.now() + 60000) return cached.token
   const expires = Date.now() + 6 * 3600000,
-    token = seal(state, { url, channel, profile, expires })
+    token = seal(state, { url, channel, profile, expires, sourceKey })
   if (state.resources.size >= 10000) state.resources.delete(state.resources.keys().next().value!)
   state.resources.set(key, { token, expires })
   return token
@@ -590,7 +526,7 @@ function resourceToken(state: Runtime, url: string, channel: string, profile: st
 function unseal(
   state: Runtime,
   value: string,
-): { url: string; channel: string; profile: string; expires: number } {
+): { url: string; channel: string; profile: string; expires: number; sourceKey: string } {
   try {
     if (value.length > 12000) throw new Error()
     const data = Buffer.from(value, 'base64url'),
@@ -618,13 +554,32 @@ export function rewriteHls(contents: string, base: string, link: (url: string) =
     )
     .join('\n')
 }
-export async function streamChannel(store: Store, profile: Profile, id: string, request: Request) {
+export async function streamChannel(
+  store: Store,
+  profile: Profile,
+  id: string,
+  request: Request,
+  device: string,
+) {
   ensureDemo(store)
   await refreshTv(store)
-  const row = channelRow(store, profile, id),
+  const viewer = () => {
+    const live = active(store, device)
+    if (live.id !== profile.id) fail(409, 'The active profile changed. Reload the channel.')
+    return live
+  }
+  const row = channelRow(store, viewer(), id, true),
     incoming = new URL(request.url),
     token = incoming.searchParams.get('resource'),
     state = runtime(store)
+  const sourceKey = digest(`${sourceSignature(store)}:${state.streams.get(id)}`)
+  const assertSource = () => {
+    if (
+      state.loadedKey !== sourceSignature(store) ||
+      sourceKey !== digest(`${sourceSignature(store)}:${state.streams.get(id)}`)
+    )
+      fail(409, 'The channel source changed. Reload the channel.')
+  }
   if (row.sample)
     return streamFile(
       store,
@@ -635,13 +590,27 @@ export async function streamChannel(store: Store, profile: Profile, id: string, 
   let address = state.streams.get(id)
   if (token) {
     const parsed = unseal(state, token)
-    if (parsed.profile !== profile.id || parsed.channel !== id || parsed.expires < Date.now())
+    if (
+      parsed.profile !== profile.id ||
+      parsed.channel !== id ||
+      parsed.expires < Date.now() ||
+      parsed.sourceKey !== digest(`${sourceSignature(store)}:${state.streams.get(id)}`)
+    )
       fail(403, 'This stream address is invalid or expired. Reload the channel.')
     address = parsed.url
   }
   if (!address) fail(503, 'Refresh the IPTV source before playing this channel.')
+  if (state.loadedKey !== sourceSignature(store))
+    fail(503, 'Refresh the current IPTV source before playback.')
   try {
     const { response, url } = await sourceFetch(store, address!, request)
+    try {
+      assertSource()
+      channelRow(store, viewer(), id, true)
+    } catch (error) {
+      await response.body?.cancel()
+      throw error
+    }
     if (response.status === 416) {
       await response.body?.cancel()
       return new Response(null, {
@@ -670,8 +639,10 @@ export async function streamChannel(store: Store, profile: Profile, id: string, 
       const rewritten = rewriteHls(manifest, url, (target) => {
         if (!allowedOrigins(store).has(httpUrl(target).origin))
           fail(403, 'The playlist references a stream host that is not allowed.')
-        return `/api/tv/stream/${encodeURIComponent(id)}?profile=${encodeURIComponent(profile.id)}&resource=${resourceToken(state, target, id, profile.id)}`
+        return `/api/tv/stream/${encodeURIComponent(id)}?profile=${encodeURIComponent(profile.id)}&resource=${resourceToken(store, state, target, id, profile.id)}`
       })
+      assertSource()
+      channelRow(store, viewer(), id, true)
       return new Response(request.method === 'HEAD' ? null : rewritten, { headers })
     }
     if (!/^(video\/|audio\/|text\/vtt|application\/(octet-stream|mp4|ttml\+xml))/i.test(type)) {

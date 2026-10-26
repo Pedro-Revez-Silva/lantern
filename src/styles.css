@@ -4381,3 +4381,10 @@ form .button.full {
     gap: 1rem;
   }
 }
+.tv-guide-settings .setting-row > div {
+  min-width: 0;
+}
+.tv-guide-settings p,
+.tv-guide-settings h3 {
+  overflow-wrap: anywhere;
+}

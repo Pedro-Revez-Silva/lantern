@@ -22,6 +22,7 @@ import { Route as ProfilesRouteImport } from './routes/profiles'
 import { Route as RequestsRouteImport } from './routes/requests'
 import { Route as SigninRouteImport } from './routes/signin'
 import { Route as TvRouteImport } from './routes/tv'
+import { Route as TvSettingsRouteImport } from './routes/tv-settings'
 import { Route as ApiSplatRouteImport } from './routes/api.$'
 import { Route as LiveIdRouteImport } from './routes/live.$id'
 import { Route as RequestIdRouteImport } from './routes/request.$id'
@@ -93,6 +94,11 @@ const TvRoute = TvRouteImport.update({
   path: '/tv',
   getParentRoute: () => rootRouteImport,
 } as any)
+const TvSettingsRoute = TvSettingsRouteImport.update({
+  id: '/tv-settings',
+  path: '/tv-settings',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiSplatRoute = ApiSplatRouteImport.update({
   id: '/api/$',
   path: '/api/$',
@@ -133,6 +139,7 @@ export interface FileRoutesByFullPath {
   '/requests': typeof RequestsRoute
   '/signin': typeof SigninRoute
   '/tv': typeof TvRoute
+  '/tv-settings': typeof TvSettingsRoute
   '/api/$': typeof ApiSplatRoute
   '/live/$id': typeof LiveIdRoute
   '/request/$id': typeof RequestIdRoute
@@ -153,6 +160,7 @@ export interface FileRoutesByTo {
   '/requests': typeof RequestsRoute
   '/signin': typeof SigninRoute
   '/tv': typeof TvRoute
+  '/tv-settings': typeof TvSettingsRoute
   '/api/$': typeof ApiSplatRoute
   '/live/$id': typeof LiveIdRoute
   '/request/$id': typeof RequestIdRoute
@@ -174,6 +182,7 @@ export interface FileRoutesById {
   '/requests': typeof RequestsRoute
   '/signin': typeof SigninRoute
   '/tv': typeof TvRoute
+  '/tv-settings': typeof TvSettingsRoute
   '/api/$': typeof ApiSplatRoute
   '/live/$id': typeof LiveIdRoute
   '/request/$id': typeof RequestIdRoute
@@ -196,6 +205,7 @@ export interface FileRouteTypes {
     | '/requests'
     | '/signin'
     | '/tv'
+    | '/tv-settings'
     | '/api/$'
     | '/live/$id'
     | '/request/$id'
@@ -216,6 +226,7 @@ export interface FileRouteTypes {
     | '/requests'
     | '/signin'
     | '/tv'
+    | '/tv-settings'
     | '/api/$'
     | '/live/$id'
     | '/request/$id'
@@ -236,6 +247,7 @@ export interface FileRouteTypes {
     | '/requests'
     | '/signin'
     | '/tv'
+    | '/tv-settings'
     | '/api/$'
     | '/live/$id'
     | '/request/$id'
@@ -257,6 +269,7 @@ export interface RootRouteChildren {
   RequestsRoute: typeof RequestsRoute
   SigninRoute: typeof SigninRoute
   TvRoute: typeof TvRoute
+  TvSettingsRoute: typeof TvSettingsRoute
   ApiSplatRoute: typeof ApiSplatRoute
   LiveIdRoute: typeof LiveIdRoute
   RequestIdRoute: typeof RequestIdRoute
@@ -357,6 +370,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TvRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/tv-settings': {
+      id: '/tv-settings'
+      path: '/tv-settings'
+      fullPath: '/tv-settings'
+      preLoaderRoute: typeof TvSettingsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/$': {
       id: '/api/$'
       path: '/api/$'
@@ -409,6 +429,7 @@ const rootRouteChildren: RootRouteChildren = {
   RequestsRoute: RequestsRoute,
   SigninRoute: SigninRoute,
   TvRoute: TvRoute,
+  TvSettingsRoute: TvSettingsRoute,
   ApiSplatRoute: ApiSplatRoute,
   LiveIdRoute: LiveIdRoute,
   RequestIdRoute: RequestIdRoute,

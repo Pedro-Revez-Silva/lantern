@@ -5,11 +5,19 @@ import { RefreshCw } from 'lucide-react'
 import { useApp } from '../lib/client'
 import type { TvChannel } from '../lib/types'
 
-export function TvVideo({ channel }: { channel: TvChannel }) {
+export function TvVideo({
+  channel,
+  suspended = false,
+}: {
+  channel: TvChannel
+  suspended?: boolean
+}) {
   const app = useApp(),
     video = useRef<HTMLVideoElement>(null),
     engine = useRef<Hls | null>(null),
     qualityCap = useRef(-1),
+    audioChoice = useRef<{ name: string; lang?: string } | null>(null),
+    subtitleChoice = useRef<{ name: string; lang?: string } | null | undefined>(undefined),
     [error, setError] = useState(''),
     [attempt, setAttempt] = useState(0),
     [quality, setQuality] = useState(-1),
@@ -29,6 +37,12 @@ export function TvVideo({ channel }: { channel: TvChannel }) {
     setSubtitles([])
     setAudioIndex(-1)
     setSubtitleIndex(-1)
+    if (suspended) {
+      el.pause()
+      el.removeAttribute('src')
+      el.load()
+      return
+    }
     const start = async () => {
       if (channel.format === 'transport') {
         setError(
@@ -67,6 +81,27 @@ export function TvVideo({ channel }: { channel: TvChannel }) {
         setAudio(hls.audioTracks.map((t) => ({ name: t.name, lang: t.lang })))
         setAudioIndex(hls.audioTrack)
         setSubtitles(hls.subtitleTracks.map((t) => ({ name: t.name, lang: t.lang })))
+        const chosenAudio = hls.audioTracks.findIndex(
+          (t) =>
+            audioChoice.current &&
+            t.name === audioChoice.current.name &&
+            t.lang === audioChoice.current.lang,
+        )
+        if (chosenAudio >= 0) {
+          hls.audioTrack = chosenAudio
+          setAudioIndex(chosenAudio)
+        }
+        const chosenSubtitle = hls.subtitleTracks.findIndex(
+          (t) =>
+            subtitleChoice.current &&
+            t.name === subtitleChoice.current.name &&
+            t.lang === subtitleChoice.current.lang,
+        )
+        if (subtitleChoice.current !== undefined) {
+          hls.subtitleTrack = chosenSubtitle
+          hls.subtitleDisplay = chosenSubtitle >= 0
+          setSubtitleIndex(chosenSubtitle)
+        } else setSubtitleIndex(hls.subtitleTrack)
         el.play().catch(() => {})
       })
       hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, (_, data) => setAudioIndex(data.id))
@@ -92,9 +127,9 @@ export function TvVideo({ channel }: { channel: TvChannel }) {
       el.removeAttribute('src')
       el.load()
     }
-  }, [source, attempt, channel.format])
+  }, [source, attempt, channel.format, suspended])
   return (
-    <div className="tv-player">
+    <div className="tv-player" style={{ display: suspended ? 'none' : undefined }}>
       <video
         ref={video}
         controls
@@ -102,9 +137,10 @@ export function TvVideo({ channel }: { channel: TvChannel }) {
         autoPlay
         loop={channel.sample}
         aria-label={`${channel.name} player`}
-        onError={() =>
-          setError('This stream cannot be decoded by the browser, or the source is unavailable.')
-        }
+        onError={() => {
+          if (!suspended)
+            setError('This stream cannot be decoded by the browser, or the source is unavailable.')
+        }}
       />
       {error && (
         <div className="tv-playback-error" role="alert">
@@ -154,6 +190,7 @@ export function TvVideo({ channel }: { channel: TvChannel }) {
               onChange={(e) => {
                 const index = Number(e.target.value)
                 setAudioIndex(index)
+                audioChoice.current = audio[index] ?? null
                 if (engine.current) engine.current.audioTrack = index
               }}
             >
@@ -174,6 +211,7 @@ export function TvVideo({ channel }: { channel: TvChannel }) {
               onChange={(e) => {
                 const index = Number(e.target.value)
                 setSubtitleIndex(index)
+                subtitleChoice.current = subtitles[index] ?? null
                 if (engine.current) {
                   engine.current.subtitleTrack = index
                   engine.current.subtitleDisplay = index >= 0

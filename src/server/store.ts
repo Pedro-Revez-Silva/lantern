@@ -228,6 +228,32 @@ export class Store {
         id TEXT PRIMARY KEY,channel_id TEXT NOT NULL REFERENCES tv_channels(id),title TEXT NOT NULL,
         description TEXT NOT NULL DEFAULT '',starts_at TEXT NOT NULL,ends_at TEXT,category TEXT NOT NULL DEFAULT ''
       );
+      CREATE INDEX IF NOT EXISTS tv_programmes_start ON tv_programmes(channel_id,starts_at);
+      CREATE INDEX IF NOT EXISTS tv_programmes_end ON tv_programmes(channel_id,ends_at);
+      CREATE TABLE IF NOT EXISTS tv_guide_channels (id TEXT PRIMARY KEY,name TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS tv_guide_programmes (
+        id TEXT PRIMARY KEY,guide_id TEXT NOT NULL REFERENCES tv_guide_channels(id),title TEXT NOT NULL,
+        description TEXT NOT NULL,starts_at TEXT NOT NULL,ends_at TEXT,category TEXT NOT NULL,ratings TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS tv_guide_programmes_channel ON tv_guide_programmes(guide_id,starts_at);
+      CREATE TABLE IF NOT EXISTS tv_guide_ratings (
+        system TEXT NOT NULL,value TEXT NOT NULL,programmes INTEGER NOT NULL,PRIMARY KEY(system,value)
+      );
+      CREATE TABLE IF NOT EXISTS tv_programme_ratings (
+        programme_id TEXT PRIMARY KEY REFERENCES tv_programmes(id) ON DELETE CASCADE,ratings TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS tv_channel_mapping (
+        channel_id TEXT PRIMARY KEY REFERENCES tv_channels(id),source_key TEXT NOT NULL,
+        mode TEXT NOT NULL CHECK(mode IN ('auto','manual','none')),guide_id TEXT
+      );
+      CREATE TABLE IF NOT EXISTS tv_rating_rules (
+        source_key TEXT NOT NULL,system TEXT NOT NULL,value TEXT NOT NULL,age INTEGER NOT NULL,
+        PRIMARY KEY(source_key,system,value)
+      );
+      CREATE TABLE IF NOT EXISTS tv_guide_events (
+        id TEXT PRIMARY KEY,actor_id TEXT NOT NULL REFERENCES profiles(id),channel_id TEXT REFERENCES tv_channels(id),
+        kind TEXT NOT NULL,detail TEXT NOT NULL,at INTEGER NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS tv_favorites (
         profile_id TEXT NOT NULL REFERENCES profiles(id),channel_id TEXT NOT NULL REFERENCES tv_channels(id),
         PRIMARY KEY(profile_id,channel_id)
@@ -290,6 +316,8 @@ export class Store {
     for (const table of ['accounts', 'profiles'])
       if (!this.all(`PRAGMA table_info(${table})`).some((c) => c.name === 'disabled'))
         this.db.exec(`ALTER TABLE ${table} ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0`)
+    if (!this.all('PRAGMA table_info(tv_channels)').some((c) => c.name === 'source_key'))
+      this.db.exec("ALTER TABLE tv_channels ADD COLUMN source_key TEXT NOT NULL DEFAULT ''")
     // Existing grants retain their former expiry. Unknown creation/activity stays
     // unknown rather than fabricating a recent login during migration.
     for (const grant of this.all(

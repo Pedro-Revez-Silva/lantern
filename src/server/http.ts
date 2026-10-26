@@ -83,6 +83,7 @@ import {
 import { viewingHistory } from './history.ts'
 import { inbox, readNotifications, mediaIssues, reportIssue, commentIssue } from './activity.ts'
 import { discover, importMetadata, loadSeason } from './metadata.ts'
+import { tvManagement, setGuideMapping, setRatingRule } from './tv-guide.ts'
 import {
   attachedAccount,
   detachGrant,
@@ -765,18 +766,65 @@ export async function handleRequest(store: Store, request: Request): Promise<Res
       })
     }
     if (path === 'tv' && method === 'GET')
-      return json(await tvGuide(store, current, Object.fromEntries(url.searchParams)))
+      return json(await tvGuide(store, current, Object.fromEntries(url.searchParams), device))
     if (path === 'tv/refresh' && method === 'POST') {
       requireManager(store, current, true)
       await refreshTv(store, true)
-      return json(await tvGuide(store, current))
+      const live = active(store, device)
+      if (live.id !== current.id)
+        fail(409, 'The active profile changed. Choose your profile again.')
+      requireManager(store, live, true)
+      return json(await tvGuide(store, live, {}, device))
     }
     if (path.startsWith('tv/')) {
       const [, section, channelId] = path.split('/')
+      if (section === 'manage') {
+        requireManager(store, current, true)
+        await refreshTv(store)
+        const live = active(store, device)
+        if (live.id !== current.id)
+          fail(409, 'The active profile changed. Choose your profile again.')
+        requireManager(store, live, true)
+        if (method === 'GET' && !channelId)
+          return json(tvManagement(store, live, Object.fromEntries(url.searchParams)))
+        if (method === 'POST' && channelId === 'mapping') {
+          const input = await body(
+            request,
+            z
+              .object({
+                channelId: z.string().max(100),
+                mode: z.enum(['auto', 'manual', 'none']),
+                sourceRevision: z.string().regex(/^[a-f0-9]{32}$/),
+                guideId: z.string().max(512).optional(),
+                reason: z.string().trim().min(4).max(500),
+              })
+              .strict(),
+          )
+          setGuideMapping(store, live, input.channelId, input)
+          return json({ ok: true })
+        }
+        if (method === 'POST' && channelId === 'rating') {
+          const input = await body(
+            request,
+            z
+              .object({
+                system: z.string().trim().max(100),
+                sourceRevision: z.string().regex(/^[a-f0-9]{32}$/),
+                value: z.string().trim().min(1).max(100),
+                age: age,
+                reason: z.string().trim().min(4).max(500),
+              })
+              .strict(),
+          )
+          setRatingRule(store, live, input)
+          return json({ ok: true })
+        }
+        return fail(404, 'Unknown endpoint.')
+      }
       if (section === 'channel' && channelId && method === 'GET')
-        return json(await tvChannel(store, current, channelId))
+        return json(await tvChannel(store, current, channelId, device))
       if (section === 'stream' && channelId && ['GET', 'HEAD'].includes(method))
-        return await streamChannel(store, current, channelId, request)
+        return await streamChannel(store, current, channelId, request, device)
       if (section === 'favorite' && channelId && method === 'POST') {
         const input = await body(request, z.object({ favorite: z.boolean() }))
         favoriteChannel(store, current, channelId, input.favorite)

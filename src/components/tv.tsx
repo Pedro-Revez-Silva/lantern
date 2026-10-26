@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Search,
   Tv,
+  LockKeyhole,
 } from 'lucide-react'
 import { useApp, useData } from '../lib/client'
 import type { TvChannel, TvGuide, TvProgramme } from '../lib/types'
@@ -59,6 +60,7 @@ function Programme({ programme, label }: { programme: TvProgramme | null; label:
           : ''}
       </span>
       <strong>{programme?.title ?? 'Programme information unavailable'}</strong>
+      {programme?.ageRating != null && <small>{programme.ageRating}+</small>}
       {programme?.category && <small>{programme.category}</small>}
     </div>
   )
@@ -179,6 +181,11 @@ function TvContent() {
             Favourites
           </button>
           {admin && (
+            <Link to="/tv-settings" className="text-button">
+              Guide settings
+            </Link>
+          )}
+          {admin && (
             <button className="text-button" onClick={refresh} disabled={refreshing}>
               {refreshing ? <LoaderCircle className="spin" size={16} /> : <RefreshCw size={16} />}
               Refresh source
@@ -249,14 +256,23 @@ function TvContent() {
                 <Link to="/live/$id" params={{ id: channel.id }} className="tv-guide-slot">
                   <Programme programme={channel.next} label="Next" />
                 </Link>
-                <Link
-                  to="/live/$id"
-                  params={{ id: channel.id }}
-                  className="icon-button"
-                  aria-label={`Watch ${channel.name}`}
-                >
-                  <Play size={20} />
-                </Link>
+                {channel.available && channel.playbackAllowed ? (
+                  <Link
+                    to="/live/$id"
+                    params={{ id: channel.id }}
+                    className="icon-button"
+                    aria-label={`Watch ${channel.name}`}
+                  >
+                    <Play size={20} />
+                  </Link>
+                ) : (
+                  <span
+                    className="icon-button"
+                    aria-label={`${channel.name} unavailable for this profile`}
+                  >
+                    <LockKeyhole size={18} />
+                  </span>
+                )}
               </article>
             ) : (
               <article className="tv-channel-card" key={channel.id}>
@@ -271,14 +287,22 @@ function TvContent() {
                   {channel.sample ? ' · Demo' : ''}
                 </p>
                 <Programme programme={channel.now} label="On now" />
-                <Link
-                  to="/live/$id"
-                  params={{ id: channel.id }}
-                  className="button secondary compact"
-                >
-                  <Play size={16} />
-                  Watch channel
-                </Link>
+                {channel.available && channel.playbackAllowed ? (
+                  <Link
+                    to="/live/$id"
+                    params={{ id: channel.id }}
+                    className="button secondary compact"
+                  >
+                    <Play size={16} />
+                    Watch channel
+                  </Link>
+                ) : (
+                  <p className="muted">
+                    {channel.playbackAllowed
+                      ? 'Source unavailable'
+                      : 'Unavailable for this profile'}
+                  </p>
+                )}
               </article>
             ),
           )}
@@ -338,7 +362,26 @@ function LiveContent({ id }: { id: string }) {
   const app = useApp(),
     channel = useData<TvChannel>('tv-channel', `tv/channel/${id}`, { refetchInterval: 30000 }),
     [rating, setRating] = useState<string | null>(null),
-    [busy, setBusy] = useState(false)
+    [busy, setBusy] = useState(false),
+    [recheckAt, setRecheckAt] = useState<number | null>(null)
+  useEffect(() => {
+    if (app.profile?.ageLimit == null || !channel.data?.accessChangeAt) return
+    const at = Date.parse(channel.data.accessChangeAt),
+      delay = Math.max(0, at - Date.parse(channel.data.serverTime))
+    const timer = setTimeout(
+      () => {
+        setRecheckAt(at)
+        channel.refetch()
+      },
+      Math.min(delay, 2147483647),
+    )
+    return () => clearTimeout(timer)
+  }, [
+    app.profile?.ageLimit,
+    channel.data?.accessChangeAt,
+    channel.data?.serverTime,
+    channel.refetch,
+  ])
   const admin =
     app.profile?.isManager &&
     app.data?.accounts.find((a) => a.id === app.profile?.accountId)?.isAdmin
@@ -354,6 +397,7 @@ function LiveContent({ id }: { id: string }) {
       </div>
     )
   const c = channel.data
+  const checking = recheckAt != null && Date.parse(c.serverTime) < recheckAt
   const classify = async () => {
     setBusy(true)
     try {
@@ -391,14 +435,20 @@ function LiveContent({ id }: { id: string }) {
           This channel loops an official trailer. Its guide is a demonstration.
         </p>
       )}
-      {c.available ? (
-        <TvVideo channel={c} />
-      ) : (
+      {c.available && <TvVideo channel={c} suspended={checking || !c.playbackAllowed} />}
+      {checking ? (
+        <Loading message="Checking the current programme…" />
+      ) : c.available && !c.playbackAllowed ? (
+        <Empty
+          title="This programme is unavailable for this profile."
+          description="Restricted profiles need current guide times and an allowed programme classification."
+        />
+      ) : !c.available ? (
         <Empty
           title="This channel is not ready to play."
           description="The source is unavailable or its stream host needs to be allowed in the server configuration."
         />
-      )}
+      ) : null}
       <div className="tv-now-next">
         <Programme programme={c.now} label="On now" />
         <Programme programme={c.next} label="Up next" />
@@ -423,6 +473,9 @@ function LiveContent({ id }: { id: string }) {
       </section>
       {admin && (
         <div className="classification-form">
+          <Link to="/tv-settings" className="text-button">
+            Match guide and rating labels
+          </Link>
           <label>
             Channel age classification
             <select
@@ -441,8 +494,8 @@ function LiveContent({ id }: { id: string }) {
             Save classification
           </button>
           <p>
-            This is the channel’s content ceiling. Unknown channels stay hidden from restricted
-            profiles.
+            This is the channel’s minimum age and the fallback when no programme rating is supplied.
+            Unknown channels stay hidden from restricted profiles.
           </p>
         </div>
       )}
