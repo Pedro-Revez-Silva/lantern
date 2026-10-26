@@ -60,6 +60,14 @@ import {
   refreshDownloads,
 } from './acquisition.ts'
 import { updateAcquisitionPolicy } from './acquisition-policy.ts'
+import {
+  startPlayback,
+  playbackResource,
+  stopPlayback,
+  playbackStats,
+  recordPlaybackMetrics,
+  recentPlaybackMetrics,
+} from './playback.ts'
 import { viewingHistory } from './history.ts'
 import { inbox, readNotifications, mediaIssues, reportIssue, commentIssue } from './activity.ts'
 import { discover, importMetadata, loadSeason } from './metadata.ts'
@@ -70,13 +78,13 @@ const password = z.string().min(1).max(256)
 const tokenName = 'lantern_device'
 const rateLimits = new Map<string, { count: number; expires: number }>()
 let scanning = false
-function rateLimit(key: string) {
+function rateLimit(key: string, maximum = 10) {
   const now = Date.now()
   if (rateLimits.size > 5000)
     for (const [k, v] of rateLimits) if (v.expires < now) rateLimits.delete(k)
   const bucket = rateLimits.get(key)
   if (!bucket || bucket.expires < now) rateLimits.set(key, { count: 1, expires: now + 60000 })
-  else if (++bucket.count > 10) fail(429, 'Too many attempts. Please try again in a minute.')
+  else if (++bucket.count > maximum) fail(429, 'Too many attempts. Please try again in a minute.')
 }
 async function body<T>(request: Request, schema: z.ZodType<T>): Promise<T> {
   if (Number(request.headers.get('content-length')) > 16384) return fail(413, 'Request too large.')
@@ -276,6 +284,51 @@ export async function handleRequest(store: Store, request: Request): Promise<Res
       request.headers.get('X-Lantern-Profile') || url.searchParams.get('profile')
     if (expectedProfile && expectedProfile !== current.id)
       fail(409, 'The active profile changed. Choose your profile again.')
+    if (path === 'playback' && method === 'POST') {
+      rateLimit(`playback:${device}`, 30)
+      const input = await body(
+        request,
+        z.object({
+          fileId: z.string().max(100),
+          mode: z.enum(['auto', 'direct', 'remux']).default('auto'),
+          audioTrack: z.number().int().min(0).max(127).optional(),
+          startTime: z.number().finite().min(0).max(172800).optional(),
+          cap: z.number().int().min(1).max(2160).nullable().default(null),
+        }),
+      )
+      return json(await startPlayback(store, current, device, input))
+    }
+    if (path === 'playback/metrics' && method === 'GET')
+      return json(recentPlaybackMetrics(store, current))
+    if (path === 'playback/status' && method === 'GET') {
+      requireManager(store, current, true)
+      return json(playbackStats(store))
+    }
+    const playback = /^playback\/([a-f0-9]{32})\/(.+)$/.exec(path)
+    if (playback) {
+      if (playback[2] === 'metrics' && method === 'POST') {
+        const input = await body(
+          request,
+          z.object({
+            firstFrameMs: z.number().finite().min(0).max(360000).nullable(),
+            stalls: z.number().int().min(0).max(100000),
+            bandwidth: z.number().finite().min(0).max(1e10),
+            buffer: z.number().finite().min(0).max(3600),
+            quality: z.number().int().min(0).max(4320),
+            droppedFrames: z.number().int().min(0).max(1e9),
+            position: z.number().finite().min(0).max(172800),
+          }),
+        )
+        recordPlaybackMetrics(store, current, device, playback[1], input)
+        return json({ ok: true })
+      }
+      if (playback[2] === 'stop' && method === 'POST') {
+        stopPlayback(store, current, device, playback[1])
+        return json({ ok: true })
+      }
+      if (['GET', 'HEAD'].includes(method))
+        return await playbackResource(store, current, device, playback[1], playback[2], request)
+    }
     if (path === 'discovery' && method === 'GET')
       return json(await discover(store, current, url.searchParams))
     if (path === 'metadata/import' && method === 'POST') {
@@ -505,14 +558,29 @@ export async function handleRequest(store: Store, request: Request): Promise<Res
         ),
       )
     if (path === 'preferences' && method === 'POST') {
+      const locale = z
+        .string()
+        .trim()
+        .min(2)
+        .max(35)
+        .regex(/^(?:off|original|[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*)$/)
       const input = await body(
         request,
         z.object({
-          subtitleLanguage: z.enum(['en', 'pt-PT', 'off']),
-          audioLanguage: z.literal('original'),
+          subtitleLanguage: locale.optional(),
+          audioLanguage: locale.optional(),
+          audioRole: z.enum(['main', 'commentary', 'description']).optional(),
+          qualityCap: z.number().int().min(1).max(2160).nullable().optional(),
         }),
       )
-      store.run('UPDATE profiles SET preferences=? WHERE id=?', JSON.stringify(input), current.id)
+      const previous = JSON.parse(
+        store.one('SELECT preferences FROM profiles WHERE id=?', current.id)!.preferences,
+      )
+      store.run(
+        'UPDATE profiles SET preferences=? WHERE id=?',
+        JSON.stringify({ ...previous, ...input }),
+        current.id,
+      )
       return json(input)
     }
     if (path === 'library/status' && method === 'GET') return json(libraryStatus(store))
@@ -655,6 +723,12 @@ export function getStore() {
         demo,
         mediaRoot: process.env.LANTERN_MEDIA_ROOT,
         demoRoot: resolve('.data/demo-media'),
+        playbackCacheRoot: process.env.LANTERN_PLAYBACK_CACHE_ROOT,
+        playbackCacheBytes:
+          Number(process.env.LANTERN_PLAYBACK_CACHE_MB) > 0
+            ? Number(process.env.LANTERN_PLAYBACK_CACHE_MB) * 1048576
+            : undefined,
+        playbackConcurrency: Number(process.env.LANTERN_PLAYBACK_CONCURRENCY) || undefined,
         jellyfinUrl: process.env.JELLYFIN_URL,
         allowSignup:
           process.env.LANTERN_ALLOW_SIGNUP === 'true' ||

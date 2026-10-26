@@ -124,6 +124,7 @@ test('availability notifications require real file presence and are deduplicated
   await mkdir(base, { recursive: true })
   const dir = await mkdtemp(join(base, 'activity-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
+  store.options.mediaRoot = dir
   const path = join(dir, 'presence.mp4')
   await writeFile(path, 'file-presence-fixture')
   store.run(

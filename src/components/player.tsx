@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import {
   ArrowLeft,
@@ -12,170 +12,173 @@ import {
 } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useApp, useData } from '../lib/client'
-import type { Title } from '../lib/types'
+import type { Title, PlaybackSession, PlaybackPreferences } from '../lib/types'
 import { Gate } from './auth'
 import { ErrorState, Loading } from './ui'
+import { VodVideo } from './vod-video'
 
-type BrowserAudioTrack = { id: string; label: string; language: string; enabled: boolean }
-type MediaWithTracks = HTMLVideoElement & { audioTracks?: ArrayLike<BrowserAudioTrack> }
 export function PlayerPage({ id, episode }: { id: string; episode?: string }) {
   return (
     <Gate>
-      <PlayerContent key={`${id}:${episode ?? ''}`} id={id} episode={episode} />
+      <PlayerLoader key={`${id}:${episode ?? ''}`} id={id} episode={episode} />
     </Gate>
   )
 }
-function PlayerContent({ id, episode }: { id: string; episode?: string }) {
+function PlayerLoader({ id, episode }: { id: string; episode?: string }) {
   const app = useApp(),
-    navigate = useNavigate(),
-    client = useQueryClient(),
     title = useData<Title>('title', `titles/${id}`),
-    preferences = useData<{ subtitleLanguage: string; audioLanguage: string }>('preferences')
-  const video = useRef<MediaWithTracks>(null),
-    loaded = useRef(false),
-    lastSave = useRef(0),
-    endedRef = useRef(false)
+    preferences = useData<PlaybackPreferences>('preferences')
+  if (title.isPending || preferences.isPending)
+    return <Loading message="Getting your screen ready…" />
+  if (title.error || preferences.error)
+    return <ErrorState error={title.error || preferences.error!} />
+  return (
+    <PlayerContent
+      key={`${app.profile?.id}:${id}:${episode ?? ''}`}
+      title={title.data}
+      episode={episode}
+      preferences={preferences.data}
+    />
+  )
+}
+function PlayerContent({
+  title,
+  episode,
+  preferences,
+}: {
+  title: Title
+  episode?: string
+  preferences: PlaybackPreferences
+}) {
+  const app = useApp(),
+    client = useQueryClient(),
+    navigate = useNavigate(),
+    video = useRef<HTMLVideoElement>(null)
+  // Default episode identity stays fixed while progress/title queries refresh.
+  const [episodeId] = useState(
+    () =>
+      episode ??
+      title.episodes.find((e) => !e.completed)?.id ??
+      title.episodes.find((e) => e.fileId)?.id,
+  )
+  const ep = title.episodes.find((e) => e.id === episodeId),
+    itemId = ep?.id ?? title.id,
+    fileId = ep?.fileId ?? (title.kind === 'movie' ? title.fileId : null)
   const [sessionSeed] = useState(
     () =>
       globalThis.crypto?.randomUUID?.() ??
       `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
   )
-  const [error, setError] = useState(''),
+  const [session, setSession] = useState<PlaybackSession | null>(null),
+    [mode, setMode] = useState<'auto' | 'direct' | 'remux'>('auto'),
+    [audio, setAudio] = useState<number | undefined>(),
+    [cap, setCap] = useState<number | null>(preferences.qualityCap ?? null),
+    [subtitle, setSubtitle] = useState<string | null>(null),
+    [error, setError] = useState(''),
     [ended, setEnded] = useState(false),
     [autoNext, setAutoNext] = useState(true),
     [countdown, setCountdown] = useState(5),
-    [subtitle, setSubtitle] = useState<string | null>(null)
-  const [audioTracks, setAudioTracks] = useState<BrowserAudioTrack[]>([]),
-    [audio, setAudio] = useState(''),
-    [stalls, setStalls] = useState(0),
+    [saved, setSaved] = useState(false),
     [firstFrame, setFirstFrame] = useState<number | null>(null),
-    [saved, setSaved] = useState(false)
-  const started = useRef(typeof performance !== 'undefined' ? performance.now() : 0)
-  const t = title.data
-  const currentEpisode =
-    t?.kind === 'series'
-      ? episode
-        ? t.episodes.find((e) => e.id === episode)
-        : (t.episodes.find((e) => !e.completed) ?? t.episodes.find((e) => e.fileId))
-      : undefined
-  const itemId = currentEpisode?.id ?? id,
-    fileId = currentEpisode?.fileId ?? (t?.kind === 'movie' ? t.fileId : null),
-    tracks = currentEpisode?.subtitles ?? t?.subtitles ?? []
-  const followingEpisode = t?.episodes.find(
-    (e) =>
-      currentEpisode &&
-      (e.season > currentEpisode.season ||
-        (e.season === currentEpisode.season && e.number > currentEpisode.number)),
+    [stalls, setStalls] = useState(0),
+    [quality, setQuality] = useState('Auto'),
+    [bandwidth, setBandwidth] = useState(0),
+    [buffer, setBuffer] = useState(0),
+    [position, setPosition] = useState(0),
+    [seek, setSeek] = useState<{ position: number; sequence: number }>()
+  const loaded = useRef(false),
+    completed = useRef(false),
+    lastSave = useRef(0),
+    started = useRef(performance.now()),
+    offset = useRef(0),
+    timer = useRef<ReturnType<typeof setInterval> | null>(null)
+  const following = title.episodes.find(
+    (e) => ep && (e.season > ep.season || (e.season === ep.season && e.number > ep.number)),
   )
-  const nextEpisode = followingEpisode?.fileId ? followingEpisode : undefined
-  const preferred = preferences.data?.subtitleLanguage ?? 'en'
-  const selected = subtitle ?? tracks.find((track) => track.language === preferred)?.id ?? 'off'
-  const applySubtitles = useCallback(() => {
-    // Select one exact sidecar, including when several files share a language.
-    video.current?.querySelectorAll('track').forEach((element) => {
-      element.track.mode = selected !== 'off' && element.id === selected ? 'showing' : 'disabled'
-    })
-  }, [selected])
+  const next = following?.fileId ? following : null
+  const sidecars = ep?.subtitles ?? title.subtitles
+  const subtitles = [
+    ...sidecars.map((t) => ({ ...t, supported: true })),
+    ...(session?.subtitles ?? []),
+  ]
+  const selected =
+    subtitle ??
+    subtitles.find((t) => t.supported && t.language === preferences.subtitleLanguage)?.id ??
+    'off'
   const save = useCallback(
-    (complete = false) => {
-      const el = video.current
-      if (!el || !loaded.current || !Number.isFinite(el.duration) || el.duration <= 0)
-        return Promise.resolve()
-      return app
-        .request(`progress/${id}`, {
+    async (done = false, snapshot?: { position: number; duration: number }) => {
+      const el = video.current,
+        duration = snapshot?.duration ?? session?.duration ?? el?.duration,
+        at = snapshot?.position ?? (el?.currentTime ?? 0) + offset.current
+      if (!duration || !Number.isFinite(duration) || (!loaded.current && !snapshot)) return
+      try {
+        await app.request(`progress/${title.id}`, {
           method: 'POST',
           keepalive: true,
           body: JSON.stringify({
             itemId,
             sessionKey: `${sessionSeed}:${itemId}`,
-            position: el.currentTime,
-            duration: el.duration,
-            completed: complete || endedRef.current,
+            position: Math.max(0, Math.min(at, duration)),
+            duration,
+            completed: done || completed.current,
           }),
         })
-        .then(() => {
-          setSaved(true)
-        })
-        .catch((e) => {
-          setSaved(false)
-          if (!document.hidden) app.notify((e as Error).message)
-        })
+        setSaved(true)
+      } catch (e) {
+        setSaved(false)
+        if (!document.hidden) app.notify((e as Error).message)
+      }
     },
-    [app.request, app.notify, id, itemId, sessionSeed],
+    [app.request, app.notify, title.id, itemId, sessionSeed, session?.duration],
   )
-  useEffect(() => {
-    const persist = () => {
-      save()
+  const finish = async () => {
+    if (completed.current) return
+    const at = (video.current?.currentTime ?? 0) + offset.current
+    if (session && at < session.duration - 2) {
+      setError('The stream ended before this title finished. Retry playback to continue.')
+      await save()
+      return
     }
-    window.addEventListener('pagehide', persist)
-    const hidden = () => {
-      if (document.hidden) persist()
+    completed.current = true
+    await save(true)
+    setEnded(true)
+    if (next && autoNext) {
+      let remaining = 5
+      timer.current = setInterval(() => {
+        remaining--
+        setCountdown(remaining)
+        if (remaining <= 0) {
+          clearInterval(timer.current!)
+          navigate({ to: '/watch/$id', params: { id: title.id }, search: { episode: next.id } })
+        }
+      }, 1000)
     }
-    document.addEventListener('visibilitychange', hidden)
-    return () => {
-      persist()
-      window.removeEventListener('pagehide', persist)
-      document.removeEventListener('visibilitychange', hidden)
-      client.invalidateQueries({
-        predicate: (q) =>
-          ['feed', 'title', 'catalogue', 'requests', 'history'].includes(String(q.queryKey[0])),
-      })
-    }
-  }, [save, client])
-  useEffect(() => {
-    const el = video.current
-    if (!el) return
-    applySubtitles()
-    el.addEventListener('loadeddata', applySubtitles)
-    return () => el.removeEventListener('loadeddata', applySubtitles)
-  }, [applySubtitles, fileId, title.isPending, preferences.isPending])
-  useEffect(() => {
-    if (!ended || !nextEpisode || !autoNext) return
-    const timer = setInterval(() => setCountdown((c) => c - 1), 1000)
-    return () => clearInterval(timer)
-  }, [ended, nextEpisode?.id, autoNext])
-  useEffect(() => {
-    if (countdown <= 0 && nextEpisode && autoNext)
-      navigate({ to: '/watch/$id', params: { id }, search: { episode: nextEpisode.id } })
-  }, [countdown, nextEpisode?.id, autoNext, navigate, id])
-  const changeSubtitle = async (value: string) => {
-    setSubtitle(value)
+  }
+  const stopCountdown = () => {
+    setAutoNext(false)
+    if (timer.current) clearInterval(timer.current)
+    timer.current = null
+  }
+  const onDispose = (snapshot: { position: number; duration: number }) => {
+    save(false, snapshot)
+    if (timer.current) clearInterval(timer.current)
+    client.invalidateQueries({
+      predicate: (q) =>
+        ['feed', 'title', 'catalogue', 'requests', 'history'].includes(String(q.queryKey[0])),
+    })
+  }
+  const updatePreference = async (value: Partial<PlaybackPreferences>) => {
     try {
-      await app.request('preferences', {
-        method: 'POST',
-        body: JSON.stringify({
-          subtitleLanguage: tracks.find((track) => track.id === value)?.language ?? 'off',
-          audioLanguage: 'original',
-        }),
-      })
+      await app.request('preferences', { method: 'POST', body: JSON.stringify(value) })
       client.invalidateQueries({ queryKey: ['preferences'] })
     } catch (e) {
       app.notify((e as Error).message)
     }
   }
-  const ready = () => {
-    const el = video.current
-    if (!el) return
-    loaded.current = true
-    applySubtitles()
-    const position = currentEpisode?.position ?? t?.position ?? 0
-    if (position > 0 && position < el.duration - 1) el.currentTime = position
-    const available = Array.from(el.audioTracks ?? [])
-    setAudioTracks(available)
-    setAudio(available.find((track) => track.enabled)?.id ?? '')
-    el.play().catch(() => {}) // Browser autoplay policy can require pressing the native Play control.
-  }
-  const onPlaying = () => {
-    applySubtitles()
-    if (firstFrame == null) setFirstFrame(Math.round(performance.now() - started.current))
-  }
-  if (title.isPending || preferences.isPending)
-    return <Loading message="Getting your screen ready…" />
-  if (title.error) return <ErrorState error={title.error} />
-  if (!t || !fileId)
+  if (!fileId)
     return (
       <div className="player-unavailable">
-        <Link to="/title/$id" params={{ id }} className="back-link">
+        <Link to="/title/$id" params={{ id: title.id }} className="back-link">
           <ArrowLeft size={18} />
           Back to title
         </Link>
@@ -186,97 +189,138 @@ function PlayerContent({ id, episode }: { id: string; episode?: string }) {
   return (
     <main className="player-page">
       <header className="player-header">
-        <Link to="/title/$id" params={{ id }} className="player-back" aria-label="Back to title">
+        <Link
+          to="/title/$id"
+          params={{ id: title.id }}
+          className="player-back"
+          aria-label="Back to title"
+        >
           <ArrowLeft size={24} />
         </Link>
         <div>
-          <h1>{t.name}</h1>
+          <h1>{title.name}</h1>
           <p>
-            {currentEpisode
-              ? `S${currentEpisode.season} · E${currentEpisode.number} — ${currentEpisode.name}`
-              : t.sample
-                ? 'Official Blender trailer'
-                : `Watching as ${app.profile?.name}`}
+            {ep ? `S${ep.season} · E${ep.number} — ${ep.name}` : `Watching as ${app.profile?.name}`}
           </p>
         </div>
         <span className="player-quality">
-          {t.resolution ?? 'Original'}
-          <span>ORIGINAL QUALITY</span>
+          {mode === 'direct' ? (title.resolution ?? 'Original') : quality}
+          <span>
+            {mode === 'auto' ? 'ADAPTIVE AUTO' : mode === 'remux' ? 'VIDEO COPY' : 'ORIGINAL FILE'}
+          </span>
         </span>
       </header>
       <div className="video-stage">
-        <video
+        <VodVideo
           ref={video}
           key={fileId}
+          fileId={fileId}
+          mode={mode}
+          audioTrack={audio}
+          cap={cap}
+          initialPosition={ep?.position ?? title.position}
+          selectedSubtitle={selected}
+          sidecars={sidecars}
+          seek={seek}
           controls
-          autoPlay
+          autoPlay={!ended}
           playsInline
           preload="metadata"
           crossOrigin="use-credentials"
-          src={`/api/stream/${fileId}?profile=${app.profile!.id}`}
-          aria-label={`${t.name} video player`}
-          onLoadedMetadata={ready}
-          onPlaying={onPlaying}
+          aria-label={`${title.name} video player`}
+          onSession={(data) => {
+            setSession(data)
+            if (data.mode !== 'adaptive') setQuality(title.resolution ?? `${data.height}p`)
+            setError('')
+            loaded.current = false
+          }}
+          onFailure={setError}
+          onOffset={(value) => {
+            offset.current = value
+          }}
+          onQuality={(value, bw, seconds) => {
+            setQuality(value)
+            setBandwidth(bw)
+            setBuffer(seconds)
+          }}
+          onDispose={onDispose}
+          onLoadedMetadata={() => {
+            loaded.current = true
+          }}
+          onPlaying={() => {
+            if (firstFrame == null) {
+              const mark = () => setFirstFrame(Math.round(performance.now() - started.current))
+              if (video.current?.requestVideoFrameCallback)
+                video.current.requestVideoFrameCallback(mark)
+              else mark()
+            }
+          }}
           onWaiting={() => {
-            if (loaded.current && !endedRef.current) setStalls((s) => s + 1)
+            if (
+              firstFrame != null &&
+              loaded.current &&
+              !video.current?.paused &&
+              !completed.current
+            )
+              setStalls((n) => n + 1)
           }}
           onTimeUpdate={() => {
+            setPosition((video.current?.currentTime ?? 0) + offset.current)
             if (Date.now() - lastSave.current > 5000) {
               lastSave.current = Date.now()
               save()
             }
           }}
           onPause={() => save()}
-          onEnded={async () => {
-            endedRef.current = true
-            await save(true)
-            setEnded(true)
-          }}
+          onEnded={finish}
           onError={() =>
             setError(
-              'This browser could not play the original file. Automatic transcoding is not available in this PoC. Try a browser-compatible H.264/AAC MP4 or WebM file.',
+              'This source could not be decoded. Try Auto or select a different audio track.',
             )
           }
-        >
-          {tracks.map((track) => (
-            <track
-              key={track.id}
-              id={track.id}
-              kind="subtitles"
-              src={`/api/subtitles/${track.id}?profile=${app.profile!.id}`}
-              srcLang={track.language}
-              label={track.label}
-              default={track.id === selected}
-              onLoad={applySubtitles}
-            />
-          ))}
-        </video>
+        />
         {error && (
-          <div className="player-overlay">
+          <div className="player-overlay" role="alert">
             <h2>We couldn’t get this one playing.</h2>
             <p>{error}</p>
-            <Link to="/title/$id" params={{ id }} className="button secondary">
-              <ArrowLeft size={16} />
-              Back to title
-            </Link>
+            <div className="title-actions">
+              <button
+                className="button primary"
+                onClick={() => {
+                  setError('')
+                  setMode('auto')
+                  setSeek({ position, sequence: (seek?.sequence ?? 0) + 1 })
+                }}
+              >
+                Retry Auto
+              </button>
+              <button
+                className="button secondary"
+                onClick={() => {
+                  setError('')
+                  setAudio(undefined)
+                  setMode('direct')
+                }}
+              >
+                Try Original
+              </button>
+            </div>
           </div>
         )}
         {ended && !error && (
           <div className="player-overlay">
-            <span className="eyebrow">
-              {nextEpisode ? 'KEEP THE EVENING GOING' : 'THAT’S A WRAP'}
-            </span>
-            <h2>{nextEpisode ? 'Up next.' : 'A good story stays with you.'}</h2>
-            <p>{nextEpisode ? nextEpisode.name : 'Your progress is saved to your profile.'}</p>
+            <span className="eyebrow">{next ? 'KEEP THE EVENING GOING' : 'THAT’S A WRAP'}</span>
+            <h2>{next ? 'Up next.' : 'A good story stays with you.'}</h2>
+            <p>{next ? next.name : 'Your progress is saved to your profile.'}</p>
             <div className="title-actions">
-              {nextEpisode ? (
+              {next ? (
                 <Link
                   className="button primary"
                   to="/watch/$id"
-                  params={{ id }}
-                  search={{ episode: nextEpisode.id }}
+                  params={{ id: title.id }}
+                  search={{ episode: next.id }}
                 >
-                  <Play size={18} fill="currentColor" />
+                  <Play size={18} />
                   {autoNext ? `Next episode in ${Math.max(0, countdown)}` : 'Play next episode'}
                 </Link>
               ) : (
@@ -288,67 +332,115 @@ function PlayerContent({ id, episode }: { id: string; episode?: string }) {
               <button
                 className="button secondary"
                 onClick={() => {
-                  endedRef.current = false
+                  if (timer.current) clearInterval(timer.current)
+                  completed.current = false
                   setEnded(false)
-                  if (video.current) {
-                    video.current.currentTime = 0
-                    video.current.play()
-                  }
+                  setCountdown(5)
+                  setSeek({ position: 0, sequence: (seek?.sequence ?? 0) + 1 })
                 }}
               >
                 <RotateCcw size={17} />
                 Watch again
               </button>
             </div>
-            {nextEpisode && autoNext && (
-              <button className="subtle-button" onClick={() => setAutoNext(false)}>
-                Cancel autoplay
+            {next && autoNext && (
+              <button className="subtle-button" onClick={stopCountdown}>
+                Stay here
               </button>
             )}
           </div>
         )}
       </div>
-      <div className="player-toolbar">
+      <div className="player-controls">
+        <label>
+          Playback
+          <select
+            aria-label="Playback mode"
+            value={mode}
+            onChange={(e) => {
+              setError('')
+              if (e.target.value === 'direct') setAudio(undefined)
+              setMode(e.target.value as typeof mode)
+            }}
+          >
+            <option value="auto">Auto · adaptive</option>
+            <option value="direct">Original file</option>
+            {session?.sourceCodec === 'h264' && (
+              <option value="remux">Remux · preserve video</option>
+            )}
+          </select>
+        </label>
+        {mode === 'auto' && (
+          <label>
+            Quality cap
+            <select
+              aria-label="Quality cap"
+              value={cap ?? 0}
+              onChange={(e) => {
+                const value = Number(e.target.value) || null
+                setCap(value)
+                updatePreference({ qualityCap: value })
+              }}
+            >
+              <option value={0}>Auto · highest stable</option>
+              {[
+                ...new Set([
+                  ...(session?.levels ?? []).map((l) => l.height),
+                  ...(cap == null ? [] : [cap]),
+                ]),
+              ]
+                .sort((a, b) => a - b)
+                .map((height) => (
+                  <option key={height} value={height}>
+                    Up to {height}p
+                  </option>
+                ))}
+            </select>
+          </label>
+        )}
         <div className="player-track-select">
-          <Subtitles size={18} />
+          <Subtitles size={19} />
           <label htmlFor="subtitle-track">Subtitles</label>
           <select
             id="subtitle-track"
             value={selected}
-            onChange={(e) => changeSubtitle(e.target.value)}
+            onChange={(e) => {
+              setSubtitle(e.target.value)
+              updatePreference({
+                subtitleLanguage: subtitles.find((t) => t.id === e.target.value)?.language ?? 'off',
+              })
+            }}
           >
             <option value="off">Off</option>
-            {tracks.map((track) => (
-              <option key={track.id} value={track.id}>
-                {track.label}
+            {subtitles.map((t) => (
+              <option key={t.id} value={t.id} disabled={!t.supported}>
+                {t.language === 'pt-PT' ? 'Português (Portugal)' : t.label}
+                {t.supported ? '' : ' · Requires burn-in'}
               </option>
             ))}
           </select>
         </div>
         <div className="player-track-select">
           <Volume2 size={18} />
-          {audioTracks.length > 1 ? (
-            <>
-              <label htmlFor="audio-track">Audio</label>
-              <select
-                id="audio-track"
-                value={audio}
-                onChange={(e) => {
-                  setAudio(e.target.value)
-                  for (const track of Array.from(video.current?.audioTracks ?? []))
-                    track.enabled = track.id === e.target.value
-                }}
-              >
-                {audioTracks.map((track) => (
-                  <option key={track.id} value={track.id}>
-                    {track.label || track.language || 'Original'}
-                  </option>
-                ))}
-              </select>
-            </>
-          ) : (
-            <span>Original audio</span>
-          )}
+          <label htmlFor="audio-track">Audio</label>
+          <select
+            id="audio-track"
+            value={audio ?? session?.selectedAudio ?? ''}
+            onChange={(e) => {
+              const index = Number(e.target.value),
+                track = session?.audio.find((t) => t.index === index)
+              setError('')
+              setMode(mode === 'direct' ? 'auto' : mode)
+              setAudio(index)
+              if (track) updatePreference({ audioLanguage: track.language, audioRole: track.role })
+            }}
+          >
+            {session?.audio.map((t) => (
+              <option key={t.id} value={t.index}>
+                {t.label}
+              </option>
+            ))}
+          </select>
         </div>
         <button
           className="text-button fullscreen-button"
@@ -362,6 +454,25 @@ function PlayerContent({ id, episode }: { id: string; episode?: string }) {
           Fullscreen
         </button>
       </div>
+      {mode === 'remux' && session && (
+        <label className="remux-seek">
+          Position · {Math.round(Math.min(position, session.duration))} /{' '}
+          {Math.round(session.duration)} seconds
+          <input
+            aria-label="Seek remux playback"
+            type="range"
+            min={0}
+            max={session.duration - 0.1}
+            step={1}
+            value={Math.min(position, session.duration - 0.1)}
+            onChange={(e) => {
+              completed.current = false
+              setEnded(false)
+              setSeek({ position: Number(e.target.value), sequence: (seek?.sequence ?? 0) + 1 })
+            }}
+          />
+        </label>
+      )}
       <div className="player-bottom">
         <span>
           <CheckCircle2 size={15} />
@@ -370,16 +481,21 @@ function PlayerContent({ id, episode }: { id: string; episode?: string }) {
         <details>
           <summary>Playback details</summary>
           <p>
-            Original file · {t.resolution ?? 'Resolution not reported'} · Adaptive bitrate
-            unavailable
+            {mode === 'auto'
+              ? 'Adaptive HLS'
+              : mode === 'remux'
+                ? 'Video copied · selected audio normalized'
+                : 'Original file'}{' '}
+            · {quality} · {session?.sourceCodec ?? 'Inspecting source'}
           </p>
           <p>
             Time to playback: {firstFrame == null ? '—' : `${firstFrame} ms`} · Buffer waits:{' '}
-            {stalls}
+            {stalls} · Buffer: {Math.round(buffer)} sec · Throughput estimate:{' '}
+            {Math.round(bandwidth / 1000)} kbps
           </p>
           <p>
-            Multiple audio tracks depend on browser support. Sample captions test selection and
-            persistence, not subtitle quality.
+            Auto includes server encoding time in measured delivery. Subtitle selection does not
+            establish synchronization or language verification.
           </p>
         </details>
       </div>

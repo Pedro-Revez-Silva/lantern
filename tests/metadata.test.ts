@@ -229,6 +229,7 @@ test('all-season readiness accounts for unloaded seasons and later imports retai
       `${path}-${ep}`,
       'video/mp4',
     )
+  store.options.mediaRoot = dir
   const first = title.episodes[0]
   await writeFile(`${path}-${first.id}`, 'presence')
   insert(first.id)

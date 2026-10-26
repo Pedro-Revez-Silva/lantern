@@ -1,6 +1,6 @@
+import { readableMedia } from './media-paths.ts'
 import { acquisitionMissing } from './acquisition-config.ts'
 import { recordViewing } from './history.ts'
-import { existsSync } from 'node:fs'
 import type {
   Account,
   Bootstrap,
@@ -219,13 +219,13 @@ function captions(store: Store, fileId: string | null) {
   if (!fileId) return []
   return store
     .all('SELECT id,language,label,path FROM subtitles WHERE file_id=?', fileId)
-    .filter((s) => existsSync(s.path))
+    .filter((s) => readableMedia(store, s.path))
     .map(({ id, language, label }) => ({ id, language, label }))
 }
 export function titleDto(store: Store, profile: Profile, row: Row): Title {
   const files = store
     .all('SELECT * FROM files WHERE title_id=? AND present=1 ORDER BY rowid', row.id)
-    .filter((f) => existsSync(f.path))
+    .filter((f) => readableMedia(store, f.path))
   const states = store.all(
     'SELECT * FROM progress WHERE profile_id=? AND title_id=?',
     profile.id,
@@ -678,7 +678,7 @@ export function requests(store: Store, profile: Profile, includeWithdrawn = fals
             'SELECT f.path,f.present FROM download_files d JOIN files f ON f.id=d.file_id WHERE d.job_id=?',
             native.id,
           )
-          .some((f) => !f.present || !existsSync(f.path))
+          .some((f) => !f.present || !readableMedia(store, f.path))
       const nativeStage = native
         ? ['unknown', 'failed'].includes(native.state)
           ? 'failed'

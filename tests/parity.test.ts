@@ -68,6 +68,7 @@ async function files(t: TestContext, store: Store) {
   const base = resolve('.data/test-tmp')
   await mkdir(base, { recursive: true })
   const dir = await mkdtemp(join(base, 'parity-'))
+  store.options.mediaRoot = dir
   t.after(() => rm(dir, { recursive: true, force: true }))
   for (const [fileId, title, episode, duration] of [
     ['movie', 'sintel', null, 52],

@@ -19,7 +19,7 @@ const mime = {
   '.woff2': 'font/woff2',
   '.webmanifest': 'application/manifest+json',
 }
-serve(
+const server = serve(
   {
     hostname: process.env.HOST || '127.0.0.1',
     port: Number(process.env.PORT || 4317),
@@ -59,3 +59,19 @@ serve(
   },
   (info) => console.log(`Lantern is running at http://127.0.0.1:${info.port}`),
 )
+
+let stopping = false
+async function shutdown(code) {
+  if (stopping) return
+  stopping = true
+  const deadline = setTimeout(() => process.exit(code), 5000)
+  deadline.unref()
+  try {
+    const store = await globalThis.__lanternStore
+    store?.close()
+  } catch {}
+  server.closeAllConnections()
+  server.close(() => process.exit(code))
+}
+process.once('SIGINT', () => shutdown(130))
+process.once('SIGTERM', () => shutdown(143))

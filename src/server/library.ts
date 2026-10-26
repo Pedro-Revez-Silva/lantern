@@ -1,3 +1,4 @@
+import { mediaPath, inside } from './media-paths.ts'
 import { acquisitionMissing } from './acquisition-config.ts'
 import { createReadStream } from 'node:fs'
 import { readdir, realpath, stat, readFile } from 'node:fs/promises'
@@ -15,30 +16,8 @@ const mimeTypes: Record<string, string> = {
   '.mkv': 'video/x-matroska',
   '.mov': 'video/quicktime',
 }
-const inside = (root: string, path: string) => {
-  const rel = relative(root, path)
-  return rel !== '..' && !rel.startsWith('../') && !isAbsolute(rel)
-}
 export async function permittedPath(store: Store, path: string) {
-  let actual: string
-  try {
-    actual = await realpath(path)
-  } catch {
-    return fail(404, 'The media file is no longer available. Rescan the library.')
-  }
-  const roots = [
-    store.options.mediaRoot,
-    store.options.downloadRoot,
-    store.options.demo ? store.options.demoRoot : undefined,
-  ].filter((r): r is string => Boolean(r))
-  for (const root of roots) {
-    try {
-      if (inside(await realpath(root), actual)) return actual
-    } catch {
-      /* An offline root grants no access. */
-    }
-  }
-  return fail(403, 'The file is outside the configured library.')
+  return mediaPath(store, path)
 }
 export async function probe(
   path: string,

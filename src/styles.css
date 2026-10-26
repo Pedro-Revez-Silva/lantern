@@ -4168,3 +4168,41 @@ form .button.full {
   align-self: end;
   justify-self: start;
 }
+
+.player-controls > label {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.remux-seek {
+  display: block;
+  padding: 1rem 4vw;
+}
+.remux-seek input {
+  width: 100%;
+  margin-top: 0.75rem;
+}
+
+.player-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1.25rem;
+  padding: 1.25rem 4vw;
+  background: var(--panel);
+}
+.player-controls select {
+  max-width: 220px;
+}
+@media (max-width: 600px) {
+  .player-controls {
+    align-items: stretch;
+    gap: 1rem;
+  }
+  .player-controls > label,
+  .player-track-select {
+    flex: 1 1 160px;
+  }
+}

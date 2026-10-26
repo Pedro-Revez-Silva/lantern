@@ -38,11 +38,13 @@ Recommendations use only that profile’s explicit requests, saved list and know
 
 ## Playback contract
 
-The browser adapter receives an authorised original-file URL, optional episode identity, resume state and exact-language subtitles. Range requests support seeking. Completion and resume are stored per person and per episode, independently of the files’ lifetimes. The two demo trailer episodes exercise next-episode transitions.
+The native session contract owns source identity, physical-root authorization, device/profile binding, audio/subtitle enumeration, duration and adaptive levels. Every resource rechecks the current profile and source fingerprint. Availability uses the same readable physical-path check as playback, so a moved or forbidden file cannot remain ready merely because its path exists.
 
-This adapter cannot turn one original file into adaptive variants. The future highest-stable-quality Auto mode needs usable variants, buffer/throughput feedback, decoder capability and server throughput. It must respect a user cap, drop promptly and rise cautiously. AVPlay and other platform players can implement that shared product contract without sharing the same decoder.
+Auto produces aligned, independently decodable eight-second H.264/AAC segments on demand, with software FFmpeg encoding, a bounded derived cache, worker concurrency and cancellation. HLS.js runs lazily with its worker, estimates actual delivery bandwidth and buffer, lowers quality after stalls/decoder pressure and permits cautious recovery. A persisted profile cap limits Auto; there is no LAN bandwidth override. Native HLS is a fallback. Remux preserves H.264 video while selecting/converting audio, with keyframe-aware seeks; Original keeps byte-range streaming. These modes do not change source files.
 
-The present audio selector exposes only tracks actually provided by the browser. Subtitle preference persistence is implemented for English, Portugal Portuguese and Off; these are a PoC allowlist, not a final hardcoded language policy. Local caption serving does not perform subtitle acquisition, synchronisation verification or repair. Subtitler remains separate and unchanged.
+Exact-language and audio-role preferences are profile-owned and independently updated. Embedded text captions can be extracted as WebVTT; bitmap captions remain unavailable until burn-in/rendering support exists. Generic Portuguese is never promoted to pt-PT. Extraction/selection does not perform subtitle verification or repair; Subtitler remains separate and unchanged.
+
+Progress/completion survives file loss and episode transitions retain preferences. Private playback metrics record actual first-frame delay, stalls, bandwidth, buffer, rendition and decoder drops separately from viewing completion. These measurements are evidence, not retention policy. See [playback](playback.md) for configuration, resource bounds and unverified platform cases.
 
 ## Requirements retained for later acquisition/retention work
 
@@ -60,7 +62,7 @@ The present audio selector exposes only tracks actually provided by the browser.
 
 Native favourites and played controls are profile-owned. Series controls operate on known episodes; marking unwatched resets that profile’s resume positions. Next-up and automatic progression respect chronological gaps rather than skipping an unavailable episode. A separate request-scope availability value is shared by title, home feed and request DTOs, so partial series do not appear in the fully ready request shelf.
 
-`request_decisions` retains each interest’s selected seasons (or null for all seasons including future additions), review state and reviewer note. `request_policies` controls approval of new/scope-changed requests by household. Existing records default to approved; policy changes do not rewrite them. Only the native administrator’s manager profile can inspect the cross-household queue, alter policies or review requests. Requester histories remain separate; decisions do not become playback access restrictions and no acquisition action is dispatched yet.
+`request_decisions` retains each interest’s selected seasons (or null for all seasons including future additions), review state and reviewer note. `request_policies` controls approval of new/scope-changed requests by household. Existing records default to approved; policy changes do not rewrite them. Only the native administrator’s manager profile can inspect the cross-household queue, alter policies or review requests. Requester histories remain separate; decisions do not become playback access restrictions. Configured acquisition dispatch additionally requires current approval, policy and administrator authorization.
 
 IPTV is native: channel metadata, guide entries and favourites belong to Lantern. Stream addresses/configuration are not returned in DTOs or persisted in the catalogue. The server resolves configured M3U/XMLTV sources, retains stream addresses in memory and checks explicit HTTP origins on redirects and HLS resources. Source credentials use runtime-only requests; relative resources preserve same-origin Basic authentication. Opaque AES-GCM resource tokens bind channel/profile/expiry, with an independently bounded cache keeping playlist resource addresses stable across refreshes. Every media request still authenticates the active profile and checks channel restrictions. Process restart requires a channel retry.
 
@@ -68,7 +70,7 @@ The guide loads bounded pages and now/next payloads; detailed schedules are sepa
 
 ## Next evidence needed
 
-Real Samsung model/year and device tests; HEVC and audio codec coverage; external subtitles and episode transition behaviour on the actual hardware; authentication migration against a disposable real Jellyfin instance; provider metadata and existing history mappings; acquisition policy adapters; server-side adaptive stream generation and measurement. None of these are established by a Chromium demo.
+Real Samsung model/year and device tests; HEVC and audio codec coverage; external subtitles and episode transition behaviour on the actual hardware; authentication migration against a disposable real Jellyfin instance; provider metadata and existing history mappings; live acquisition policy adapters; HDR, high-frame-rate and hardware-accelerated playback measurement. None of these are established by a Chromium demo.
 
 ## Provider metadata and native identities
 

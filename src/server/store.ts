@@ -34,6 +34,9 @@ export async function checkPassword(password: string, encoded: string) {
 export type Row = Record<string, any>
 export type StoreOptions = {
   demo?: boolean
+  playbackCacheRoot?: string
+  playbackCacheBytes?: number
+  playbackConcurrency?: number
   mediaRoot?: string
   demoRoot?: string
   jellyfinUrl?: string
@@ -60,6 +63,7 @@ export type StoreOptions = {
 
 export class Store {
   db: DatabaseSync
+  readonly disposers = new Set<() => void>()
   options: StoreOptions
   constructor(path: string, options: StoreOptions = {}) {
     this.options = options
@@ -199,6 +203,12 @@ export class Store {
         episode_id TEXT REFERENCES episodes(id),category TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'open',
         description TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
+      CREATE TABLE IF NOT EXISTS playback_metrics (
+        session_id TEXT PRIMARY KEY,profile_id TEXT NOT NULL REFERENCES profiles(id),title_id TEXT NOT NULL REFERENCES titles(id),
+        file_id TEXT NOT NULL REFERENCES files(id),mode TEXT NOT NULL,first_frame_ms REAL,stalls INTEGER NOT NULL,
+        bandwidth REAL NOT NULL,buffer_seconds REAL NOT NULL,quality INTEGER NOT NULL,dropped_frames INTEGER NOT NULL,
+        position REAL NOT NULL,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
       CREATE TABLE IF NOT EXISTS viewing_sessions (
         id TEXT PRIMARY KEY,profile_id TEXT NOT NULL REFERENCES profiles(id),title_id TEXT NOT NULL REFERENCES titles(id),
         item_id TEXT NOT NULL,session_key TEXT NOT NULL,source TEXT NOT NULL CHECK(source IN ('playback','manual')),
@@ -253,6 +263,8 @@ export class Store {
     }
   }
   close() {
+    for (const dispose of this.disposers) dispose()
+    this.disposers.clear()
     this.db.close()
   }
 }

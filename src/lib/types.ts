@@ -280,3 +280,44 @@ export type AcquisitionContext = {
   requestedSeasons: number[] | null
   jobs: DownloadJob[]
 }
+
+export type PlaybackTrack = {
+  id: string
+  index: number
+  language: string
+  label: string
+  role: 'main' | 'commentary' | 'description'
+  codec: string
+  supported: boolean
+}
+export type PlaybackLevel = {
+  id: string
+  height: number
+  width: number
+  videoHeight: number
+  bitrate: number
+}
+export type PlaybackSession = {
+  id: string
+  fileId: string
+  startTime: number
+  frameRate: number
+  mode: 'direct' | 'remux' | 'adaptive'
+  url: string
+  duration: number
+  width: number
+  height: number
+  audio: PlaybackTrack[]
+  selectedAudio: number | null
+  subtitles: (PlaybackTrack & { url: string | null })[]
+  levels: PlaybackLevel[]
+  sourceCodec: string
+  hdr: boolean
+  expiresAt: number
+}
+export type PlaybackPreferences = {
+  subtitleLanguage: string
+  audioLanguage: string
+  audioRole?: 'main' | 'commentary' | 'description'
+  qualityCap?: number | null
+}

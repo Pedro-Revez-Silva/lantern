@@ -30,7 +30,7 @@ Artwork, fonts and trailers are served locally after setup; the app does not nee
 - A dedicated library with personal favourites, viewing/year/genre/type filters and sorting. Movies and episodes can be marked watched/unwatched; series have season browsing and next-up. Missing episodes are not silently skipped by automatic playback.
 - Whole-series or selected-season requests, partial availability, native administrator approval/decline with requester notes, a management queue and per-household approval policies. Existing library access is independent of request decisions.
 - Live TV with server-configured M3U/XMLTV import, gzip guides, channel groups/search/favourites, now/next and schedule browsing, age classification and authenticated HLS playback. HLS.js and its worker load on demand; native HLS is a fallback when MSE playback is unavailable.
-- Authenticated original-file playback with byte-range seeking, profile/episode resume, completion, next-episode playback, external VTT/SRT subtitles and subtitle-language preference persistence.
+- Native movie/series playback: on-demand adaptive H.264/AAC, persistent quality caps, source audio selection, embedded text/external captions, H.264 video-copy remux and original byte-range playback; personal resume, completion and next episode.
 - Responsive layouts, reduced-motion support, visible focus states and directional keyboard navigation outside native video controls.
 
 ## Try the request journey
@@ -105,7 +105,7 @@ Lantern stores channel/programme metadata and personal favourites. Provider stre
 
 Channels match guide programmes by exact `tvg-id`. Restricted profiles cannot see or stream unclassified channels. An administrator classifies a channel’s content ceiling on its channel screen. Per-programme rating enforcement and manual guide remapping remain future work. Failed source refreshes preserve previous channels/guide data; refresh is available to administrators and occurs on use when the cached source is over an hour old.
 
-M3U import is limited to 5,000 channels/8 MB; XMLTV to 100,000 programmes/40 MB decompressed and 250,000 mapped programme rows. Gzip guide/playlist files are supported. Channel lists return 60 items initially, support filtering and load-more, and include only now/next payloads; detailed schedules load on the channel screen. Raw MPEG-TS streams require the future remux/transcode service. HLS quality caps apply to variants actually supplied by the provider. DVR, recording, catch-up and server-generated adaptive movie/series streams are not implemented.
+M3U import is limited to 5,000 channels/8 MB; XMLTV to 100,000 programmes/40 MB decompressed and 250,000 mapped programme rows. Gzip guide/playlist files are supported. Channel lists return 60 items initially, support filtering and load-more, and include only now/next payloads; detailed schedules load on the channel screen. Raw MPEG-TS streams require the future remux/transcode service. HLS quality caps apply to variants actually supplied by the provider. DVR, recording and catch-up are not implemented. Movie/series adaptive encoding is separate from IPTV.
 
 See the [parity tracker](docs/parity.md) for the implemented scope and remaining replacement criteria.
 
@@ -141,8 +141,8 @@ See [architecture and retained requirements](docs/architecture.md), [verificatio
 
 ## Deliberate boundaries
 
-Acquisition is **not connected**. A request records real native state and stays requested; it does not pretend to download anything.
+Native acquisition adapters are optional and fixture-tested; no real service credentials have been configured here.
 
-Playback is **original-file direct playback**, using the browser’s supported codecs. There is no adaptive bitrate ladder, server transcoding, Samsung AVPlay adapter or Tizen package yet. Multiple audio tracks are selectable only if the browser exposes them; cross-platform audio preference persistence needs the future playback adapters. Browser tests are not evidence of real Samsung/HEVC compatibility.
+Movie/series Auto now generates real adaptive variants through FFmpeg, with a bounded disk cache and encoder queue. See [playback configuration and limits](docs/playback.md). Original playback still depends on browser codecs; Auto can convert HEVC. Hardware acceleration, image-subtitle burn-in, Samsung AVPlay/Tizen packaging and a real-device codec/HDR matrix remain outstanding. Chromium tests are not evidence of Samsung compatibility.
 
 Retention and automatic removal are **not implemented or enabled**. No OpenAI or other paid AI API is used.

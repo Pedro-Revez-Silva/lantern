@@ -280,6 +280,7 @@ test('demo stages cannot override real file availability or operate on withdrawn
   const base = resolve('.data/test-tmp')
   await mkdir(base, { recursive: true })
   const scratch = await mkdtemp(join(base, 'request-availability-'))
+  store.options.mediaRoot = scratch
   t.after(() => rm(scratch, { recursive: true, force: true }))
   const file = join(scratch, 'fixture.mp4')
   await writeFile(file, 'file-presence-fixture')
