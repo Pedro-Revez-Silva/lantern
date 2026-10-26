@@ -139,7 +139,7 @@ function RequestDialog({
           </p>
           <p className="request-connection-note">
             {app.data?.acquisition
-              ? 'An administrator selects a release after checking the acquisition policy. Saving your interest does not start a download automatically.'
+              ? 'Approved requests follow the configured acquisition policy. Your request page shows automatic progress or any review still needed.'
               : 'Acquisition is not connected in this PoC. Saving a request does not start a download.'}
           </p>
           <div className="modal-actions">
@@ -249,7 +249,7 @@ function RequestDialog({
           )}
           <p className="request-connection-note">
             {app.data?.acquisition
-              ? 'This saves your request. Approved requests can be dispatched by an administrator after release review.'
+              ? 'This saves your request. Approved requests follow automatic acquisition settings or recorded administrator review.'
               : 'PoC · This saves your request. Acquisition is not connected yet.'}
           </p>
           {error && (

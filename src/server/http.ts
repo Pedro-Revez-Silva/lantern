@@ -61,6 +61,12 @@ import {
 } from './acquisition.ts'
 import { updateAcquisitionPolicy } from './acquisition-policy.ts'
 import {
+  automationStatus,
+  configureAutomation,
+  retryBackgroundJob,
+  startBackgroundJobs,
+} from './jobs.ts'
+import {
   startPlayback,
   playbackResource,
   stopPlayback,
@@ -134,6 +140,8 @@ const json = (value: unknown, status = 200, headers?: HeadersInit) =>
 
 export async function handleRequest(store: Store, request: Request): Promise<Response> {
   try {
+    if (new URL(request.url).pathname === '/api/health' && request.method === 'GET')
+      return json({ ok: true })
     const url = new URL(request.url),
       path = url.pathname.replace(/^\/api\//, '').replace(/\/$/, '')
     const method = request.method
@@ -486,6 +494,26 @@ export async function handleRequest(store: Store, request: Request): Promise<Res
     }
     if (path === 'feed' && method === 'GET') return json(feed(store, current))
     if (path === 'manage/requests' && method === 'GET') return json(managedRequests(store, current))
+    if (path === 'manage/automation' && method === 'GET')
+      return json(automationStatus(store, current))
+    if (path === 'manage/automation' && method === 'POST') {
+      const input = await body(
+        request,
+        z.object({
+          acquisition: z.boolean(),
+          library: z.boolean(),
+          iptv: z.boolean(),
+          searchMinutes: z.number().int().min(5).max(1440),
+          libraryMinutes: z.number().int().min(5).max(1440),
+          iptvMinutes: z.number().int().min(5).max(1440),
+        }),
+      )
+      return json(configureAutomation(store, current, input))
+    }
+    if (path.startsWith('manage/jobs/') && method === 'POST') {
+      retryBackgroundJob(store, current, path.slice('manage/jobs/'.length))
+      return json({ ok: true })
+    }
     if (path === 'manage/households' && method === 'GET')
       return json(requestHouseholds(store, current))
     if (path.startsWith('manage/policy/') && method === 'POST') {
@@ -754,7 +782,11 @@ export function getStore() {
         await seedDemo(store)
         registerDemoFiles(store)
       }
+      startBackgroundJobs(store)
       return store
     })()
-  return globalStore.__lanternStore
+  return globalStore.__lanternStore.then((store) => {
+    startBackgroundJobs(store)
+    return store
+  })
 }

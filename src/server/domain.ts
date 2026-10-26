@@ -338,7 +338,7 @@ export function titleDto(store: Store, profile: Profile, row: Row): Title {
     metadata: metadata ? JSON.parse(metadata.details) : null,
   }
 }
-function scopeAvailability(
+export function scopeAvailability(
   kind: string,
   episodes: Episode[],
   available: boolean,
@@ -744,6 +744,13 @@ export function requests(store: Store, profile: Profile, includeWithdrawn = fals
             review.state === 'approved' &&
             row.sample,
           ),
+          automation:
+            !interest.withdrawn && review.state === 'approved'
+              ? store.one(
+                  "SELECT state,message,next_at nextAt FROM background_jobs WHERE kind='acquire' AND title_id=?",
+                  title.id,
+                )
+              : undefined,
           events: store
             .all(
               `SELECT * FROM request_events WHERE title_id=? AND

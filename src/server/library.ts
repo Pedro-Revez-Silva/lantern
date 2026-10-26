@@ -1,4 +1,5 @@
 import { mediaPath, inside } from './media-paths.ts'
+import { checkpoint, executionSignal } from './execution.ts'
 import { acquisitionMissing } from './acquisition-config.ts'
 import { createReadStream } from 'node:fs'
 import { readdir, realpath, stat, readFile } from 'node:fs/promises'
@@ -21,8 +22,13 @@ export async function permittedPath(store: Store, path: string) {
 }
 export async function probe(
   path: string,
+  signal?: AbortSignal,
 ): Promise<{ duration: number; resolution: string | null }> {
   return new Promise((resolveResult) => {
+    if (signal?.aborted) {
+      resolveResult({ duration: 0, resolution: null })
+      return
+    }
     const child = spawn(
       'ffprobe',
       ['-v', 'error', '-show_entries', 'format=duration:stream=height', '-of', 'json', path],
@@ -34,12 +40,18 @@ export async function probe(
       if (done) return
       done = true
       clearTimeout(timer)
+      signal?.removeEventListener('abort', abort)
       resolveResult(result)
     }
     const timer = setTimeout(() => {
       child.kill('SIGKILL')
       finish({ duration: 0, resolution: null })
     }, 10000)
+    const abort = () => {
+      child.kill('SIGKILL')
+      finish({ duration: 0, resolution: null })
+    }
+    signal?.addEventListener('abort', abort, { once: true })
     child.stdout.on('data', (chunk) => {
       if (output.length < 64000) output += chunk.toString()
     })
@@ -95,7 +107,8 @@ export async function scanLibrary(store: Store) {
   }[] = []
   for (const path of candidates) {
     const verified = await permittedPath(store, path)
-    const info = await probe(verified)
+    checkpoint(store)
+    const info = await probe(verified, executionSignal(store, 10000))
     const filename = basename(path, extname(path))
     const episode = /[ ._-]S(\d{1,2})E(\d{1,3})\b/i.exec(filename)
     const yearMatch = /[ (._-]((?:19|20)\d{2})(?:[ )._-]|$)/.exec(filename)
@@ -164,6 +177,7 @@ export async function scanLibrary(store: Store) {
       ...info,
     })
   }
+  checkpoint(store)
   store.transaction(() => {
     store.run("UPDATE files SET present=0 WHERE source='library'")
     for (const item of discovered) {

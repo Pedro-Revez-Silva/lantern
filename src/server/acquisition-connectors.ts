@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { Store, fail, HttpError, type Row } from './store.ts'
+import { checkpoint, executionSignal } from './execution.ts'
 
 export function serviceBase(value: string | undefined) {
   try {
@@ -33,9 +34,10 @@ export async function bounded(response: Response, maximum = 3000000) {
   }
   return Buffer.concat(chunks)
 }
-async function request(url: URL, init: RequestInit) {
+async function request(store: Store, url: URL, init: RequestInit) {
+  checkpoint(store)
   try {
-    return await fetch(url, { ...init, redirect: 'manual', signal: AbortSignal.timeout(15000) })
+    return await fetch(url, { ...init, redirect: 'manual', signal: executionSignal(store, 15000) })
   } catch {
     return fail(
       502,
@@ -45,7 +47,7 @@ async function request(url: URL, init: RequestInit) {
 }
 export async function prowlarr(store: Store, path: string) {
   if (!store.options.prowlarrKey) return fail(503, 'Prowlarr is not configured.')
-  const response = await request(new URL(path, serviceBase(store.options.prowlarrUrl)), {
+  const response = await request(store, new URL(path, serviceBase(store.options.prowlarrUrl)), {
     headers: { 'X-Api-Key': store.options.prowlarrKey, Accept: 'application/json' },
   })
   if (!response.ok) {
@@ -66,6 +68,7 @@ type Login = { cookie: string; expires: number }
 const sessions = new WeakMap<Store, Promise<Login>>()
 async function login(store: Store) {
   const response = await request(
+    store,
     new URL('api/v2/auth/login', serviceBase(store.options.qbittorrentUrl)),
     {
       method: 'POST',
@@ -103,7 +106,7 @@ export async function qbittorrent(store: Store, path: string, body?: BodyInit) {
     return qbittorrent(store, path, body)
   }
   const send = () =>
-    request(new URL(`api/v2/${path}`, serviceBase(store.options.qbittorrentUrl)), {
+    request(store, new URL(`api/v2/${path}`, serviceBase(store.options.qbittorrentUrl)), {
       method: body ? 'POST' : 'GET',
       headers: { Cookie: session.cookie, Referer: serviceBase(store.options.qbittorrentUrl).href },
       ...(body ? { body } : {}),
@@ -234,7 +237,9 @@ export async function downloadArtifact(store: Store, release: Row) {
     ]
     if (url.origin !== base.origin || !paths.includes(url.pathname) || url.username || url.password)
       return fail(502, 'The download must use the configured Prowlarr proxy.')
-    const response = await request(url, { headers: { 'X-Api-Key': store.options.prowlarrKey! } })
+    const response = await request(store, url, {
+      headers: { 'X-Api-Key': store.options.prowlarrKey! },
+    })
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       const location = response.headers.get('Location')
       await response.body?.cancel()

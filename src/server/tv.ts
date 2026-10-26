@@ -7,6 +7,7 @@ import type { Profile, TvChannel, TvGuide, TvProgramme } from '../lib/types.ts'
 import { Store, digest, fail, HttpError } from './store.ts'
 import { requireManager } from './domain.ts'
 import { streamFile } from './library.ts'
+import { checkpoint, executionSignal } from './execution.ts'
 
 type PlaylistChannel = { guideId: string; name: string; group: string; number: number; url: string }
 type GuideEntry = TvProgramme & { guideId: string }
@@ -243,12 +244,13 @@ async function sourceFetch(
       if (!/^bytes=\d*-\d*$/.test(range)) fail(416, 'Invalid byte range.')
       headers.set('Range', range)
     }
+    checkpoint(store)
     const response = await fetch(target, {
       headers,
       redirect: 'manual',
       signal: request
-        ? AbortSignal.any([request.signal, AbortSignal.timeout(20000)])
-        : AbortSignal.timeout(20000),
+        ? AbortSignal.any([request.signal, executionSignal(store, 20000)])
+        : executionSignal(store, 20000),
     })
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       const location = response.headers.get('Location')
@@ -345,6 +347,7 @@ export async function refreshTv(store: Store, force = false) {
         ) > 250000
       )
         fail(400, 'This guide produces too many channel programme entries.')
+      checkpoint(store)
       store.transaction(() => {
         store.run('UPDATE tv_channels SET present=0 WHERE sample=0')
         for (const c of channels) {
@@ -390,6 +393,13 @@ export async function refreshTv(store: Store, force = false) {
     state.loading = undefined
   })
   return state.loading
+}
+export async function scheduledTvRefresh(store: Store) {
+  if (!store.options.iptvPlaylist)
+    fail(409, 'Configure an IPTV playlist before scheduling refresh.')
+  await refreshTv(store, true)
+  checkpoint(store)
+  if (runtime(store).warning) fail(502, runtime(store).warning!)
 }
 function ensureDemo(store: Store) {
   if (!store.options.demo || store.options.iptvPlaylist) return

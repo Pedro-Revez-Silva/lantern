@@ -4206,3 +4206,75 @@ form .button.full {
     flex: 1 1 160px;
   }
 }
+
+.automation-panel {
+  padding: 26px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  margin-bottom: 32px;
+}
+.automation-panel > p {
+  color: var(--muted);
+  max-width: 72ch;
+  line-height: 1.6;
+}
+.automation-settings,
+.automation-intervals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+  margin: 20px 0;
+}
+.automation-settings .toggle-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 9px;
+  min-height: 40px;
+}
+.automation-settings input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--amber);
+  flex-shrink: 0;
+}
+.automation-intervals label {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.automation-intervals input {
+  max-width: 180px;
+}
+.automation-jobs article {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 20px;
+  border-top: 1px solid var(--line);
+  padding: 20px 0;
+}
+.automation-jobs article > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.automation-jobs details {
+  margin-top: 14px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.automation-jobs li {
+  margin-top: 8px;
+}
+@media (max-width: 600px) {
+  .automation-panel {
+    padding: 18px;
+  }
+  .automation-jobs article {
+    flex-direction: column;
+  }
+  .automation-settings {
+    flex-direction: column;
+    gap: 8px;
+  }
+}

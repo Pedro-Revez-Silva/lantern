@@ -63,6 +63,8 @@ export type StoreOptions = {
 
 export class Store {
   db: DatabaseSync
+  closed = false
+  readonly lifecycle = new AbortController()
   readonly disposers = new Set<() => void>()
   options: StoreOptions
   constructor(path: string, options: StoreOptions = {}) {
@@ -229,6 +231,19 @@ export class Store {
       CREATE INDEX IF NOT EXISTS notifications_profile ON notifications(profile_id,created_at);
       CREATE INDEX IF NOT EXISTS issues_profile ON issues(profile_id,updated_at);
       CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS background_jobs (
+        id TEXT PRIMARY KEY,kind TEXT NOT NULL,target TEXT NOT NULL,title_id TEXT REFERENCES titles(id),
+        state TEXT NOT NULL DEFAULT 'queued',signature TEXT NOT NULL DEFAULT '',data TEXT NOT NULL DEFAULT '{}',
+        attempts INTEGER NOT NULL DEFAULT 0,next_at INTEGER NOT NULL DEFAULT 0,lease_until INTEGER NOT NULL DEFAULT 0,
+        owner TEXT, message TEXT NOT NULL DEFAULT '',updated_at INTEGER NOT NULL DEFAULT 0,
+        UNIQUE(kind,target)
+      );
+      CREATE INDEX IF NOT EXISTS background_jobs_due ON background_jobs(state,next_at,lease_until);
+      CREATE TABLE IF NOT EXISTS background_events (
+        id TEXT PRIMARY KEY,job_id TEXT NOT NULL REFERENCES background_jobs(id),actor_id TEXT REFERENCES profiles(id),
+        kind TEXT NOT NULL,message TEXT NOT NULL,at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS background_events_job ON background_events(job_id,at);
       CREATE INDEX IF NOT EXISTS interests_profile ON interests(profile_id,withdrawn);
       CREATE INDEX IF NOT EXISTS progress_profile ON progress(profile_id,updated_at);
       CREATE INDEX IF NOT EXISTS files_title ON files(title_id,present);
@@ -263,6 +278,9 @@ export class Store {
     }
   }
   close() {
+    if (this.closed) return
+    this.closed = true
+    this.lifecycle.abort()
     for (const dispose of this.disposers) dispose()
     this.disposers.clear()
     this.db.close()

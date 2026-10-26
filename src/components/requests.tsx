@@ -456,6 +456,12 @@ function RequestDetail({ id }: { id: string }) {
                   : 'No playable file yet'}
               </dd>
             </div>
+            {request.automation && (
+              <div>
+                <dt>Automatic acquisition · {request.automation.state}</dt>
+                <dd>{request.automation.message}</dd>
+              </div>
+            )}
           </dl>
           <h2>Activity</h2>
           <ol className="request-timeline">

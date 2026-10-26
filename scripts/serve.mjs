@@ -8,6 +8,9 @@ if (existsSync('.env')) process.loadEnvFile('.env')
 
 const entry = existsSync('dist/server/server.js') ? 'dist/server/server.js' : 'dist/server/index.js'
 const handler = (await import(pathToFileURL(resolve(entry)).href)).default
+// Initialize SQLite and restart durable work without waiting for a browser visit.
+const startup = await handler.fetch(new Request('http://localhost/api/health'))
+if (!startup.ok) throw new Error('Lantern could not initialize its native services.')
 const publicRoot = resolve('dist/client')
 const mime = {
   '.js': 'text/javascript',

@@ -132,7 +132,29 @@ export type RequestItem = {
   seasons: number[] | null
   availability: 'unavailable' | 'partial' | 'ready'
   review: { state: 'pending' | 'approved' | 'declined'; note: string }
+  automation?: { state: string; message: string; nextAt: number }
 }
+export type AutomationSettings = {
+  acquisition: boolean
+  library: boolean
+  iptv: boolean
+  searchMinutes: number
+  libraryMinutes: number
+  iptvMinutes: number
+}
+export type BackgroundJob = {
+  id: string
+  kind: 'acquire' | 'library' | 'iptv'
+  titleId: string | null
+  titleName: string | null
+  state: string
+  attempts: number
+  nextAt: number
+  message: string
+  updatedAt: number
+  events: { kind: string; message: string; at: number }[]
+}
+export type AutomationStatus = { settings: AutomationSettings; jobs: BackgroundJob[] }
 export type ManagedRequest = RequestItem & { requestedBy: { name: string; accountName: string } }
 export type RequestHousehold = { id: string; name: string; requiresApproval: boolean }
 export type MediaIssue = {

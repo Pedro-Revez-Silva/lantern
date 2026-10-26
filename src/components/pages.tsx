@@ -538,7 +538,7 @@ function TitleContent({ id }: { id: string }) {
               </div>
               <div>
                 <dt>Playback</dt>
-                <dd>Original file · adaptive quality isn’t available in this PoC</dd>
+                <dd>Adaptive Auto and Original · personal quality and track preferences</dd>
               </div>
             </dl>
           </div>
@@ -552,7 +552,7 @@ function TitleContent({ id }: { id: string }) {
             {!t.available && (
               <p>
                 {app.data?.acquisition
-                  ? 'Requesting records your interest. An administrator can review and dispatch a suitable release.'
+                  ? 'Approved requests follow the configured acquisition policy. Tracking shows progress and any review still needed.'
                   : 'Requesting records your interest. Acquisition services are not connected in this preview.'}
               </p>
             )}

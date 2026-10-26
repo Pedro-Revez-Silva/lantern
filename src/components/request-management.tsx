@@ -6,6 +6,7 @@ import type { ManagedRequest, RequestHousehold } from '../lib/types'
 import { requestDate, statusLabel } from '../lib/requests'
 import { Shell } from './shell'
 import { Empty, ErrorState, Loading, Modal } from './ui'
+import { AutomationPanel } from './automation'
 
 export function RequestManagementPage() {
   return (
@@ -70,6 +71,7 @@ function Management() {
           library stays shared.
         </p>
       </div>
+      <AutomationPanel />
       <div className="request-tabs" role="group" aria-label="Filter managed requests">
         {[
           ['pending', 'Awaiting approval'],

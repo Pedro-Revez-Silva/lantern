@@ -15,6 +15,7 @@ import { acquisitionPolicy, assessRelease, audioLanguageMatches } from './acquis
 import { acquisitionMissing } from './acquisition-config.ts'
 import { resolutionHeight } from './media-quality.ts'
 import { prowlarr, qbJson, downloadArtifact, addTorrent } from './acquisition-connectors.ts'
+import { checkpoint, executionSignal, linkDownload } from './execution.ts'
 
 const caches = new WeakMap<
   Store,
@@ -35,10 +36,15 @@ function acquisitionTitle(store: Store, profile: Profile, titleId: string): Row 
   const metadata = store.one('SELECT details FROM title_metadata WHERE title_id=?', titleId)
   return { ...title, original_name: metadata ? JSON.parse(metadata.details).originalName : '' }
 }
-function approvedScope(store: Store, titleId: string) {
+export function approvedScope(store: Store, titleId: string) {
   const interests = store.all(
-    "SELECT d.seasons FROM interests i LEFT JOIN request_decisions d ON d.interest_id=i.id WHERE i.title_id=? AND i.withdrawn=0 AND COALESCE(d.state,'approved')='approved'",
+    `SELECT d.seasons FROM interests i JOIN profiles p ON p.id=i.profile_id JOIN accounts a ON a.id=p.account_id JOIN titles t ON t.id=i.title_id
+     LEFT JOIN request_decisions d ON d.interest_id=i.id WHERE i.title_id=? AND i.withdrawn=0 AND COALESCE(d.state,'approved')='approved'
+     AND (p.account_id<>'demo-household' OR ?=1) AND p.can_request=1 AND a.can_request=1
+     AND (p.age_limit IS NULL OR (t.age_rating IS NOT NULL AND t.age_rating<=p.age_limit))
+     AND (a.age_limit IS NULL OR (t.age_rating IS NOT NULL AND t.age_rating<=a.age_limit))`,
     titleId,
+    store.options.allowDemoAcquisition ? 1 : 0,
   )
   return {
     approved: interests.length > 0,
@@ -157,6 +163,7 @@ export async function dispatchRelease(
   evidence: string,
   seasons: number[] | null,
 ) {
+  checkpoint(store)
   requireAcquisitionAdmin(store, profile)
   if (acquisitionConfiguration(store).length)
     fail(503, 'Complete the acquisition connector configuration before dispatch.')
@@ -200,6 +207,7 @@ export async function dispatchRelease(
   )
   if (!(await stat(root)).isDirectory()) fail(409, 'The download root must be a directory.')
   const artifact = await downloadArtifact(store, selected.release)
+  checkpoint(store)
   // Recheck policy and approval after network I/O, before any client mutation.
   if (
     acquisitionPolicy(store, titleRow(store, profile, titleId)).signature !== policy.signature ||
@@ -233,6 +241,7 @@ export async function dispatchRelease(
   if (concurrent && concurrent.state !== 'failed' && !missingPayload(concurrent))
     return dto(store, concurrent)
   const freshScope = approvedScope(store, titleId)
+  checkpoint(store)
   if (
     !freshScope.approved ||
     (title.kind === 'series' &&
@@ -255,6 +264,18 @@ export async function dispatchRelease(
     note: [policy.note, evidence.trim()].filter(Boolean).join('\n'),
   }
   store.transaction(() => {
+    if (
+      title.kind === 'movie' &&
+      store.one(
+        "SELECT id FROM download_jobs WHERE title_id=? AND id<>? AND state NOT IN ('failed','imported')",
+        titleId,
+        jobId,
+      )
+    )
+      fail(
+        409,
+        'Another acquisition already tracks this film. Review it before dispatching a different payload.',
+      )
     if (prior && missingPayload(prior))
       store.run(
         'UPDATE files SET present=0 WHERE id IN (SELECT file_id FROM download_files WHERE job_id=?)',
@@ -282,6 +303,7 @@ export async function dispatchRelease(
       'dispatch',
       JSON.stringify({ policy: snapshot, scope: seasons, infoHash: artifact.hash }),
     )
+    linkDownload(jobId)
     event(store, titleId, 'searching')
   })
   if (!current.some((t) => String(t.hash).toLowerCase() === artifact.hash)) {
@@ -321,6 +343,10 @@ async function reconcile(store: Store, job: Row) {
     `torrents/info?${new URLSearchParams({ hashes: job.info_hash })}`,
   )
   const torrent = torrents.find((t) => String(t.hash).toLowerCase() === job.info_hash)
+  checkpoint(store)
+  job =
+    store.one('SELECT * FROM download_jobs WHERE id=?', job.id) ??
+    fail(404, 'Download unavailable.')
   if (!torrent) {
     store.run(
       'UPDATE download_jobs SET message=?,updated_at=CURRENT_TIMESTAMP WHERE id=?',
@@ -453,7 +479,9 @@ export async function downloadDetails(store: Store, profile: Profile, jobId: str
       })),
   }
 }
-async function inspect(path: string): Promise<Row> {
+async function inspect(store: Store, path: string): Promise<Row> {
+  checkpoint(store)
+  const signal = executionSignal(store, 15000)
   return new Promise((resolveResult, reject) => {
     const child = spawn(
       'ffprobe',
@@ -466,6 +494,7 @@ async function inspect(path: string): Promise<Row> {
       if (finished) return
       finished = true
       clearTimeout(timer)
+      signal.removeEventListener('abort', abort)
       if (error) reject(error)
       else {
         try {
@@ -479,6 +508,12 @@ async function inspect(path: string): Promise<Row> {
       child.kill('SIGKILL')
       finish(new HttpError(409, 'Media inspection timed out.'))
     }, 15000)
+    const abort = () => {
+      child.kill('SIGKILL')
+      finish(new HttpError(499, 'Media inspection was cancelled.'))
+    }
+    signal.addEventListener('abort', abort, { once: true })
+    if (signal.aborted) abort()
     child.stdout.on('data', (chunk) => {
       output += chunk.toString()
       if (output.length > 1000000) {
@@ -574,7 +609,7 @@ export async function importDownload(
         '.mov': 'video/quicktime',
       }
     if (!mimes[suffix]) fail(400, 'Choose a supported video file.')
-    const media = await inspect(path),
+    const media = await inspect(store, path),
       streams: Array<Row> = Array.isArray(media.streams) ? media.streams : []
     const video =
       streams.find((s) => s.codec_type === 'video' && !s.disposition?.attached_pic) ??
@@ -631,6 +666,7 @@ export async function importDownload(
   }
   if (acquisitionPolicy(store, titleRow(store, profile, title.id)).signature !== policy.signature)
     fail(409, 'The policy changed during inspection. Review the files again.')
+  checkpoint(store)
   store.transaction(() => {
     for (const file of prepared) {
       store.run(
