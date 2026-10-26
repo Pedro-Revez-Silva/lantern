@@ -40,6 +40,7 @@ function TvSettingsContent() {
   const data = useData<TvManagement>(
     'tv-settings',
     `tv/manage?${new URLSearchParams({ q: query, ratingq: ratingQuery, limit: String(limit) })}`,
+    { refetchInterval: 5000 },
   )
   if (data.isPending) return <Loading message="Getting the programme guide ready…" />
   if (data.error) return <ErrorState error={data.error} />
@@ -81,6 +82,27 @@ function TvSettingsContent() {
           Refresh source
         </button>
       </div>
+      <section className="settings-section">
+        <h2>Live TV tuners</h2>
+        <p className="field-hint">
+          {details.tuners.used} of {details.tuners.limit} channels in use · {details.tuners.viewers}{' '}
+          viewers. Viewers of the same channel share a tuner. Stop a channel to release it;
+          abandoned sessions expire after 45 seconds.
+        </p>
+        <div className="settings-card">
+          {details.tuners.channels.map((c) => (
+            <div className="setting-row" key={c.id}>
+              <div>
+                <h3>{c.name}</h3>
+                <p>
+                  {c.viewers} viewers ·{' '}
+                  {c.mode === 'native' ? 'Lantern live stream' : 'Provider stream'} · {c.state}
+                </p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
       {!details.configured ? (
         <p className="tv-source-note">
           Connect an IPTV playlist in server setup to manage its guide.

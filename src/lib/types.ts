@@ -284,6 +284,7 @@ export type TvChannel = {
   programmes: TvProgramme[]
 }
 export type TvManagement = {
+  tuners: TvTuners
   sourceRevision: string
   configured: boolean
   guideConfigured: boolean
@@ -320,6 +321,21 @@ export type TvGuide = {
   source: 'demo' | 'configured' | 'not-configured'
   updatedAt: string | null
   warning: string | null
+}
+export type TvPlayback = { id: string; channelId: string; streamUrl: string; leaseSeconds: number }
+export type TvTuners = {
+  limit: number
+  used: number
+  viewers: number
+  cacheBytes: number
+  cacheLimit: number
+  channels: {
+    id: string
+    name: string
+    viewers: number
+    mode: 'native' | 'provider'
+    state: string
+  }[]
 }
 export type LibraryStatus = {
   mediaRootConfigured: boolean

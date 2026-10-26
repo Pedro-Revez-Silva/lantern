@@ -46,6 +46,8 @@ import {
   streamChannel,
   tvChannel,
   tvGuide,
+  startTvPlayback,
+  touchTvPlayback,
 } from './tv.ts'
 
 import {
@@ -778,6 +780,10 @@ export async function handleRequest(store: Store, request: Request): Promise<Res
     }
     if (path.startsWith('tv/')) {
       const [, section, channelId] = path.split('/')
+      if (section === 'playback' && channelId && method === 'POST')
+        return json(await startTvPlayback(store, current, channelId, device))
+      if (section === 'session' && channelId && ['POST', 'DELETE'].includes(method))
+        return json(touchTvPlayback(store, current, channelId, device, method === 'DELETE'))
       if (section === 'manage') {
         requireManager(store, current, true)
         await refreshTv(store)
@@ -1046,6 +1052,12 @@ export function getStore() {
         metadataLanguage: process.env.LANTERN_METADATA_LANGUAGE,
         metadataCountry: process.env.LANTERN_METADATA_COUNTRY,
         iptvPlaylist: process.env.LANTERN_IPTV_PLAYLIST,
+        iptvTuners: Number(process.env.LANTERN_IPTV_TUNERS) || undefined,
+        iptvCacheRoot: process.env.LANTERN_IPTV_CACHE_ROOT,
+        iptvCacheBytes:
+          Number(process.env.LANTERN_IPTV_CACHE_MB) > 0
+            ? Number(process.env.LANTERN_IPTV_CACHE_MB) * 1048576
+            : undefined,
         iptvGuide: process.env.LANTERN_IPTV_GUIDE,
         iptvAllowedOrigins: process.env.LANTERN_IPTV_ALLOWED_ORIGINS?.split(',')
           .map((s) => s.trim())

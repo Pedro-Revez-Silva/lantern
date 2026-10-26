@@ -20,6 +20,7 @@ import {
   type GuideDocument,
 } from './tv-guide.ts'
 export { xmltvTime, parseXmltv } from './tv-guide.ts'
+import { liveManager, liveDto, type LiveSession } from './tv-sessions.ts'
 
 type PlaylistChannel = { guideId: string; name: string; group: string; number: number; url: string }
 type Runtime = {
@@ -149,6 +150,7 @@ async function sourceFetch(
   store: Store,
   address: string,
   request?: Request,
+  signal?: AbortSignal,
 ): Promise<{ response: Response; url: string }> {
   const allowed = allowedOrigins(store)
   let current = httpUrl(address)
@@ -171,12 +173,18 @@ async function sourceFetch(
       headers.set('Range', range)
     }
     checkpoint(store)
+    const headerAbort = new AbortController()
+    const headerTimer = signal ? setTimeout(() => headerAbort.abort(), 10000) : null
     const response = await fetch(target, {
       headers,
       redirect: 'manual',
-      signal: request
-        ? AbortSignal.any([request.signal, executionSignal(store, 20000)])
-        : executionSignal(store, 20000),
+      signal: signal
+        ? AbortSignal.any([signal, headerAbort.signal, store.lifecycle.signal])
+        : request
+          ? AbortSignal.any([request.signal, executionSignal(store, 20000)])
+          : executionSignal(store, 20000),
+    }).finally(() => {
+      if (headerTimer) clearTimeout(headerTimer)
     })
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       const location = response.headers.get('Location')
@@ -554,6 +562,97 @@ export function rewriteHls(contents: string, base: string, link: (url: string) =
     )
     .join('\n')
 }
+function sessionIdentity(store: Store, profile: Profile, channel: string, device: string) {
+  return {
+    channel,
+    profile: profile.id,
+    device,
+    source: digest(`${sourceSignature(store)}:${runtime(store).streams.get(channel)}`),
+  }
+}
+function sessionCheck(store: Store, profile: Profile, channel: string, device: string) {
+  const expected = sessionIdentity(store, profile, channel, device)
+  return () => {
+    const live = currentViewer(store, profile, device)
+    channelRow(store, live, channel, true)
+    if (
+      runtime(store).loadedKey !== sourceSignature(store) ||
+      expected.source !== sessionIdentity(store, live, channel, device).source
+    )
+      fail(409, 'The channel source changed. Reload the channel.')
+  }
+}
+export async function startTvPlayback(
+  store: Store,
+  profile: Profile,
+  channel: string,
+  device: string,
+) {
+  await refreshTv(store)
+  profile = currentViewer(store, profile, device)
+  const row = channelRow(store, profile, channel, true)
+  if (row.sample) fail(409, 'Demo channels do not use provider tuners.')
+  const check = sessionCheck(store, profile, channel, device)
+  await liveManager(store).retry(sessionIdentity(store, profile, channel, device))
+  return liveDto(liveManager(store).claim(sessionIdentity(store, profile, channel, device), check))
+}
+export function touchTvPlayback(
+  store: Store,
+  profile: Profile,
+  token: string,
+  device: string,
+  stop = false,
+) {
+  const manager = liveManager(store),
+    session = manager.sessions.get(token)
+  if (!session) {
+    if (stop) return { ok: true }
+    return fail(410, 'This live session has expired. Reload the channel.')
+  }
+  if (session.identity.device !== device || session.identity.profile !== profile.id)
+    fail(403, 'This live session belongs to another viewer.')
+  if (stop) {
+    manager.release(token)
+    return { ok: true }
+  }
+  return liveDto(
+    manager.use(token, sessionIdentity(store, profile, session.identity.channel, device)),
+  )
+}
+async function nativeTvResource(
+  store: Store,
+  session: LiveSession,
+  name: string,
+  request: Request,
+  fetchSource: (signal: AbortSignal) => Promise<Response>,
+) {
+  if (!/^(?:master\.m3u8|stream\d+\.m3u8|seg\d+-\d+\.ts)$/.test(name))
+    fail(404, 'Unknown live resource.')
+  const transport = liveManager(store).transport(session, fetchSource)
+  const data = await transport.resource(name)
+  liveManager(store).use(session.id, session.identity)
+  const hls = name.endsWith('.m3u8')
+  const result = hls
+    ? rewriteHls(data.toString(), 'http://lantern-live.invalid/', (target) => {
+        const url = new URL(target),
+          part = url.pathname.slice(1)
+        if (
+          url.origin !== 'http://lantern-live.invalid' ||
+          url.search ||
+          !/^(?:stream\d+\.m3u8|seg\d+-\d+\.ts)$/.test(part)
+        )
+          fail(502, 'The live encoder produced an invalid resource.')
+        return `${liveDto(session).streamUrl}&native=${encodeURIComponent(part)}`
+      })
+    : data
+  return new Response(request.method === 'HEAD' ? null : result, {
+    headers: {
+      'Content-Type': hls ? 'application/vnd.apple.mpegurl' : 'video/mp2t',
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  })
+}
 export async function streamChannel(
   store: Store,
   profile: Profile,
@@ -602,8 +701,34 @@ export async function streamChannel(
   if (!address) fail(503, 'Refresh the IPTV source before playing this channel.')
   if (state.loadedKey !== sourceSignature(store))
     fail(503, 'Refresh the current IPTV source before playback.')
+  const manager = liveManager(store),
+    identity = sessionIdentity(store, profile, id, device)
+  if (!incoming.searchParams.get('session')) await manager.retry(identity)
+  const sessionId = incoming.searchParams.get('session'),
+    native = incoming.searchParams.get('native')
+  const session = sessionId
+    ? manager.use(sessionId, identity)
+    : manager.claim(identity, sessionCheck(store, profile, id, device), true)
+  const fetchLiveResult = async (signal: AbortSignal, forwarded?: Request) => {
+    const result = await sourceFetch(store, state.streams.get(id)!, forwarded, signal)
+    try {
+      assertSource()
+      manager.sweep()
+      if (!session.slot.viewers.size) fail(499, 'Live playback was cancelled.')
+    } catch (e) {
+      await result.response.body?.cancel()
+      throw e
+    }
+    return result
+  }
+  const fetchLive = async (signal: AbortSignal) => (await fetchLiveResult(signal)).response
+  if (native && (!sessionId || token)) fail(403, 'A native resource requires its own live session.')
+  if (native || session.slot.transport || (!token && /\.ts(?:\?|$)/i.test(address!)))
+    return nativeTvResource(store, session, native || 'master.m3u8', request, fetchLive)
   try {
-    const { response, url } = await sourceFetch(store, address!, request)
+    const { response, url } = token
+      ? await sourceFetch(store, address!, request)
+      : await fetchLiveResult(session.slot.controller.signal, request)
     try {
       assertSource()
       channelRow(store, viewer(), id, true)
@@ -627,6 +752,8 @@ export async function streamChannel(
     }
     const type = response.headers.get('Content-Type')?.split(';')[0] ?? 'application/octet-stream'
     const hls = /mpegurl/i.test(type) || /\.m3u8$/i.test(new URL(url).pathname)
+    if (!token && !hls && /(?:mp2t|mpegts)/i.test(type))
+      return await nativeTvResource(store, session, 'master.m3u8', request, async () => response)
     const headers = new Headers({
       'Cache-Control': 'private, no-store',
       'X-Content-Type-Options': 'nosniff',
@@ -639,7 +766,7 @@ export async function streamChannel(
       const rewritten = rewriteHls(manifest, url, (target) => {
         if (!allowedOrigins(store).has(httpUrl(target).origin))
           fail(403, 'The playlist references a stream host that is not allowed.')
-        return `/api/tv/stream/${encodeURIComponent(id)}?profile=${encodeURIComponent(profile.id)}&resource=${resourceToken(store, state, target, id, profile.id)}`
+        return `/api/tv/stream/${encodeURIComponent(id)}?profile=${encodeURIComponent(profile.id)}&session=${session.id}&resource=${resourceToken(store, state, target, id, profile.id)}`
       })
       assertSource()
       channelRow(store, viewer(), id, true)
@@ -659,6 +786,8 @@ export async function streamChannel(
     }
     return new Response(response.body, { status: response.status, headers })
   } catch (error) {
+    assertSource()
+    channelRow(store, viewer(), id, true)
     if (error instanceof HttpError) throw error
     return fail(502, 'The channel could not be opened. Check the source or try again.')
   }

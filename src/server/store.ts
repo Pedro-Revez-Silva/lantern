@@ -44,6 +44,9 @@ export type StoreOptions = {
   iptvPlaylist?: string
   iptvGuide?: string
   iptvAllowedOrigins?: string[]
+  iptvTuners?: number
+  iptvCacheRoot?: string
+  iptvCacheBytes?: number
   /** Isolated fixtures only; public demo profiles never access configured acquisition services. */
   allowDemoAcquisition?: boolean
   /** Isolated fixtures only. Public demo credentials never grant server administration. */

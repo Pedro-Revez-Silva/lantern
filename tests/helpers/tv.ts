@@ -11,6 +11,7 @@ import {
   profiles,
 } from '../../src/server/domain.ts'
 import { refreshTv, tvGuide, classifyChannel } from '../../src/server/tv.ts'
+import { settleLiveStreams } from '../../src/server/tv-sessions.ts'
 
 export const xmlTime = (at: number) =>
   new Date(at)
@@ -36,6 +37,7 @@ export async function tvFixture(t: TestContext, persistent = false) {
   const store = new Store(path, { demo: false })
   t.after(async () => {
     store.close()
+    await settleLiveStreams(store)
     await rm(root, { recursive: true, force: true })
   })
   const account = await createAccount(store, 'guide-admin', 'public-guide-fixture', 'Guide admin')
@@ -78,6 +80,11 @@ export async function tvFixture(t: TestContext, persistent = false) {
     requests: [] as string[],
     beforeManifest: null as null | (() => Promise<void>),
     beforeGuide: null as null | (() => Promise<void>),
+    playlist: null as string | null,
+    raw: null as Buffer | null,
+    rawRequests: 0,
+    rawActive: 0,
+    rawPeak: 0,
   }
   const server = createServer(async (req, res) => {
     const u = new URL(req.url!, 'http://fixture')
@@ -87,17 +94,43 @@ export async function tvFixture(t: TestContext, persistent = false) {
       res.end(
         state.badPlaylist
           ? 'bad playlist'
-          : `#EXTM3U\n#EXTINF:-1 tvg-id="${state.playlistId}" group-title="Family",Family fixture\n${origin}${state.root}?token=public-provider-fixture`,
+          : (state.playlist ??
+              `#EXTM3U\n#EXTINF:-1 tvg-id="${state.playlistId}" group-title="Family",Family fixture\n${origin}${state.root}?token=public-provider-fixture`),
       )
+    } else if (['/raw.ts', '/extensionless'].includes(u.pathname) && state.raw) {
+      state.rawRequests++
+      state.rawActive++
+      state.rawPeak = Math.max(state.rawPeak, state.rawActive)
+      res.setHeader('Content-Type', 'video/mp2t')
+      let offset = 0
+      const timer = setInterval(() => {
+        if (offset >= state.raw!.length) {
+          clearInterval(timer)
+          res.end()
+          return
+        }
+        res.write(state.raw!.subarray(offset, offset + 188 * 128))
+        offset += 188 * 128
+      }, 30)
+      res.once('close', () => {
+        clearInterval(timer)
+        state.rawActive--
+      })
     } else if (u.pathname.startsWith('/guide')) {
       await state.beforeGuide?.()
       res.setHeader('Content-Type', 'application/xml')
       res.end(state.badGuide ? 'invalid guide' : state.guide)
+    } else if (u.pathname === '/redirect.m3u8') {
+      res.writeHead(302, { Location: '/nested/master.m3u8' })
+      res.end()
     } else if (u.pathname.includes('master')) {
       await state.beforeManifest?.()
       res.setHeader('Content-Type', 'application/vnd.apple.mpegurl')
-      res.end('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360\n/media.m3u8')
-    } else if (u.pathname === '/media.m3u8') {
+      res.end(
+        '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360\n' +
+          (u.pathname.startsWith('/nested/') ? 'media.m3u8' : '/media.m3u8'),
+      )
+    } else if (['/media.m3u8', '/nested/media.m3u8'].includes(u.pathname)) {
       res.setHeader('Content-Type', 'application/vnd.apple.mpegurl')
       res.end('#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\n/segment.ts\n#EXT-X-ENDLIST')
     } else if (u.pathname === '/segment.ts') {
@@ -133,6 +166,7 @@ export async function tvFixture(t: TestContext, persistent = false) {
     })
   return {
     store,
+    root,
     path,
     device,
     owner,

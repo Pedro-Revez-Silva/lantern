@@ -2,6 +2,7 @@ import { XMLParser, XMLValidator } from 'fast-xml-parser'
 import type { Profile, TvProgramme, TvManagement } from '../lib/types.ts'
 import { Store, digest, fail, id, type Row } from './store.ts'
 import { requireManager } from './domain.ts'
+import { liveManager } from './tv-sessions.ts'
 
 export type GuideEntry = TvProgramme & { guideId: string }
 export type GuideDocument = { channels: { id: string; name: string }[]; programmes: GuideEntry[] }
@@ -512,6 +513,7 @@ export function tvManagement(
     : []
   const limit = Math.min(500, Math.max(1, Number(filters.limit) || 60))
   return {
+    tuners: liveManager(store).stats(),
     sourceRevision: guideRevision(store),
     configured: !!store.options.iptvPlaylist,
     guideConfigured: !!store.options.iptvGuide,

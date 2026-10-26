@@ -40,4 +40,4 @@ Playlist: 5,000 channels/8 MB. XMLTV: 100,000 programmes, 10,000 guide channels,
 
 Browser verification uses a generated 640×360 H.264/AAC HLS fixture, mismatched playlist/guide IDs, a custom FAMILY label and native adult/child profiles. The guide editor, 390-pixel layout, decoded child playback and the transition to a restricted 18+ slot were exercised against the production build. This is not evidence of real provider guide accuracy, television codec compatibility or Samsung remote behaviour.
 
-Raw TS remux/transcoding, tuner limits/sharing, DVR, recordings, catch-up and timeshift remain separate work. Provider HLS quality caps select available variants; this guide work does not create new bitrate renditions.
+Native [live processing](tv-playback.md) now adds tuner budgeting and shared TS-to-HLS conversion. Every viewer still receives an independent access decision. Provider HLS retains its variants. DVR, recordings, catch-up and timeshift remain separate work.

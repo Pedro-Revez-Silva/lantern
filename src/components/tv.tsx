@@ -339,8 +339,9 @@ function TvContent() {
             are hidden from restricted profiles; classify them on the channel screen.
           </p>
           <p>
-            HLS playback uses the provider’s available quality variants. Raw transport streams,
-            recording and server transcoding are not implemented yet.
+            Provider HLS uses its available quality variants. Lantern converts raw transport streams
+            for browser playback and shares one ingest between viewers of the same channel.
+            Recording and timeshift are not implemented yet.
           </p>
           <Link to="/library" className="text-button">
             Library and settings
