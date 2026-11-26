@@ -6,7 +6,18 @@ import (
 	"syscall"
 )
 
-func OpenForServing(options Options, db DB, path string) (*os.File, error) {
+type Target interface {
+	open(options Options, db DB) (*os.File, error)
+}
+
+type LibraryFile string
+
+func OpenForServing(options Options, db DB, target Target) (*os.File, error) {
+	return target.open(options, db)
+}
+
+func (target LibraryFile) open(options Options, db DB) (*os.File, error) {
+	path := string(target)
 	gone := &Refusal{404, MessageGone}
 	check := NewResolver(options, db)
 	actual, err := check.mediaPath(path)

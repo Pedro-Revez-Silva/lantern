@@ -29,7 +29,7 @@ func TestServingOpensTheFileAndChecksTheOpenedDescriptor(t *testing.T) {
 	}
 	db := emptyStore(t)
 	options := Options{MediaRoot: films, PlaybackCacheRoot: filepath.Join(root, "cache"), LiveCacheRoot: filepath.Join(root, "live")}
-	file, err := OpenForServing(options, db, filepath.Join(films, "film.mp4"))
+	file, err := OpenForServing(options, db, LibraryFile(filepath.Join(films, "film.mp4")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func TestServingOpensTheFileAndChecksTheOpenedDescriptor(t *testing.T) {
 		t.Fatalf("read %q", body)
 	}
 	for name, path := range map[string]string{"a directory": filepath.Join(films, "folder.mp4"), "a link out of the library": filepath.Join(films, "escape.mp4"), "a missing file": filepath.Join(films, "gone.mp4"), "a relative path": "films/film.mp4"} {
-		if file, err := OpenForServing(options, db, path); err == nil {
+		if file, err := OpenForServing(options, db, LibraryFile(path)); err == nil {
 			file.Close()
 			t.Errorf("%s was opened for serving", name)
 		}
