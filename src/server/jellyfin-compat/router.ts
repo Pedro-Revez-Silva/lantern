@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { routeArtwork } from '../artwork-store.ts'
-import { personalTaste, setWatched, titleRow } from '../domain.ts'
+import { setWatched, titleRow } from '../domain.ts'
 import { setTaste, type Taste } from '../collections.ts'
 import type { RecommendationSignal } from '../../lib/collections.ts'
 import { requireManager } from '../domain.ts'
@@ -579,10 +579,11 @@ function markFavorite(context: CompatContext, ref: NativeRef, favorite: boolean)
     fail(400, 'Lantern favourites apply to movies and series only.')
   const { store, profile } = context
   titleRow(store, profile, ref.nativeId)
-  const current = personalTaste(store, profile.id, ref.nativeId)
   if (favorite) setTaste(store, profile, ref.nativeId, 'like')
-  else if (current.liked)
-    setTaste(store, profile, ref.nativeId, unlikedTaste(current.recommendationSignal))
+  else
+    setTaste(store, profile, ref.nativeId, (current) =>
+      current.liked ? unlikedTaste(current.recommendationSignal) : null,
+    )
   return userDataFor(context, ref)
 }
 

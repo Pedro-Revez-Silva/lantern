@@ -201,11 +201,18 @@ export function saveRecommendationFeedback(
 
 export type Taste = 'like' | 'dislike' | 'hide' | 'none'
 
-export function setTaste(store: Store, profile: Profile, titleId: string, taste: Taste) {
+export function setTaste(
+  store: Store,
+  profile: Profile,
+  titleId: string,
+  choice: Taste | ((current: ReturnType<typeof personalTaste>) => Taste | null),
+) {
   store.transaction(() => {
     titleRow(store, profile, titleId)
-    recordNativeTasteChoice(store, profile.id, titleId)
     const current = personalTaste(store, profile.id, titleId)
+    const taste = typeof choice === 'function' ? choice(current) : choice
+    if (taste === null) return
+    recordNativeTasteChoice(store, profile.id, titleId)
     const favorite = !!store.one(
       'SELECT 1 FROM favorites WHERE profile_id=? AND title_id=?',
       profile.id,

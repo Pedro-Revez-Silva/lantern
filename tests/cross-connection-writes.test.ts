@@ -103,3 +103,35 @@ test('an API key that is due and still granted is renewed', async (t) => {
       .expires_at > soon,
   )
 })
+
+test('a taste committed by another connection survives an unfavourite from a Jellyfin client', async (t) => {
+  const f = await compatFixture(t)
+  const title = f.addTitle({ name: 'Shared Taste', kind: 'movie', year: 2001 })
+  await f.addFile({ titleId: title, library: 'movies', name: 'shared.mp4' })
+  const alice = await f.login('alice', passwords.alice)
+  const items = (await f.json('GET', '/Items?Recursive=true', { token: alice.AccessToken })).body
+    .Items
+  const item = items.find((i: { Name: string }) => i.Name === 'Shared Taste')
+  f.store.run('INSERT INTO favorites VALUES (?,?)', f.aliceOwner, title)
+  f.store.run("INSERT INTO recommendation_feedback VALUES (?,?,'like',1)", f.aliceOwner, title)
+  beforeNextTransaction(f.store, (other) => {
+    other
+      .prepare('DELETE FROM favorites WHERE profile_id=? AND title_id=?')
+      .run(f.aliceOwner, title)
+    other
+      .prepare("UPDATE recommendation_feedback SET signal='hide' WHERE profile_id=? AND title_id=?")
+      .run(f.aliceOwner, title)
+  })
+  const cleared = await f.json('DELETE', `/UserFavoriteItems/${item.Id}`, {
+    token: alice.AccessToken,
+  })
+  assert.equal(cleared.status, 200)
+  assert.equal(
+    f.store.one(
+      'SELECT signal FROM recommendation_feedback WHERE profile_id=? AND title_id=?',
+      f.aliceOwner,
+      title,
+    )?.signal,
+    'hide',
+  )
+})
