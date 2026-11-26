@@ -321,7 +321,7 @@ export function titleRow(store: Store, profile: Profile, titleId: string) {
 function captions(store: Store, fileId: string | null) {
   if (!fileId) return []
   return store
-    .all('SELECT id,language,label,path FROM subtitles WHERE file_id=?', fileId)
+    .all('SELECT id,language,label,path FROM subtitles WHERE file_id=? ORDER BY path', fileId)
     .filter((s) => readableMedia(store, s.path))
     .map(({ id, language, label }) => ({ id, language, label }))
     .concat(migrationCaptions(store, fileId))
@@ -1333,7 +1333,7 @@ export function requestHouseholds(store: Store, profile: Profile): RequestHouseh
   requireManager(store, profile, true)
   return store
     .all(
-      "SELECT a.id,a.name,p.requires_approval FROM accounts a LEFT JOIN request_policies p ON p.account_id=a.id WHERE (?=1 OR a.id<>'demo-household') ORDER BY a.name",
+      "SELECT a.id,a.name,p.requires_approval FROM accounts a LEFT JOIN request_policies p ON p.account_id=a.id WHERE (?=1 OR a.id<>'demo-household') ORDER BY a.name,a.rowid",
       store.options.demo ? 1 : 0,
     )
     .map((a) => ({ id: a.id, name: a.name, requiresApproval: Boolean(a.requires_approval) }))

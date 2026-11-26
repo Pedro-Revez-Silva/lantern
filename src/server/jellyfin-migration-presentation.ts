@@ -161,7 +161,7 @@ export function migrationCaptions(store: Store, fileId: string) {
   if (!file || (file.episode_id && splitEpisode(store, file.episode_id))) return []
   return store
     .all(
-      'SELECT id,origin,path,language,label FROM jellyfin_migration_subtitles WHERE file_id=? ORDER BY language,label',
+      'SELECT id,origin,path,language,label FROM jellyfin_migration_subtitles WHERE file_id=? ORDER BY language,label,rowid',
       fileId,
     )
     .filter((s) => {
