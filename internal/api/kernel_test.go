@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -674,4 +676,49 @@ func TestABusyTimeoutAfterTheSlotAnswers503(t *testing.T) {
 	}
 	time.Sleep(store.ReleaseGap)
 	f.do(call{method: "POST", path: "/api/locked", cookie: signedIn(cookieToken), headers: mutation(nil)}).expect(t, 200, "true")
+}
+
+func nodeProfileMessages(t *testing.T) (switched, changed string) {
+	t.Helper()
+	raw, err := os.ReadFile("../../src/server/http.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	find := func(pattern string) string {
+		match := regexp.MustCompile(pattern).FindStringSubmatch(text)
+		if match == nil {
+			t.Fatalf("http.ts no longer has %s", pattern)
+		}
+		return match[1]
+	}
+	return find(`if \(fresh\.id !== current\.id\) fail\(409, '([^']+)'\)`), find(`if \(expectedProfile && expectedProfile !== current\.id\)\s*fail\(409, '([^']+)'\)`)
+}
+
+func TestProfileRechecksUseNodesMessages(t *testing.T) {
+	switched, changed := nodeProfileMessages(t)
+	if MessageProfileSwitched != switched || MessageProfileChanged != changed {
+		t.Fatalf("Go answers %q and %q; Node's checkedProfile says %q and its X-Lantern-Profile check says %q", MessageProfileSwitched, MessageProfileChanged, switched, changed)
+	}
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		t.Run(method, func(t *testing.T) {
+			var f *fixture
+			route := Route{Group: "recheck", Method: method, Path: "recheck", Handle: func(r *Request) (Response, error) {
+				if _, err := f.raw.Exec("UPDATE devices SET active_profile_id=? WHERE token=?", member, Digest(cookieToken)); err != nil {
+					return Response{}, err
+				}
+				work := func(s *Scope) error { return nil }
+				if method == http.MethodGet {
+					return JSON("read"), r.Read(work)
+				}
+				return JSON("written"), r.Write(func(w *Writing) error { return work(&w.Scope) })
+			}}
+			f = newFixture(t, route)
+			headers := map[string][]string{"X-Lantern-Profile": {owner}}
+			if method == http.MethodPost {
+				headers = mutation(headers)
+			}
+			f.do(call{method: method, path: "/api/recheck", cookie: signedIn(cookieToken), headers: headers, body: "{}"}).expect(t, 409, errorJSON(switched))
+		})
+	}
 }

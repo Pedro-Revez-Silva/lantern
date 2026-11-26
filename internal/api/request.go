@@ -104,6 +104,9 @@ func (r *Request) Read(work func(*Scope) error) error {
 		if err != nil {
 			return err
 		}
+		if r.Profile.ID != "" && current.ID != r.Profile.ID {
+			return Fail(409, MessageProfileSwitched)
+		}
 		if err := expectProfile(r.HTTP, current); err != nil {
 			return err
 		}
