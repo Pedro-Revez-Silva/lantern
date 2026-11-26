@@ -185,3 +185,11 @@ func (s *Scope) TitleRow(titleID string) (Title, error) {
 	}
 	return title, nil
 }
+
+func (s *Scope) LibraryAccess() (bool, []string, error) {
+	scope, err := s.libraryScope()
+	if err != nil {
+		return false, nil, err
+	}
+	return scope.restricted, append([]string{}, scope.allowed...), nil
+}
