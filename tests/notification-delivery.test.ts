@@ -10,6 +10,7 @@ import { createAccount, profileDto } from '../src/server/domain.ts'
 import { commentIssue, inbox, readNotifications, reportIssue } from '../src/server/activity.ts'
 import {
   disableRestoredNotificationDelivery,
+  ensureNotificationDeliverySchema,
   notificationDeliveryStatus,
   notificationWebhookOptionsFromEnv,
   optInNotificationDelivery,
@@ -868,4 +869,24 @@ test('the route adapter is strict, uses the fresh profile and rejects unknown en
   const off = await route('notification-delivery/opt-out')
   assert.equal(off!.body.optedIn, false)
   assert.equal(off!.body.counts.cancelled, 1)
+})
+
+test('LANTERN_NOTIFICATION_DELIVERY_OWNER=lanternd leaves the outbox untouched and starts no worker', async (t) => {
+  const previous = process.env.LANTERN_NOTIFICATION_DELIVERY_OWNER
+  process.env.LANTERN_NOTIFICATION_DELIVERY_OWNER = 'lanternd'
+  t.after(() => {
+    if (previous === undefined) delete process.env.LANTERN_NOTIFICATION_DELIVERY_OWNER
+    else process.env.LANTERN_NOTIFICATION_DELIVERY_OWNER = previous
+  })
+  const store = new Store(':memory:', options(hook('https://hooks.example/lantern')))
+  t.after(() => store.close())
+  const { owner } = await household(store)
+  ensureNotificationDeliverySchema(store)
+  store.run(
+    "INSERT INTO notification_deliveries (id,profile_id,kind,source_key,state,fingerprint,next_at,occurred_at,created_at,updated_at) VALUES ('d',?,'test','test:d','queued','another destination',0,1,1,1)",
+    owner.id,
+  )
+  assert.equal(startNotificationDelivery(store), null)
+  assert.equal(store.one("SELECT state FROM notification_deliveries WHERE id='d'")!.state, 'queued')
+  assert.equal(store.one("SELECT value FROM settings WHERE key='notification_delivery_runtime'"), undefined)
 })

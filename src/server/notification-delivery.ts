@@ -925,6 +925,10 @@ if (import.meta.hot)
 export function startNotificationDelivery(store: Store) {
   if (workers.has(store)) return workers.get(store) ?? null
   ensureNotificationDeliverySchema(store)
+  if (process.env.LANTERN_NOTIFICATION_DELIVERY_OWNER === 'lanternd') {
+    workers.set(store, null)
+    return null
+  }
   const config = resolveNotificationWebhook(store)
   const previous = store.one('SELECT value FROM settings WHERE key=?', RUNTIME_KEY)?.value
   const remember = (value: string) =>
