@@ -18,5 +18,7 @@ func All() []api.Route {
 		{Group: "issues", Method: http.MethodGet, Path: "issues", Tables: issueTables, Handle: mediaIssues},
 		{Group: "issues", Method: http.MethodPost, Path: "issues", Tables: issueTables, Handle: reportIssue},
 		{Group: "issues", Method: http.MethodPost, Path: "issues/...issue", Tables: issueTables, Handle: commentIssue},
+		{Group: "watchlist", Method: http.MethodPost, Path: "list/:title/*", Tables: watchlistTables, Handle: toggleWatchlist},
+		{Group: "watchlist", Method: http.MethodPost, Path: "titles/:title/watch-later", Tables: watchlistTables, Handle: setWatchLater},
 	}
 }

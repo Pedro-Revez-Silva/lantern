@@ -37,6 +37,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	path := storetest.NewDatabase(t)
 	f := &fixture{t: t, raw: storetest.Raw(t, path)}
+	storetest.CreateFirstUseTables(t, f.raw)
 	seed, err := f.raw.Begin()
 	if err != nil {
 		t.Fatal(err)

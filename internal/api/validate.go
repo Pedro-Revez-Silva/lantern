@@ -40,6 +40,26 @@ func Shape(body any, fields ...Field) (*jsjson.Object, error) {
 	return output, nil
 }
 
+func StrictShape(body any, fields ...Field) (*jsjson.Object, error) {
+	input, ok := body.(*jsjson.Object)
+	if !ok {
+		return nil, invalidFields()
+	}
+	for _, key := range input.Keys() {
+		if !slices.ContainsFunc(fields, func(field Field) bool { return field.Name == key }) {
+			return nil, invalidFields()
+		}
+	}
+	return Shape(body, fields...)
+}
+
+func Boolean() Check {
+	return func(value any) (any, bool) {
+		flag, ok := value.(bool)
+		return flag, ok
+	}
+}
+
 type TextRule func(string) (string, bool)
 
 func Text(rules ...TextRule) Check {
