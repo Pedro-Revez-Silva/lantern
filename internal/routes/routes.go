@@ -1,12 +1,39 @@
 package routes
 
 import (
+	"context"
+	"database/sql"
+	"errors"
 	"net/http"
 
 	"lantern/internal/api"
+	"lantern/internal/nodeenv"
+	"lantern/internal/store"
 )
 
-func All() []api.Route {
+const singleSignOnWithheld = "LANTERN_OIDC is set and single sign-on's part of the Bootstrap body is not ported"
+
+func bootstrapReady(env nodeenv.Options) func(context.Context, store.Querier) (bool, error) {
+	if !env.Compat.NeedsStoredServerID() {
+		return nil
+	}
+	return func(ctx context.Context, q store.Querier) (bool, error) {
+		var found any
+		err := q.QueryRow(ctx, "SELECT 1 FROM settings WHERE key='jellyfin-compat:server-id'").Scan(&found)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return err == nil, err
+	}
+}
+
+func All(env nodeenv.Options) []api.Route {
+	h := sessions{env: env}
+	ready := bootstrapReady(env)
+	withheld := ""
+	if env.SingleSignOnDefined {
+		withheld = singleSignOnWithheld
+	}
 	return []api.Route{
 		{Group: "preferences", Method: http.MethodGet, Path: "preferences", Tables: preferenceTables, Handle: readPreferences},
 		{Group: "preferences", Method: http.MethodPost, Path: "preferences", Tables: preferenceTables, Handle: savePreferences},
@@ -20,5 +47,6 @@ func All() []api.Route {
 		{Group: "issues", Method: http.MethodPost, Path: "issues/...issue", Tables: issueTables, Handle: commentIssue},
 		{Group: "watchlist", Method: http.MethodPost, Path: "list/:title/*", Tables: watchlistTables, Handle: toggleWatchlist},
 		{Group: "watchlist", Method: http.MethodPost, Path: "titles/:title/watch-later", Tables: watchlistTables, Handle: setWatchLater},
+		{Group: "bootstrap", Method: http.MethodGet, Path: "bootstrap", Access: api.SessionAccess, Tables: identityTables, Ready: ready, Withheld: withheld, Handle: h.bootstrap},
 	}
 }

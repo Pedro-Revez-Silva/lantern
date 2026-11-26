@@ -20,7 +20,7 @@ func selection(cfg config.Config) api.Selection {
 
 func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (frontdoor.Native, func(), error) {
 	env := nodeenv.Load(os.LookupEnv)
-	all := routes.All()
+	all := routes.All(env)
 	chosen := selection(cfg)
 	if err := chosen.Validate(all); err != nil {
 		return nil, nil, err
