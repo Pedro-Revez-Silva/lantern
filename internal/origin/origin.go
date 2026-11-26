@@ -64,13 +64,13 @@ func canonicalName(bracketed bool, name string) (string, error) {
 		if err != nil || !address.Is6() || address.Zone() != "" {
 			return "", ErrInvalidHost
 		}
-		return "[" + serializeIPv6(address) + "]", nil
+		return "[" + SerializeIPv6(address) + "]", nil
 	}
 	name = strings.ToLower(name)
 	if name == "" || !domainCharacters(name) {
 		return "", ErrInvalidHost
 	}
-	if endsInNumber(name) {
+	if EndsInNumber(name) {
 		address, err := netip.ParseAddr(name)
 		if err != nil || !address.Is4() {
 			return "", ErrInvalidHost
@@ -90,7 +90,7 @@ func domainCharacters(name string) bool {
 	return true
 }
 
-func endsInNumber(name string) bool {
+func EndsInNumber(name string) bool {
 	labels := strings.Split(name, ".")
 	last := labels[len(labels)-1]
 	if last == "" && len(labels) > 1 {
@@ -105,7 +105,7 @@ func endsInNumber(name string) bool {
 	return strings.Trim(last, "0123456789") == ""
 }
 
-func serializeIPv6(address netip.Addr) string {
+func SerializeIPv6(address netip.Addr) string {
 	raw := address.As16()
 	var pieces [8]uint16
 	for i := range pieces {

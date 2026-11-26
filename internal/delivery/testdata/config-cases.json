@@ -1,0 +1,1089 @@
+[
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "https://hooks.example/lantern",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "fixture-shared-secret-0123456789abcdef"
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://hooks.example/lantern",
+  "topic": null,
+  "link": null,
+  "label": "Household alerts",
+  "fingerprint": "45e4dfab07811d597477777c81928ba5001ed197fb79cc852e1de373c73f3527"
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "ntfy",
+   "LANTERN_NOTIFICATION_NTFY_ENABLED": "true",
+   "LANTERN_NOTIFICATION_NTFY_URL": "https://hooks.example/lantern",
+   "LANTERN_NOTIFICATION_NTFY_TOKEN": "tk_0123456789abcdefABCDEF"
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://hooks.example/lantern",
+  "topic": "lantern",
+  "link": null,
+  "label": "Household alerts",
+  "fingerprint": "c377a1a882daf9f9715f2621865a9b1dc53acc0e4b57bfba6acab3716b73a19a"
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "https://Hooks.Example:443/a/b?x=1",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "fixture-shared-secret-0123456789abcdef"
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://hooks.example/a/b?x=1",
+  "topic": null,
+  "link": null,
+  "label": "Household alerts",
+  "fingerprint": "34f8159b827b22fe8a8f5e541d58afb816298c5879ee0600cd7cb55edf48cf39"
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "ntfy",
+   "LANTERN_NOTIFICATION_NTFY_ENABLED": "true",
+   "LANTERN_NOTIFICATION_NTFY_URL": "https://Hooks.Example:443/a/b?x=1",
+   "LANTERN_NOTIFICATION_NTFY_TOKEN": "tk_0123456789abcdefABCDEF"
+  },
+  "state": "unavailable",
+  "problem": "Use a single-segment ntfy topic URL, or configure a base URL and topic separately.",
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "http://hooks.example/x",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "fixture-shared-secret-0123456789abcdef"
+  },
+  "state": "unavailable",
+  "problem": "The webhook URL must use HTTPS.",
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "ntfy",
+   "LANTERN_NOTIFICATION_NTFY_ENABLED": "true",
+   "LANTERN_NOTIFICATION_NTFY_URL": "http://hooks.example/x",
+   "LANTERN_NOTIFICATION_NTFY_TOKEN": "tk_0123456789abcdefABCDEF"
+  },
+  "state": "unavailable",
+  "problem": "The ntfy topic URL must use HTTPS.",
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "https://hooks.example/x#f",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "fixture-shared-secret-0123456789abcdef"
+  },
+  "state": "unavailable",
+  "problem": "The webhook URL must not include a fragment.",
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "ntfy",
+   "LANTERN_NOTIFICATION_NTFY_ENABLED": "true",
+   "LANTERN_NOTIFICATION_NTFY_URL": "https://hooks.example/x#f",
+   "LANTERN_NOTIFICATION_NTFY_TOKEN": "tk_0123456789abcdefABCDEF"
+  },
+  "state": "unavailable",
+  "problem": "The ntfy topic URL must not include a fragment.",
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "https://u@hooks.example/x",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "fixture-shared-secret-0123456789abcdef"
+  },
+  "state": "unavailable",
+  "problem": "The webhook URL must not include a username or password.",
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "ntfy",
+   "LANTERN_NOTIFICATION_NTFY_ENABLED": "true",
+   "LANTERN_NOTIFICATION_NTFY_URL": "https://u@hooks.example/x",
+   "LANTERN_NOTIFICATION_NTFY_TOKEN": "tk_0123456789abcdefABCDEF"
+  },
+  "state": "unavailable",
+  "problem": "The ntfy topic URL must not include a username or password.",
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "https://bücher.example/",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "fixture-shared-secret-0123456789abcdef"
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://xn--bcher-kva.example/",
+  "topic": null,
+  "link": null,
+  "label": "Household alerts",
+  "fingerprint": "c26f44a1fd9464f63e6cc76150e1d17c50a5b68b2ec24326c1c98f0336b5942a"
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "ntfy",
+   "LANTERN_NOTIFICATION_NTFY_ENABLED": "true",
+   "LANTERN_NOTIFICATION_NTFY_URL": "https://bücher.example/",
+   "LANTERN_NOTIFICATION_NTFY_TOKEN": "tk_0123456789abcdefABCDEF"
+  },
+  "state": "unavailable",
+  "problem": "Use a single-segment ntfy topic URL, or configure a base URL and topic separately.",
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "https://xn--bcher-kva.example/h",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "fixture-shared-secret-0123456789abcdef"
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://xn--bcher-kva.example/h",
+  "topic": null,
+  "link": null,
+  "label": "Household alerts",
+  "fingerprint": "099e179f298180d9b2302d43634e153c4b1894a87ba06fa954773d4e0b43a758"
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "ntfy",
+   "LANTERN_NOTIFICATION_NTFY_ENABLED": "true",
+   "LANTERN_NOTIFICATION_NTFY_URL": "https://xn--bcher-kva.example/h",
+   "LANTERN_NOTIFICATION_NTFY_TOKEN": "tk_0123456789abcdefABCDEF"
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://xn--bcher-kva.example/h",
+  "topic": "h",
+  "link": null,
+  "label": "Household alerts",
+  "fingerprint": "b46968a2ca57a5e78a68a77b42df8484f02602079e9880ec3375bff83cf6429d"
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "not a url",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "fixture-shared-secret-0123456789abcdef"
+  },
+  "state": "unavailable",
+  "problem": "The webhook URL is not a valid absolute URL.",
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "ntfy",
+   "LANTERN_NOTIFICATION_NTFY_ENABLED": "true",
+   "LANTERN_NOTIFICATION_NTFY_URL": "not a url",
+   "LANTERN_NOTIFICATION_NTFY_TOKEN": "tk_0123456789abcdefABCDEF"
+  },
+  "state": "unavailable",
+  "problem": "The ntfy topic URL is not a valid absolute URL.",
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "https://hooks.example/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "fixture-shared-secret-0123456789abcdef"
+  },
+  "state": "unavailable",
+  "problem": "The webhook URL is not a valid absolute URL.",
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "ntfy",
+   "LANTERN_NOTIFICATION_NTFY_ENABLED": "true",
+   "LANTERN_NOTIFICATION_NTFY_URL": "https://hooks.example/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "LANTERN_NOTIFICATION_NTFY_TOKEN": "tk_0123456789abcdefABCDEF"
+  },
+  "state": "unavailable",
+  "problem": "The ntfy topic URL is not a valid absolute URL.",
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": " https://hooks.example/trim ",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "fixture-shared-secret-0123456789abcdef"
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://hooks.example/trim",
+  "topic": null,
+  "link": null,
+  "label": "Household alerts",
+  "fingerprint": "1ae4abf45f826dfc5683c909d157446591351e9f9187826ed6f8fc8873ac104e"
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "ntfy",
+   "LANTERN_NOTIFICATION_NTFY_ENABLED": "true",
+   "LANTERN_NOTIFICATION_NTFY_URL": " https://hooks.example/trim ",
+   "LANTERN_NOTIFICATION_NTFY_TOKEN": "tk_0123456789abcdefABCDEF"
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://hooks.example/trim",
+  "topic": "trim",
+  "link": null,
+  "label": "Household alerts",
+  "fingerprint": "054443cd8cd0f5f74f0d848a9bfade11741617de1cff1961124e3087aedd521e"
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "https://[::1]:8443/x",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "fixture-shared-secret-0123456789abcdef"
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://[::1]:8443/x",
+  "topic": null,
+  "link": null,
+  "label": "Household alerts",
+  "fingerprint": "05221e68c9c443310e3b25cc8b30b737e7fa5bc5ce29c7f176c15abaf70ce8f3"
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "ntfy",
+   "LANTERN_NOTIFICATION_NTFY_ENABLED": "true",
+   "LANTERN_NOTIFICATION_NTFY_URL": "https://[::1]:8443/x",
+   "LANTERN_NOTIFICATION_NTFY_TOKEN": "tk_0123456789abcdefABCDEF"
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://[::1]:8443/x",
+  "topic": "x",
+  "link": null,
+  "label": "Household alerts",
+  "fingerprint": "098182218dc357768c08aacf355e2c43317ae2cf088b2e93a5cbe64411058536"
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "https://192.168.1.2/hook",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "fixture-shared-secret-0123456789abcdef"
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://192.168.1.2/hook",
+  "topic": null,
+  "link": null,
+  "label": "Household alerts",
+  "fingerprint": "26924c6d0c58d272cf58951b0429b1224f5ca50bf7bbd9ab9842ff97846bf7e3"
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "ntfy",
+   "LANTERN_NOTIFICATION_NTFY_ENABLED": "true",
+   "LANTERN_NOTIFICATION_NTFY_URL": "https://192.168.1.2/hook",
+   "LANTERN_NOTIFICATION_NTFY_TOKEN": "tk_0123456789abcdefABCDEF"
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://192.168.1.2/hook",
+  "topic": "hook",
+  "link": null,
+  "label": "Household alerts",
+  "fingerprint": "8492ca4cf1bfccc75a118f2840446370360b39c730372deb84d9f88b31dd6909"
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "fixture-shared-secret-0123456789abcdef"
+  },
+  "state": "unavailable",
+  "problem": "Set a webhook URL and a shared secret to turn on delivery.",
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "ntfy",
+   "LANTERN_NOTIFICATION_NTFY_ENABLED": "true",
+   "LANTERN_NOTIFICATION_NTFY_URL": "",
+   "LANTERN_NOTIFICATION_NTFY_TOKEN": "tk_0123456789abcdefABCDEF"
+  },
+  "state": "unavailable",
+  "problem": "Set an ntfy topic URL and access token to turn on delivery.",
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "https://hooks.example/lantern",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": ""
+  },
+  "state": "unavailable",
+  "problem": "Set a webhook URL and a shared secret to turn on delivery.",
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "https://hooks.example/lantern",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "short"
+  },
+  "state": "unavailable",
+  "problem": "The shared secret must be between 32 and 1024 characters.",
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "https://hooks.example/lantern",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "                                        "
+  },
+  "state": "unavailable",
+  "problem": "The shared secret must be between 32 and 1024 characters.",
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "https://hooks.example/lantern",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "fixture-shared-secret-0123456789abcdef"
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://hooks.example/lantern",
+  "topic": null,
+  "link": null,
+  "label": "Household alerts",
+  "fingerprint": "45e4dfab07811d597477777c81928ba5001ed197fb79cc852e1de373c73f3527"
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "https://hooks.example/lantern",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "éééééééééééééééééééééééééééééééé"
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://hooks.example/lantern",
+  "topic": null,
+  "link": null,
+  "label": "Household alerts",
+  "fingerprint": "88c80032fec8e8a7e179065fac6f58d40287e5b291bb28852dd83abcef55ec50"
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "https://hooks.example/lantern",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://hooks.example/lantern",
+  "topic": null,
+  "link": null,
+  "label": "Household alerts",
+  "fingerprint": "cf9b935268a6296f642db0829617932881c076323eafd1ea1ad7e1f00ad5f2c2"
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "https://hooks.example/lantern",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "fixture-shared-secret-0123456789abcdef",
+   "LANTERN_NOTIFICATION_WEBHOOK_LABEL": ""
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://hooks.example/lantern",
+  "topic": null,
+  "link": null,
+  "label": "Household alerts",
+  "fingerprint": "45e4dfab07811d597477777c81928ba5001ed197fb79cc852e1de373c73f3527"
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "https://hooks.example/lantern",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "fixture-shared-secret-0123456789abcdef",
+   "LANTERN_NOTIFICATION_WEBHOOK_LABEL": "  "
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://hooks.example/lantern",
+  "topic": null,
+  "link": null,
+  "label": "Household alerts",
+  "fingerprint": "45e4dfab07811d597477777c81928ba5001ed197fb79cc852e1de373c73f3527"
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "https://hooks.example/lantern",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "fixture-shared-secret-0123456789abcdef",
+   "LANTERN_NOTIFICATION_WEBHOOK_LABEL": "Home alerts"
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://hooks.example/lantern",
+  "topic": null,
+  "link": null,
+  "label": "Home alerts",
+  "fingerprint": "45e4dfab07811d597477777c81928ba5001ed197fb79cc852e1de373c73f3527"
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "https://hooks.example/lantern",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "fixture-shared-secret-0123456789abcdef",
+   "LANTERN_NOTIFICATION_WEBHOOK_LABEL": "Ünïcödé Aléerts"
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://hooks.example/lantern",
+  "topic": null,
+  "link": null,
+  "label": "Ünïcödé Aléerts",
+  "fingerprint": "45e4dfab07811d597477777c81928ba5001ed197fb79cc852e1de373c73f3527"
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "https://hooks.example/lantern",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "fixture-shared-secret-0123456789abcdef",
+   "LANTERN_NOTIFICATION_WEBHOOK_LABEL": "bad<label>"
+  },
+  "state": "unavailable",
+  "problem": "The destination label may only use letters, numbers, spaces and simple punctuation (up to 60 characters).",
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "https://hooks.example/lantern",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "fixture-shared-secret-0123456789abcdef",
+   "LANTERN_NOTIFICATION_WEBHOOK_LABEL": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "state": "unavailable",
+  "problem": "The destination label may only use letters, numbers, spaces and simple punctuation (up to 60 characters).",
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "https://hooks.example/lantern",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "fixture-shared-secret-0123456789abcdef",
+   "LANTERN_NOTIFICATION_WEBHOOK_LABEL": "Ꭰ ab"
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://hooks.example/lantern",
+  "topic": null,
+  "link": null,
+  "label": "Ꭰ ab",
+  "fingerprint": "45e4dfab07811d597477777c81928ba5001ed197fb79cc852e1de373c73f3527"
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "https://hooks.example/lantern",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "fixture-shared-secret-0123456789abcdef",
+   "LANTERN_NOTIFICATION_WEBHOOK_LABEL": "𞗐x"
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://hooks.example/lantern",
+  "topic": null,
+  "link": null,
+  "label": "𞗐x",
+  "fingerprint": "45e4dfab07811d597477777c81928ba5001ed197fb79cc852e1de373c73f3527"
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "https://hooks.example/lantern",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "fixture-shared-secret-0123456789abcdef",
+   "LANTERN_NOTIFICATION_WEBHOOK_PUBLIC_URL": "https://lantern.example"
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://hooks.example/lantern",
+  "topic": null,
+  "link": "https://lantern.example/activity",
+  "label": "Household alerts",
+  "fingerprint": "45e4dfab07811d597477777c81928ba5001ed197fb79cc852e1de373c73f3527"
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "https://hooks.example/lantern",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "fixture-shared-secret-0123456789abcdef",
+   "LANTERN_NOTIFICATION_WEBHOOK_PUBLIC_URL": "https://lantern.example/app"
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://hooks.example/lantern",
+  "topic": null,
+  "link": "https://lantern.example/app/activity",
+  "label": "Household alerts",
+  "fingerprint": "45e4dfab07811d597477777c81928ba5001ed197fb79cc852e1de373c73f3527"
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "https://hooks.example/lantern",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "fixture-shared-secret-0123456789abcdef",
+   "LANTERN_NOTIFICATION_WEBHOOK_PUBLIC_URL": "https://lantern.example/app/"
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://hooks.example/lantern",
+  "topic": null,
+  "link": "https://lantern.example/app/activity",
+  "label": "Household alerts",
+  "fingerprint": "45e4dfab07811d597477777c81928ba5001ed197fb79cc852e1de373c73f3527"
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "https://hooks.example/lantern",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "fixture-shared-secret-0123456789abcdef",
+   "LANTERN_NOTIFICATION_WEBHOOK_PUBLIC_URL": "https://lantern.example/?x"
+  },
+  "state": "unavailable",
+  "problem": "The public Lantern address must be an HTTPS URL without credentials, query or fragment.",
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "https://hooks.example/lantern",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "fixture-shared-secret-0123456789abcdef",
+   "LANTERN_NOTIFICATION_WEBHOOK_PUBLIC_URL": "https://lantern.example/#x"
+  },
+  "state": "unavailable",
+  "problem": "The public Lantern address must be an HTTPS URL without credentials, query or fragment.",
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "https://hooks.example/lantern",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "fixture-shared-secret-0123456789abcdef",
+   "LANTERN_NOTIFICATION_WEBHOOK_PUBLIC_URL": "http://lantern.example"
+  },
+  "state": "unavailable",
+  "problem": "The public Lantern address must be an HTTPS URL without credentials, query or fragment.",
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "https://hooks.example/lantern",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "fixture-shared-secret-0123456789abcdef",
+   "LANTERN_NOTIFICATION_WEBHOOK_PUBLIC_URL": "https://lantern.example/?"
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://hooks.example/lantern",
+  "topic": null,
+  "link": "https://lantern.example/activity",
+  "label": "Household alerts",
+  "fingerprint": "45e4dfab07811d597477777c81928ba5001ed197fb79cc852e1de373c73f3527"
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "https://hooks.example/lantern",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "fixture-shared-secret-0123456789abcdef",
+   "LANTERN_NOTIFICATION_WEBHOOK_PUBLIC_URL": "https://bücher.example"
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://hooks.example/lantern",
+  "topic": null,
+  "link": "https://xn--bcher-kva.example/activity",
+  "label": "Household alerts",
+  "fingerprint": "45e4dfab07811d597477777c81928ba5001ed197fb79cc852e1de373c73f3527"
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "ntfy",
+   "LANTERN_NOTIFICATION_NTFY_ENABLED": "true",
+   "LANTERN_NOTIFICATION_NTFY_TOKEN": "tk_0123456789abcdefABCDEF",
+   "LANTERN_NOTIFICATION_NTFY_BASE_URL": "https://ntfy.example",
+   "LANTERN_NOTIFICATION_NTFY_TOPIC": "alerts"
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://ntfy.example/alerts",
+  "topic": "alerts",
+  "link": null,
+  "label": "Household alerts",
+  "fingerprint": "f10d1544953bb9c6316697f8d9b2822cd1770807f4c40e8581740bff0b9eaf1b"
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "ntfy",
+   "LANTERN_NOTIFICATION_NTFY_ENABLED": "true",
+   "LANTERN_NOTIFICATION_NTFY_TOKEN": "tk_0123456789abcdefABCDEF",
+   "LANTERN_NOTIFICATION_NTFY_BASE_URL": "https://ntfy.example/proxy/",
+   "LANTERN_NOTIFICATION_NTFY_TOPIC": "alerts"
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://ntfy.example/proxy/alerts",
+  "topic": "alerts",
+  "link": null,
+  "label": "Household alerts",
+  "fingerprint": "6fadf3de4ea18d692fde87e247643808fdff73d797deed6d0155723c68ce5684"
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "ntfy",
+   "LANTERN_NOTIFICATION_NTFY_ENABLED": "true",
+   "LANTERN_NOTIFICATION_NTFY_TOKEN": "tk_0123456789abcdefABCDEF",
+   "LANTERN_NOTIFICATION_NTFY_BASE_URL": "https://ntfy.example/proxy",
+   "LANTERN_NOTIFICATION_NTFY_TOPIC": "al-erts_1"
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://ntfy.example/proxy/al-erts_1",
+  "topic": "al-erts_1",
+  "link": null,
+  "label": "Household alerts",
+  "fingerprint": "cfb604e0797ee128f435089febb02b68aca065420a4f127be5e5fb739007e80f"
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "ntfy",
+   "LANTERN_NOTIFICATION_NTFY_ENABLED": "true",
+   "LANTERN_NOTIFICATION_NTFY_TOKEN": "tk_0123456789abcdefABCDEF",
+   "LANTERN_NOTIFICATION_NTFY_BASE_URL": "https://ntfy.example/p?x",
+   "LANTERN_NOTIFICATION_NTFY_TOPIC": "a"
+  },
+  "state": "unavailable",
+  "problem": "The ntfy base address must be an HTTPS URL without credentials, query or fragment.",
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "ntfy",
+   "LANTERN_NOTIFICATION_NTFY_ENABLED": "true",
+   "LANTERN_NOTIFICATION_NTFY_TOKEN": "tk_0123456789abcdefABCDEF",
+   "LANTERN_NOTIFICATION_NTFY_BASE_URL": "https://ntfy.example/p.q~r/",
+   "LANTERN_NOTIFICATION_NTFY_TOPIC": "a"
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://ntfy.example/p.q~r/a",
+  "topic": "a",
+  "link": null,
+  "label": "Household alerts",
+  "fingerprint": "91a5be0b89315617166e30157bf8283031af955f435c2338e0d6cd2a93cc1f4f"
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "ntfy",
+   "LANTERN_NOTIFICATION_NTFY_ENABLED": "true",
+   "LANTERN_NOTIFICATION_NTFY_TOKEN": "tk_0123456789abcdefABCDEF",
+   "LANTERN_NOTIFICATION_NTFY_BASE_URL": "https://ntfy.example",
+   "LANTERN_NOTIFICATION_NTFY_TOPIC": "bad topic"
+  },
+  "state": "unavailable",
+  "problem": "Configure either one ntfy topic URL, or an explicit base URL and topic.",
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "ntfy",
+   "LANTERN_NOTIFICATION_NTFY_ENABLED": "true",
+   "LANTERN_NOTIFICATION_NTFY_TOKEN": "tk_0123456789abcdefABCDEF",
+   "LANTERN_NOTIFICATION_NTFY_BASE_URL": "https://ntfy.example"
+  },
+  "state": "unavailable",
+  "problem": "Configure either one ntfy topic URL, or an explicit base URL and topic.",
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "ntfy",
+   "LANTERN_NOTIFICATION_NTFY_ENABLED": "true",
+   "LANTERN_NOTIFICATION_NTFY_TOKEN": "tk_0123456789abcdefABCDEF",
+   "LANTERN_NOTIFICATION_NTFY_TOPIC": "a"
+  },
+  "state": "unavailable",
+  "problem": "Configure either one ntfy topic URL, or an explicit base URL and topic.",
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "ntfy",
+   "LANTERN_NOTIFICATION_NTFY_ENABLED": "true",
+   "LANTERN_NOTIFICATION_NTFY_TOKEN": "tk_0123456789abcdefABCDEF",
+   "LANTERN_NOTIFICATION_NTFY_BASE_URL": "https://ntfy.example/?",
+   "LANTERN_NOTIFICATION_NTFY_TOPIC": "a"
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://ntfy.example/a",
+  "topic": "a",
+  "link": null,
+  "label": "Household alerts",
+  "fingerprint": "45183ca50a0345116a3c07c9e8bede2de1ed98c792deaac74552fcd1f3922322"
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "ntfy",
+   "LANTERN_NOTIFICATION_NTFY_ENABLED": "true",
+   "LANTERN_NOTIFICATION_NTFY_TOKEN": "tk_0123456789abcdefABCDEF",
+   "LANTERN_NOTIFICATION_NTFY_BASE_URL": "https://ntfy.example/a/../b",
+   "LANTERN_NOTIFICATION_NTFY_TOPIC": "a"
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://ntfy.example/b/a",
+  "topic": "a",
+  "link": null,
+  "label": "Household alerts",
+  "fingerprint": "5dee69da9ba3b1a992502fe3e030bc1483be06e40900a278763474aa3f62be4c"
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "ntfy",
+   "LANTERN_NOTIFICATION_NTFY_ENABLED": "true",
+   "LANTERN_NOTIFICATION_NTFY_URL": "https://ntfy.example/alerts",
+   "LANTERN_NOTIFICATION_NTFY_TOKEN": "tk_0123456789abcdefABCDEF"
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://ntfy.example/alerts",
+  "topic": "alerts",
+  "link": null,
+  "label": "Household alerts",
+  "fingerprint": "f10d1544953bb9c6316697f8d9b2822cd1770807f4c40e8581740bff0b9eaf1b"
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "ntfy",
+   "LANTERN_NOTIFICATION_NTFY_ENABLED": "true",
+   "LANTERN_NOTIFICATION_NTFY_URL": "https://ntfy.example/a/b",
+   "LANTERN_NOTIFICATION_NTFY_TOKEN": "tk_0123456789abcdefABCDEF"
+  },
+  "state": "unavailable",
+  "problem": "Use a single-segment ntfy topic URL, or configure a base URL and topic separately.",
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "ntfy",
+   "LANTERN_NOTIFICATION_NTFY_ENABLED": "true",
+   "LANTERN_NOTIFICATION_NTFY_URL": "https://ntfy.example/alerts?x=1",
+   "LANTERN_NOTIFICATION_NTFY_TOKEN": "tk_0123456789abcdefABCDEF"
+  },
+  "state": "unavailable",
+  "problem": "Use a single-segment ntfy topic URL, or configure a base URL and topic separately.",
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "ntfy",
+   "LANTERN_NOTIFICATION_NTFY_ENABLED": "true",
+   "LANTERN_NOTIFICATION_NTFY_URL": "https://ntfy.example/",
+   "LANTERN_NOTIFICATION_NTFY_TOKEN": "tk_0123456789abcdefABCDEF"
+  },
+  "state": "unavailable",
+  "problem": "Use a single-segment ntfy topic URL, or configure a base URL and topic separately.",
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "ntfy",
+   "LANTERN_NOTIFICATION_NTFY_ENABLED": "true",
+   "LANTERN_NOTIFICATION_NTFY_URL": "https://ntfy.example/alerts",
+   "LANTERN_NOTIFICATION_NTFY_TOKEN": "short"
+  },
+  "state": "unavailable",
+  "problem": "Set a valid ntfy access token (16–1024 ASCII token characters).",
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "ntfy",
+   "LANTERN_NOTIFICATION_NTFY_ENABLED": "true",
+   "LANTERN_NOTIFICATION_NTFY_URL": "https://ntfy.example/alerts",
+   "LANTERN_NOTIFICATION_NTFY_TOKEN": "has space in it 1234"
+  },
+  "state": "unavailable",
+  "problem": "Set a valid ntfy access token (16–1024 ASCII token characters).",
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "ntfy",
+   "LANTERN_NOTIFICATION_NTFY_ENABLED": "true",
+   "LANTERN_NOTIFICATION_NTFY_URL": "https://ntfy.example/alerts",
+   "LANTERN_NOTIFICATION_NTFY_TOKEN": "tk_0123456789abcdefABCDEF=="
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://ntfy.example/alerts",
+  "topic": "alerts",
+  "link": null,
+  "label": "Household alerts",
+  "fingerprint": "9043f6e12d108ca37f90647d2fef4a21df44c038a4e84194fe68f25654bcd8cb"
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "ntfy",
+   "LANTERN_NOTIFICATION_NTFY_ENABLED": "true",
+   "LANTERN_NOTIFICATION_NTFY_URL": "https://ntfy.example/alerts",
+   "LANTERN_NOTIFICATION_NTFY_TOKEN": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  "state": "unavailable",
+  "problem": "Set a valid ntfy access token (16–1024 ASCII token characters).",
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {},
+  "state": "off",
+  "problem": null,
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "false",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "https://hooks.example/lantern"
+  },
+  "state": "off",
+  "problem": null,
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "https://hooks.example/lantern",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "fixture-shared-secret-0123456789abcdef"
+  },
+  "state": "off",
+  "problem": null,
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "smtp"
+  },
+  "state": "unavailable",
+  "problem": "The notification transport must be webhook or ntfy.",
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "webhook",
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "https://hooks.example/lantern",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "fixture-shared-secret-0123456789abcdef"
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://hooks.example/lantern",
+  "topic": null,
+  "link": null,
+  "label": "Household alerts",
+  "fingerprint": "45e4dfab07811d597477777c81928ba5001ed197fb79cc852e1de373c73f3527"
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "ntfy",
+   "LANTERN_NOTIFICATION_NTFY_ENABLED": "true"
+  },
+  "state": "unavailable",
+  "problem": "Set an ntfy topic URL and access token to turn on delivery.",
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "ntfy",
+   "LANTERN_NOTIFICATION_NTFY_ENABLED": "true",
+   "LANTERN_NOTIFICATION_NTFY_URL": "https://ntfy.example/alerts",
+   "LANTERN_NOTIFICATION_NTFY_BASE_URL": "https://ntfy.example",
+   "LANTERN_NOTIFICATION_NTFY_TOPIC": "a",
+   "LANTERN_NOTIFICATION_NTFY_TOKEN": "tk_0123456789abcdefABCDEF"
+  },
+  "state": "unavailable",
+  "problem": "Configure either one ntfy topic URL, or an explicit base URL and topic.",
+  "url": null,
+  "topic": null,
+  "link": null,
+  "label": null,
+  "fingerprint": null
+ },
+ {
+  "env": {
+   "LANTERN_NOTIFICATION_TRANSPORT": "",
+   "LANTERN_NOTIFICATION_WEBHOOK_ENABLED": "true",
+   "LANTERN_NOTIFICATION_WEBHOOK_URL": "https://hooks.example/lantern",
+   "LANTERN_NOTIFICATION_WEBHOOK_SECRET": "fixture-shared-secret-0123456789abcdef"
+  },
+  "state": "ready",
+  "problem": null,
+  "url": "https://hooks.example/lantern",
+  "topic": null,
+  "link": null,
+  "label": "Household alerts",
+  "fingerprint": "45e4dfab07811d597477777c81928ba5001ed197fb79cc852e1de373c73f3527"
+ }
+]
