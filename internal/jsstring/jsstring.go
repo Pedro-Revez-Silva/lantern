@@ -193,3 +193,15 @@ func WellFormed(s string) string {
 	}
 	return out.String()
 }
+
+func TrimStart(s string) string {
+	start := 0
+	for start < len(s) {
+		r, size := DecodeRune(s[start:])
+		if !whitespace(r) {
+			break
+		}
+		start += size
+	}
+	return s[start:]
+}
