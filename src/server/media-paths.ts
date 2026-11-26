@@ -48,6 +48,7 @@ export function mediaPath(store: Store, path: string) {
   let actual: string
   let info: BigIntStats
   try {
+    if (typeof path !== 'string' || !isAbsolute(path)) throw new Error()
     actual = realpathSync(path)
     info = statSync(actual, { bigint: true })
     if (!info.isFile()) throw new Error()
