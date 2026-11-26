@@ -1,0 +1,158 @@
+package nodeenv
+
+import (
+	"regexp"
+	"strings"
+
+	"lantern/internal/jsstring"
+)
+
+type Options struct {
+	Demo                 bool
+	AllowSignup          bool
+	JellyfinMigration    bool
+	RecordingsConfigured bool
+	AcquisitionReady     bool
+	SecureCookies        bool
+	SingleSignOnDefined  bool
+	Compat               Compat
+}
+
+type Compat struct {
+	Defined        bool
+	Enabled        string
+	ServerID       string
+	LegacyServerID string
+	QuickConnect   string
+	QuickDefined   bool
+}
+
+func Load(lookup func(string) (string, bool)) Options {
+	text := func(name string) string {
+		value, _ := lookup(name)
+		return value
+	}
+	set := func(name string) bool { return text(name) != "" }
+	demo := text("LANTERN_DEMO") != "false"
+	signup := text("LANTERN_ALLOW_SIGNUP")
+	_, singleSignOn := lookup("LANTERN_OIDC")
+	enabled, compat := lookup("LANTERN_JELLYFIN_COMPAT")
+	quick, quickDefined := lookup("LANTERN_JELLYFIN_COMPAT_QUICK_CONNECT")
+	return Options{
+		Demo:                 demo,
+		AllowSignup:          signup == "true" || (demo && signup != "false"),
+		JellyfinMigration:    set("JELLYFIN_URL"),
+		RecordingsConfigured: set("LANTERN_RECORDINGS_ROOT"),
+		AcquisitionReady:     len(acquisitionMissing(text)) == 0,
+		SecureCookies:        text("LANTERN_SECURE_COOKIES") == "true",
+		SingleSignOnDefined:  singleSignOn,
+		Compat: Compat{
+			Defined:        compat,
+			Enabled:        enabled,
+			ServerID:       text("LANTERN_JELLYFIN_COMPAT_SERVER_ID"),
+			LegacyServerID: text("LANTERN_JELLYFIN_COMPAT_LEGACY_SERVER_ID"),
+			QuickConnect:   quick,
+			QuickDefined:   quickDefined,
+		},
+	}
+}
+
+func downloader(value string) string {
+	value = jsstring.Trim(value)
+	var lowered strings.Builder
+	for _, r := range value {
+		switch {
+		case r >= 'A' && r <= 'Z':
+			lowered.WriteRune(r + 'a' - 'A')
+		case r == 'K':
+			lowered.WriteRune('k')
+		default:
+			lowered.WriteRune(r)
+		}
+	}
+	switch lowered.String() {
+	case "", "qbittorrent":
+		return "qbittorrent"
+	case "transmission", "deluge":
+		return lowered.String()
+	}
+	return ""
+}
+
+func acquisitionMissing(text func(string) string) []string {
+	var missing []string
+	need := func(name, variable string) {
+		if text(variable) == "" {
+			missing = append(missing, name)
+		}
+	}
+	need("Prowlarr URL", "LANTERN_PROWLARR_URL")
+	need("Prowlarr API key", "LANTERN_PROWLARR_KEY")
+	switch downloader(text("LANTERN_DOWNLOADER")) {
+	case "qbittorrent":
+		need("qBittorrent URL", "LANTERN_QBITTORRENT_URL")
+		need("qBittorrent username", "LANTERN_QBITTORRENT_USERNAME")
+		need("qBittorrent password", "LANTERN_QBITTORRENT_PASSWORD")
+	case "transmission":
+		need("Transmission RPC URL", "LANTERN_TRANSMISSION_URL")
+		if (text("LANTERN_TRANSMISSION_USERNAME") != "") != (text("LANTERN_TRANSMISSION_PASSWORD") != "") {
+			missing = append(missing, "Transmission credential pair")
+		}
+	case "deluge":
+		need("Deluge Web UI URL", "LANTERN_DELUGE_URL")
+		need("Deluge Web UI password", "LANTERN_DELUGE_PASSWORD")
+		need("Deluge daemon host ID", "LANTERN_DELUGE_HOST_ID")
+	default:
+		missing = append(missing, "a supported downloader")
+	}
+	need("download root", "LANTERN_DOWNLOAD_ROOT")
+	return missing
+}
+
+var guid = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+func validGUID(value string) bool {
+	plain := strings.ToLower(strings.NewReplacer("{", "", "}", "", "-", "").Replace(value))
+	return guid.MatchString(plain)
+}
+
+func flag(value string, defined, fallback bool) (bool, bool) {
+	if !defined || value == "" {
+		return fallback, true
+	}
+	switch value {
+	case "on", "true":
+		return true, true
+	case "off", "false":
+		return false, true
+	}
+	return false, false
+}
+
+func (c Compat) QuickConnectAvailable() bool {
+	if !c.Defined || c.Enabled == "" || c.Enabled == "off" || c.Enabled == "false" {
+		return false
+	}
+	if c.QuickDefined && (c.QuickConnect == "off" || c.QuickConnect == "false") {
+		return false
+	}
+	enabled, valid := flag(c.Enabled, true, false)
+	if !valid || !enabled {
+		return false
+	}
+	quick, valid := flag(c.QuickConnect, c.QuickDefined, true)
+	if !valid {
+		return false
+	}
+	if c.ServerID != "" && !validGUID(c.ServerID) {
+		return false
+	}
+	if c.LegacyServerID != "" && !validGUID(c.LegacyServerID) {
+		return false
+	}
+	return quick
+}
+
+func (c Compat) NeedsStoredServerID() bool {
+	return c.QuickConnectAvailable() && c.ServerID == ""
+}
