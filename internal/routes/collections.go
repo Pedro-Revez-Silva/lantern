@@ -240,14 +240,32 @@ func (c collectionRoutes) details(r *api.Request) (api.Response, error) {
 	return api.JSON(out), nil
 }
 
-func (c collectionRoutes) write(r *api.Request, work func(*api.Writing, *catalogue.Model) error) error {
-	return r.Write(func(w *api.Writing) error {
+func (c collectionRoutes) write(r *api.Request, work func(*api.Writing, *catalogue.Model) (string, error)) (api.Response, error) {
+	var collectionID string
+	err := r.Write(func(w *api.Writing) error {
 		m, err := catalogue.NewModel(&w.Scope, c.media)
 		if err != nil {
 			return err
 		}
-		return work(w, m)
+		collectionID, err = work(w, m)
+		return err
 	})
+	if err != nil {
+		return api.Response{}, err
+	}
+	var out *collectionSummary
+	err = r.Read(func(s *api.Scope) error {
+		m, err := catalogue.NewModel(s, c.media)
+		if err != nil {
+			return err
+		}
+		out, err = collectionDetails(s, m, s.Profile.ID, collectionID)
+		return err
+	})
+	if err != nil {
+		return api.Response{}, err
+	}
+	return api.JSON(out), nil
 }
 
 func (c collectionRoutes) create(r *api.Request) (api.Response, error) {
@@ -259,37 +277,31 @@ func (c collectionRoutes) create(r *api.Request) (api.Response, error) {
 	if input.present("description") {
 		description = input.text("description")
 	}
-	var out *collectionSummary
-	err = c.write(r, func(w *api.Writing, m *catalogue.Model) error {
+	return c.write(r, func(w *api.Writing, m *catalogue.Model) (string, error) {
 		name, description, err := collectionText(input.text("name"), description)
 		if err != nil {
-			return err
+			return "", err
 		}
 		var count float64
 		if err := w.QueryRow("SELECT COUNT(*) n FROM collections WHERE profile_id=?", w.Profile.ID).Scan(&count); err != nil {
-			return err
+			return "", err
 		}
 		if count >= 100 {
-			return api.Fail(409, messageCollectionLimit)
+			return "", api.Fail(409, messageCollectionLimit)
 		}
 		taken, err := exists(w, "SELECT id FROM collections WHERE profile_id=? AND name=? COLLATE NOCASE AND archived_at IS NULL", w.Profile.ID, name)
 		if err != nil {
-			return err
+			return "", err
 		}
 		if taken {
-			return api.Fail(409, messageCollectionName)
+			return "", api.Fail(409, messageCollectionName)
 		}
 		id, now := newID(), w.Now()
 		if _, err := w.Exec("INSERT INTO collections (id,profile_id,name,description,created_at,updated_at) VALUES (?,?,?,?,?,?)", id, w.Profile.ID, name, description, now, now); err != nil {
-			return err
+			return "", err
 		}
-		out, err = collectionDetails(&w.Scope, m, w.Profile.ID, id)
-		return err
+		return id, nil
 	})
-	if err != nil {
-		return api.Response{}, err
-	}
-	return api.JSON(out), nil
 }
 
 func (c collectionRoutes) edit(r *api.Request) (api.Response, error) {
@@ -299,23 +311,22 @@ func (c collectionRoutes) edit(r *api.Request) (api.Response, error) {
 	}
 	collectionID := r.Param("collection")
 	archived := input.flag("archived")
-	var out *collectionSummary
-	err = c.write(r, func(w *api.Writing, m *catalogue.Model) error {
+	return c.write(r, func(w *api.Writing, m *catalogue.Model) (string, error) {
 		name, description, err := collectionText(input.text("name"), input.text("description"))
 		if err != nil {
-			return err
+			return "", err
 		}
 		row, err := ownedCollection(m, w.Profile.ID, collectionID)
 		if err != nil {
-			return err
+			return "", err
 		}
 		if !archived {
 			taken, err := exists(w, "SELECT id FROM collections WHERE profile_id=? AND name=? COLLATE NOCASE AND archived_at IS NULL AND id<>?", w.Profile.ID, name, collectionID)
 			if err != nil {
-				return err
+				return "", err
 			}
 			if taken {
-				return api.Fail(409, messageCollectionName)
+				return "", api.Fail(409, messageCollectionName)
 			}
 		}
 		now := w.Now()
@@ -327,15 +338,10 @@ func (c collectionRoutes) edit(r *api.Request) (api.Response, error) {
 			}
 		}
 		if _, err := w.Exec("UPDATE collections SET name=?,description=?,archived_at=?,updated_at=? WHERE id=?", name, description, archivedAt, now, collectionID); err != nil {
-			return err
+			return "", err
 		}
-		out, err = collectionDetails(&w.Scope, m, w.Profile.ID, collectionID)
-		return err
+		return collectionID, nil
 	})
-	if err != nil {
-		return api.Response{}, err
-	}
-	return api.JSON(out), nil
 }
 
 func (c collectionRoutes) collect(r *api.Request) (api.Response, error) {
@@ -345,46 +351,40 @@ func (c collectionRoutes) collect(r *api.Request) (api.Response, error) {
 	}
 	collectionID, titleID := r.Param("collection"), r.Param("title")
 	included := input.flag("included")
-	var out *collectionSummary
-	err = c.write(r, func(w *api.Writing, m *catalogue.Model) error {
+	return c.write(r, func(w *api.Writing, m *catalogue.Model) (string, error) {
 		row, err := ownedCollection(m, w.Profile.ID, collectionID)
 		if err != nil {
-			return err
+			return "", err
 		}
 		if !row["archived_at"].IsNull() {
-			return api.Fail(409, messageCollectionArchived)
+			return "", api.Fail(409, messageCollectionArchived)
 		}
 		if included {
 			if _, err := w.TitleRow(titleID); err != nil {
-				return err
+				return "", err
 			}
 			present, err := exists(w, "SELECT title_id FROM collection_titles WHERE collection_id=? AND title_id=?", collectionID, titleID)
 			if err != nil {
-				return err
+				return "", err
 			}
 			if !present {
 				var count float64
 				if err := w.QueryRow("SELECT COUNT(*) n FROM collection_titles WHERE collection_id=?", collectionID).Scan(&count); err != nil {
-					return err
+					return "", err
 				}
 				if count >= 500 {
-					return api.Fail(409, messageCollectionFull)
+					return "", api.Fail(409, messageCollectionFull)
 				}
 				if _, err := w.Exec("INSERT INTO collection_titles VALUES (?,?,(SELECT COALESCE(MAX(position),0)+1 FROM collection_titles WHERE collection_id=?))", collectionID, titleID, collectionID); err != nil {
-					return err
+					return "", err
 				}
 			}
 		} else if _, err := w.Exec("DELETE FROM collection_titles WHERE collection_id=? AND title_id=?", collectionID, titleID); err != nil {
-			return err
+			return "", err
 		}
 		if _, err := w.Exec("UPDATE collections SET updated_at=? WHERE id=?", w.Now(), collectionID); err != nil {
-			return err
+			return "", err
 		}
-		out, err = collectionDetails(&w.Scope, m, w.Profile.ID, collectionID)
-		return err
+		return collectionID, nil
 	})
-	if err != nil {
-		return api.Response{}, err
-	}
-	return api.JSON(out), nil
 }

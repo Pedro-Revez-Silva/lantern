@@ -164,6 +164,28 @@ func TestCollectionAndPlaylistBodiesLeaveOutWhatTheProfileCannotSee(t *testing.T
 	}
 }
 
+func TestACollectionChangeIsStoredEvenWhenItsResponseCannotBeBuiltLikeNode(t *testing.T) {
+	f := newFixture(t)
+	storetest.Exec(t, f.raw, "INSERT INTO titles (id, name, genres, age_rating) VALUES ('broken', 'Broken', '{', 10), ('family', 'Family', '[]', 6)")
+	seedCollection(t, f, collectionA, "owner", "broken")
+	status, body := f.send(http.MethodPost, "/api/collections/"+collectionA, ownerToken, `{"name":"Renamed","description":"","archived":false}`)
+	if status != http.StatusInternalServerError {
+		t.Fatalf("answered %d %s; the malformed title makes the response fail on Node too", status, body)
+	}
+	var name string
+	if err := f.raw.QueryRow("SELECT name FROM collections WHERE id=?", collectionA).Scan(&name); err != nil || name != "Renamed" {
+		t.Fatalf("stored %q (%v); Node commits the edit before building the response", name, err)
+	}
+	status, body = f.send(http.MethodPost, "/api/collections/"+collectionA+"/titles/family", ownerToken, `{"included":true}`)
+	if status != http.StatusInternalServerError {
+		t.Fatalf("answered %d %s for the title change", status, body)
+	}
+	var added int
+	if err := f.raw.QueryRow("SELECT COUNT(*) FROM collection_titles WHERE collection_id=? AND title_id='family'", collectionA).Scan(&added); err != nil || added != 1 {
+		t.Fatalf("stored %d rows (%v); Node commits the title change before building the response", added, err)
+	}
+}
+
 func TestAPlaylistEditIsStoredEvenWhenItsResponseCannotBeBuiltLikeNode(t *testing.T) {
 	f := newFixture(t)
 	storetest.Exec(t, f.raw, "INSERT INTO titles (id, name, genres, age_rating) VALUES ('broken', 'Broken', '{', 10)")
