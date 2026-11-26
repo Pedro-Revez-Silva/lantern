@@ -51,6 +51,7 @@ var (
 	jsonType      = regexp.MustCompile(`(?i)^application/json(?:\s*;|$)`)
 	digitsOnly    = regexp.MustCompile(`^\d+$`)
 	errTopic      = errors.New("routes: the ntfy server acknowledged another topic")
+	errBrotli     = errors.New("routes: a brotli-encoded acknowledgement cannot be decoded without a brotli decoder")
 )
 
 type DeliveryWorker struct {
@@ -659,7 +660,7 @@ func (d *DeliveryWorker) request(ctx context.Context, c *claimedDelivery, text s
 		return nil, err
 	}
 	headers = append(headers, [2]string{"Connection", "keep-alive"}, [2]string{"Accept", "*/*"}, [2]string{"Accept-Language", "*"}, [2]string{"Sec-Fetch-Mode", "cors"},
-		[2]string{"Pragma", "no-cache"}, [2]string{"Cache-Control", "no-cache"}, [2]string{"Accept-Encoding", "gzip, deflate"})
+		[2]string{"Pragma", "no-cache"}, [2]string{"Cache-Control", "no-cache"}, [2]string{"Accept-Encoding", "br, gzip, deflate"})
 	for _, h := range headers {
 		req.Header.Set(h[0], h[1])
 	}
@@ -740,6 +741,8 @@ func decodedBody(response *http.Response) (io.Reader, error) {
 				return nil, err
 			}
 			reader = gz
+		case "br":
+			return nil, errBrotli
 		case "deflate":
 			buffered := &peekReader{source: reader}
 			if z, err := zlib.NewReader(buffered); err == nil {

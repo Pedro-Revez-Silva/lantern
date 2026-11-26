@@ -190,11 +190,11 @@ func Resolve(o Options) Config {
 		return Config{State: StateOff}
 	}
 	unavailable := func(problem string) Config { return Config{State: StateUnusable, Problem: problem} }
-	outside := Config{State: StateUnusable, Problem: MessageOutsideSubset, Outside: true}
 	transport := "webhook"
 	if o.Transport != nil {
 		transport = *o.Transport
 	}
+	outside := Config{State: StateUnusable, Problem: MessageOutsideSubset, Outside: true, Transport: transport}
 	if transport != "webhook" && transport != "ntfy" {
 		return unavailable("The notification transport must be webhook or ntfy.")
 	}
