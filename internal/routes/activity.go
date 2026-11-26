@@ -357,7 +357,7 @@ func materialize(w *api.Writing, options media.Options) error {
 	events, err := scanAll(&w.Scope, `SELECT e.*,t.age_rating FROM request_events e JOIN titles t ON t.id=e.title_id
       WHERE e.profile_id=? AND e.kind IN ('approved','declined')
       AND (? IS NULL OR (t.age_rating IS NOT NULL AND t.age_rating<=?)) AND NOT EXISTS
-      (SELECT 1 FROM notifications n WHERE n.profile_id=e.profile_id AND n.event_key=e.id) ORDER BY e.occurred_at LIMIT 200`, w.Profile.ID, w.Profile.AgeLimit, w.Profile.AgeLimit)
+      (SELECT 1 FROM notifications n WHERE n.profile_id=e.profile_id AND n.event_key=e.id) ORDER BY e.occurred_at,e.rowid LIMIT 200`, w.Profile.ID, w.Profile.AgeLimit, w.Profile.AgeLimit)
 	if err != nil {
 		return err
 	}

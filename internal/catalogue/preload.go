@@ -1,6 +1,7 @@
 package catalogue
 
 import (
+	"lantern/internal/api"
 	"lantern/internal/jsjson"
 	"lantern/internal/media"
 )
@@ -17,24 +18,26 @@ func newTitleData() *titleData {
 }
 
 type preload struct {
-	titles     []string
-	prepared   map[string]bool
-	full       *titleData
-	files      *titleData
-	states     *titleData
-	episodes   *titleData
-	seasons    *titleData
-	promotions *titleData
-	subtitles  *titleData
-	migrated   *titleData
-	split      *titleData
-	parted     *titleData
-	fileRows   map[string]media.Row
-	present    map[string][]media.Row
-	extras     *titleData
-	splitEps   map[string]bool
-	partEps    map[string]bool
-	taste      *titleData
+	titles          []string
+	prepared        map[string]bool
+	full            *titleData
+	files           *titleData
+	states          *titleData
+	episodes        *titleData
+	seasons         *titleData
+	promotions      *titleData
+	subtitles       *titleData
+	migrated        *titleData
+	subtitlesByFile map[string][]media.Row
+	migratedByFile  map[string][]media.Row
+	split           *titleData
+	parted          *titleData
+	fileRows        map[string]media.Row
+	present         map[string][]media.Row
+	extras          *titleData
+	splitEps        map[string]bool
+	partEps         map[string]bool
+	taste           *titleData
 }
 
 func indexByID(into map[string]media.Row) func(media.Row) {
@@ -50,7 +53,7 @@ func indexByID(into map[string]media.Row) func(media.Row) {
 func newPreload() *preload {
 	p := &preload{
 		prepared: map[string]bool{}, full: newTitleData(), files: newTitleData(), states: newTitleData(), episodes: newTitleData(), seasons: newTitleData(),
-		promotions: newTitleData(), taste: newTitleData(), subtitles: newTitleData(), migrated: newTitleData(), split: newTitleData(),
+		promotions: newTitleData(), taste: newTitleData(), subtitles: newTitleData(), migrated: newTitleData(), subtitlesByFile: map[string][]media.Row{}, migratedByFile: map[string][]media.Row{}, split: newTitleData(),
 		parted: newTitleData(), fileRows: map[string]media.Row{}, present: map[string][]media.Row{}, extras: newTitleData(), splitEps: map[string]bool{}, partEps: map[string]bool{},
 	}
 	p.files.onRow = indexByID(p.fileRows)
@@ -276,18 +279,27 @@ func (m *Model) titlePromotions(titleID any) ([]media.Row, error) {
 	return m.rowsOf(m.load.promotions, titleID, "title_id", "SELECT * FROM media_default_promotions WHERE title_id IN "+titleSet+" ORDER BY at DESC,rowid DESC")
 }
 
-func (m *Model) fileSubtitles(titleID, fileID any) ([]media.Row, error) {
-	rows, err := m.rowsOf(m.load.subtitles, titleID, "title_id", "SELECT f.title_id,s.file_id,s.id,s.language,s.label,s.path FROM subtitles s JOIN files f ON f.id=s.file_id WHERE f.title_id IN "+titleSet+" AND f.present=1 ORDER BY s.path")
-	if err != nil {
-		return nil, err
-	}
-	var out []media.Row
-	for _, row := range rows {
-		if same(js(row, "file_id"), fileID) {
-			out = append(out, row)
+func (m *Model) byFile(index map[string][]media.Row, data *titleData, titleID, fileID any, query string) ([]media.Row, error) {
+	title := api.JSString(titleID)
+	if _, built := index[title]; !built {
+		rows, err := m.rowsOf(data, titleID, "title_id", query)
+		if err != nil {
+			return nil, err
+		}
+		index[title] = nil
+		for _, row := range rows {
+			key := title + "\x00" + api.JSString(js(row, "file_id"))
+			index[key] = append(index[key], row)
 		}
 	}
-	return out, nil
+	if fileID == nil {
+		return nil, nil
+	}
+	return index[title+"\x00"+api.JSString(fileID)], nil
+}
+
+func (m *Model) fileSubtitles(titleID, fileID any) ([]media.Row, error) {
+	return m.byFile(m.load.subtitlesByFile, m.load.subtitles, titleID, fileID, "SELECT f.title_id,s.file_id,s.id,s.language,s.label,s.path FROM subtitles s JOIN files f ON f.id=s.file_id WHERE f.title_id IN "+titleSet+" AND f.present=1 ORDER BY s.path")
 }
 
 func (m *Model) fileLibrary(titleID, fileID any) (media.Row, error) {
@@ -340,22 +352,7 @@ func (m *Model) fileRow(titleID, fileID any) (media.Row, error) {
 }
 
 func (m *Model) migrationSubtitles(titleID, fileID any) ([]media.Row, error) {
-	rows, err := m.rowsOf(m.load.migrated, titleID, "title_id", "SELECT f.title_id,j.file_id,j.id,j.origin,j.path,j.language,j.label FROM jellyfin_migration_subtitles j JOIN files f ON f.id=j.file_id WHERE f.title_id IN "+titleSet+" AND f.present=1 ORDER BY j.language,j.label")
-	if err != nil {
-		return nil, err
-	}
-	var out []media.Row
-	for _, row := range rows {
-		if same(js(row, "file_id"), fileID) {
-			out = append(out, row)
-		}
-	}
-	for i := 1; i < len(out); i++ {
-		if js(out[i], "language") == js(out[i-1], "language") && js(out[i], "label") == js(out[i-1], "label") {
-			return m.all("SELECT id,origin,path,language,label FROM jellyfin_migration_subtitles WHERE file_id=? ORDER BY language,label", fileID)
-		}
-	}
-	return out, nil
+	return m.byFile(m.load.migratedByFile, m.load.migrated, titleID, fileID, "SELECT f.title_id,j.file_id,j.id,j.origin,j.path,j.language,j.label FROM jellyfin_migration_subtitles j JOIN files f ON f.id=j.file_id WHERE f.title_id IN "+titleSet+" AND f.present=1 ORDER BY j.language,j.label,j.rowid")
 }
 
 func (m *Model) episodeListed(data *titleData, titleID, episodeID any, table string) (bool, error) {

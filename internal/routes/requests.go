@@ -156,7 +156,7 @@ func requestHouseholds(r *api.Request) (api.Response, error) {
 		if _, err := s.RequireAdministrator(); err != nil {
 			return err
 		}
-		rows, err := s.Query("SELECT a.id,a.name,p.requires_approval FROM accounts a LEFT JOIN request_policies p ON p.account_id=a.id WHERE (?=1 OR a.id<>'demo-household') ORDER BY a.name", s.DemoFlag())
+		rows, err := s.Query("SELECT a.id,a.name,p.requires_approval FROM accounts a LEFT JOIN request_policies p ON p.account_id=a.id WHERE (?=1 OR a.id<>'demo-household') ORDER BY a.name,a.rowid", s.DemoFlag())
 		if err != nil {
 			return err
 		}
