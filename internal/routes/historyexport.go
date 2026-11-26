@@ -359,9 +359,19 @@ func inspectHistoryExport(r *api.Request) (bool, error) {
 		if err != nil || !present {
 			return err
 		}
-		rows, err := scanAll(s, `SELECT source_last_played_at,imported_at FROM history_import_entries WHERE profile_id=? AND kind='progress'
-      AND ((typeof(source_last_played_at)='text' AND NOT source_last_played_at GLOB ?) OR (typeof(imported_at)='text' AND NOT imported_at GLOB ?))`,
-			s.Profile.ID, historyExportGlob, historyExportGlob)
+		clause, params, err := s.TitleScopeSQL("t")
+		if err != nil {
+			return err
+		}
+		where := "h.profile_id=? AND h.kind='progress' AND " + ageClause + " AND " + clause
+		args := append([]any{s.Profile.ID, s.Profile.AgeLimit, s.Profile.AgeLimit}, params...)
+		counted, err := scanAll(s, "SELECT COUNT(*) n FROM history_import_entries h JOIN titles t ON t.id=h.title_id WHERE "+where, args...)
+		if err != nil || api.Number(counted[0]["n"].JS()) > historyExportMaxItems {
+			return err
+		}
+		rows, err := scanAll(s, `SELECT h.source_last_played_at,h.imported_at FROM history_import_entries h JOIN titles t ON t.id=h.title_id WHERE `+where+`
+      AND ((typeof(h.source_last_played_at)='text' AND NOT h.source_last_played_at GLOB ?) OR (typeof(h.imported_at)='text' AND NOT h.imported_at GLOB ?)) LIMIT ?`,
+			append(args, historyExportGlob, historyExportGlob, historyExportMaxItems+1)...)
 		for _, row := range rows {
 			for _, column := range []string{"source_last_played_at", "imported_at"} {
 				if _, err := isoTime(row[column].JS()); errors.Is(err, errUnknownTime) {

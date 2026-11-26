@@ -53,3 +53,12 @@ func TestHistoryExportLeavesTimesOnlyNodeCanParseToNode(t *testing.T) {
 		t.Fatalf("an imported time only V8's legacy date parser reads was answered natively (%d)", status)
 	}
 }
+
+func TestAnImportTheExportDoesNotIncludeCannotSendItToNode(t *testing.T) {
+	f := scopedCatalogue(t)
+	storetest.Exec(t, f.raw, "INSERT INTO history_imports (id,profile_id,preview_id,server_key,source_key,label,digest,imported_at,progress,favorites,kept,summary) VALUES ('i','member','p','k','s','Old','d',1,1,0,0,'{}')")
+	storetest.Exec(t, f.raw, "INSERT INTO history_import_entries (profile_id,source_key,source_item,kind,import_id,title_id,item_id,position,duration,completed,play_count,source_last_played_at,imported_at) VALUES ('member','s','a','progress','i','alpha','alpha',1,2,1,1,'May 1 2024',1700000000000)")
+	if status, body := f.send(http.MethodGet, "/api/history-export", memberToken, ""); status != http.StatusOK || !strings.Contains(body, `"importedRecords":[]`) {
+		t.Fatalf("answered %d %s; the hidden title's import is outside the export, so Go answers it as Node does", status, body)
+	}
+}
