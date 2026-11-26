@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"regexp"
 	"slices"
 	"strconv"
@@ -76,12 +77,22 @@ func (a activityRoutes) routes(env nodeenv.Options) []api.Route {
 	route := func(method, path string, handle func(*api.Request) (api.Response, error)) api.Route {
 		return api.Route{Group: "activity", Method: method, Path: path, Tables: activityTables, Withheld: withheld, Handle: handle}
 	}
+	inspected := func(method, path string, handle func(*api.Request) (api.Response, error), inspect func(*api.Request) (bool, error)) api.Route {
+		r := route(method, path, handle)
+		r.Inspect = inspect
+		return r
+	}
 	return []api.Route{
-		route("GET", "activity/notifications", a.notificationPage),
+		inspected("GET", "activity/notifications", a.notificationPage, func(r *api.Request) (bool, error) {
+			if _, paged := r.SearchParam("cursor"); paged {
+				return false, nil
+			}
+			return inspectOpenSubmissions(r)
+		}),
 		route("GET", "activity/history", a.historyPage),
 		route("GET", "activity/issues", a.issuePage),
 		route("GET", "activity/issues/:issue", a.issueDetail),
-		route("GET", "notifications", a.inbox),
+		inspected("GET", "notifications", a.inbox, inspectOpenSubmissions),
 		route("POST", "notifications/read", a.read),
 		route("GET", "feed", a.feed),
 	}
@@ -308,7 +319,7 @@ func jsSortJoin(values []any) string {
 	return strings.Join(parts, ",")
 }
 
-func latestCycles(w *api.Writing, requests []catalogue.OpenRequest) (map[string]any, error) {
+func latestCycles(s *api.Scope, requests []catalogue.OpenRequest) (map[string]any, error) {
 	titleIDs := make([]any, 0, len(requests))
 	for _, request := range requests {
 		titleIDs = append(titleIDs, request.Title.ID)
@@ -317,7 +328,7 @@ func latestCycles(w *api.Writing, requests []catalogue.OpenRequest) (map[string]
 	if err != nil {
 		return nil, err
 	}
-	rows, err := scanAll(&w.Scope, "SELECT title_id,id FROM request_events WHERE profile_id=? AND title_id IN (SELECT value FROM json_each(?)) AND kind IN ('requested','scope-updated') ORDER BY occurred_at DESC,rowid DESC", w.Profile.ID, string(encoded))
+	rows, err := scanAll(s, "SELECT title_id,id FROM request_events WHERE profile_id=? AND title_id IN (SELECT value FROM json_each(?)) AND kind IN ('requested','scope-updated') ORDER BY occurred_at DESC,rowid DESC", s.Profile.ID, string(encoded))
 	if err != nil {
 		return nil, err
 	}
@@ -349,22 +360,29 @@ func availablePayload(request catalogue.OpenRequest) string {
 	return jsSortJoin(values)
 }
 
-func materialize(w *api.Writing, options media.Options) error {
-	m, err := catalogue.NewModel(&w.Scope, options)
+type pendingNotification struct {
+	titleID   any
+	key, kind string
+	message   string
+}
+
+func materializationPlan(s *api.Scope, options media.Options) ([]pendingNotification, error) {
+	m, err := catalogue.NewModel(s, options)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	events, err := scanAll(&w.Scope, `SELECT e.*,t.age_rating FROM request_events e JOIN titles t ON t.id=e.title_id
+	events, err := scanAll(s, `SELECT e.*,t.age_rating FROM request_events e JOIN titles t ON t.id=e.title_id
       WHERE e.profile_id=? AND e.kind IN ('approved','declined')
       AND (? IS NULL OR (t.age_rating IS NOT NULL AND t.age_rating<=?)) AND NOT EXISTS
-      (SELECT 1 FROM notifications n WHERE n.profile_id=e.profile_id AND n.event_key=e.id) ORDER BY e.occurred_at,e.rowid LIMIT 200`, w.Profile.ID, w.Profile.AgeLimit, w.Profile.AgeLimit)
+      (SELECT 1 FROM notifications n WHERE n.profile_id=e.profile_id AND n.event_key=e.id) ORDER BY e.occurred_at,e.rowid LIMIT 200`, s.Profile.ID, s.Profile.AgeLimit, s.Profile.AgeLimit)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var plan []pendingNotification
 	for _, event := range events {
 		shown, err := m.VisibleRow(media.Row{"id": event["title_id"], "age_rating": event["age_rating"]}, event["id"].JS())
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if !shown {
 			continue
@@ -373,13 +391,11 @@ func materialize(w *api.Writing, options media.Options) error {
 		if event["kind"].JS() == any("approved") {
 			message = messageApproved
 		}
-		if err := notifyKind(w, w.Profile.ID, event["title_id"].JS(), api.JSString(event["id"].JS()), "request", message); err != nil {
-			return err
-		}
+		plan = append(plan, pendingNotification{event["title_id"].JS(), api.JSString(event["id"].JS()), "request", message})
 	}
 	requests, err := m.OpenRequests()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var ready []catalogue.OpenRequest
 	for _, request := range requests {
@@ -387,10 +403,12 @@ func materialize(w *api.Writing, options media.Options) error {
 			ready = append(ready, request)
 		}
 	}
-	cycles, err := latestCycles(w, ready)
+	cycles, err := latestCycles(s, ready)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var available []pendingNotification
+	var keys []any
 	for _, request := range ready {
 		cycle := cycles[api.JSString(request.Title.ID)]
 		if !truthy(cycle) {
@@ -398,24 +416,102 @@ func materialize(w *api.Writing, options media.Options) error {
 		}
 		sum := sha256.Sum256([]byte(availablePayload(request)))
 		key := "available:" + api.JSString(request.ID) + ":" + api.JSString(cycle) + ":" + hex.EncodeToString(sum[:])
-		if err := notifyKind(w, w.Profile.ID, request.Title.ID, key, "available", messageAvailable); err != nil {
+		available = append(available, pendingNotification{request.Title.ID, key, "available", messageAvailable})
+		keys = append(keys, key)
+	}
+	existing := map[string]bool{}
+	if len(keys) > 0 {
+		encoded, err := jsjson.Marshal(keys)
+		if err != nil {
+			return nil, err
+		}
+		rows, err := scanAll(s, "SELECT event_key FROM notifications WHERE profile_id=? AND event_key IN (SELECT value FROM json_each(?))", s.Profile.ID, string(encoded))
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			existing[api.JSString(row["event_key"].JS())] = true
+		}
+	}
+	for _, pending := range available {
+		if !existing[pending.key] {
+			existing[pending.key] = true
+			plan = append(plan, pending)
+		}
+	}
+	return plan, nil
+}
+
+func materialize(w *api.Writing, options media.Options) error {
+	plan, err := materializationPlan(&w.Scope, options)
+	if err != nil {
+		return err
+	}
+	for _, pending := range plan {
+		if err := notifyKind(w, w.Profile.ID, pending.titleID, pending.key, pending.kind, pending.message); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (a activityRoutes) inbox(r *api.Request) (api.Response, error) {
-	var out legacyInbox
-	err := r.Write(func(w *api.Writing) error {
-		if err := materialize(w, a.media); err != nil {
-			return err
-		}
-		_, items, err := inboxRows(&w.Scope, "n.created_at DESC,n.rowid DESC LIMIT 100", "")
+func materializeThenRead(r *api.Request, options media.Options, read func(*api.Scope) error) error {
+	pending := false
+	err := r.Read(func(s *api.Scope) error {
+		plan, err := materializationPlan(s, options)
 		if err != nil {
 			return err
 		}
-		unread, err := unreadCount(&w.Scope)
+		if pending = len(plan) > 0; pending {
+			return nil
+		}
+		return read(s)
+	})
+	if errors.Is(err, catalogue.ErrArrSubmission) {
+		return api.Busy()
+	}
+	if err != nil || !pending {
+		return err
+	}
+	if err := r.Write(func(w *api.Writing) error { return materialize(w, options) }); err != nil {
+		if errors.Is(err, catalogue.ErrArrSubmission) {
+			return api.Busy()
+		}
+		return err
+	}
+	return r.Read(read)
+}
+
+func inspectOpenSubmissions(r *api.Request) (bool, error) {
+	open := false
+	err := r.Read(func(s *api.Scope) error {
+		for _, table := range []string{"arr_submissions", "arr_series_submissions"} {
+			present, err := scanAll(s, "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", table)
+			if err != nil || len(present) == 0 {
+				if err != nil {
+					return err
+				}
+				continue
+			}
+			rows, err := scanAll(s, "SELECT 1 FROM "+table+" a JOIN interests i ON i.title_id=a.title_id WHERE i.profile_id=? AND i.withdrawn=0 AND a.tier='standard' AND a.resolved_at IS NULL LIMIT 1", s.Profile.ID)
+			if err != nil {
+				return err
+			}
+			open = open || len(rows) > 0
+		}
+		return nil
+	})
+	return open, err
+}
+
+func (a activityRoutes) inbox(r *api.Request) (api.Response, error) {
+	var out legacyInbox
+	err := materializeThenRead(r, a.media, func(s *api.Scope) error {
+		_, items, err := inboxRows(s, "n.created_at DESC,n.rowid DESC LIMIT 100", "")
+		if err != nil {
+			return err
+		}
+		unread, err := unreadCount(s)
 		out = legacyInbox{Unread: unread, Items: items}
 		return err
 	})
@@ -469,12 +565,7 @@ func (a activityRoutes) notificationPage(r *api.Request) (api.Response, error) {
 			return build(s, c)
 		})
 	} else {
-		err = r.Write(func(w *api.Writing) error {
-			if err := materialize(w, a.media); err != nil {
-				return err
-			}
-			return build(&w.Scope, nil)
-		})
+		err = materializeThenRead(r, a.media, func(s *api.Scope) error { return build(s, nil) })
 	}
 	if err != nil {
 		return api.Response{}, err

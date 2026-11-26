@@ -3,11 +3,14 @@ package routes
 import (
 	"errors"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"testing"
 
 	"lantern/internal/api"
+	"lantern/internal/media"
+	"lantern/internal/nodeenv"
 	"lantern/internal/store/storetest"
 )
 
@@ -135,5 +138,58 @@ func TestARowWhoseOwnIDNamesAHiddenTitleIsHiddenLikeNodesLibraryHidden(t *testin
 	}
 	if status, body := f.send(http.MethodGet, "/api/notifications", memberToken, ""); status != http.StatusOK || strings.Count(body, `"kind":"request"`) != 1 {
 		t.Errorf("inbox: %d %s", status, body)
+	}
+}
+
+func TestMalformedRowsNodesRequestMapperParsesFailTheInboxAndWriteNothing(t *testing.T) {
+	root := t.TempDir()
+	film := root + "/film.mp4"
+	if err := os.WriteFile(film, []byte("video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for name, seed := range map[string][]string{
+		"a download job scope that is not JSON": {"INSERT INTO download_jobs (id, title_id, info_hash, release_title, indexer_id, indexer_name, policy, scope, state, selected_by) VALUES ('j', 'film', 'h', 'r', 1, 'i', '{}', '{', 'failed', 'owner')"},
+		"a live import hold whose source statuses are not JSON": {"INSERT INTO request_import_holds (interest_id, source, instance_id, migration_id, requested_at, decision_state, decision_seasons, decision_updated_at, quality, source_statuses, created_at, allowed_at) VALUES ('i', 'seerr', 'x', 'y', '2026-11-01 00:00:00', 'approved', 'null', '2026-11-01 00:00:00', 'standard', '{', 1, 1)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixtureWith(t, nodeenv.Options{Media: media.Options{MediaRoot: root, PlaybackCacheRoot: root + "/cache/vod", LiveCacheRoot: root + "/cache/live"}})
+			storetest.Exec(t, f.raw, "INSERT INTO titles (id, kind, name, genres, age_rating) VALUES ('film', 'movie', 'Film', '[]', 10)")
+			storetest.Exec(t, f.raw, "INSERT INTO files (id, title_id, path, mime) VALUES ('file', 'film', ?, 'video/mp4')", film)
+			storetest.Exec(t, f.raw, "INSERT INTO interests (id, profile_id, title_id, requested_at) VALUES ('i', 'owner', 'film', '2026-11-01 00:00:00')")
+			storetest.Exec(t, f.raw, "INSERT INTO request_decisions (interest_id, state, seasons) VALUES ('i', 'approved', 'null')")
+			for _, statement := range seed {
+				storetest.Exec(t, f.raw, statement)
+			}
+			if status, body := f.send(http.MethodGet, "/api/notifications", ownerToken, ""); status != http.StatusInternalServerError {
+				t.Fatalf("answered %d %s; Node's requests() mapper throws on this row inside the materialisation transaction", status, body)
+			}
+			var count int
+			if err := f.raw.QueryRow("SELECT COUNT(*) FROM notifications").Scan(&count); err != nil || count != 0 {
+				t.Fatalf("%d notifications written (%v); Node rolls the materialisation back", count, err)
+			}
+		})
+	}
+}
+
+func TestAnAlreadyMaterialisedInboxIsReadWithoutTheWriter(t *testing.T) {
+	f := newFixture(t)
+	storetest.Exec(t, f.raw, "INSERT INTO titles (id, name, age_rating) VALUES ('film', 'Film', 10)")
+	storetest.Exec(t, f.raw, "INSERT INTO request_events (id, title_id, profile_id, kind) VALUES ('e1', 'film', 'owner', 'approved')")
+	if status, _ := f.send(http.MethodGet, "/api/notifications", ownerToken, ""); status != http.StatusOK {
+		t.Fatal(status)
+	}
+	conn, err := f.raw.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(t.Context(), "BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	defer conn.ExecContext(t.Context(), "ROLLBACK")
+	for _, path := range []string{"/api/notifications", "/api/activity/notifications"} {
+		if status, body := f.send(http.MethodGet, path, ownerToken, ""); status != http.StatusOK || !strings.Contains(body, "Your request was approved.") {
+			t.Errorf("%s answered %d while another connection holds the write lock: %s", path, status, body)
+		}
 	}
 }
