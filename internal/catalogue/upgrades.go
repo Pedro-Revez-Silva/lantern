@@ -105,15 +105,17 @@ func (m *Model) effectiveUpgradedFile(titleID, itemID any, ordered []media.Row) 
 	if len(ordered) == 0 {
 		return nil, nil
 	}
-	found, err := m.exists("SELECT 1 one FROM media_default_promotions WHERE title_id=? AND item_id=? LIMIT 1", titleID, itemID)
-	if err != nil || !found {
+	promotions, err := m.itemPromotions(titleID, itemID)
+	if err != nil || len(promotions) == 0 {
 		return nil, err
 	}
-	ordinary, err := m.one("SELECT position,completed,activity_order FROM progress WHERE profile_id=? AND item_id=? AND title_id=?", m.profile.ID, itemID, titleID)
+	ordinary, err := m.itemRow(m.progressStates, titleID, itemID)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := m.all("SELECT file_id,position,completed,progress_order FROM media_version_progress WHERE profile_id=? AND item_id=? AND title_id=?", m.profile.ID, itemID, titleID)
+	rows, err := m.itemRows(func(id any) ([]media.Row, error) {
+		return m.rowsOf(m.load.versionProgress, id, "title_id", "SELECT title_id,item_id,file_id,position,completed,progress_order FROM media_version_progress WHERE profile_id=? AND title_id IN "+titleSet+" ORDER BY progress_order,rowid", m.profile.ID)
+	}, titleID, itemID)
 	if err != nil {
 		return nil, err
 	}
@@ -121,11 +123,13 @@ func (m *Model) effectiveUpgradedFile(titleID, itemID any, ordered []media.Row) 
 	if present, err := m.table("episode_segment_progress"); err != nil {
 		return nil, err
 	} else if present {
-		row, err := m.one("SELECT MAX(progress_order) n FROM episode_segment_progress WHERE profile_id=? AND item_id=? AND title_id=?", m.profile.ID, itemID, titleID)
+		row, err := m.itemRow(func(id any) ([]media.Row, error) {
+			return m.rowsOf(m.load.segmentProgress, id, "title_id", "SELECT title_id,item_id,MAX(progress_order) n FROM episode_segment_progress WHERE profile_id=? AND title_id IN "+titleSet+" GROUP BY title_id,item_id", m.profile.ID)
+		}, titleID, itemID)
 		if err != nil {
 			return nil, err
 		}
-		if !row["n"].IsNull() {
+		if row != nil && !row["n"].IsNull() {
 			segmentOrder = api.Number(js(row, "n"))
 		}
 	}
@@ -142,7 +146,7 @@ func (m *Model) effectiveUpgradedFile(titleID, itemID any, ordered []media.Row) 
 	if !legacy && segmentOrder > latestOrder {
 		return ordered[0], nil
 	}
-	legacyKey, released, err := m.upgradeResume(titleID, itemID, ordinary, rows, legacy)
+	legacyKey, released, err := m.upgradeResume(titleID, itemID, ordinary, rows, legacy, promotions)
 	if err != nil {
 		return nil, err
 	}
@@ -175,12 +179,46 @@ func sortByProgress(rows []media.Row) {
 	}
 }
 
-func (m *Model) upgradeResume(titleID, itemID any, ordinary media.Row, rows []media.Row, legacy bool) (string, map[string]bool, error) {
-	released := map[string]bool{}
-	promotions, err := m.all("SELECT * FROM media_default_promotions WHERE title_id=? AND item_id=? ORDER BY at,rowid", titleID, itemID)
-	if err != nil || len(promotions) == 0 {
-		return "", released, err
+func (m *Model) itemRows(load func(any) ([]media.Row, error), titleID, itemID any) ([]media.Row, error) {
+	rows, err := load(titleID)
+	if err != nil {
+		return nil, err
 	}
+	var out []media.Row
+	for _, row := range rows {
+		if same(js(row, "item_id"), itemID) {
+			out = append(out, row)
+		}
+	}
+	return out, nil
+}
+
+func (m *Model) itemRow(load func(any) ([]media.Row, error), titleID, itemID any) (media.Row, error) {
+	rows, err := m.itemRows(load, titleID, itemID)
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	return rows[0], nil
+}
+
+func (m *Model) itemPromotions(titleID, itemID any) ([]media.Row, error) {
+	present, err := m.table("media_default_promotions")
+	if err != nil || !present {
+		return nil, err
+	}
+	newest, err := m.itemRows(m.titlePromotions, titleID, itemID)
+	if err != nil {
+		return nil, err
+	}
+	oldest := make([]media.Row, len(newest))
+	for i, row := range newest {
+		oldest[len(newest)-1-i] = row
+	}
+	return oldest, nil
+}
+
+func (m *Model) upgradeResume(titleID, itemID any, ordinary media.Row, rows []media.Row, legacy bool, promotions []media.Row) (string, map[string]bool, error) {
+	released := map[string]bool{}
 	legacyKey := ""
 	if legacy && ordinary != nil {
 		association, err := m.one(`SELECT a.file_id FROM media_default_resume_associations a JOIN media_default_promotions p ON p.id=a.promotion_id

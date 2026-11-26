@@ -29,6 +29,8 @@ type preload struct {
 	subtitles       *titleData
 	migrated        *titleData
 	subtitlesByFile map[string][]media.Row
+	versionProgress *titleData
+	segmentProgress *titleData
 	migratedByFile  map[string][]media.Row
 	split           *titleData
 	parted          *titleData
@@ -53,7 +55,7 @@ func indexByID(into map[string]media.Row) func(media.Row) {
 func newPreload() *preload {
 	p := &preload{
 		prepared: map[string]bool{}, full: newTitleData(), files: newTitleData(), states: newTitleData(), episodes: newTitleData(), seasons: newTitleData(),
-		promotions: newTitleData(), taste: newTitleData(), subtitles: newTitleData(), migrated: newTitleData(), subtitlesByFile: map[string][]media.Row{}, migratedByFile: map[string][]media.Row{}, split: newTitleData(),
+		promotions: newTitleData(), taste: newTitleData(), subtitles: newTitleData(), migrated: newTitleData(), subtitlesByFile: map[string][]media.Row{}, migratedByFile: map[string][]media.Row{}, versionProgress: newTitleData(), segmentProgress: newTitleData(), split: newTitleData(),
 		parted: newTitleData(), fileRows: map[string]media.Row{}, present: map[string][]media.Row{}, extras: newTitleData(), splitEps: map[string]bool{}, partEps: map[string]bool{},
 	}
 	p.files.onRow = indexByID(p.fileRows)

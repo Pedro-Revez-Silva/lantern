@@ -57,22 +57,24 @@ func newTitleRows() *titleRows {
 }
 
 type batch struct {
-	titles     []string
-	prepared   map[string]bool
-	segments   readiness
-	claims     *claimIndex
-	members    *memberIndex
-	keys       *claimKeys
-	lifecycle  []lifecycleRow
-	lifeLoaded bool
-	ranges     *titleRows
-	parts      *titleRows
-	files      map[string]Row
-	imports    map[string]Row
+	titles         []string
+	prepared       map[string]bool
+	segments       readiness
+	claims         *claimIndex
+	members        *memberIndex
+	keys           *claimKeys
+	lifecycle      []lifecycleRow
+	lifeLoaded     bool
+	lifePaths      map[string]bool
+	lifeIdentities map[string]bool
+	ranges         *titleRows
+	parts          *titleRows
+	files          map[string]Row
+	imports        map[string]Row
 }
 
 func newBatch() *batch {
-	return &batch{prepared: map[string]bool{}, ranges: newTitleRows(), parts: newTitleRows()}
+	return &batch{prepared: map[string]bool{}, ranges: newTitleRows(), parts: newTitleRows(), lifePaths: map[string]bool{}, lifeIdentities: map[string]bool{}}
 }
 
 func (r *Resolver) Prepare(titleIDs []string) {
@@ -313,6 +315,12 @@ func (r *Resolver) lifecycleRows() ([]lifecycleRow, error) {
 		inode, inodeText := textOf(row, "inode")
 		entry.device, entry.inode, entry.identity = device, inode, deviceText && inodeText
 		r.batch.lifecycle = append(r.batch.lifecycle, entry)
+		if entry.hasPath {
+			r.batch.lifePaths[entry.path] = true
+		}
+		if !entry.purged && entry.identity {
+			r.batch.lifeIdentities[entry.device+"\x00"+entry.inode] = true
+		}
 	}
 	r.batch.lifeLoaded = true
 	return r.batch.lifecycle, nil
