@@ -73,7 +73,8 @@ func TestWithheldAndUnreadyGroupsAreProxied(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(disabled) != 1 || disabled[0].Group != "withheld" || disabled[0].Reason != "not ported here" || disabled[0].Waiting || len(disabled[0].Missing) != 0 {
+	if len(disabled) != 3 || disabled[0].Group != "withheld" || disabled[0].Reason != "not ported here" || disabled[0].Waiting || len(disabled[0].Missing) != 0 ||
+		disabled[1].Group != "gated" || !disabled[1].Waiting || disabled[2].Group != "failing" || !disabled[2].Waiting {
 		t.Fatalf("disabled %+v", disabled)
 	}
 	claims := func(path string) bool {

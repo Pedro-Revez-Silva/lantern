@@ -85,56 +85,110 @@ var lanternAuthorization = regexp.MustCompile(`^Lantern(?:Device|Pair) `)
 
 func (k *Kernel) serve(handle Handler, access Access, params map[string]string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		authorization, _ := header(r, "Authorization")
-		response, err := k.run(r, handle, access, params)
+		request, err := k.admit(r, access, params)
 		if err != nil {
-			response = k.failure(r, err)
+			k.reply(w, r, Response{}, err)
+			return
 		}
-		pathname := nodepath.Pathname(r)
-		pairing := pathname == "/api/tv-pairing" || pathname == "/api/tv-pairing/status"
-		k.write(w, response, pairing || lanternAuthorization.MatchString(authorization))
+		response, err := handle(request)
+		k.reply(w, r, response, err)
 	})
 }
 
-func (k *Kernel) run(r *http.Request, handle Handler, access Access, params map[string]string) (Response, error) {
+func (k *Kernel) proceed(request *Request, handle Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		response, err := handle(request)
+		k.reply(w, r, response, err)
+	})
+}
+
+func (k *Kernel) refuse(err error) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		k.reply(w, r, Response{}, err)
+	})
+}
+
+func (k *Kernel) reply(w http.ResponseWriter, r *http.Request, response Response, err error) {
+	if err != nil {
+		response = k.failure(r, err)
+	}
+	authorization, _ := header(r, "Authorization")
+	pathname := nodepath.Pathname(r)
+	pairing := pathname == "/api/tv-pairing" || pathname == "/api/tv-pairing/status"
+	k.write(w, response, pairing || lanternAuthorization.MatchString(authorization))
+}
+
+func (k *Kernel) admit(r *http.Request, access Access, params map[string]string) (*Request, error) {
 	ctx := r.Context()
 	request := &Request{HTTP: r, params: params, kernel: k}
 	switch access {
 	case OpenAccess:
-		return handle(request)
+		return request, nil
 	case PairingAccess:
 		if marker, _ := header(r, "X-Lantern-Request"); marker != "1" {
-			return Response{}, Fail(403, MessageNotFromLantern)
+			return nil, Fail(403, MessageNotFromLantern)
 		}
-		return handle(request)
+		return request, nil
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		if err := k.checkMutation(ctx, r); err != nil {
-			return Response{}, err
+			return nil, err
 		}
 	}
 	if access == SessionAccess || access == DeviceAccess {
 		device, err := k.session(ctx, k.store, r)
 		if err != nil {
-			return Response{}, err
+			return nil, err
 		}
 		if device == "" && access == DeviceAccess {
-			return Response{}, Fail(401, MessageSignIn)
+			return nil, Fail(401, MessageSignIn)
 		}
 		request.Device = device
-		return handle(request)
+		return request, nil
 	}
 	device, current, err := k.resolve(ctx, k.store, r)
 	if err != nil {
-		return Response{}, err
+		return nil, err
 	}
 	if err := k.touchGrant(ctx, device, current.AccountID); err != nil {
-		return Response{}, err
+		return nil, err
 	}
 	if err := expectProfile(r, current); err != nil {
-		return Response{}, err
+		return nil, err
 	}
-	return handle(&Request{HTTP: r, Device: device, Profile: current, params: params, kernel: k})
+	request.Device, request.Profile = device, current
+	return request, nil
+}
+
+func (k *Kernel) counted(r *http.Request, access Access, count *Count) (http.Handler, bool) {
+	request, err := k.admit(r, access, nil)
+	var known *Error
+	if errors.As(err, &known) && known.Status < 500 {
+		return nil, false
+	}
+	if err != nil {
+		return k.refuse(err), true
+	}
+	if err := k.limits.Hit(count.Key(request), count.Limit); err != nil {
+		return k.refuse(err), true
+	}
+	return nil, false
+}
+
+func (k *Kernel) inspected(r *http.Request, access Access, params map[string]string, inspect func(*Request) (bool, error), handle Handler) (http.Handler, bool) {
+	request, err := k.admit(r, access, params)
+	if err != nil {
+		return k.refuse(err), true
+	}
+	toNode, err := inspect(request)
+	if err != nil {
+		return k.refuse(err), true
+	}
+	if toNode {
+		request.restoreBody()
+		return nil, false
+	}
+	return k.proceed(request, handle), true
 }
 
 func (k *Kernel) checkMutation(ctx context.Context, r *http.Request) error {

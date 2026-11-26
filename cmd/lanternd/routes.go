@@ -54,6 +54,10 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 		return nil, func() {}, nil
 	}
 	for _, group := range disabled {
+		if group.Waiting && group.Reason != "" {
+			logger.Info("route group proxied to Node for now; it goes native without a restart", "group", group.Group, "reason", group.Reason)
+			continue
+		}
 		if group.Waiting {
 			logger.Info("route group proxied to Node until Node creates what it needs; it goes native without a restart", "group", group.Group, "missing", strings.Join(group.Missing, ", "))
 			continue

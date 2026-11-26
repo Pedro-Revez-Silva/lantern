@@ -25,15 +25,24 @@ const (
 )
 
 type Route struct {
-	Group    string
-	Method   string
-	Path     string
-	Except   []string
-	Access   Access
-	Tables   []store.Table
-	Ready    func(context.Context, store.Querier) (bool, error)
-	Withheld string
-	Handle   Handler
+	Group       string
+	Method      string
+	Path        string
+	Except      []string
+	Where       func(path string) bool
+	Access      Access
+	Tables      []store.Table
+	Ready       func(context.Context, store.Querier) (bool, error)
+	ReadyReason string
+	Withheld    string
+	Count       *Count
+	Inspect     func(*Request) (bool, error)
+	Handle      Handler
+}
+
+type Count struct {
+	Key   func(*Request) string
+	Limit int
 }
 
 var KernelTables = []store.Table{
@@ -85,11 +94,16 @@ type Router struct {
 }
 
 type claimed struct {
+	group    string
 	method   string
 	segments []string
 	except   []string
+	where    func(string) bool
 	access   Access
 	ready    func(context.Context, store.Querier) (bool, error)
+	reason   string
+	count    *Count
+	inspect  func(*Request) (bool, error)
 	gate     *gate
 	handle   Handler
 }
@@ -100,7 +114,14 @@ type gate struct {
 	ready   atomic.Bool
 	mu      sync.Mutex
 	checked time.Time
+	state   atomic.Int32
 }
+
+const (
+	readinessUnknown int32 = iota
+	readinessNative
+	readinessProxied
+)
 
 const recheckInterval = time.Second
 
@@ -171,11 +192,31 @@ func NewRouter(ctx context.Context, kernel *Kernel, routes []Route, selection Se
 		}
 		for _, route := range routes {
 			if route.Group == group {
-				router.routes = append(router.routes, claimed{method: route.Method, segments: strings.Split(route.Path, "/"), except: route.Except, access: route.Access, ready: route.Ready, gate: g, handle: route.Handle})
+				router.routes = append(router.routes, claimed{group: group, method: route.Method, segments: strings.Split(route.Path, "/"), except: route.Except, where: route.Where, access: route.Access, ready: route.Ready, reason: route.ReadyReason, count: route.Count, inspect: route.Inspect, gate: g, handle: route.Handle})
 			}
+		}
+		if reason, ready := readiness(ctx, kernel.store, routes, group); !ready {
+			g.state.Store(readinessProxied)
+			disabled = append(disabled, Disabled{Group: group, Reason: reason, Waiting: true})
+		} else {
+			g.state.Store(readinessNative)
 		}
 	}
 	return router, disabled, nil
+}
+
+func readiness(ctx context.Context, q store.Querier, routes []Route, group string) (string, bool) {
+	for _, route := range routes {
+		if route.Group != group || route.Ready == nil {
+			continue
+		}
+		ready, err := route.Ready(ctx, q)
+		if err != nil || !ready {
+			return route.ReadyReason, false
+		}
+		return "", true
+	}
+	return "", true
 }
 
 func withheld(routes []Route, group string) string {
@@ -201,7 +242,7 @@ func (rt *Router) Claim(r *http.Request) (http.Handler, bool) {
 		return nil, false
 	}
 	for _, route := range rt.routes {
-		if route.method != r.Method || slices.Contains(route.except, path) {
+		if route.method != r.Method || slices.Contains(route.except, path) || (route.where != nil && !route.where(path)) {
 			continue
 		}
 		params, matched := match(route.segments, strings.Split(path, "/"))
@@ -212,13 +253,36 @@ func (rt *Router) Claim(r *http.Request) (http.Handler, bool) {
 			return nil, false
 		}
 		if route.ready != nil {
-			if ready, err := route.ready(r.Context(), rt.kernel.store); err != nil || !ready {
+			ready, err := route.ready(r.Context(), rt.kernel.store)
+			rt.note(route, err == nil && ready)
+			if err != nil || !ready {
 				return nil, false
 			}
+		}
+		if route.count != nil {
+			return rt.kernel.counted(r, route.access, route.count)
+		}
+		if route.inspect != nil {
+			return rt.kernel.inspected(r, route.access, params, route.inspect, route.handle)
 		}
 		return rt.kernel.serve(route.handle, route.access, params), true
 	}
 	return nil, false
+}
+
+func (rt *Router) note(route claimed, ready bool) {
+	next := readinessProxied
+	if ready {
+		next = readinessNative
+	}
+	if previous := route.gate.state.Swap(next); previous == next || previous == readinessUnknown {
+		return
+	}
+	if ready {
+		rt.kernel.logger.Info("route group native again", "group", route.group)
+		return
+	}
+	rt.kernel.logger.Info("route group proxied to Node for now; it goes native without a restart", "group", route.group, "reason", route.reason)
 }
 
 func match(pattern, path []string) (map[string]string, bool) {

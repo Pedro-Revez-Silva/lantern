@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -16,11 +17,13 @@ import (
 const MaxBodyBytes = 16384
 
 type Request struct {
-	HTTP    *http.Request
-	Device  string
-	Profile Profile
-	params  map[string]string
-	kernel  *Kernel
+	HTTP     *http.Request
+	Device   string
+	Profile  Profile
+	params   map[string]string
+	kernel   *Kernel
+	body     []byte
+	bodyRead bool
 }
 
 func (r *Request) Param(name string) string {
@@ -197,7 +200,10 @@ func (r *Request) WriteSession(work func(*Session) error) error {
 	return err
 }
 
-func (r *Request) ReadJSON() (any, error) {
+func (r *Request) readBody() ([]byte, error) {
+	if r.bodyRead {
+		return r.body, nil
+	}
 	if r.HTTP.ContentLength > MaxBodyBytes {
 		return nil, Fail(413, MessageTooLarge)
 	}
@@ -211,6 +217,21 @@ func (r *Request) ReadJSON() (any, error) {
 	}
 	if len(raw) > MaxBodyBytes {
 		return nil, Fail(413, MessageTooLarge)
+	}
+	r.body, r.bodyRead = raw, true
+	return raw, nil
+}
+
+func (r *Request) restoreBody() {
+	if r.bodyRead {
+		r.HTTP.Body = io.NopCloser(bytes.NewReader(r.body))
+	}
+}
+
+func (r *Request) ReadJSON() (any, error) {
+	raw, err := r.readBody()
+	if err != nil {
+		return nil, err
 	}
 	text := jsstring.DecodeStrippingBOM(raw)
 	if text == "" {
