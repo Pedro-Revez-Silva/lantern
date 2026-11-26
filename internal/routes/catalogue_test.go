@@ -192,3 +192,16 @@ func TestCataloguePageQueriesAreCheckedBeforeAnyRead(t *testing.T) {
 		t.Errorf("last page %+v", page)
 	}
 }
+
+func TestOneUnreadableTitleFailsTheWholeCatalogueLikeNode(t *testing.T) {
+	f := scopedCatalogue(t)
+	storetest.Exec(t, f.raw, "UPDATE titles SET genres='not json' WHERE id='charlie'")
+	for _, path := range []string{"/api/catalogue", "/api/catalogue/page", "/api/catalogue/facets", "/api/list"} {
+		if status, body := f.send("GET", path, ownerToken, ""); status != 500 {
+			t.Errorf("%s as the owner: %d %s", path, status, body)
+		}
+		if status, body := f.send("GET", path, memberToken, ""); status != 200 {
+			t.Errorf("%s as the member, who cannot see the title: %d %s", path, status, body)
+		}
+	}
+}
