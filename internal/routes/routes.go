@@ -15,5 +15,8 @@ func All() []api.Route {
 		{Group: "accounts", Method: http.MethodGet, Path: "manage/accounts", Tables: accountTables, Handle: managedAccounts},
 		{Group: "pairing-code", Method: http.MethodGet, Path: "tv-pairing/...code", Except: []string{"tv-pairing/status"}, Tables: pairingTables, Handle: pairingCode},
 		{Group: "taste-read", Method: http.MethodGet, Path: "recommendations/:title/feedback", Tables: feedbackTables, Handle: recommendationFeedback},
+		{Group: "issues", Method: http.MethodGet, Path: "issues", Tables: issueTables, Handle: mediaIssues},
+		{Group: "issues", Method: http.MethodPost, Path: "issues", Tables: issueTables, Handle: reportIssue},
+		{Group: "issues", Method: http.MethodPost, Path: "issues/...issue", Tables: issueTables, Handle: commentIssue},
 	}
 }

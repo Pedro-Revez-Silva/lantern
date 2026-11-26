@@ -106,3 +106,22 @@ func ParseColumn(value any) (any, error) {
 	}
 	return jsjson.Parse("")
 }
+
+func JSString(value any) string {
+	switch v := value.(type) {
+	case nil:
+		return "null"
+	case string:
+		return v
+	case bool:
+		if v {
+			return "true"
+		}
+		return "false"
+	case float64:
+		return jsjson.FormatNumber(v)
+	case jsjson.Uint8Array:
+		return blobText(v)
+	}
+	return ""
+}
