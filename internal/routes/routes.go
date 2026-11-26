@@ -13,5 +13,6 @@ func All() []api.Route {
 		{Group: "household", Method: http.MethodGet, Path: "household", Tables: householdTables, Handle: household},
 		{Group: "history", Method: http.MethodGet, Path: "history", Tables: historyTables, Handle: viewingHistory},
 		{Group: "accounts", Method: http.MethodGet, Path: "manage/accounts", Tables: accountTables, Handle: managedAccounts},
+		{Group: "pairing-code", Method: http.MethodGet, Path: "tv-pairing/...code", Except: []string{"tv-pairing/status"}, Tables: pairingTables, Handle: pairingCode},
 	}
 }
