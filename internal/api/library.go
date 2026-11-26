@@ -1,0 +1,187 @@
+package api
+
+import (
+	"database/sql"
+	"errors"
+	"slices"
+	"strings"
+
+	"lantern/internal/jsjson"
+	"lantern/internal/store"
+)
+
+const MessageTitleUnavailable = "This title is not available for this profile."
+
+type libraryScope struct {
+	resolved     bool
+	restricted   bool
+	allowed      []string
+	consolidated bool
+}
+
+func (s *Scope) tablePresent(name string) (bool, error) {
+	var found any
+	err := s.QueryRow("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", name).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func (s *Scope) libraryScope() (*libraryScope, error) {
+	if s.scope.resolved {
+		return &s.scope, nil
+	}
+	consolidated, err := s.tablePresent("title_redirects")
+	if err != nil {
+		return nil, err
+	}
+	restricted, allowed, err := s.allowedLibraries()
+	if err != nil {
+		return nil, err
+	}
+	s.scope = libraryScope{resolved: true, restricted: restricted, allowed: allowed, consolidated: consolidated}
+	return &s.scope, nil
+}
+
+func (s *Scope) allowedLibraries() (bool, []string, error) {
+	present, err := s.tablePresent("library_access_scopes")
+	if err != nil || !present {
+		return false, nil, err
+	}
+	var owner store.Value
+	err = s.QueryRow("SELECT account_id FROM profiles WHERE id=?", s.Profile.ID).Scan(&owner)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, []string{}, nil
+	}
+	if err != nil {
+		return false, nil, err
+	}
+	rows, err := s.Query(`SELECT libraries FROM library_access_scopes
+     WHERE libraries IS NOT NULL
+       AND ((subject='profile' AND subject_id=?) OR (subject='account' AND subject_id=?))`, s.Profile.ID, owner.JS())
+	if err != nil {
+		return false, nil, err
+	}
+	defer rows.Close()
+	var lists [][]string
+	for rows.Next() {
+		var libraries store.Value
+		if err := rows.Scan(&libraries); err != nil {
+			return false, nil, err
+		}
+		list, err := parseLibraries(libraries.JS())
+		if err != nil {
+			return false, nil, err
+		}
+		lists = append(lists, list)
+	}
+	if err := rows.Err(); err != nil || len(lists) == 0 {
+		return false, nil, err
+	}
+	var allowed []string
+	for _, library := range lists[0] {
+		everywhere := true
+		for _, other := range lists[1:] {
+			everywhere = everywhere && slices.Contains(other, library)
+		}
+		if everywhere && !slices.Contains(allowed, library) {
+			allowed = append(allowed, library)
+		}
+	}
+	return true, append([]string{}, allowed...), nil
+}
+
+func parseLibraries(value any) ([]string, error) {
+	parsed, err := ParseColumn(value)
+	if err != nil {
+		return nil, err
+	}
+	items, ok := parsed.([]any)
+	if !ok {
+		return []string{}, nil
+	}
+	libraries := []string{}
+	for _, item := range items {
+		if library, ok := item.(string); ok {
+			libraries = append(libraries, library)
+		}
+	}
+	return libraries, nil
+}
+
+func (s *Scope) TitleScopeSQL(alias string) (string, []any, error) {
+	scope, err := s.libraryScope()
+	if err != nil {
+		return "", nil, err
+	}
+	clause := "1"
+	if scope.consolidated {
+		clause = "NOT EXISTS (SELECT 1 FROM title_redirects consolidated WHERE consolidated.old_id=" + alias + ".id)"
+	}
+	if !scope.restricted {
+		return clause, nil, nil
+	}
+	encoded, err := jsjson.Marshal(scope.allowed)
+	if err != nil {
+		return "", nil, err
+	}
+	clause += strings.NewReplacer("ALIAS", alias).Replace(` AND NOT (EXISTS (SELECT 1 FROM files scope_file WHERE scope_file.title_id=ALIAS.id) AND NOT EXISTS (
+          SELECT 1 FROM files scope_file WHERE scope_file.title_id=ALIAS.id
+          AND scope_file.library_id IN (SELECT value FROM json_each(?))))`)
+	return clause, []any{string(encoded)}, nil
+}
+
+func (s *Scope) AgeAllows(ageRating store.Value) bool {
+	if s.Profile.AgeLimit == nil {
+		return true
+	}
+	return !ageRating.IsNull() && Number(ageRating.JS()) <= Number(s.Profile.AgeLimit)
+}
+
+func (s *Scope) LibraryAllows(titleID any) (bool, error) {
+	clause, params, err := s.TitleScopeSQL("t")
+	if err != nil {
+		return false, err
+	}
+	var found any
+	err = s.QueryRow("SELECT 1 FROM (SELECT ? AS id) t WHERE "+clause, append([]any{titleID}, params...)...).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func (s *Scope) Visible(titleID any, ageRating store.Value) (bool, error) {
+	if !s.AgeAllows(ageRating) {
+		return false, nil
+	}
+	return s.LibraryAllows(titleID)
+}
+
+type Title struct {
+	ID        string
+	Name      store.Value
+	AgeRating store.Value
+}
+
+func (s *Scope) TitleRow(titleID string) (Title, error) {
+	var title Title
+	var id store.Value
+	err := s.QueryRow("SELECT id,name,age_rating FROM titles WHERE id=?", titleID).Scan(&id, &title.Name, &title.AgeRating)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Title{}, Fail(404, MessageTitleUnavailable)
+	}
+	if err != nil {
+		return Title{}, err
+	}
+	title.ID, _ = id.Text()
+	visible, err := s.Visible(id.JS(), title.AgeRating)
+	if err != nil {
+		return Title{}, err
+	}
+	if !visible {
+		return Title{}, Fail(404, MessageTitleUnavailable)
+	}
+	return title, nil
+}

@@ -10,10 +10,13 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-//go:generate go run ./schemadump -out testdata/schema.sql
+//go:generate go run ./schemadump -out testdata/schema.sql -lazy testdata/lazy-schema.sql
 
 //go:embed testdata/schema.sql
 var NodeSchema string
+
+//go:embed testdata/lazy-schema.sql
+var NodeFirstUseSchema string
 
 func NewDatabase(t testing.TB) string {
 	t.Helper()
@@ -48,5 +51,14 @@ func ExecConn(t testing.TB, conn *sql.Conn, statement string, args ...any) {
 	t.Helper()
 	if _, err := conn.ExecContext(context.Background(), statement, args...); err != nil {
 		t.Fatalf("%s: %v", statement, err)
+	}
+}
+
+func CreateFirstUseTables(t testing.TB, db *sql.DB) {
+	t.Helper()
+	for _, statement := range []string{"BEGIN", NodeFirstUseSchema, "COMMIT"} {
+		if _, err := db.Exec(statement); err != nil {
+			t.Fatalf("creating the tables Node makes on first use: %v", err)
+		}
 	}
 }

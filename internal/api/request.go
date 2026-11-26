@@ -44,6 +44,7 @@ type Scope struct {
 	ctx     context.Context
 	q       store.Querier
 	kernel  *Kernel
+	scope   libraryScope
 }
 
 func (s *Scope) Context() context.Context {

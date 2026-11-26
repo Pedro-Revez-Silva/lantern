@@ -19,15 +19,16 @@ import (
 
 func main() {
 	repository := flag.String("repository", "../../..", "Lantern repository root, where scripts/serve.mjs and dist/ live")
-	out := flag.String("out", "testdata/schema.sql", "file to write the schema to")
+	out := flag.String("out", "testdata/schema.sql", "file to write the schema Node creates at boot to")
+	lazy := flag.String("lazy", "testdata/lazy-schema.sql", "file to write the tables Node creates on first use, for the features native routes touch")
 	flag.Parse()
-	if err := run(*repository, *out); err != nil {
+	if err := run(*repository, *out, *lazy); err != nil {
 		fmt.Fprintf(os.Stderr, "schemadump: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func run(repository, out string) error {
+func run(repository, out, lazy string) error {
 	root, err := filepath.Abs(repository)
 	if err != nil {
 		return err
@@ -41,11 +42,37 @@ func run(repository, out string) error {
 	if err := bootNode(root, scratch, database); err != nil {
 		return err
 	}
-	schema, err := dump(database)
+	boot, err := dump(database, nil)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(out, []byte(schema), 0o644)
+	if err := createOnFirstUse(root, database); err != nil {
+		return err
+	}
+	later, err := dump(database, boot.names)
+	if err != nil {
+		return err
+	}
+	return errors.Join(os.WriteFile(out, []byte(boot.text), 0o644), os.WriteFile(lazy, []byte(later.text), 0o644))
+}
+
+const firstUse = `
+const [root, database] = process.argv.slice(1)
+const load = (file) => import(root + '/src/server/' + file)
+const { Store } = await load('store.ts')
+const store = new Store(database, { demo: false })
+;(await load('library-access.ts')).ensureLibraryAccessSchema(store)
+;(await load('title-consolidation.ts')).ensureTitleConsolidationSchema(store)
+;(await load('watch-later-ledger.ts')).ensureWatchLaterLedger(store)
+;(await load('seerr-watchlist.ts')).ensureSeerrWatchlistSchema(store)
+store.close()
+`
+
+func createOnFirstUse(root, database string) error {
+	command := exec.Command("node", "--input-type=module", "-e", firstUse, root, database)
+	command.Dir = root
+	command.Stdout, command.Stderr = os.Stderr, os.Stderr
+	return command.Run()
 }
 
 func freePort() (int, error) {
@@ -116,25 +143,36 @@ func waitForHealth(port int, exited <-chan error) error {
 	return errors.New("node did not answer /api/health within 60 seconds")
 }
 
-func dump(database string) (string, error) {
+type schema struct {
+	text  string
+	names map[string]bool
+}
+
+func dump(database string, skip map[string]bool) (schema, error) {
 	s, err := store.Open(database)
 	if err != nil {
-		return "", err
+		return schema{}, err
 	}
 	defer s.Close()
 	rows, err := s.Query(context.Background(), "SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY rowid")
 	if err != nil {
-		return "", err
+		return schema{}, err
 	}
 	defer rows.Close()
-	var schema strings.Builder
+	result := schema{names: map[string]bool{}}
+	var text strings.Builder
 	for rows.Next() {
 		var name, statement string
 		if err := rows.Scan(&name, &statement); err != nil {
-			return "", err
+			return schema{}, err
 		}
-		schema.WriteString(strings.TrimSpace(statement))
-		schema.WriteString(";\n")
+		result.names[name] = true
+		if skip[name] {
+			continue
+		}
+		text.WriteString(strings.TrimSpace(statement))
+		text.WriteString(";\n")
 	}
-	return schema.String(), rows.Err()
+	result.text = text.String()
+	return result, rows.Err()
 }
