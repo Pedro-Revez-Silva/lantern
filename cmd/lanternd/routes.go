@@ -44,10 +44,14 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 		return nil, func() {}, nil
 	}
 	for _, group := range disabled {
-		logger.Warn("route group proxied to Node: Node has not created what it needs yet", "group", group.Group, "missing", strings.Join(group.Missing, ", "))
+		if group.Waiting {
+			logger.Info("route group proxied to Node until Node creates what it needs; it goes native without a restart", "group", group.Group, "missing", strings.Join(group.Missing, ", "))
+			continue
+		}
+		logger.Warn("route group proxied to Node: the kernel's own tables are missing", "group", group.Group, "missing", strings.Join(group.Missing, ", "))
 	}
 	version, _ := db.SQLiteVersion(ctx)
-	logger.Info("native routes", "groups", strings.Join(router.Enabled(), ","), "available", strings.Join(api.Groups(all), ","), "LANTERN_NATIVE_ROUTES", cfg.NativeRoutes.String(), "database", db.Path(), "sqlite", version, "demo", cfg.Demo, "write_wait", cfg.WriteWait, "write_queue", cfg.WriteQueue)
+	logger.Info("native routes", "groups", strings.Join(router.Enabled(), ","), "waiting", strings.Join(router.Waiting(), ","), "available", strings.Join(api.Groups(all), ","), "LANTERN_NATIVE_ROUTES", cfg.NativeRoutes.String(), "database", db.Path(), "sqlite", version, "demo", cfg.Demo, "write_wait", cfg.WriteWait, "write_queue", cfg.WriteQueue)
 	return router, func() { db.Close() }, nil
 }
 

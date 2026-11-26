@@ -75,10 +75,10 @@ type Handler func(*Request) (Response, error)
 
 var lanternAuthorization = regexp.MustCompile(`^Lantern(?:Device|Pair) `)
 
-func (k *Kernel) serve(handle Handler) http.Handler {
+func (k *Kernel) serve(handle Handler, params map[string]string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		authorization, _ := header(r, "Authorization")
-		response, err := k.run(r, handle)
+		response, err := k.run(r, handle, params)
 		if err != nil {
 			response = k.failure(r, err)
 		}
@@ -86,7 +86,7 @@ func (k *Kernel) serve(handle Handler) http.Handler {
 	})
 }
 
-func (k *Kernel) run(r *http.Request, handle Handler) (Response, error) {
+func (k *Kernel) run(r *http.Request, handle Handler, params map[string]string) (Response, error) {
 	ctx := r.Context()
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		if err := k.checkMutation(ctx, r); err != nil {
@@ -103,7 +103,7 @@ func (k *Kernel) run(r *http.Request, handle Handler) (Response, error) {
 	if err := expectProfile(r, current); err != nil {
 		return Response{}, err
 	}
-	return handle(&Request{HTTP: r, Device: device, Profile: current, kernel: k})
+	return handle(&Request{HTTP: r, Device: device, Profile: current, params: params, kernel: k})
 }
 
 func (k *Kernel) checkMutation(ctx context.Context, r *http.Request) error {

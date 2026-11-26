@@ -6,6 +6,9 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	"lantern/internal/nodepath"
 	"lantern/internal/store"
@@ -15,6 +18,7 @@ type Route struct {
 	Group  string
 	Method string
 	Path   string
+	Except []string
 	Tables []store.Table
 	Handle Handler
 }
@@ -62,20 +66,57 @@ func (s Selection) includes(group string) bool {
 
 type Router struct {
 	kernel  *Kernel
-	routes  map[string]http.Handler
+	routes  []claimed
 	enabled []string
+	waiting []string
+}
+
+type claimed struct {
+	method   string
+	segments []string
+	except   []string
+	gate     *gate
+	handle   Handler
+}
+
+type gate struct {
+	store   *store.Store
+	tables  []store.Table
+	ready   atomic.Bool
+	mu      sync.Mutex
+	checked time.Time
+}
+
+const recheckInterval = time.Second
+
+func (g *gate) open(ctx context.Context) bool {
+	if g.ready.Load() {
+		return true
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.ready.Load() || time.Since(g.checked) < recheckInterval {
+		return g.ready.Load()
+	}
+	g.checked = time.Now()
+	missing, err := g.store.Missing(ctx, g.tables)
+	if err == nil && len(missing) == 0 {
+		g.ready.Store(true)
+	}
+	return g.ready.Load()
 }
 
 type Disabled struct {
 	Group   string
 	Missing []string
+	Waiting bool
 }
 
 func NewRouter(ctx context.Context, kernel *Kernel, routes []Route, selection Selection) (*Router, []Disabled, error) {
 	if err := selection.Validate(routes); err != nil {
 		return nil, nil, err
 	}
-	router := &Router{kernel: kernel, routes: map[string]http.Handler{}}
+	router := &Router{kernel: kernel}
 	var disabled []Disabled
 	kernelMissing, err := kernel.store.Missing(ctx, KernelTables)
 	if err != nil {
@@ -85,26 +126,32 @@ func NewRouter(ctx context.Context, kernel *Kernel, routes []Route, selection Se
 		if !selection.includes(group) {
 			continue
 		}
-		missing := slices.Clone(kernelMissing)
+		if len(kernelMissing) > 0 {
+			disabled = append(disabled, Disabled{Group: group, Missing: kernelMissing})
+			continue
+		}
+		g := &gate{store: kernel.store}
 		for _, route := range routes {
-			if route.Group != group {
-				continue
+			if route.Group == group {
+				g.tables = append(g.tables, route.Tables...)
 			}
-			own, err := kernel.store.Missing(ctx, route.Tables)
-			if err != nil {
-				return nil, nil, err
-			}
-			missing = append(missing, own...)
+		}
+		missing, err := kernel.store.Missing(ctx, g.tables)
+		if err != nil {
+			return nil, nil, err
 		}
 		if len(missing) > 0 {
 			slices.Sort(missing)
-			disabled = append(disabled, Disabled{Group: group, Missing: slices.Compact(missing)})
-			continue
+			disabled = append(disabled, Disabled{Group: group, Missing: slices.Compact(missing), Waiting: true})
+			router.waiting = append(router.waiting, group)
+			g.checked = time.Now()
+		} else {
+			g.ready.Store(true)
+			router.enabled = append(router.enabled, group)
 		}
-		router.enabled = append(router.enabled, group)
 		for _, route := range routes {
 			if route.Group == group {
-				router.routes[route.Method+" "+route.Path] = kernel.serve(route.Handle)
+				router.routes = append(router.routes, claimed{method: route.Method, segments: strings.Split(route.Path, "/"), except: route.Except, gate: g, handle: route.Handle})
 			}
 		}
 	}
@@ -115,11 +162,54 @@ func (rt *Router) Enabled() []string {
 	return rt.enabled
 }
 
+func (rt *Router) Waiting() []string {
+	return rt.waiting
+}
+
 func (rt *Router) Claim(r *http.Request) (http.Handler, bool) {
 	path, ok := nodepath.APIPath(nodepath.Pathname(r))
 	if !ok {
 		return nil, false
 	}
-	handler, ok := rt.routes[r.Method+" "+path]
-	return handler, ok
+	for _, route := range rt.routes {
+		if route.method != r.Method || slices.Contains(route.except, path) {
+			continue
+		}
+		params, matched := match(route.segments, strings.Split(path, "/"))
+		if !matched {
+			continue
+		}
+		if !route.gate.open(r.Context()) {
+			return nil, false
+		}
+		return rt.kernel.serve(route.handle, params), true
+	}
+	return nil, false
+}
+
+func match(pattern, path []string) (map[string]string, bool) {
+	params := map[string]string{}
+	for i, segment := range pattern {
+		switch {
+		case segment == "*" && i == len(pattern)-1:
+			return params, len(path) >= i
+		case strings.HasPrefix(segment, "...") && i == len(pattern)-1:
+			rest := strings.Join(path[min(i, len(path)):], "/")
+			if len(path) <= i || rest == "" {
+				return nil, false
+			}
+			params[segment[3:]] = rest
+			return params, true
+		case i >= len(path):
+			return nil, false
+		case strings.HasPrefix(segment, ":"):
+			if path[i] == "" {
+				return nil, false
+			}
+			params[segment[1:]] = path[i]
+		case segment != path[i]:
+			return nil, false
+		}
+	}
+	return params, len(path) == len(pattern)
 }

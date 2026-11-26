@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -503,20 +504,63 @@ func TestRouteSelectionSwitchesGroupsOff(t *testing.T) {
 	}
 }
 
-func TestGroupsWhoseTablesNodeHasNotCreatedAreProxied(t *testing.T) {
+func TestGroupsWhoseTablesNodeHasNotCreatedGoNativeOnceNodeCreatesThem(t *testing.T) {
 	f := newFixture(t)
 	routes := append(probeRoutes(), Route{Group: "lazy", Method: http.MethodGet, Path: "lazy", Tables: []store.Table{
-		{Name: "not_created_yet"}, {Name: "profiles", Columns: []string{"id", "column_from_the_future"}},
-	}, Handle: func(*Request) (Response, error) { return JSON(nil), nil }})
+		{Name: "created_later", Columns: []string{"id"}},
+	}, Handle: func(*Request) (Response, error) { return JSON("native"), nil }})
 	router, disabled, err := NewRouter(t.Context(), f.kernel, routes, Selection{All: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(disabled) != 1 || disabled[0].Group != "lazy" || strings.Join(disabled[0].Missing, "|") != "column profiles.column_from_the_future|table not_created_yet" {
+	if len(disabled) != 1 || disabled[0].Group != "lazy" || !disabled[0].Waiting || strings.Join(disabled[0].Missing, "|") != "table created_later" {
 		t.Fatalf("disabled %+v", disabled)
 	}
-	if strings.Join(router.Enabled(), ",") != "probe,body" {
-		t.Fatalf("enabled %v", router.Enabled())
+	if strings.Join(router.Enabled(), ",") != "probe,body" || strings.Join(router.Waiting(), ",") != "lazy" {
+		t.Fatalf("enabled %v, waiting %v", router.Enabled(), router.Waiting())
+	}
+	claims := func() bool {
+		request, _ := http.NewRequest(http.MethodGet, "http://lantern.test/api/lazy", nil)
+		_, ok := router.Claim(request)
+		return ok
+	}
+	if claims() {
+		t.Fatal("a group whose table is missing was claimed")
+	}
+	storetest.Exec(t, f.raw, "CREATE TABLE created_later (id TEXT)")
+	if claims() {
+		t.Fatal("the group was re-checked before the interval passed")
+	}
+	time.Sleep(recheckInterval + 50*time.Millisecond)
+	if !claims() || !claims() {
+		t.Fatal("the group did not go native once Node created its table")
+	}
+}
+
+func TestPathPatternsFollowNodeDispatch(t *testing.T) {
+	cases := []struct {
+		pattern string
+		path    string
+		params  map[string]string
+	}{
+		{"favorites/:title/*", "favorites/x", map[string]string{"title": "x"}},
+		{"favorites/:title/*", "favorites/x/extra/more", map[string]string{"title": "x"}},
+		{"favorites/:title/*", "favorites//x", nil},
+		{"favorites/:title/*", "favorites", nil},
+		{"recommendations/:title/feedback", "recommendations/x/feedback", map[string]string{"title": "x"}},
+		{"recommendations/:title/feedback", "recommendations/x/feedback/y", nil},
+		{"recommendations/:title/feedback", "recommendations//feedback", nil},
+		{"issues/...issue", "issues/a/b", map[string]string{"issue": "a/b"}},
+		{"issues/...issue", "issues//x", map[string]string{"issue": "/x"}},
+		{"issues/...issue", "issues", nil},
+		{"history", "history", map[string]string{}},
+		{"history", "history/x", nil},
+	}
+	for _, c := range cases {
+		params, ok := match(strings.Split(c.pattern, "/"), strings.Split(c.path, "/"))
+		if ok != (c.params != nil) || (ok && fmt.Sprint(params) != fmt.Sprint(c.params)) {
+			t.Errorf("%s against %s: %v %v, want %v", c.pattern, c.path, params, ok, c.params)
+		}
 	}
 }
 

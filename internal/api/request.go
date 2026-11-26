@@ -18,7 +18,12 @@ type Request struct {
 	HTTP    *http.Request
 	Device  string
 	Profile Profile
+	params  map[string]string
 	kernel  *Kernel
+}
+
+func (r *Request) Param(name string) string {
+	return r.params[name]
 }
 
 func (r *Request) Context() context.Context {
