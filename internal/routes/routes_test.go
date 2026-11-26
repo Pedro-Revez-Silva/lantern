@@ -15,6 +15,7 @@ import (
 	"lantern/internal/api"
 	"lantern/internal/config"
 	"lantern/internal/frontdoor"
+	"lantern/internal/media"
 	"lantern/internal/nodeenv"
 	"lantern/internal/origin"
 	"lantern/internal/store"
@@ -42,6 +43,10 @@ func newFixture(t *testing.T) *fixture {
 
 func newFixtureWith(t *testing.T, env nodeenv.Options) *fixture {
 	t.Helper()
+	if env.Media == (media.Options{}) {
+		root := t.TempDir()
+		env.Media = media.Options{PlaybackCacheRoot: root + "/cache/vod", LiveCacheRoot: root + "/cache/live"}
+	}
 	path := storetest.NewDatabase(t)
 	f := &fixture{t: t, raw: storetest.Raw(t, path)}
 	storetest.CreateFirstUseTables(t, f.raw)

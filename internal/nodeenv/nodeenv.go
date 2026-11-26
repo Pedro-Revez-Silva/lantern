@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"lantern/internal/jsstring"
+	"lantern/internal/media"
 )
 
 type Options struct {
@@ -16,6 +17,7 @@ type Options struct {
 	SecureCookies        bool
 	SingleSignOnDefined  bool
 	Compat               Compat
+	Media                media.Options
 }
 
 type Compat struct {
@@ -46,6 +48,7 @@ func Load(lookup func(string) (string, bool)) Options {
 		AcquisitionReady:     len(acquisitionMissing(text)) == 0,
 		SecureCookies:        text("LANTERN_SECURE_COOKIES") == "true",
 		SingleSignOnDefined:  singleSignOn,
+		Media:                media.LoadOptions(lookup),
 		Compat: Compat{
 			Defined:        compat,
 			Enabled:        enabled,

@@ -89,3 +89,20 @@ func unhex(c byte) byte {
 	}
 	return c - '0'
 }
+
+type QueryPair struct {
+	Key, Value string
+}
+
+func (r *Request) QueryPairs() []QueryPair {
+	query, _, _ := strings.Cut(r.HTTP.URL.RawQuery, "#")
+	var pairs []QueryPair
+	for _, pair := range strings.Split(latin1(query), "&") {
+		if pair == "" {
+			continue
+		}
+		key, value, _ := strings.Cut(pair, "=")
+		pairs = append(pairs, QueryPair{formDecode(key), formDecode(value)})
+	}
+	return pairs
+}
