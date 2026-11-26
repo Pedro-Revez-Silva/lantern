@@ -27,7 +27,7 @@ console.log(JSON.stringify({
 `
 
 function run(lang: string) {
-  const env = { ...process.env, LANG: lang }
+  const env: Record<string, string | undefined> = { ...process.env, LANG: lang }
   delete env.LC_ALL
   delete env.LC_CTYPE
   delete env.LC_COLLATE
