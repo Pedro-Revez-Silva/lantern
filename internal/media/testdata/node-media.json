@@ -1,0 +1,1681 @@
+{
+ "node": "v24.22.3",
+ "variants": {
+  "plain": {
+   "libraries": {
+    "error": null,
+    "libraries": [
+     {
+      "id": "films",
+      "kind": "movies",
+      "legacy": false,
+      "path": "$ROOT/lib/films",
+      "physical": "$ROOT/lib/films",
+      "online": true,
+      "problem": null,
+      "exclusions": []
+     },
+     {
+      "id": "films2",
+      "kind": "movies",
+      "legacy": false,
+      "path": "$ROOT/lib/films2",
+      "physical": "$ROOT/lib/films2",
+      "online": true,
+      "problem": null,
+      "exclusions": []
+     },
+     {
+      "id": "linked",
+      "kind": "series",
+      "legacy": false,
+      "path": "$ROOT/lib/linked-root",
+      "physical": "$ROOT/lib/films20",
+      "online": true,
+      "problem": null,
+      "exclusions": []
+     },
+     {
+      "id": "ov-outer",
+      "kind": "mixed",
+      "legacy": false,
+      "path": "$ROOT/lib/ov",
+      "physical": "$ROOT/lib/ov",
+      "online": true,
+      "problem": "This library folder overlaps another configured library.",
+      "exclusions": []
+     },
+     {
+      "id": "ov-inner",
+      "kind": "mixed",
+      "legacy": false,
+      "path": "$ROOT/lib/ov/inner",
+      "physical": "$ROOT/lib/ov/inner",
+      "online": true,
+      "problem": "This library folder overlaps another configured library.",
+      "exclusions": []
+     },
+     {
+      "id": "offline",
+      "kind": "movies",
+      "legacy": false,
+      "path": "$ROOT/lib/offline-link",
+      "physical": null,
+      "online": false,
+      "problem": null,
+      "exclusions": []
+     },
+     {
+      "id": "notdir",
+      "kind": "movies",
+      "legacy": false,
+      "path": "$ROOT/lib/notdir",
+      "physical": null,
+      "online": false,
+      "problem": null,
+      "exclusions": []
+     }
+    ]
+   },
+   "authorized": [
+    "$ROOT/lib/films",
+    "$ROOT/lib/films2",
+    "$ROOT/lib/films20"
+   ],
+   "denied": [
+    "$ROOT/quarantine",
+    "$ROOT/cache/vod",
+    "$ROOT/cache/live",
+    "$ROOT/recordings"
+   ],
+   "cases": [
+    {
+     "path": "lib/films/good.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "mediaPath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "readable": true
+    },
+    {
+     "path": "lib/films/unreadable.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/unreadable.mp4"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/dir.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/dir.mp4"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/link-good.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "mediaPath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "readable": true
+    },
+    {
+     "path": "lib/films/link-abs.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "mediaPath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "readable": true
+    },
+    {
+     "path": "lib/films/link-unreadable.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/unreadable.mp4"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/dangling.mp4",
+     "realpath": {
+      "status": null,
+      "message": "ENOENT: no such file or directory, stat '/fixtures/media/lib/films/dangling.mp4'",
+      "code": "ENOENT"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/loop-a",
+     "realpath": {
+      "status": null,
+      "message": "ELOOP: too many symbolic links encountered, stat '/fixtures/media/lib/films/loop-a'",
+      "code": "ELOOP"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/link-out.mp4",
+     "realpath": {
+      "ok": "$ROOT/outside/x.mp4"
+     },
+     "mediaPath": {
+      "status": 403,
+      "message": "The file is outside the configured library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/link-cache.mp4",
+     "realpath": {
+      "ok": "$ROOT/cache/vod/in-cache.mp4"
+     },
+     "mediaPath": {
+      "status": 403,
+      "message": "The file is outside the configured library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/link-quarantine.mp4",
+     "realpath": {
+      "ok": "$ROOT/quarantine/q.mp4"
+     },
+     "mediaPath": {
+      "status": 403,
+      "message": "The file is outside the configured library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/link-films2.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films2/other.mp4"
+     },
+     "mediaPath": {
+      "ok": "$ROOT/lib/films2/other.mp4"
+     },
+     "readable": true
+    },
+    {
+     "path": "lib/films/link-to-file-dir/child",
+     "realpath": {
+      "status": null,
+      "message": "ENOTDIR: not a directory, lstat '/fixtures/media/lib/films/file.mp4/child'",
+      "code": "ENOTDIR"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/file.mp4/child",
+     "realpath": {
+      "status": null,
+      "message": "ENOTDIR: not a directory, lstat '/fixtures/media/lib/films/file.mp4/child'",
+      "code": "ENOTDIR"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/good.mp4/",
+     "realpath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "mediaPath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "readable": true
+    },
+    {
+     "path": "lib/films//good.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "mediaPath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "readable": true
+    },
+    {
+     "path": "lib/films/sub/../good.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "mediaPath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "readable": true
+    },
+    {
+     "path": "lib/films/./good.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "mediaPath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "readable": true
+    },
+    {
+     "path": "lib/films/sub/nested.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/sub/nested.mp4"
+     },
+     "mediaPath": {
+      "ok": "$ROOT/lib/films/sub/nested.mp4"
+     },
+     "readable": true
+    },
+    {
+     "path": "lib/films/link-dir/nested.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/sub/nested.mp4"
+     },
+     "mediaPath": {
+      "ok": "$ROOT/lib/films/sub/nested.mp4"
+     },
+     "readable": true
+    },
+    {
+     "path": "lib/films/chain-1.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "mediaPath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "readable": true
+    },
+    {
+     "path": "lib/films/held.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/held.mp4"
+     },
+     "mediaPath": {
+      "ok": "$ROOT/lib/films/held.mp4"
+     },
+     "readable": true
+    },
+    {
+     "path": "lib/films/held-by-identity.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/held-by-identity.mp4"
+     },
+     "mediaPath": {
+      "ok": "$ROOT/lib/films/held-by-identity.mp4"
+     },
+     "readable": true
+    },
+    {
+     "path": "lib/films/hardlink.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/hardlink.mp4"
+     },
+     "mediaPath": {
+      "ok": "$ROOT/lib/films/hardlink.mp4"
+     },
+     "readable": true
+    },
+    {
+     "path": "lib/films/missing.mp4",
+     "realpath": {
+      "status": null,
+      "message": "ENOENT: no such file or directory, lstat '/fixtures/media/lib/films/missing.mp4'",
+      "code": "ENOENT"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films2/other.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films2/other.mp4"
+     },
+     "mediaPath": {
+      "ok": "$ROOT/lib/films2/other.mp4"
+     },
+     "readable": true
+    },
+    {
+     "path": "lib/films20/prefix.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films20/prefix.mp4"
+     },
+     "mediaPath": {
+      "ok": "$ROOT/lib/films20/prefix.mp4"
+     },
+     "readable": true
+    },
+    {
+     "path": "lib/linked-root/prefix.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films20/prefix.mp4"
+     },
+     "mediaPath": {
+      "ok": "$ROOT/lib/films20/prefix.mp4"
+     },
+     "readable": true
+    },
+    {
+     "path": "lib/ov/outer.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/ov/outer.mp4"
+     },
+     "mediaPath": {
+      "status": 403,
+      "message": "The file is outside the configured library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/ov/inner/inner.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/ov/inner/inner.mp4"
+     },
+     "mediaPath": {
+      "status": 403,
+      "message": "The file is outside the configured library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "outside/x.mp4",
+     "realpath": {
+      "ok": "$ROOT/outside/x.mp4"
+     },
+     "mediaPath": {
+      "status": 403,
+      "message": "The file is outside the configured library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "cache/vod/in-cache.mp4",
+     "realpath": {
+      "ok": "$ROOT/cache/vod/in-cache.mp4"
+     },
+     "mediaPath": {
+      "status": 403,
+      "message": "The file is outside the configured library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "recordings/rec.mp4",
+     "realpath": {
+      "ok": "$ROOT/recordings/rec.mp4"
+     },
+     "mediaPath": {
+      "status": 403,
+      "message": "The file is outside the configured library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "quarantine/q.mp4",
+     "realpath": {
+      "ok": "$ROOT/quarantine/q.mp4"
+     },
+     "mediaPath": {
+      "status": 403,
+      "message": "The file is outside the configured library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "downloads/d.mp4",
+     "realpath": {
+      "ok": "$ROOT/downloads/d.mp4"
+     },
+     "mediaPath": {
+      "ok": "$ROOT/downloads/d.mp4"
+     },
+     "readable": true
+    },
+    {
+     "path": "downloads/link-films.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "mediaPath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "readable": true
+    },
+    {
+     "path": "lib/films/good.mp4\u0000x",
+     "realpath": {
+      "status": null,
+      "message": "The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received '/fixtures/media/lib/films/good.mp4\\x00x'",
+      "code": "ERR_INVALID_ARG_VALUE"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "",
+     "realpath": {
+      "ok": "$ROOT"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/..",
+     "realpath": {
+      "ok": "$ROOT/lib"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib",
+     "realpath": {
+      "ok": "$ROOT/lib"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    }
+   ]
+  },
+  "availability-only": {
+   "libraries": {
+    "error": null,
+    "libraries": [
+     {
+      "id": "films",
+      "kind": "movies",
+      "legacy": false,
+      "path": "$ROOT/lib/films",
+      "physical": "$ROOT/lib/films",
+      "online": true,
+      "problem": null,
+      "exclusions": []
+     },
+     {
+      "id": "films2",
+      "kind": "movies",
+      "legacy": false,
+      "path": "$ROOT/lib/films2",
+      "physical": "$ROOT/lib/films2",
+      "online": true,
+      "problem": null,
+      "exclusions": []
+     },
+     {
+      "id": "linked",
+      "kind": "series",
+      "legacy": false,
+      "path": "$ROOT/lib/linked-root",
+      "physical": "$ROOT/lib/films20",
+      "online": true,
+      "problem": null,
+      "exclusions": []
+     },
+     {
+      "id": "ov-outer",
+      "kind": "mixed",
+      "legacy": false,
+      "path": "$ROOT/lib/ov",
+      "physical": "$ROOT/lib/ov",
+      "online": true,
+      "problem": "This library folder overlaps another configured library.",
+      "exclusions": []
+     },
+     {
+      "id": "ov-inner",
+      "kind": "mixed",
+      "legacy": false,
+      "path": "$ROOT/lib/ov/inner",
+      "physical": "$ROOT/lib/ov/inner",
+      "online": true,
+      "problem": "This library folder overlaps another configured library.",
+      "exclusions": []
+     },
+     {
+      "id": "offline",
+      "kind": "movies",
+      "legacy": false,
+      "path": "$ROOT/lib/offline-link",
+      "physical": null,
+      "online": false,
+      "problem": null,
+      "exclusions": []
+     },
+     {
+      "id": "notdir",
+      "kind": "movies",
+      "legacy": false,
+      "path": "$ROOT/lib/notdir",
+      "physical": null,
+      "online": false,
+      "problem": null,
+      "exclusions": []
+     }
+    ]
+   },
+   "authorized": [
+    "$ROOT/lib/films",
+    "$ROOT/lib/films2",
+    "$ROOT/lib/films20"
+   ],
+   "denied": [
+    "$ROOT/quarantine",
+    "$ROOT/cache/vod",
+    "$ROOT/cache/live",
+    "$ROOT/recordings"
+   ],
+   "cases": [
+    {
+     "path": "lib/films/good.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is unavailable while its retention review is unresolved.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/unreadable.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/unreadable.mp4"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/dir.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/dir.mp4"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/link-good.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is unavailable while its retention review is unresolved.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/link-abs.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is unavailable while its retention review is unresolved.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/link-unreadable.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/unreadable.mp4"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/dangling.mp4",
+     "realpath": {
+      "status": null,
+      "message": "ENOENT: no such file or directory, stat '/fixtures/media/lib/films/dangling.mp4'",
+      "code": "ENOENT"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/loop-a",
+     "realpath": {
+      "status": null,
+      "message": "ELOOP: too many symbolic links encountered, stat '/fixtures/media/lib/films/loop-a'",
+      "code": "ELOOP"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/link-out.mp4",
+     "realpath": {
+      "ok": "$ROOT/outside/x.mp4"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is unavailable while its retention review is unresolved.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/link-cache.mp4",
+     "realpath": {
+      "ok": "$ROOT/cache/vod/in-cache.mp4"
+     },
+     "mediaPath": {
+      "status": 403,
+      "message": "The file is outside the configured library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/link-quarantine.mp4",
+     "realpath": {
+      "ok": "$ROOT/quarantine/q.mp4"
+     },
+     "mediaPath": {
+      "status": 403,
+      "message": "The file is outside the configured library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/link-films2.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films2/other.mp4"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is unavailable while its retention review is unresolved.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/link-to-file-dir/child",
+     "realpath": {
+      "status": null,
+      "message": "ENOTDIR: not a directory, lstat '/fixtures/media/lib/films/file.mp4/child'",
+      "code": "ENOTDIR"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/file.mp4/child",
+     "realpath": {
+      "status": null,
+      "message": "ENOTDIR: not a directory, lstat '/fixtures/media/lib/films/file.mp4/child'",
+      "code": "ENOTDIR"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/good.mp4/",
+     "realpath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is unavailable while its retention review is unresolved.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films//good.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is unavailable while its retention review is unresolved.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/sub/../good.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is unavailable while its retention review is unresolved.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/./good.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is unavailable while its retention review is unresolved.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/sub/nested.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/sub/nested.mp4"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is unavailable while its retention review is unresolved.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/link-dir/nested.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/sub/nested.mp4"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is unavailable while its retention review is unresolved.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/chain-1.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is unavailable while its retention review is unresolved.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/held.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/held.mp4"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is unavailable while its retention review is unresolved.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/held-by-identity.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/held-by-identity.mp4"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is unavailable while its retention review is unresolved.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/hardlink.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/hardlink.mp4"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is unavailable while its retention review is unresolved.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/missing.mp4",
+     "realpath": {
+      "status": null,
+      "message": "ENOENT: no such file or directory, lstat '/fixtures/media/lib/films/missing.mp4'",
+      "code": "ENOENT"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films2/other.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films2/other.mp4"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is unavailable while its retention review is unresolved.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films20/prefix.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films20/prefix.mp4"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is unavailable while its retention review is unresolved.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/linked-root/prefix.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films20/prefix.mp4"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is unavailable while its retention review is unresolved.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/ov/outer.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/ov/outer.mp4"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is unavailable while its retention review is unresolved.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/ov/inner/inner.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/ov/inner/inner.mp4"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is unavailable while its retention review is unresolved.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "outside/x.mp4",
+     "realpath": {
+      "ok": "$ROOT/outside/x.mp4"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is unavailable while its retention review is unresolved.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "cache/vod/in-cache.mp4",
+     "realpath": {
+      "ok": "$ROOT/cache/vod/in-cache.mp4"
+     },
+     "mediaPath": {
+      "status": 403,
+      "message": "The file is outside the configured library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "recordings/rec.mp4",
+     "realpath": {
+      "ok": "$ROOT/recordings/rec.mp4"
+     },
+     "mediaPath": {
+      "status": 403,
+      "message": "The file is outside the configured library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "quarantine/q.mp4",
+     "realpath": {
+      "ok": "$ROOT/quarantine/q.mp4"
+     },
+     "mediaPath": {
+      "status": 403,
+      "message": "The file is outside the configured library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "downloads/d.mp4",
+     "realpath": {
+      "ok": "$ROOT/downloads/d.mp4"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is unavailable while its retention review is unresolved.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "downloads/link-films.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is unavailable while its retention review is unresolved.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/good.mp4\u0000x",
+     "realpath": {
+      "status": null,
+      "message": "The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received '/fixtures/media/lib/films/good.mp4\\x00x'",
+      "code": "ERR_INVALID_ARG_VALUE"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "",
+     "realpath": {
+      "ok": "$ROOT"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/..",
+     "realpath": {
+      "ok": "$ROOT/lib"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib",
+     "realpath": {
+      "ok": "$ROOT/lib"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    }
+   ]
+  },
+  "lifecycle": {
+   "libraries": {
+    "error": null,
+    "libraries": [
+     {
+      "id": "films",
+      "kind": "movies",
+      "legacy": false,
+      "path": "$ROOT/lib/films",
+      "physical": "$ROOT/lib/films",
+      "online": true,
+      "problem": null,
+      "exclusions": []
+     },
+     {
+      "id": "films2",
+      "kind": "movies",
+      "legacy": false,
+      "path": "$ROOT/lib/films2",
+      "physical": "$ROOT/lib/films2",
+      "online": true,
+      "problem": null,
+      "exclusions": []
+     },
+     {
+      "id": "linked",
+      "kind": "series",
+      "legacy": false,
+      "path": "$ROOT/lib/linked-root",
+      "physical": "$ROOT/lib/films20",
+      "online": true,
+      "problem": null,
+      "exclusions": []
+     },
+     {
+      "id": "ov-outer",
+      "kind": "mixed",
+      "legacy": false,
+      "path": "$ROOT/lib/ov",
+      "physical": "$ROOT/lib/ov",
+      "online": true,
+      "problem": "This library folder overlaps another configured library.",
+      "exclusions": []
+     },
+     {
+      "id": "ov-inner",
+      "kind": "mixed",
+      "legacy": false,
+      "path": "$ROOT/lib/ov/inner",
+      "physical": "$ROOT/lib/ov/inner",
+      "online": true,
+      "problem": "This library folder overlaps another configured library.",
+      "exclusions": []
+     },
+     {
+      "id": "offline",
+      "kind": "movies",
+      "legacy": false,
+      "path": "$ROOT/lib/offline-link",
+      "physical": null,
+      "online": false,
+      "problem": null,
+      "exclusions": []
+     },
+     {
+      "id": "notdir",
+      "kind": "movies",
+      "legacy": false,
+      "path": "$ROOT/lib/notdir",
+      "physical": null,
+      "online": false,
+      "problem": null,
+      "exclusions": []
+     }
+    ]
+   },
+   "authorized": [
+    "$ROOT/lib/films",
+    "$ROOT/lib/films2",
+    "$ROOT/lib/films20"
+   ],
+   "denied": [
+    "$ROOT/quarantine",
+    "$ROOT/cache/vod",
+    "$ROOT/cache/live",
+    "$ROOT/recordings"
+   ],
+   "cases": [
+    {
+     "path": "lib/films/good.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "mediaPath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "readable": true
+    },
+    {
+     "path": "lib/films/unreadable.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/unreadable.mp4"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/dir.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/dir.mp4"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/link-good.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "mediaPath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "readable": true
+    },
+    {
+     "path": "lib/films/link-abs.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "mediaPath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "readable": true
+    },
+    {
+     "path": "lib/films/link-unreadable.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/unreadable.mp4"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/dangling.mp4",
+     "realpath": {
+      "status": null,
+      "message": "ENOENT: no such file or directory, stat '/fixtures/media/lib/films/dangling.mp4'",
+      "code": "ENOENT"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/loop-a",
+     "realpath": {
+      "status": null,
+      "message": "ELOOP: too many symbolic links encountered, stat '/fixtures/media/lib/films/loop-a'",
+      "code": "ELOOP"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/link-out.mp4",
+     "realpath": {
+      "ok": "$ROOT/outside/x.mp4"
+     },
+     "mediaPath": {
+      "status": 403,
+      "message": "The file is outside the configured library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/link-cache.mp4",
+     "realpath": {
+      "ok": "$ROOT/cache/vod/in-cache.mp4"
+     },
+     "mediaPath": {
+      "status": 403,
+      "message": "The file is outside the configured library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/link-quarantine.mp4",
+     "realpath": {
+      "ok": "$ROOT/quarantine/q.mp4"
+     },
+     "mediaPath": {
+      "status": 403,
+      "message": "The file is outside the configured library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/link-films2.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films2/other.mp4"
+     },
+     "mediaPath": {
+      "ok": "$ROOT/lib/films2/other.mp4"
+     },
+     "readable": true
+    },
+    {
+     "path": "lib/films/link-to-file-dir/child",
+     "realpath": {
+      "status": null,
+      "message": "ENOTDIR: not a directory, lstat '/fixtures/media/lib/films/file.mp4/child'",
+      "code": "ENOTDIR"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/file.mp4/child",
+     "realpath": {
+      "status": null,
+      "message": "ENOTDIR: not a directory, lstat '/fixtures/media/lib/films/file.mp4/child'",
+      "code": "ENOTDIR"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/good.mp4/",
+     "realpath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "mediaPath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "readable": true
+    },
+    {
+     "path": "lib/films//good.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "mediaPath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "readable": true
+    },
+    {
+     "path": "lib/films/sub/../good.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "mediaPath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "readable": true
+    },
+    {
+     "path": "lib/films/./good.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "mediaPath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "readable": true
+    },
+    {
+     "path": "lib/films/sub/nested.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/sub/nested.mp4"
+     },
+     "mediaPath": {
+      "ok": "$ROOT/lib/films/sub/nested.mp4"
+     },
+     "readable": true
+    },
+    {
+     "path": "lib/films/link-dir/nested.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/sub/nested.mp4"
+     },
+     "mediaPath": {
+      "ok": "$ROOT/lib/films/sub/nested.mp4"
+     },
+     "readable": true
+    },
+    {
+     "path": "lib/films/chain-1.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "mediaPath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "readable": true
+    },
+    {
+     "path": "lib/films/held.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/held.mp4"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is unavailable while its retention review is unresolved.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/held-by-identity.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/held-by-identity.mp4"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is unavailable while its retention review is unresolved.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/hardlink.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/hardlink.mp4"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is unavailable while its retention review is unresolved.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/missing.mp4",
+     "realpath": {
+      "status": null,
+      "message": "ENOENT: no such file or directory, lstat '/fixtures/media/lib/films/missing.mp4'",
+      "code": "ENOENT"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films2/other.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films2/other.mp4"
+     },
+     "mediaPath": {
+      "ok": "$ROOT/lib/films2/other.mp4"
+     },
+     "readable": true
+    },
+    {
+     "path": "lib/films20/prefix.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films20/prefix.mp4"
+     },
+     "mediaPath": {
+      "ok": "$ROOT/lib/films20/prefix.mp4"
+     },
+     "readable": true
+    },
+    {
+     "path": "lib/linked-root/prefix.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films20/prefix.mp4"
+     },
+     "mediaPath": {
+      "ok": "$ROOT/lib/films20/prefix.mp4"
+     },
+     "readable": true
+    },
+    {
+     "path": "lib/ov/outer.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/ov/outer.mp4"
+     },
+     "mediaPath": {
+      "status": 403,
+      "message": "The file is outside the configured library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/ov/inner/inner.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/ov/inner/inner.mp4"
+     },
+     "mediaPath": {
+      "status": 403,
+      "message": "The file is outside the configured library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "outside/x.mp4",
+     "realpath": {
+      "ok": "$ROOT/outside/x.mp4"
+     },
+     "mediaPath": {
+      "status": 403,
+      "message": "The file is outside the configured library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "cache/vod/in-cache.mp4",
+     "realpath": {
+      "ok": "$ROOT/cache/vod/in-cache.mp4"
+     },
+     "mediaPath": {
+      "status": 403,
+      "message": "The file is outside the configured library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "recordings/rec.mp4",
+     "realpath": {
+      "ok": "$ROOT/recordings/rec.mp4"
+     },
+     "mediaPath": {
+      "status": 403,
+      "message": "The file is outside the configured library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "quarantine/q.mp4",
+     "realpath": {
+      "ok": "$ROOT/quarantine/q.mp4"
+     },
+     "mediaPath": {
+      "status": 403,
+      "message": "The file is outside the configured library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "downloads/d.mp4",
+     "realpath": {
+      "ok": "$ROOT/downloads/d.mp4"
+     },
+     "mediaPath": {
+      "ok": "$ROOT/downloads/d.mp4"
+     },
+     "readable": true
+    },
+    {
+     "path": "downloads/link-films.mp4",
+     "realpath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "mediaPath": {
+      "ok": "$ROOT/lib/films/good.mp4"
+     },
+     "readable": true
+    },
+    {
+     "path": "lib/films/good.mp4\u0000x",
+     "realpath": {
+      "status": null,
+      "message": "The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received '/fixtures/media/lib/films/good.mp4\\x00x'",
+      "code": "ERR_INVALID_ARG_VALUE"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "",
+     "realpath": {
+      "ok": "$ROOT"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib/films/..",
+     "realpath": {
+      "ok": "$ROOT/lib"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    },
+    {
+     "path": "lib",
+     "realpath": {
+      "ok": "$ROOT/lib"
+     },
+     "mediaPath": {
+      "status": 404,
+      "message": "The media file is no longer available. Rescan the library.",
+      "code": null
+     },
+     "readable": false
+    }
+   ]
+  }
+ }
+}
