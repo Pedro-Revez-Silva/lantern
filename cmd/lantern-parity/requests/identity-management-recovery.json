@@ -1,0 +1,27 @@
+{
+  "headers": [
+    {"name": "Content-Type"},
+    {"name": "Content-Length"},
+    {"name": "Cache-Control"},
+    {"name": "X-Content-Type-Options"},
+    {"name": "Access-Control-Allow-Origin"},
+    {"name": "Access-Control-Allow-Methods"},
+    {"name": "Access-Control-Allow-Headers"},
+    {"name": "Access-Control-Max-Age"},
+    {"name": "Retry-After"},
+    {"name": "Set-Cookie", "mask": "[0-9a-f]{64}"}
+  ],
+  "rows": [
+    {"table": "accounts", "orderBy": ["username"], "ignore": ["id", "password", "created_at"]},
+    {"table": "profiles", "orderBy": ["name", "avatar"], "ignore": ["id", "account_id", "pin"]},
+    {"table": "devices", "orderBy": ["active_profile_id"], "ignore": ["token", "active_profile_id", "expires_at"]},
+    {"table": "device_accounts", "orderBy": ["account_id"], "ignore": ["device_token", "account_id"]},
+    {"table": "account_sessions", "orderBy": ["label"], "ignore": ["id", "device_token", "account_id", "created_at", "last_seen_at", "expires_at"]},
+    {"table": "request_policies", "orderBy": ["requires_approval"], "ignore": ["account_id"]},
+    {"table": "identity_events", "orderBy": ["kind", "detail"], "ignore": ["id", "account_id", "actor_id", "subject_id", "at"]}
+  ],
+  "requests": [
+    {"name": "recovery, counted label after the window", "method": "POST", "path": "/api/media-versions/x/labels/y", "headers": {"Host": "lantern.test", "X-Lantern-Request": "1", "Cookie": "lantern_device={{one}}"}, "json": {"label": "x"}, "compare": "bytes"},
+    {"name": "recovery, native edit after the window", "method": "POST", "path": "/api/profiles/edit", "headers": {"Host": "lantern.test", "X-Lantern-Request": "1", "Cookie": "lantern_device={{one}}"}, "json": {"accountId": "{{account}}", "profileId": "{{childProfile}}", "password": "wrong", "name": "Little", "avatar": "blue", "ageLimit": 6, "canRequest": false, "disabled": false}, "status": 403, "compare": "bytes"}
+  ]
+}

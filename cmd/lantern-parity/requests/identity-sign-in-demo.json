@@ -1,0 +1,34 @@
+{
+  "headers": [
+    {"name": "Content-Type"},
+    {"name": "Content-Length"},
+    {"name": "Cache-Control"},
+    {"name": "X-Content-Type-Options"},
+    {"name": "Access-Control-Allow-Origin"},
+    {"name": "Access-Control-Allow-Methods"},
+    {"name": "Access-Control-Allow-Headers"},
+    {"name": "Access-Control-Max-Age"},
+    {"name": "Retry-After"},
+    {"name": "Set-Cookie", "mask": "[0-9a-f]{64}"}
+  ],
+  "rows": [
+    {"table": "accounts", "orderBy": ["username"], "ignore": ["id", "password", "created_at"]},
+    {"table": "profiles", "orderBy": ["name", "avatar"], "ignore": ["id", "account_id", "pin"]},
+    {"table": "devices", "orderBy": ["active_profile_id"], "ignore": ["token", "active_profile_id", "expires_at"]},
+    {"table": "device_accounts", "orderBy": ["account_id"], "ignore": ["device_token", "account_id"]},
+    {"table": "account_sessions", "orderBy": ["label"], "ignore": ["id", "device_token", "account_id", "created_at", "last_seen_at", "expires_at"]},
+    {"table": "request_policies", "orderBy": ["requires_approval"], "ignore": ["account_id"]},
+    {"table": "identity_events", "orderBy": ["kind", "detail"], "ignore": ["id", "account_id", "actor_id", "subject_id", "at"]}
+  ],
+  "requests": [
+    {"name": "register while sign-up is off", "method": "POST", "path": "/api/auth/register", "headers": {"Host": "lantern.test", "X-Lantern-Request": "1"}, "json": {"username": "closedsignup", "password": "long enough secret", "name": "X"}, "status": 403, "compare": "bytes"},
+    {"name": "register while sign-up is off, invalid body", "method": "POST", "path": "/api/auth/register", "headers": {"Host": "lantern.test", "X-Lantern-Request": "1"}, "json": [], "status": 403, "compare": "bytes"},
+    {"name": "login, demo household while the demo is on", "method": "POST", "path": "/api/auth/login", "headers": {"Host": "lantern.test", "X-Lantern-Request": "1"}, "json": {"username": "demo", "password": "lantern-demo"}, "status": 200, "compare": "bytes", "expectHeaders": [{"side": "both", "name": "Set-Cookie", "match": "^lantern_device=[0-9a-f]{64}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000$"}], "jar": "demo"},
+    {"name": "login, demo household wrong password", "method": "POST", "path": "/api/auth/login", "headers": {"Host": "lantern.test", "X-Lantern-Request": "1"}, "json": {"username": "Demo", "password": "wrong"}, "status": 401, "compare": "bytes"},
+    {"name": "bootstrap of the demo sign-in", "method": "GET", "path": "/api/bootstrap", "headers": {"Host": "lantern.test"}, "status": 200, "compare": "bytes", "jar": "demo"},
+    {"name": "edit a demo profile", "method": "POST", "path": "/api/profiles/edit", "headers": {"Host": "lantern.test", "X-Lantern-Request": "1"}, "json": {"accountId": "demo-household", "profileId": "kids", "password": "lantern-demo", "name": "Kids", "avatar": "blue", "ageLimit": 7, "canRequest": false, "disabled": false}, "status": 403, "compare": "bytes", "jar": "demo"},
+    {"name": "protect a demo profile", "method": "POST", "path": "/api/profiles/protect", "headers": {"Host": "lantern.test", "X-Lantern-Request": "1"}, "json": {"profileId": "kids", "password": "lantern-demo", "pin": "4321"}, "status": 200, "compare": "bytes", "jar": "demo"},
+    {"name": "create a demo profile", "method": "POST", "path": "/api/profiles/create", "headers": {"Host": "lantern.test", "X-Lantern-Request": "1"}, "json": {"accountId": "demo-household", "password": "lantern-demo", "name": "Visitor", "avatar": "amber", "ageLimit": null, "canRequest": false}, "status": 201, "fields": [{"path": "profiles.*.id", "match": "^[0-9a-z]+$"}], "jar": "demo"},
+    {"name": "login, owner while the demo is on", "method": "POST", "path": "/api/auth/login", "headers": {"Host": "lantern.test", "X-Lantern-Request": "1"}, "json": {"username": "owner", "password": "{{password}}"}, "status": 200, "compare": "bytes", "expectHeaders": [{"side": "both", "name": "Set-Cookie", "match": "^lantern_device=[0-9a-f]{64}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000$"}]}
+  ]
+}
