@@ -11,6 +11,8 @@ import (
 	"lantern/internal/store"
 )
 
+const serverIDPending = "Node has not stored the Jellyfin-compatible server id yet"
+
 const singleSignOnWithheld = "LANTERN_OIDC is set and single sign-on's part of the Bootstrap body is not ported"
 
 func bootstrapReady(env nodeenv.Options) func(context.Context, store.Querier) (bool, error) {
@@ -34,6 +36,11 @@ func All(env nodeenv.Options) []api.Route {
 	if env.SingleSignOnDefined {
 		withheld = singleSignOnWithheld
 	}
+	signInWithheld := withheld
+	if signInWithheld == "" && env.JellyfinMigration {
+		signInWithheld = migrationWithheld
+	}
+	signIn := signInReady(env)
 	return []api.Route{
 		{Group: "preferences", Method: http.MethodGet, Path: "preferences", Tables: preferenceTables, Handle: readPreferences},
 		{Group: "preferences", Method: http.MethodPost, Path: "preferences", Tables: preferenceTables, Handle: savePreferences},
@@ -47,11 +54,13 @@ func All(env nodeenv.Options) []api.Route {
 		{Group: "issues", Method: http.MethodPost, Path: "issues/...issue", Tables: issueTables, Handle: commentIssue},
 		{Group: "watchlist", Method: http.MethodPost, Path: "list/:title/*", Tables: watchlistTables, Handle: toggleWatchlist},
 		{Group: "watchlist", Method: http.MethodPost, Path: "titles/:title/watch-later", Tables: watchlistTables, Handle: setWatchLater},
-		{Group: "bootstrap", Method: http.MethodGet, Path: "bootstrap", Access: api.SessionAccess, Tables: identityTables, Ready: ready, Withheld: withheld, Handle: h.bootstrap},
-		{Group: "profile-selection", Method: http.MethodPost, Path: "profiles/select", Access: api.DeviceAccess, Tables: identityTables, Ready: ready, Withheld: withheld, Handle: h.selectProfile},
-		{Group: "profile-selection", Method: http.MethodPost, Path: "profiles/clear", Access: api.DeviceAccess, Tables: identityTables, Ready: ready, Withheld: withheld, Handle: h.clearProfile},
-		{Group: "session", Method: http.MethodPost, Path: "auth/demo", Access: api.SessionAccess, Tables: identityTables, Ready: ready, Withheld: withheld, Handle: h.demo},
-		{Group: "session", Method: http.MethodPost, Path: "auth/logout", Access: api.SessionAccess, Tables: identityTables, Ready: ready, Withheld: withheld, Handle: h.logout},
+		{Group: "bootstrap", Method: http.MethodGet, Path: "bootstrap", Access: api.SessionAccess, Tables: identityTables, Ready: ready, ReadyReason: serverIDPending, Withheld: withheld, Handle: h.bootstrap},
+		{Group: "profile-selection", Method: http.MethodPost, Path: "profiles/select", Access: api.DeviceAccess, Tables: identityTables, Ready: ready, ReadyReason: serverIDPending, Withheld: withheld, Handle: h.selectProfile},
+		{Group: "profile-selection", Method: http.MethodPost, Path: "profiles/clear", Access: api.DeviceAccess, Tables: identityTables, Ready: ready, ReadyReason: serverIDPending, Withheld: withheld, Handle: h.clearProfile},
+		{Group: "session", Method: http.MethodPost, Path: "auth/demo", Access: api.SessionAccess, Tables: identityTables, Ready: ready, ReadyReason: serverIDPending, Withheld: withheld, Handle: h.demo},
+		{Group: "session", Method: http.MethodPost, Path: "auth/logout", Access: api.SessionAccess, Tables: identityTables, Ready: ready, ReadyReason: serverIDPending, Withheld: withheld, Handle: h.logout},
+		{Group: "sign-in", Method: http.MethodPost, Path: "auth/login", Access: api.SessionAccess, Tables: identityTables, Ready: signIn, ReadyReason: pendingActivations, Withheld: signInWithheld, Inspect: h.inspectLogin, Handle: h.login},
+		{Group: "sign-in", Method: http.MethodPost, Path: "auth/register", Access: api.SessionAccess, Tables: identityTables, Ready: signIn, ReadyReason: pendingActivations, Withheld: signInWithheld, Inspect: h.inspectRegistration, Handle: h.register},
 		{Group: "tv-pairing", Method: http.MethodPost, Path: "tv-pairing", Access: api.PairingAccess, Tables: tvPairingTables, Handle: startPairing},
 		{Group: "tv-pairing", Method: http.MethodGet, Path: "tv-pairing/status", Access: api.OpenAccess, Tables: tvPairingTables, Handle: pairingStatus},
 		{Group: "tv-pairing", Method: http.MethodPost, Path: "tv-pairing/approve", Tables: tvPairingTables, Handle: approvePairing},

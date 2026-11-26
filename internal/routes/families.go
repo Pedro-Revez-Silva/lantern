@@ -47,4 +47,12 @@ var profileFamily = rateFamily{Bucket: "profile:", Limit: 10, Group: "profile-se
 	{Node: "http.ts: if (path === 'profiles/select' && method === 'POST') {", Route: "POST profiles/select"},
 }}
 
-var rateFamilies = []*rateFamily{&pairingFamily, &approvalFamily, &codeLookupFamily, &profileFamily}
+var loginFamily = rateFamily{Bucket: "login:", Limit: 10, Group: "sign-in", Members: []familyMember{
+	{Node: "http.ts: } else if (path === 'auth/login') { / if (path.startsWith('auth/') && method === 'POST') {", Route: "POST auth/login"},
+}}
+
+var registrationFamily = rateFamily{Bucket: "registration", Limit: 10, Group: "sign-in", Members: []familyMember{
+	{Node: "http.ts: } else if (path === 'auth/register') { / if (path.startsWith('auth/') && method === 'POST') {", Route: "POST auth/register"},
+}}
+
+var rateFamilies = []*rateFamily{&pairingFamily, &approvalFamily, &codeLookupFamily, &profileFamily, &loginFamily, &registrationFamily}

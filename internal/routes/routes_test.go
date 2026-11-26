@@ -32,9 +32,15 @@ type fixture struct {
 	raw    *sql.DB
 	server *httptest.Server
 	router *api.Router
+	kernel *api.Kernel
 }
 
 func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	return newFixtureWith(t, nodeenv.Options{})
+}
+
+func newFixtureWith(t *testing.T, env nodeenv.Options) *fixture {
 	t.Helper()
 	path := storetest.NewDatabase(t)
 	f := &fixture{t: t, raw: storetest.Raw(t, path)}
@@ -93,7 +99,8 @@ func newFixture(t *testing.T) *fixture {
 		Clock:  func() time.Time { return time.UnixMilli(now) },
 		Origin: func(*http.Request) origin.Origin { return origin.Origin{Scheme: "http", Host: "lantern.test"} },
 	})
-	router, disabled, err := api.NewRouter(t.Context(), kernel, All(nodeenv.Options{}), api.Selection{All: true})
+	f.kernel = kernel
+	router, disabled, err := api.NewRouter(t.Context(), kernel, All(env), api.Selection{All: true})
 	if err != nil || len(disabled) != 0 {
 		t.Fatal(err, disabled)
 	}

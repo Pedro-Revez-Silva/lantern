@@ -26,6 +26,7 @@ type hasher struct {
 	limits  HashLimits
 	slots   chan struct{}
 	waiting atomic.Int64
+	derived atomic.Int64
 	derive  func(password, salt []byte) ([]byte, error)
 }
 
@@ -82,6 +83,7 @@ func (h *hasher) key(ctx context.Context, secret, salt string) ([]byte, error) {
 		return nil, err
 	}
 	defer func() { <-h.slots }()
+	h.derived.Add(1)
 	return h.derive([]byte(jsstring.WellFormed(secret)), []byte(salt))
 }
 
@@ -136,6 +138,10 @@ func (r *Request) VerifySecret(secret, encoded string) (bool, error) {
 
 func (r *Request) VerifySecretInConstantTime(secret, encoded string) (bool, error) {
 	return r.kernel.hasher.verifyAlways(r.Context(), secret, encoded)
+}
+
+func (k *Kernel) Derivations() int64 {
+	return k.hasher.derived.Load()
 }
 
 func (r *Request) HashSecret(secret string) (string, error) {

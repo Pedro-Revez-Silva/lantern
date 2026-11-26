@@ -3,7 +3,6 @@ package routes
 import (
 	"database/sql"
 	"errors"
-	"net/http"
 
 	"lantern/internal/api"
 	"lantern/internal/nodeenv"
@@ -201,32 +200,5 @@ func (h sessions) demo(r *api.Request) (api.Response, error) {
 	if !h.env.Demo {
 		return api.Response{}, api.Fail(404, "Demo access is disabled.")
 	}
-	raw := randomHex(16) + randomHex(16)
-	device := api.Digest(raw)
-	var answer bootstrapBody
-	err := r.WriteSession(func(s *api.Session) error {
-		var password, disabled store.Value
-		err := s.QueryRow("SELECT password,disabled FROM accounts WHERE id=?", api.DemoHousehold).Scan(&password, &disabled)
-		if errors.Is(err, sql.ErrNoRows) || (err == nil && disabled.Truthy()) {
-			return api.Fail(401, messageAccessChanged)
-		}
-		if err != nil {
-			return err
-		}
-		if err := rotateDevice(s, s.Device, device); err != nil {
-			return err
-		}
-		if err := attachAccount(s, s, device, api.DemoHousehold); err != nil {
-			return err
-		}
-		if err := identityEvent(s, api.DemoHousehold, nil, "signed-in", nil, emptyDetail{}); err != nil {
-			return err
-		}
-		answer, err = bootstrapOf(s, h.env, device)
-		return err
-	})
-	if err != nil {
-		return api.Response{}, err
-	}
-	return api.Response{Status: http.StatusOK, Body: answer, SetCookie: r.SessionCookie(raw)}, nil
+	return h.openSession(r, api.DemoHousehold, nil, nil)
 }
