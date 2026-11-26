@@ -1,0 +1,238 @@
+{
+ "node": "v24.22.3",
+ "schema": [
+  "CREATE TABLE catalogued_file_identities (\n      file_id TEXT NOT NULL REFERENCES files(id), path TEXT NOT NULL,\n      device TEXT NOT NULL, inode TEXT NOT NULL, size TEXT NOT NULL, mtime TEXT NOT NULL,\n      PRIMARY KEY(file_id,path,device,inode,size,mtime)\n    )",
+  "CREATE TABLE library_sources (\n      id TEXT PRIMARY KEY,name TEXT NOT NULL,kind TEXT NOT NULL,state TEXT NOT NULL,message TEXT NOT NULL DEFAULT '',\n      scanned_at TEXT,succeeded_at TEXT,discovered INTEGER NOT NULL DEFAULT 0,probed INTEGER NOT NULL DEFAULT 0,\n      reused INTEGER NOT NULL DEFAULT 0,skipped INTEGER NOT NULL DEFAULT 0,missing INTEGER NOT NULL DEFAULT 0\n    )",
+  "CREATE TABLE library_probes (\n      path TEXT PRIMARY KEY,library_id TEXT NOT NULL,device TEXT NOT NULL,inode TEXT NOT NULL,size TEXT NOT NULL,\n      mtime TEXT NOT NULL,ok INTEGER NOT NULL,duration REAL NOT NULL DEFAULT 0,resolution TEXT,probed_at INTEGER NOT NULL\n    )",
+  "CREATE TABLE combined_episode_sets (\n      id TEXT PRIMARY KEY,\n      file_id TEXT NOT NULL UNIQUE REFERENCES files(id),\n      title_id TEXT NOT NULL REFERENCES titles(id),\n      library_id TEXT NOT NULL, library_digest TEXT NOT NULL,\n      path TEXT NOT NULL UNIQUE,\n      device TEXT NOT NULL, inode TEXT NOT NULL, size TEXT NOT NULL, mtime TEXT NOT NULL,\n      timeline TEXT NOT NULL, timeline_digest TEXT NOT NULL,\n      contract INTEGER NOT NULL,\n      actor_id TEXT NOT NULL REFERENCES profiles(id), actor_account_id TEXT NOT NULL,\n      preview_id TEXT NOT NULL UNIQUE,\n      evidence TEXT, eligibility TEXT NOT NULL, at INTEGER NOT NULL\n    )",
+  "CREATE TABLE episode_file_segments (\n      id TEXT PRIMARY KEY,\n      set_id TEXT NOT NULL REFERENCES combined_episode_sets(id),\n      ordinal INTEGER NOT NULL CHECK(ordinal BETWEEN 1 AND 8),\n      title_id TEXT NOT NULL REFERENCES titles(id),\n      episode_id TEXT NOT NULL REFERENCES episodes(id),\n      first_frame INTEGER NOT NULL CHECK(first_frame>=0),\n      end_frame INTEGER NOT NULL CHECK(end_frame>first_frame),\n      requested_start REAL NOT NULL, requested_end REAL NOT NULL,\n      episode_snapshot TEXT NOT NULL,\n      UNIQUE(set_id,ordinal), UNIQUE(set_id,episode_id)\n    )",
+  "CREATE TABLE episode_segment_progress (\n      profile_id TEXT NOT NULL REFERENCES profiles(id),\n      segment_id TEXT NOT NULL REFERENCES episode_file_segments(id),\n      title_id TEXT NOT NULL REFERENCES titles(id), item_id TEXT NOT NULL,\n      position REAL NOT NULL, duration REAL NOT NULL, completed INTEGER NOT NULL,\n      progress_order INTEGER NOT NULL, updated_at INTEGER NOT NULL,\n      PRIMARY KEY(profile_id,segment_id)\n    )",
+  "CREATE TABLE episode_segment_viewings (\n      profile_id TEXT NOT NULL REFERENCES profiles(id), session_key TEXT NOT NULL,\n      segment_id TEXT NOT NULL REFERENCES episode_file_segments(id),\n      title_id TEXT NOT NULL, item_id TEXT NOT NULL, at INTEGER NOT NULL,\n      PRIMARY KEY(profile_id,session_key)\n    )",
+  "CREATE TABLE episode_segment_grants (\n      token_hash TEXT PRIMARY KEY, profile_id TEXT NOT NULL, device TEXT NOT NULL,\n      segment_id TEXT NOT NULL, file_id TEXT NOT NULL, title_id TEXT NOT NULL, item_id TEXT NOT NULL,\n      timeline_digest TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL\n    )",
+  "CREATE TABLE combined_episode_staging (\n      id TEXT PRIMARY KEY,\n      kind TEXT NOT NULL CHECK(kind IN ('directory','candidate','preview')),\n      profile_id TEXT NOT NULL, account_id TEXT NOT NULL,\n      library_id TEXT NOT NULL, library_digest TEXT NOT NULL,\n      path TEXT NOT NULL, relative TEXT NOT NULL,\n      device TEXT NOT NULL, inode TEXT NOT NULL, size TEXT NOT NULL, mtime TEXT NOT NULL,\n      data TEXT NOT NULL DEFAULT '{}', digest TEXT,\n      created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,\n      confirmed_at INTEGER, set_id TEXT\n    )",
+  "CREATE TABLE episode_part_sets (\n      id TEXT PRIMARY KEY,\n      title_id TEXT NOT NULL REFERENCES titles(id),\n      episode_id TEXT NOT NULL REFERENCES episodes(id),\n      count INTEGER NOT NULL CHECK(count BETWEEN 2 AND 8),\n      timeline TEXT NOT NULL, timeline_digest TEXT NOT NULL,\n      mapping TEXT NOT NULL,\n      episode_snapshot TEXT NOT NULL,\n      contract INTEGER NOT NULL,\n      actor_id TEXT NOT NULL REFERENCES profiles(id), actor_account_id TEXT NOT NULL,\n      review_id TEXT NOT NULL UNIQUE, review_digest TEXT NOT NULL,\n      at INTEGER NOT NULL\n    )",
+  "CREATE TABLE episode_part_members (\n      set_id TEXT NOT NULL REFERENCES episode_part_sets(id),\n      ordinal INTEGER NOT NULL CHECK(ordinal BETWEEN 1 AND 8),\n      file_id TEXT NOT NULL UNIQUE REFERENCES files(id),\n      file_rowid INTEGER NOT NULL,\n      library_id TEXT NOT NULL, library_digest TEXT NOT NULL,\n      path TEXT NOT NULL UNIQUE,\n      device TEXT NOT NULL, inode TEXT NOT NULL, size TEXT NOT NULL, mtime TEXT NOT NULL,\n      provenance_digest TEXT NOT NULL,\n      facts TEXT NOT NULL,\n      PRIMARY KEY(set_id,ordinal)\n    )",
+  "CREATE TABLE episode_part_progress (\n      profile_id TEXT NOT NULL REFERENCES profiles(id),\n      set_id TEXT NOT NULL REFERENCES episode_part_sets(id),\n      title_id TEXT NOT NULL REFERENCES titles(id), item_id TEXT NOT NULL,\n      position REAL NOT NULL, duration REAL NOT NULL, completed INTEGER NOT NULL,\n      progress_order INTEGER NOT NULL, updated_at INTEGER NOT NULL,\n      PRIMARY KEY(profile_id,set_id)\n    )",
+  "CREATE TABLE episode_part_viewings (\n      profile_id TEXT NOT NULL REFERENCES profiles(id), session_key TEXT NOT NULL,\n      set_id TEXT NOT NULL REFERENCES episode_part_sets(id),\n      title_id TEXT NOT NULL, item_id TEXT NOT NULL, at INTEGER NOT NULL,\n      PRIMARY KEY(profile_id,session_key)\n    )",
+  "CREATE TABLE episode_part_grants (\n      token_hash TEXT PRIMARY KEY, profile_id TEXT NOT NULL, device TEXT NOT NULL,\n      set_id TEXT NOT NULL, title_id TEXT NOT NULL, item_id TEXT NOT NULL,\n      timeline_digest TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL\n    )",
+  "CREATE TABLE episode_part_reviews (\n      id TEXT PRIMARY KEY,\n      profile_id TEXT NOT NULL, account_id TEXT NOT NULL,\n      title_id TEXT NOT NULL, episode_id TEXT NOT NULL,\n      data TEXT NOT NULL, digest TEXT NOT NULL,\n      created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,\n      cancelled_at INTEGER, confirmed_at INTEGER, set_id TEXT\n    )",
+  "CREATE TABLE combined_download_imports (\n      id TEXT PRIMARY KEY,\n      set_id TEXT NOT NULL UNIQUE REFERENCES combined_episode_sets(id),\n      file_id TEXT NOT NULL UNIQUE REFERENCES files(id),\n      job_id TEXT NOT NULL, file_index INTEGER NOT NULL,\n      preview_id TEXT NOT NULL UNIQUE, review_digest TEXT NOT NULL,\n      title_id TEXT NOT NULL,\n      path TEXT NOT NULL UNIQUE,\n      device TEXT NOT NULL, inode TEXT NOT NULL, size TEXT NOT NULL, mtime TEXT NOT NULL,\n      root_digest TEXT NOT NULL,\n      proof TEXT NOT NULL, proof_digest TEXT NOT NULL,\n      evidence TEXT NOT NULL,\n      actor_id TEXT NOT NULL REFERENCES profiles(id), actor_account_id TEXT NOT NULL,\n      at INTEGER NOT NULL,\n      UNIQUE(job_id,file_index)\n    )",
+  "CREATE INDEX catalogued_file_identities_physical\n      ON catalogued_file_identities(device,inode)",
+  "CREATE INDEX catalogued_file_identities_path\n      ON catalogued_file_identities(path)",
+  "CREATE INDEX library_probes_identity ON library_probes(device,inode,size,mtime)",
+  "CREATE INDEX files_library ON files(library_id,present)",
+  "CREATE INDEX combined_episode_sets_identity ON combined_episode_sets(device,inode)",
+  "CREATE INDEX combined_episode_sets_title ON combined_episode_sets(title_id)",
+  "CREATE INDEX episode_file_segments_episode ON episode_file_segments(episode_id)",
+  "CREATE INDEX episode_segment_progress_item ON episode_segment_progress(profile_id,item_id,progress_order)",
+  "CREATE INDEX episode_segment_grants_profile ON episode_segment_grants(profile_id,created_at)",
+  "CREATE INDEX combined_episode_staging_profile ON combined_episode_staging(profile_id,kind,created_at)",
+  "CREATE INDEX episode_part_sets_episode ON episode_part_sets(episode_id)",
+  "CREATE INDEX episode_part_sets_title ON episode_part_sets(title_id)",
+  "CREATE INDEX episode_part_members_identity ON episode_part_members(device,inode)",
+  "CREATE INDEX episode_part_progress_item ON episode_part_progress(profile_id,item_id,progress_order)",
+  "CREATE INDEX episode_part_grants_profile ON episode_part_grants(profile_id,created_at)",
+  "CREATE INDEX episode_part_reviews_profile ON episode_part_reviews(profile_id,created_at)",
+  "CREATE INDEX combined_download_imports_identity ON combined_download_imports(device,inode)",
+  "CREATE TRIGGER catalogued_file_identities_no_update\n      BEFORE UPDATE ON catalogued_file_identities\n      BEGIN SELECT RAISE(ABORT,'Catalogue identity observations are immutable.'); END",
+  "CREATE TRIGGER catalogued_file_identities_no_delete\n      BEFORE DELETE ON catalogued_file_identities\n      BEGIN SELECT RAISE(ABORT,'Catalogue identity observations are immutable.'); END",
+  "CREATE TRIGGER episode_file_segments_no_update BEFORE UPDATE ON episode_file_segments\n      BEGIN SELECT RAISE(ABORT,'Reviewed episode ranges are immutable.'); END",
+  "CREATE TRIGGER episode_file_segments_no_delete BEFORE DELETE ON episode_file_segments\n      BEGIN SELECT RAISE(ABORT,'Reviewed episode ranges are immutable.'); END",
+  "CREATE TRIGGER combined_episode_sets_no_update BEFORE UPDATE ON combined_episode_sets\n      BEGIN SELECT RAISE(ABORT,'Combined episode registrations are immutable.'); END",
+  "CREATE TRIGGER combined_episode_sets_no_delete BEFORE DELETE ON combined_episode_sets\n      BEGIN SELECT RAISE(ABORT,'Combined episode registrations are immutable.'); END",
+  "CREATE TRIGGER episode_segment_viewings_no_update BEFORE UPDATE ON episode_segment_viewings\n      BEGIN SELECT RAISE(ABORT,'Segment viewing associations are immutable.'); END",
+  "CREATE TRIGGER episode_segment_viewings_no_delete BEFORE DELETE ON episode_segment_viewings\n      BEGIN SELECT RAISE(ABORT,'Segment viewing associations are immutable.'); END",
+  "CREATE TRIGGER episode_part_sets_no_update BEFORE UPDATE ON episode_part_sets\n      BEGIN SELECT RAISE(ABORT,'Reviewed multipart episodes are immutable.'); END",
+  "CREATE TRIGGER episode_part_sets_no_delete BEFORE DELETE ON episode_part_sets\n      BEGIN SELECT RAISE(ABORT,'Reviewed multipart episodes are immutable.'); END",
+  "CREATE TRIGGER episode_part_members_no_update BEFORE UPDATE ON episode_part_members\n      BEGIN SELECT RAISE(ABORT,'Reviewed multipart episodes are immutable.'); END",
+  "CREATE TRIGGER episode_part_members_no_delete BEFORE DELETE ON episode_part_members\n      BEGIN SELECT RAISE(ABORT,'Reviewed multipart episodes are immutable.'); END",
+  "CREATE TRIGGER episode_part_viewings_no_update BEFORE UPDATE ON episode_part_viewings\n      BEGIN SELECT RAISE(ABORT,'Multipart viewing associations are immutable.'); END",
+  "CREATE TRIGGER episode_part_viewings_no_delete BEFORE DELETE ON episode_part_viewings\n      BEGIN SELECT RAISE(ABORT,'Multipart viewing associations are immutable.'); END",
+  "CREATE TRIGGER combined_download_imports_no_update BEFORE UPDATE ON combined_download_imports\n      BEGIN SELECT RAISE(ABORT,'Combined download imports are immutable.'); END",
+  "CREATE TRIGGER combined_download_imports_no_delete BEFORE DELETE ON combined_download_imports\n      BEGIN SELECT RAISE(ABORT,'Combined download imports are immutable.'); END"
+ ],
+ "results": {
+  "show": {
+   "readable": [
+    "f-a2",
+    "f-a1",
+    "f-combined",
+    "f-link",
+    "f-alias",
+    "f-replaced",
+    "f-foreign",
+    "f-part1",
+    "f-part2",
+    "f-part2-link",
+    "f-partb1",
+    "f-partb2",
+    "f-partc1",
+    "f-partc2",
+    "f-movie-range",
+    "f-dl",
+    "f-dl-bad"
+   ],
+   "whole": {
+    "f-a2": true,
+    "f-a1": false,
+    "f-combined": false,
+    "f-link": false,
+    "f-alias": false,
+    "f-replaced": false,
+    "f-foreign": false,
+    "f-part1": false,
+    "f-part2": false,
+    "f-part2-link": false,
+    "f-partb1": false,
+    "f-partb2": false,
+    "f-partc1": false,
+    "f-partc2": false,
+    "f-gone": false,
+    "f-movie-range": false,
+    "f-dl": false,
+    "f-dl-bad": false
+   },
+   "playables": {
+    "e2": [
+     {
+      "kind": "file",
+      "fileId": "f-a2",
+      "segmentId": null,
+      "versionKey": "file:f-a2",
+      "duration": 7.5,
+      "order": 1,
+      "ordinal": 0
+     },
+     {
+      "kind": "segment",
+      "fileId": "f-combined",
+      "segmentId": "seg-1",
+      "versionKey": "segment:seg-1",
+      "duration": 15.015,
+      "order": 3,
+      "ordinal": 1
+     }
+    ],
+    "e3": [
+     {
+      "kind": "segment",
+      "fileId": "f-combined",
+      "segmentId": "seg-2",
+      "versionKey": "segment:seg-2",
+      "duration": 14.973291666666666,
+      "order": 3,
+      "ordinal": 2
+     }
+    ],
+    "e1": [
+     {
+      "kind": "segment",
+      "fileId": "f-dl",
+      "segmentId": "seg-d",
+      "versionKey": "segment:seg-d",
+      "duration": 10,
+      "order": 17,
+      "ordinal": 1
+     }
+    ],
+    "e5": [
+     {
+      "kind": "parts",
+      "fileId": "f-part1",
+      "segmentId": null,
+      "partsId": "p-good",
+      "versionKey": "parts:p-good",
+      "duration": 10.25,
+      "order": 8,
+      "ordinal": 0
+     }
+    ]
+   }
+  },
+  "odd": {
+   "readable": [
+    "f-odd",
+    "f-b1"
+   ],
+   "whole": {
+    "f-odd": false,
+    "f-b1": true
+   },
+   "playables": {
+    "o1": [
+     {
+      "kind": "file",
+      "fileId": "f-b1",
+      "segmentId": null,
+      "versionKey": "file:f-b1",
+      "duration": 12,
+      "order": 20,
+      "ordinal": 0
+     }
+    ],
+    "o2": [
+     {
+      "kind": "segment",
+      "fileId": "f-odd",
+      "segmentId": "seg-o",
+      "versionKey": "segment:seg-o",
+      "duration": "NaN",
+      "order": 19,
+      "ordinal": 1
+     }
+    ]
+   }
+  }
+ },
+ "digests": [
+  {
+   "library": {
+    "id": "shows",
+    "kind": "series",
+    "legacy": false,
+    "path": "/media/shows",
+    "physical": "/media/shows",
+    "exclusions": []
+   },
+   "combined": "ad5d590869a47804c70ea87a0b8f2b2d2d616053a18d421ed3fbc655b272cfcb",
+   "parts": "1d44e20b15005dbd0b72df4a4ed69ef5e095ccdfc249a4086141374c8ab63a00"
+  },
+  {
+   "library": {
+    "id": "media",
+    "kind": "mixed",
+    "legacy": true,
+    "path": "/srv/média",
+    "physical": null,
+    "exclusions": [
+     "/srv/média/q",
+     "/srv/média/\"x\""
+    ]
+   },
+   "combined": "fe6a9cd2f62f38634c474d22aa2f088c708598fff27949d1543a5705466de57d",
+   "parts": "398dff27870e911ea904f3e649847a1e37f645fee69fb820127a63c1f2fc980b"
+  }
+ ],
+ "roots": [
+  {
+   "values": [
+    "/downloads",
+    "/downloads",
+    "/downloads",
+    "64769",
+    "123"
+   ],
+   "digest": "3bda1dfaf4387493f885f2d7b1eb850046e953990660d3b76900ba77578a7ab2"
+  },
+  {
+   "values": [
+    "/dl/é",
+    "C:/dl",
+    "/real/dl",
+    "1",
+    "2"
+   ],
+   "digest": "169720f3b8aec5b8593a1842da6b601e7672dd45099e8895a03ee3c084b5cf64"
+  }
+ ]
+}

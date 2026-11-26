@@ -1,0 +1,585 @@
+package media
+
+import (
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"math"
+	"regexp"
+	"strings"
+	"syscall"
+
+	"lantern/internal/api"
+	"lantern/internal/jsjson"
+	"lantern/internal/store"
+)
+
+type Row map[string]store.Value
+
+func (r Row) text(key string) string {
+	value, _ := r[key].Text()
+	return value
+}
+
+func (r Row) number(key string) float64 {
+	return jsNumber(r[key].JS())
+}
+
+func jsNumber(value any) float64 {
+	return api.Number(value)
+}
+
+func strictEqual(a, b store.Value) bool {
+	left, right := a.JS(), b.JS()
+	if _, blob := left.(jsjson.Uint8Array); blob {
+		return false
+	}
+	if _, blob := right.(jsjson.Uint8Array); blob {
+		return false
+	}
+	return left == right
+}
+
+func scanRows(rows *sql.Rows) ([]Row, error) {
+	defer rows.Close()
+	columns, err := rows.Columns()
+	if err != nil {
+		return nil, err
+	}
+	var out []Row
+	for rows.Next() {
+		values := make([]store.Value, len(columns))
+		targets := make([]any, len(columns))
+		for i := range values {
+			targets[i] = &values[i]
+		}
+		if err := rows.Scan(targets...); err != nil {
+			return nil, err
+		}
+		row := Row{}
+		for i, column := range columns {
+			row[column] = values[i]
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+func (r *Resolver) all(query string, args ...any) ([]Row, error) {
+	rows, err := r.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	return scanRows(rows)
+}
+
+func (r *Resolver) one(query string, args ...any) (Row, error) {
+	rows, err := r.all(query, args...)
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	return rows[0], nil
+}
+
+var segmentDefinition = regexp.MustCompile("[\"`\\[\\]\\s]")
+
+func (r *Resolver) segmentsReady() (bool, error) {
+	present, err := r.Table("episode_file_segments")
+	if err != nil || !present {
+		return false, err
+	}
+	row, err := r.one("SELECT sql FROM sqlite_master WHERE type='table' AND name='episode_file_segments'")
+	if err != nil {
+		return false, err
+	}
+	definition := strings.ToLower(segmentDefinition.ReplaceAllString(row.text("sql"), ""))
+	if !strings.Contains(definition, "check(ordinalin(1,2))") && !strings.Contains(definition, "check(ordinalbetween1and8)") {
+		return false, errors.New("Unrecognised reviewed episode range storage. Lantern will not guess its rules.")
+	}
+	sets, err := r.Table("combined_episode_sets")
+	return sets, err
+}
+
+func (r *Resolver) setsReady() (bool, error) {
+	if _, err := r.segmentsReady(); err != nil {
+		return false, err
+	}
+	return r.Table("combined_episode_sets")
+}
+
+func (r *Resolver) claimByFile(fileID string) (Row, error) {
+	ready, err := r.setsReady()
+	if err != nil || !ready {
+		return nil, err
+	}
+	return r.one("SELECT * FROM combined_episode_sets WHERE file_id=?", fileID)
+}
+
+func (r *Resolver) realIdentity(path string) (string, *fileIdentity) {
+	real, err := Realpath(path)
+	if err != nil {
+		return path, nil
+	}
+	identity, err := identityOf(real)
+	if err != nil {
+		return real, nil
+	}
+	return real, &identity
+}
+
+func (r *Resolver) claimForPath(path string) (Row, error) {
+	ready, err := r.setsReady()
+	if err != nil || !ready {
+		return nil, err
+	}
+	real, identity := r.realIdentity(path)
+	claim := func(path string, identity *fileIdentity) (Row, error) {
+		if identity != nil {
+			return r.one("SELECT * FROM combined_episode_sets WHERE path=? OR (device=? AND inode=?) LIMIT 1", path, identity.device, identity.inode)
+		}
+		return r.one("SELECT * FROM combined_episode_sets WHERE path=? LIMIT 1", path)
+	}
+	found, err := claim(real, identity)
+	if err != nil || found != nil || real == path {
+		return found, err
+	}
+	return claim(path, nil)
+}
+
+func (r *Resolver) partsMemberInvolved(fileID, path string) (bool, error) {
+	present, err := r.Table("episode_part_members")
+	if err != nil || !present {
+		return false, err
+	}
+	byFile, err := r.one("SELECT 1 one FROM episode_part_members WHERE file_id=?", fileID)
+	if err != nil || byFile != nil {
+		return byFile != nil, err
+	}
+	any, err := r.one("SELECT 1 one FROM episode_part_members LIMIT 1")
+	if err != nil || any == nil {
+		return false, err
+	}
+	real, identity := r.realIdentity(path)
+	member := func(path string, identity *fileIdentity) (Row, error) {
+		if identity != nil {
+			return r.one("SELECT 1 one FROM episode_part_members WHERE path=? OR (device=? AND inode=?) LIMIT 1", path, identity.device, identity.inode)
+		}
+		return r.one("SELECT 1 one FROM episode_part_members WHERE path=? LIMIT 1", path)
+	}
+	found, err := member(real, identity)
+	if err != nil || found != nil || real == path {
+		return found != nil, err
+	}
+	found, err = member(path, nil)
+	return found != nil, err
+}
+
+func (r *Resolver) WholeFileAllowed(fileID, path string) (bool, error) {
+	if claim, err := r.claimByFile(fileID); err != nil || claim != nil {
+		return false, err
+	}
+	if claim, err := r.claimForPath(path); err != nil || claim != nil {
+		return false, err
+	}
+	involved, err := r.partsMemberInvolved(fileID, path)
+	return !involved, err
+}
+
+func stringOrNull(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
+}
+
+func digestJSON(values ...any) string {
+	encoded, _ := jsjson.Marshal(values)
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:])
+}
+
+func libraryDigest(prefix string, l Library) string {
+	exclusions := make([]any, len(l.Exclusions))
+	for i, x := range l.Exclusions {
+		exclusions[i] = x
+	}
+	return digestJSON(prefix, l.ID, l.Kind, l.Legacy, l.Path, stringOrNull(l.Physical), exclusions)
+}
+
+func (r *Resolver) libraryFor(libraryID, path string) *Library {
+	for _, l := range r.Libraries().Libraries {
+		if l.ID != libraryID {
+			continue
+		}
+		if !l.Online || l.Problem != "" || l.Physical == "" || l.Kind == "movies" {
+			return nil
+		}
+		if path != "" {
+			if !inside(l.Physical, path) {
+				return nil
+			}
+			for _, x := range l.Exclusions {
+				if inside(x, path) {
+					return nil
+				}
+			}
+		}
+		library := l
+		return &library
+	}
+	return nil
+}
+
+func lstatFile(path string) bool {
+	var info syscall.Stat_t
+	return syscall.Lstat(path, &info) == nil && info.Mode&syscall.S_IFMT == syscall.S_IFREG
+}
+
+func (r *Resolver) attested(path string, row Row) (string, error) {
+	if !lstatFile(path) {
+		return "missing", nil
+	}
+	if real, err := Realpath(path); err != nil || real != path {
+		return "missing", nil
+	}
+	if _, err := r.MediaPath(path); err != nil {
+		return "missing", nil
+	}
+	now, err := identityOf(path)
+	if err != nil || !now.regular {
+		return "missing", nil
+	}
+	if now.device != row.text("device") || now.inode != row.text("inode") || now.size != row.text("size") || now.mtime != row.text("mtime") {
+		return "replaced", nil
+	}
+	return "", nil
+}
+
+func (r *Resolver) setValid(set Row) (bool, error) {
+	file, err := r.one("SELECT present,path FROM files WHERE id=?", set["file_id"].JS())
+	if err != nil {
+		return false, err
+	}
+	if file == nil || file["present"].JS() != any(float64(1)) || !strictEqual(file["path"], set["path"]) {
+		return false, nil
+	}
+	libraryID := set.text("library_id")
+	if strings.HasPrefix(libraryID, "download-origin:") {
+		valid, err := r.downloadOriginValid(set)
+		if err != nil || !valid {
+			return false, err
+		}
+	} else {
+		library := r.libraryFor(libraryID, set.text("path"))
+		if library == nil || libraryDigest("combined-library-v1", *library) != set.text("library_digest") {
+			return false, nil
+		}
+	}
+	reason, err := r.attested(set.text("path"), set)
+	return err == nil && reason == "", err
+}
+
+type downloadRoot struct {
+	path, digest string
+}
+
+func (r *Resolver) downloadRoot() *downloadRoot {
+	configured := r.options.DownloadRoot
+	if configured == "" {
+		return nil
+	}
+	path, err := Realpath(configured)
+	if err != nil {
+		return nil
+	}
+	var info syscall.Stat_t
+	if syscall.Stat(path, &info) != nil || info.Mode&syscall.S_IFMT != syscall.S_IFDIR {
+		return nil
+	}
+	client := r.options.DownloadClientPath
+	if client == "" {
+		client = configured
+	}
+	client = strings.TrimSuffix(strings.ReplaceAll(client, "\\", "/"), "/")
+	device := fmt.Sprint(uint64(info.Dev))
+	inode := fmt.Sprint(info.Ino)
+	return &downloadRoot{path: path, digest: hexDigest(digestText(configured, client, path, device, inode))}
+}
+
+func digestText(configured, client, path, device, inode string) string {
+	encoded, _ := jsjson.Marshal([]any{"combined-download-root-v1", configured, client, path, device, inode})
+	return string(encoded)
+}
+
+func hexDigest(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:])
+}
+
+func (r *Resolver) downloadOriginValid(set Row) (bool, error) {
+	present, err := r.Table("combined_download_imports")
+	if err != nil || !present {
+		return false, err
+	}
+	origin, err := r.one("SELECT * FROM combined_download_imports WHERE set_id=?", set["id"].JS())
+	if err != nil || origin == nil {
+		return false, err
+	}
+	if "download-origin:"+origin.text("id") != set.text("library_id") || !strictEqual(origin["file_id"], set["file_id"]) ||
+		!strictEqual(origin["path"], set["path"]) || !strictEqual(origin["root_digest"], set["library_digest"]) ||
+		!strictEqual(origin["device"], set["device"]) || !strictEqual(origin["inode"], set["inode"]) ||
+		!strictEqual(origin["size"], set["size"]) || !strictEqual(origin["mtime"], set["mtime"]) {
+		return false, nil
+	}
+	file, err := r.one("SELECT source,library_id FROM files WHERE id=?", set["file_id"].JS())
+	if err != nil || file == nil || file.text("source") != "download" || !file["library_id"].IsNull() {
+		return false, err
+	}
+	root := r.downloadRoot()
+	if root == nil || root.digest != set.text("library_digest") || !strictlyInside(root.path, set.text("path")) {
+		return false, nil
+	}
+	if !lstatFile(set.text("path")) {
+		return false, nil
+	}
+	real, err := Realpath(set.text("path"))
+	return err == nil && real == set.text("path"), nil
+}
+
+type Playable struct {
+	Kind       string
+	FileID     string
+	SegmentID  any
+	PartsID    string
+	VersionKey string
+	Duration   float64
+	order      float64
+	ordinal    float64
+}
+
+var errTimeline = errors.New("media: a reviewed range timeline is not an object with video timing")
+
+func frameRate(text string) (float64, float64, error) {
+	parsed, err := jsjson.Parse(text)
+	if err != nil {
+		return 0, 0, err
+	}
+	object, ok := parsed.(*jsjson.Object)
+	if !ok {
+		return 0, 0, errTimeline
+	}
+	video, present := object.Get("video")
+	if !present || video == nil {
+		return 0, 0, errTimeline
+	}
+	timing, ok := video.(*jsjson.Object)
+	if !ok {
+		return math.NaN(), math.NaN(), nil
+	}
+	return timingField(timing, "fpsNum"), timingField(timing, "fpsDen"), nil
+}
+
+func timingField(timing *jsjson.Object, name string) float64 {
+	value, present := timing.Get(name)
+	if !present {
+		return math.NaN()
+	}
+	return jsNumber(value)
+}
+
+func (r *Resolver) segmentPlayables(titleID string) ([]Row, []Playable, error) {
+	ready, err := r.segmentsReady()
+	if err != nil || !ready {
+		return nil, nil, err
+	}
+	rows, err := r.all(`SELECT s.*,c.file_id,f.rowid file_rowid FROM episode_file_segments s
+       JOIN combined_episode_sets c ON c.id=s.set_id JOIN files f ON f.id=c.file_id
+       WHERE s.title_id=? ORDER BY f.rowid,s.ordinal`, titleID)
+	if err != nil {
+		return nil, nil, err
+	}
+	valid := map[string]bool{}
+	var kept []Row
+	var playables []Playable
+	for _, row := range rows {
+		setID := row.text("set_id")
+		set, err := r.one("SELECT * FROM combined_episode_sets WHERE id=?", setID)
+		if err != nil {
+			return nil, nil, err
+		}
+		ok, known := valid[setID]
+		if !known {
+			if ok, err = r.setValid(set); err != nil {
+				return nil, nil, err
+			}
+			valid[setID] = ok
+		}
+		fpsNum, fpsDen, err := frameRate(set.text("timeline"))
+		if err != nil {
+			return nil, nil, err
+		}
+		if !ok {
+			continue
+		}
+		frames := row.number("end_frame") - row.number("first_frame")
+		kept = append(kept, row)
+		playables = append(playables, Playable{
+			Kind: "segment", FileID: row.text("file_id"), SegmentID: row.text("id"), VersionKey: "segment:" + row.text("id"),
+			Duration: (frames * fpsDen) / fpsNum, order: row.number("file_rowid"), ordinal: row.number("ordinal"),
+		})
+	}
+	return kept, playables, nil
+}
+
+func (r *Resolver) memberValid(set, member Row) (bool, error) {
+	file, err := r.one("SELECT rowid AS file_rowid,present,path,title_id,episode_id,library_id FROM files WHERE id=?", member["file_id"].JS())
+	if err != nil {
+		return false, err
+	}
+	if file == nil || file["present"].JS() != any(float64(1)) || !strictEqual(file["path"], member["path"]) {
+		return false, nil
+	}
+	if file.number("file_rowid") != member.number("file_rowid") || !strictEqual(file["title_id"], set["title_id"]) ||
+		!strictEqual(file["episode_id"], set["episode_id"]) || !strictEqual(file["library_id"], member["library_id"]) {
+		return false, nil
+	}
+	library := r.libraryFor(member.text("library_id"), member.text("path"))
+	if library == nil || libraryDigest("episode-parts-library-v1", *library) != member.text("library_digest") {
+		return false, nil
+	}
+	reason, err := r.attested(member.text("path"), member)
+	return err == nil && reason == "", err
+}
+
+type partsSource struct {
+	set      Row
+	members  []Row
+	duration float64
+	order    float64
+}
+
+func (r *Resolver) partsPlayables(titleID string) ([]partsSource, error) {
+	present, err := r.Table("episode_part_sets")
+	if err != nil || !present {
+		return nil, err
+	}
+	sets, err := r.all("SELECT * FROM episode_part_sets WHERE title_id=? ORDER BY at,rowid", titleID)
+	if err != nil {
+		return nil, err
+	}
+	membersReady, err := r.Table("episode_part_members")
+	if err != nil {
+		return nil, err
+	}
+	var out []partsSource
+	for _, set := range sets {
+		var members []Row
+		if membersReady {
+			if members, err = r.all("SELECT * FROM episode_part_members WHERE set_id=? ORDER BY ordinal", set["id"].JS()); err != nil {
+				return nil, err
+			}
+		}
+		if float64(len(members)) != set.number("count") {
+			continue
+		}
+		valid := true
+		for i, member := range members {
+			if member["ordinal"].JS() != any(float64(i+1)) {
+				valid = false
+				break
+			}
+			ok, err := r.memberValid(set, member)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				valid = false
+				break
+			}
+		}
+		if !valid {
+			continue
+		}
+		parsed, err := jsjson.Parse(set.text("timeline"))
+		if err != nil {
+			return nil, err
+		}
+		if parsed == nil {
+			return nil, errTimeline
+		}
+		duration := 0.0
+		if object, ok := parsed.(*jsjson.Object); ok {
+			value, _ := object.Get("duration")
+			if d := jsNumber(value); !math.IsNaN(d) {
+				duration = d
+			}
+		}
+		order := math.Inf(1)
+		for _, m := range members {
+			order = math.Min(order, m.number("file_rowid"))
+		}
+		out = append(out, partsSource{set: set, members: members, duration: duration, order: order})
+	}
+	return out, nil
+}
+
+func (r *Resolver) EpisodePlayables(titleID string, readable []Row) (map[string][]Playable, error) {
+	out := map[string][]Playable{}
+	push := func(episode string, p Playable) {
+		out[episode] = append(out[episode], p)
+	}
+	for _, f := range readable {
+		episode := f.text("episode_id")
+		if episode == "" {
+			continue
+		}
+		allowed, err := r.WholeFileAllowed(f.text("id"), f.text("path"))
+		if err != nil {
+			return nil, err
+		}
+		if allowed {
+			duration := f.number("duration")
+			if math.IsNaN(duration) {
+				duration = 0
+			}
+			push(episode, Playable{Kind: "file", FileID: f.text("id"), VersionKey: "file:" + f.text("id"), Duration: duration, order: f.number("rowid")})
+		}
+	}
+	segments, playables, err := r.segmentPlayables(titleID)
+	if err != nil {
+		return nil, err
+	}
+	for i, row := range segments {
+		push(row.text("episode_id"), playables[i])
+	}
+	parts, err := r.partsPlayables(titleID)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range parts {
+		push(p.set.text("episode_id"), Playable{Kind: "parts", FileID: p.members[0].text("file_id"), PartsID: p.set.text("id"), VersionKey: "parts:" + p.set.text("id"), Duration: p.duration, order: p.order})
+	}
+	for episode, list := range out {
+		sortPlayables(list)
+		out[episode] = list
+	}
+	return out, nil
+}
+
+func sortPlayables(list []Playable) {
+	for i := 1; i < len(list); i++ {
+		for j := i; j > 0 && before(list[j], list[j-1]); j-- {
+			list[j], list[j-1] = list[j-1], list[j]
+		}
+	}
+}
+
+func before(a, b Playable) bool {
+	difference := a.order - b.order
+	if difference == 0 || math.IsNaN(difference) {
+		difference = a.ordinal - b.ordinal
+	}
+	return difference < 0
+}

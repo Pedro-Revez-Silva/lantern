@@ -1,0 +1,114 @@
+{
+  "entries": [
+    {"path": "shows/A/a1.mkv", "kind": "file"},
+    {"path": "shows/A/a2.mkv", "kind": "file"},
+    {"path": "shows/A/combined.mkv", "kind": "file"},
+    {"path": "shows/A/combined-link.mkv", "kind": "hardlink", "target": "shows/A/combined.mkv"},
+    {"path": "shows/A/combined-alias.mkv", "kind": "symlink", "target": "$ROOT/shows/A/combined.mkv"},
+    {"path": "shows/A/replaced.mkv", "kind": "file"},
+    {"path": "shows/A/foreign.mkv", "kind": "file"},
+    {"path": "shows/A/part1.mkv", "kind": "file"},
+    {"path": "shows/A/part2.mkv", "kind": "file"},
+    {"path": "shows/A/part2-link.mkv", "kind": "hardlink", "target": "shows/A/part2.mkv"},
+    {"path": "shows/A/partb1.mkv", "kind": "file"},
+    {"path": "shows/A/partb2.mkv", "kind": "file"},
+    {"path": "shows/A/partc1.mkv", "kind": "file"},
+    {"path": "shows/A/partc2.mkv", "kind": "file"},
+    {"path": "shows/A/gone.mkv", "kind": "file"},
+    {"path": "films/F/movie-range.mkv", "kind": "file"},
+    {"path": "downloads/job/dl.mkv", "kind": "file"},
+    {"path": "downloads/job/dl-bad.mkv", "kind": "file"},
+    {"path": "shows/B/odd.mkv", "kind": "file"},
+    {"path": "shows/B/b1.mkv", "kind": "file"}
+  ],
+  "remove": ["shows/A/gone.mkv"],
+  "libraries": [
+    {"id": "shows", "name": "Shows", "path": "$ROOT/shows", "kind": "series"},
+    {"id": "films", "name": "Films", "path": "$ROOT/films", "kind": "movies"}
+  ],
+  "options": {
+    "downloadRoot": "$ROOT/downloads",
+    "playbackCacheRoot": "$ROOT/cache/vod",
+    "iptvCacheRoot": "$ROOT/cache/live"
+  },
+  "titles": [
+    {"id": "show", "kind": "series"},
+    {"id": "odd", "kind": "series"}
+  ],
+  "episodes": [
+    {"id": "e1", "title": "show", "season": 1, "number": 1},
+    {"id": "e2", "title": "show", "season": 1, "number": 2},
+    {"id": "e3", "title": "show", "season": 1, "number": 3},
+    {"id": "e4", "title": "show", "season": 1, "number": 4},
+    {"id": "e5", "title": "show", "season": 1, "number": 5},
+    {"id": "e6", "title": "show", "season": 1, "number": 6},
+    {"id": "e7", "title": "show", "season": 1, "number": 7},
+    {"id": "e8", "title": "show", "season": 1, "number": 8},
+    {"id": "e9", "title": "show", "season": 1, "number": 9},
+    {"id": "o1", "title": "odd", "season": 1, "number": 1},
+    {"id": "o2", "title": "odd", "season": 1, "number": 2}
+  ],
+  "files": [
+    {"id": "f-a2", "title": "show", "episode": "e2", "path": "shows/A/a2.mkv", "library": "shows", "duration": 7.5},
+    {"id": "f-a1", "title": "show", "episode": "e1", "path": "shows/A/a1.mkv", "library": "shows", "duration": 5},
+    {"id": "f-combined", "title": "show", "episode": "e2", "path": "shows/A/combined.mkv", "library": "shows", "duration": 30},
+    {"id": "f-link", "title": "show", "episode": "e4", "path": "shows/A/combined-link.mkv", "library": "shows", "duration": 30},
+    {"id": "f-alias", "title": "show", "episode": "e4", "path": "shows/A/combined-alias.mkv", "library": "shows", "duration": 30},
+    {"id": "f-replaced", "title": "show", "episode": "e6", "path": "shows/A/replaced.mkv", "library": "shows", "duration": 9},
+    {"id": "f-foreign", "title": "show", "episode": "e6", "path": "shows/A/foreign.mkv", "library": "shows", "duration": 9},
+    {"id": "f-part1", "title": "show", "episode": "e5", "path": "shows/A/part1.mkv", "library": "shows", "duration": 4},
+    {"id": "f-part2", "title": "show", "episode": "e5", "path": "shows/A/part2.mkv", "library": "shows", "duration": 6},
+    {"id": "f-part2-link", "title": "show", "episode": "e3", "path": "shows/A/part2-link.mkv", "library": "shows", "duration": 6},
+    {"id": "f-partb1", "title": "show", "episode": "e7", "path": "shows/A/partb1.mkv", "library": "shows", "duration": 4},
+    {"id": "f-partb2", "title": "show", "episode": "e7", "path": "shows/A/partb2.mkv", "library": "shows", "duration": 6},
+    {"id": "f-partc1", "title": "show", "episode": "e8", "path": "shows/A/partc1.mkv", "library": "shows", "duration": 4},
+    {"id": "f-partc2", "title": "show", "episode": "e8", "path": "shows/A/partc2.mkv", "library": "shows", "duration": 6},
+    {"id": "f-gone", "title": "show", "episode": "e9", "path": "shows/A/gone.mkv", "library": "shows", "duration": 3},
+    {"id": "f-movie-range", "title": "show", "episode": "e9", "path": "films/F/movie-range.mkv", "library": "films", "duration": 3},
+    {"id": "f-dl", "title": "show", "episode": "e3", "path": "downloads/job/dl.mkv", "source": "download", "duration": 20},
+    {"id": "f-dl-bad", "title": "show", "episode": "e3", "path": "downloads/job/dl-bad.mkv", "source": "download", "duration": 20},
+    {"id": "f-odd", "title": "odd", "episode": "o1", "path": "shows/B/odd.mkv", "library": "shows", "duration": 8},
+    {"id": "f-b1", "title": "odd", "episode": "o1", "path": "shows/B/b1.mkv", "library": "shows", "duration": "12"}
+  ],
+  "segmentSets": [
+    {"id": "s-combined", "file": "f-combined", "title": "show", "library": "shows", "digest": "library", "timeline": {"version": 1, "formatStartUs": 0, "duration": 30, "video": {"fpsNum": 24000, "fpsDen": 1001, "tbNum": 1, "tbDen": 24000, "originPts": 0, "frames": 720}}, "segments": [
+      {"id": "seg-2", "ordinal": 2, "episode": "e3", "first": 360, "end": 719},
+      {"id": "seg-1", "ordinal": 1, "episode": "e2", "first": 0, "end": 360}
+    ]},
+    {"id": "s-replaced", "file": "f-replaced", "title": "show", "library": "shows", "digest": "library", "mtime": "changed", "timeline": {"video": {"fpsNum": 25, "fpsDen": 1}}, "segments": [
+      {"id": "seg-r", "ordinal": 1, "episode": "e6", "first": 0, "end": 100}
+    ]},
+    {"id": "s-foreign", "file": "f-foreign", "title": "show", "library": "shows", "digest": "wrong", "timeline": {"video": {"fpsNum": 25, "fpsDen": 1}}, "segments": [
+      {"id": "seg-f", "ordinal": 1, "episode": "e6", "first": 0, "end": 100}
+    ]},
+    {"id": "s-gone", "file": "f-gone", "title": "show", "library": "shows", "digest": "library", "identity": "shows/A/a1.mkv", "timeline": {"video": {"fpsNum": 25, "fpsDen": 1}}, "segments": [
+      {"id": "seg-g", "ordinal": 1, "episode": "e9", "first": 0, "end": 50}
+    ]},
+    {"id": "s-movie", "file": "f-movie-range", "title": "show", "library": "films", "digest": "library", "timeline": {"video": {"fpsNum": 25, "fpsDen": 1}}, "segments": [
+      {"id": "seg-m", "ordinal": 1, "episode": "e9", "first": 0, "end": 50}
+    ]},
+    {"id": "s-dl", "file": "f-dl", "title": "show", "download": "imp-dl", "digest": "download", "timeline": {"video": {"fpsNum": 30, "fpsDen": 1}}, "segments": [
+      {"id": "seg-d", "ordinal": 1, "episode": "e1", "first": 30, "end": 330}
+    ]},
+    {"id": "s-dl-bad", "file": "f-dl-bad", "title": "show", "download": "imp-dl-bad", "digest": "wrong", "timeline": {"video": {"fpsNum": 30, "fpsDen": 1}}, "segments": [
+      {"id": "seg-db", "ordinal": 1, "episode": "e1", "first": 0, "end": 30}
+    ]},
+    {"id": "s-odd", "file": "f-odd", "title": "odd", "library": "shows", "digest": "library", "timeline": {"video": {"fpsDen": 1}}, "segments": [
+      {"id": "seg-o", "ordinal": 1, "episode": "o2", "first": 0, "end": 10}
+    ]}
+  ],
+  "partsSets": [
+    {"id": "p-good", "title": "show", "episode": "e5", "count": 2, "at": 2, "timeline": {"duration": 10.25}, "members": [
+      {"ordinal": 1, "file": "f-part1"},
+      {"ordinal": 2, "file": "f-part2"}
+    ]},
+    {"id": "p-replaced", "title": "show", "episode": "e7", "count": 2, "at": 1, "timeline": {"duration": 10}, "members": [
+      {"ordinal": 1, "file": "f-partb1"},
+      {"ordinal": 2, "file": "f-partb2", "mtime": "changed"}
+    ]},
+    {"id": "p-short", "title": "show", "episode": "e8", "count": 3, "at": 3, "timeline": {"duration": "x"}, "members": [
+      {"ordinal": 1, "file": "f-partc1"},
+      {"ordinal": 2, "file": "f-partc2"}
+    ]}
+  ]
+}
