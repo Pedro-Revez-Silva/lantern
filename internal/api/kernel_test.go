@@ -722,3 +722,15 @@ func TestProfileRechecksUseNodesMessages(t *testing.T) {
 		})
 	}
 }
+
+func TestStoredDataGoHasNotProvenAnswers503SoTheClientRetries(t *testing.T) {
+	route := Route{Group: "unproven", Method: http.MethodGet, Path: "unproven", Handle: func(r *Request) (Response, error) {
+		return Response{}, fmt.Errorf("reading a stored date: %w", ErrUnproven)
+	}}
+	f := newFixture(t, route)
+	got := f.do(call{method: "GET", path: "/api/unproven", cookie: signedIn(cookieToken)})
+	got.expect(t, 503, errorJSON(MessageBusy))
+	if got.header.Get("Retry-After") != "1" || got.header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("headers %v", got.header)
+	}
+}

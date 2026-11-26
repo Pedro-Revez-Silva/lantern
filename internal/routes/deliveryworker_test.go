@@ -229,3 +229,22 @@ func TestADestinationOutsideTheSubsetHoldsUnsentAlerts(t *testing.T) {
 		t.Fatalf("%d %s", status, body)
 	}
 }
+
+func TestANotificationWhoseOwnIDNamesAHiddenTitleIsNotQueuedLikeNodesLibraryHidden(t *testing.T) {
+	f := deliveryFixture(t)
+	storetest.Exec(t, f.raw, `INSERT INTO library_access_scopes (subject, subject_id, libraries, origin, revision, updated_at) VALUES ('profile', 'owner', '["films"]', 'native', 1, 1)`)
+	storetest.Exec(t, f.raw, "INSERT INTO titles (id, name, age_rating) VALUES ('n1', 'Kids Only Film', 6)")
+	storetest.Exec(t, f.raw, "INSERT INTO files (id, title_id, path, mime, library_id) VALUES ('kids-file', 'n1', '/kids/film.mp4', 'video/mp4', 'kids')")
+	r := newRecipient(t, func(w http.ResponseWriter, n int) { w.WriteHeader(204) })
+	worker := deliveryWorker(f, r, deliverySecret, delivery.Timing{})
+	if err := worker.enqueuePass(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var queued int
+	if err := f.raw.QueryRow("SELECT COUNT(*) FROM notification_deliveries WHERE notification_id='n1'").Scan(&queued); err != nil {
+		t.Fatal(err)
+	}
+	if queued != 0 {
+		t.Fatalf("queued %d deliveries for a notification Node hides", queued)
+	}
+}
