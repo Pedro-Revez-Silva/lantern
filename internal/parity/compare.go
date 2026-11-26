@@ -29,16 +29,14 @@ func compare(spec Spec, request Request, a, b observed, nameA, nameB string) ([]
 		}
 		return differences, nil
 	}
-	if request.expectsDifferentStatuses() {
-		if a.status != request.StatusA || b.status != request.StatusB {
-			differ("status: %s=%d %s=%d, the request file expects %d and %d", nameA, a.status, nameB, b.status, request.StatusA, request.StatusB)
-		}
-		return differences, nil
+	perSide := request.expectsDifferentStatuses()
+	if perSide && (a.status != request.StatusA || b.status != request.StatusB) {
+		differ("status: %s=%d %s=%d, the request file expects %d and %d", nameA, a.status, nameB, b.status, request.StatusA, request.StatusB)
 	}
-	if a.status != b.status {
+	if !perSide && a.status != b.status {
 		differ("status: %s=%d %s=%d", nameA, a.status, nameB, b.status)
 	}
-	if request.Status != 0 {
+	if !perSide && request.Status != 0 {
 		for _, side := range []struct {
 			name   string
 			status int
@@ -59,12 +57,33 @@ func compare(spec Spec, request Request, a, b observed, nameA, nameB string) ([]
 			}
 			continue
 		}
-		if !same {
+		if !same && !perSide {
 			differ("header %s: %s=%s %s=%s", rule.Name, nameA, showHeader(rule.Name, left), nameB, showHeader(rule.Name, right))
 		}
 		if rule.Required && len(left) == 0 && len(right) == 0 {
 			differ("header %s: required, but absent on both sides", rule.Name)
 		}
+	}
+	for _, expectation := range request.Expect {
+		for _, side := range []struct {
+			name     string
+			observed observed
+		}{{nameA, a}, {nameB, b}} {
+			if expectation.Side != "both" && expectation.Side != side.name {
+				continue
+			}
+			values := side.observed.header.Values(expectation.Name)
+			matched := false
+			for _, value := range values {
+				matched = matched || expectation.match.MatchString(value)
+			}
+			if !matched {
+				differ("header %s on %s: %s does not match %s", expectation.Name, side.name, showHeader(expectation.Name, values), expectation.Match)
+			}
+		}
+	}
+	if perSide {
+		return differences, known
 	}
 	rules := append(append([]FieldRule(nil), request.Fields...), spec.Fields...)
 	masks := append(append([]BodyMask(nil), spec.BodyMasks...), request.BodyMasks...)
@@ -104,27 +123,36 @@ func compareBodies(mode BodyComparison, rules []FieldRule, masks []BodyMask, a, 
 		}
 		return nil
 	}
+	var lines []string
+	decoded := map[string]any{}
+	for _, side := range []struct {
+		name     string
+		observed observed
+	}{{nameA, a}, {nameB, b}} {
+		if !isJSON(side.observed) || !side.observed.complete {
+			continue
+		}
+		value, err := decodeJSON(side.observed.body)
+		switch {
+		case errors.Is(err, errTrailingData):
+			lines = append(lines, fmt.Sprintf(" $: %s has data after the JSON value", side.name))
+		case errors.Is(err, errDuplicateMember):
+			lines = append(lines, fmt.Sprintf(" $: %s repeats a member name in one object (%v)", side.name, err))
+		case err != nil:
+			lines = append(lines, fmt.Sprintf(" $: %s is not valid JSON under its JSON content type", side.name))
+		default:
+			decoded[side.name] = value
+		}
+	}
+	if len(lines) > 0 {
+		return lines
+	}
 	if isJSON(a) && isJSON(b) && a.complete && b.complete {
-		left, errA := decodeJSON(a.body)
-		right, errB := decodeJSON(b.body)
-		var lines []string
-		for _, side := range []struct {
-			name string
-			err  error
-		}{{nameA, errA}, {nameB, errB}} {
-			if errors.Is(side.err, errTrailingData) {
-				lines = append(lines, fmt.Sprintf(" $: %s has data after the JSON value", side.name))
-			}
-		}
-		if len(lines) > 0 {
-			return lines
-		}
-		if errA == nil && errB == nil {
-			diffJSON(nil, left, right, rules, &lines)
-			lines = append(lines, missingMatches(rules, left, nameA)...)
-			lines = append(lines, missingMatches(rules, right, nameB)...)
-			return lines
-		}
+		left, right := decoded[nameA], decoded[nameB]
+		diffJSON(nil, left, right, rules, &lines)
+		lines = append(lines, missingMatches(rules, left, nameA)...)
+		lines = append(lines, missingMatches(rules, right, nameB)...)
+		return lines
 	}
 	if len(masks) > 0 && a.complete && b.complete {
 		left, right := masked(a.body, masks), masked(b.body, masks)
@@ -156,19 +184,60 @@ func isJSON(side observed) bool {
 	return err == nil && (media == "application/json" || strings.HasSuffix(media, "+json"))
 }
 
-var errTrailingData = errors.New("data after the JSON value")
+var (
+	errTrailingData    = errors.New("data after the JSON value")
+	errDuplicateMember = errors.New("duplicate member")
+)
 
 func decodeJSON(body []byte) (any, error) {
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
-	var value any
-	if err := decoder.Decode(&value); err != nil {
+	value, err := decodeValue(decoder)
+	if err != nil {
 		return nil, err
 	}
 	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
 		return nil, errTrailingData
 	}
 	return value, nil
+}
+
+func decodeValue(decoder *json.Decoder) (any, error) {
+	token, err := decoder.Token()
+	if err != nil {
+		return nil, err
+	}
+	switch token {
+	case json.Delim('{'):
+		object := map[string]any{}
+		for decoder.More() {
+			key, err := decoder.Token()
+			if err != nil {
+				return nil, err
+			}
+			name, _ := key.(string)
+			if _, seen := object[name]; seen {
+				return nil, fmt.Errorf("%w %q", errDuplicateMember, name)
+			}
+			if object[name], err = decodeValue(decoder); err != nil {
+				return nil, err
+			}
+		}
+		_, err := decoder.Token()
+		return object, err
+	case json.Delim('['):
+		array := []any{}
+		for decoder.More() {
+			item, err := decodeValue(decoder)
+			if err != nil {
+				return nil, err
+			}
+			array = append(array, item)
+		}
+		_, err := decoder.Token()
+		return array, err
+	}
+	return token, nil
 }
 
 func missingMatches(rules []FieldRule, document any, side string) []string {
@@ -185,21 +254,28 @@ func present(value any, steps []string) bool {
 	if len(steps) == 0 {
 		return true
 	}
+	var children map[string]any
 	switch node := value.(type) {
 	case map[string]any:
-		for key, child := range node {
-			if (steps[0] == "*" || steps[0] == key) && present(child, steps[1:]) {
-				return true
-			}
-		}
+		children = node
 	case []any:
+		children = map[string]any{}
 		for i, child := range node {
-			if (steps[0] == "*" || steps[0] == strconv.Itoa(i)) && present(child, steps[1:]) {
-				return true
-			}
+			children[strconv.Itoa(i)] = child
+		}
+	default:
+		return false
+	}
+	if steps[0] != "*" {
+		child, ok := children[steps[0]]
+		return ok && present(child, steps[1:])
+	}
+	for _, child := range children {
+		if !present(child, steps[1:]) {
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 func diffJSON(path []string, a, b any, rules []FieldRule, lines *[]string) {

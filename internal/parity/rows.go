@@ -110,12 +110,12 @@ func diffTables(rule RowRule, a, b table) []string {
 			left, right := a.rows[i][c], b.rows[i][c]
 			if slices.Contains(rule.Ignore, column) {
 				if (left == nil) != (right == nil) {
-					lines = append(lines, fmt.Sprintf("row %d %s (ignored value): %s vs %s", i+1, column, describe(left), describe(right)))
+					lines = append(lines, fmt.Sprintf("row %d %s (ignored value): %s vs %s", i+1, column, showColumn(column, left), showColumn(column, right)))
 				}
 				continue
 			}
 			if describe(left) != describe(right) {
-				lines = append(lines, fmt.Sprintf("row %d %s: %s vs %s", i+1, column, describe(left), describe(right)))
+				lines = append(lines, fmt.Sprintf("row %d %s: %s vs %s", i+1, column, showColumn(column, left), showColumn(column, right)))
 			}
 		}
 	}

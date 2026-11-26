@@ -39,9 +39,15 @@ func RedactURL(text string) string {
 	})
 }
 
+var authorizationScheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]* \S`)
+
 func showHeader(name string, values []string) string {
 	if !secretHeaders[http.CanonicalHeaderKey(name)] {
-		return fmt.Sprintf("%q", values)
+		shown := make([]string, len(values))
+		for i, value := range values {
+			shown[i] = RedactURL(value)
+		}
+		return fmt.Sprintf("%q", shown)
 	}
 	shown := make([]string, len(values))
 	for i, value := range values {
@@ -54,9 +60,15 @@ func showHeader(name string, values []string) string {
 				}
 				return parts[1] + parts[2] + "=" + fingerprint(parts[3])
 			})
+		case "Authorization", "Proxy-Authorization", "X-Emby-Authorization":
+			if authorizationScheme.MatchString(value) {
+				scheme, _, _ := strings.Cut(value, " ")
+				shown[i] = scheme + " " + fingerprint(value)
+			} else {
+				shown[i] = fingerprint(value)
+			}
 		default:
-			scheme, _, _ := strings.Cut(value, " ")
-			shown[i] = scheme + " " + fingerprint(value)
+			shown[i] = fingerprint(value)
 		}
 	}
 	return fmt.Sprintf("%q", shown)
@@ -64,13 +76,50 @@ func showHeader(name string, values []string) string {
 
 func show(path []string, value any) string {
 	if len(path) > 0 && secretField.MatchString(path[len(path)-1]) {
-		if value == nil {
-			return "null"
-		}
-		encoded, _ := json.Marshal(value)
-		return fingerprint(string(encoded))
+		return secretValue(value)
 	}
-	return render(value)
+	return render(withoutSecrets(value))
+}
+
+func secretValue(value any) string {
+	if value == nil {
+		return "null"
+	}
+	encoded, _ := json.Marshal(value)
+	return fingerprint(string(encoded))
+}
+
+func withoutSecrets(value any) any {
+	switch node := value.(type) {
+	case map[string]any:
+		clean := make(map[string]any, len(node))
+		for key, child := range node {
+			if secretField.MatchString(key) && child != nil {
+				clean[key] = secretValue(child)
+				continue
+			}
+			clean[key] = withoutSecrets(child)
+		}
+		return clean
+	case []any:
+		clean := make([]any, len(node))
+		for i, child := range node {
+			clean[i] = withoutSecrets(child)
+		}
+		return clean
+	case string:
+		return RedactURL(node)
+	}
+	return value
+}
+
+var secretColumn = regexp.MustCompile(`(?i)(token|secret|hash|digest|password|passwd|credential|salt|nonce|verifier|cookie|api_?key|(^|_)pin($|_)|(^|_)key$)`)
+
+func showColumn(column string, value any) string {
+	if secretColumn.MatchString(column) && value != nil {
+		return "<redacted>"
+	}
+	return describe(value)
 }
 
 type redactedError struct {

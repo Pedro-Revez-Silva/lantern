@@ -49,12 +49,16 @@ func GuardWrites(ctx context.Context, spec Spec, a, b *Target, databaseA, databa
 			return fmt.Errorf("the request file writes, and -a and -b both reach %s: every write would be applied twice to one server", endpoint)
 		}
 	}
-	if databaseA != "" && databaseB != "" {
-		infoA, errA := os.Stat(databaseA)
-		infoB, errB := os.Stat(databaseB)
-		if errA == nil && errB == nil && os.SameFile(infoA, infoB) {
-			return fmt.Errorf("the request file writes, and -db-a and -db-b are the same database file: replay the writes on two copies of one snapshot")
-		}
+	if databaseA == "" || databaseB == "" {
+		return fmt.Errorf("the request file changes state, so give -db-a and -db-b: the database file behind each target, two copies of one snapshot")
+	}
+	infoA, errA := os.Stat(databaseA)
+	infoB, errB := os.Stat(databaseB)
+	if errA != nil || errB != nil {
+		return fmt.Errorf("the request file changes state, and a database file cannot be read: %v %v", errA, errB)
+	}
+	if os.SameFile(infoA, infoB) {
+		return fmt.Errorf("the request file writes, and -db-a and -db-b are the same database file: replay the writes on two copies of one snapshot")
 	}
 	return nil
 }

@@ -68,7 +68,8 @@
       "headers": {"Host": "lantern.example.org", "X-Forwarded-Proto": "https", "Origin": "https://lantern.example.org", "X-Lantern-Request": "1"},
       "json": {"username": "{{username}}", "password": "{{password}}"},
       "statusA": 403,
-      "statusB": 200
+      "statusB": 200,
+      "expectHeaders": [{"side": "b", "name": "Set-Cookie", "match": "^lantern_device=[0-9a-f]{64}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000; Secure$"}]
     },
     {
       "name": "write behind the TLS proxy",

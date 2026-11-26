@@ -36,8 +36,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	baseA := flags.String("a", "", "base URL of the reference target, such as http://127.0.0.1:4318")
 	baseB := flags.String("b", "", "base URL of the target under test, such as http://127.0.0.1:4317")
 	file := flags.String("requests", "", "JSON request file")
-	databaseA := flags.String("db-a", "", "database file behind -a, for the request file's rows comparison after the requests")
-	databaseB := flags.String("db-b", "", "database file behind -b, for the request file's rows comparison after the requests")
+	databaseA := flags.String("db-a", "", "database file behind -a; required when the request file changes state, and used for its rows comparison")
+	databaseB := flags.String("db-b", "", "database file behind -b; required when the request file changes state, and used for its rows comparison")
 	vars := variables{}
 	flags.Var(vars, "var", "value for a {{name}} placeholder in the request file, as name=value (repeatable)")
 	if err := flags.Parse(args); err != nil {
@@ -71,11 +71,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	results := parity.Run(ctx, spec, a, b)
 	different := parity.Print(stdout, results, *baseA, *baseB)
-	if *databaseA != "" {
-		if len(spec.Rows) == 0 {
-			fmt.Fprintln(stderr, "lantern-parity: -db-a and -db-b need a rows section in the request file")
-			return 2
-		}
+	if *databaseA != "" && len(spec.Rows) > 0 {
 		rows, err := parity.CompareRows(ctx, *databaseA, *databaseB, spec.Rows)
 		if err != nil {
 			fmt.Fprintf(stderr, "lantern-parity: %v\n", err)

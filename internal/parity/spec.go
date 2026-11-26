@@ -33,6 +33,13 @@ type HeaderRule struct {
 	mask     *regexp.Regexp
 }
 
+type HeaderExpectation struct {
+	Side  string `json:"side"`
+	Name  string `json:"name"`
+	Match string `json:"match"`
+	match *regexp.Regexp
+}
+
 type KnownDifference struct {
 	Header string `json:"header"`
 	Reason string `json:"reason"`
@@ -55,23 +62,25 @@ const (
 )
 
 type Request struct {
-	Name      string            `json:"name"`
-	Method    string            `json:"method"`
-	Path      string            `json:"path"`
-	Headers   map[string]string `json:"headers"`
-	Body      string            `json:"body"`
-	JSON      json.RawMessage   `json:"json"`
-	Jar       string            `json:"jar"`
-	Body64    string            `json:"bodyBase64"`
-	PadTo     int               `json:"padTo"`
-	Chunked   bool              `json:"chunked"`
-	Status    int               `json:"status"`
-	StatusA   int               `json:"statusA"`
-	StatusB   int               `json:"statusB"`
-	Compare   BodyComparison    `json:"compare"`
-	Fields    []FieldRule       `json:"fields"`
-	BodyMasks []BodyMask        `json:"bodyMasks"`
-	Known     []KnownDifference `json:"knownDifferences"`
+	Name      string              `json:"name"`
+	Method    string              `json:"method"`
+	Path      string              `json:"path"`
+	Headers   map[string]string   `json:"headers"`
+	Body      string              `json:"body"`
+	JSON      json.RawMessage     `json:"json"`
+	Jar       string              `json:"jar"`
+	Body64    string              `json:"bodyBase64"`
+	PadTo     int                 `json:"padTo"`
+	Chunked   bool                `json:"chunked"`
+	Status    int                 `json:"status"`
+	StatusA   int                 `json:"statusA"`
+	StatusB   int                 `json:"statusB"`
+	Compare   BodyComparison      `json:"compare"`
+	Fields    []FieldRule         `json:"fields"`
+	BodyMasks []BodyMask          `json:"bodyMasks"`
+	Known     []KnownDifference   `json:"knownDifferences"`
+	Expect    []HeaderExpectation `json:"expectHeaders"`
+	Changes   bool                `json:"changesState"`
 }
 
 var placeholder = regexp.MustCompile(`\{\{([A-Za-z0-9_]+)\}\}`)
@@ -162,7 +171,18 @@ func (s *Spec) prepare() error {
 				problems = append(problems, fmt.Errorf("%s: a known difference names a header and the reason for it", label))
 			}
 		}
+		for e := range request.Expect {
+			expectation := &request.Expect[e]
+			expectation.Name = http.CanonicalHeaderKey(expectation.Name)
+			compiled, err := regexp.Compile(expectation.Match)
+			if err != nil || expectation.Name == "" || (expectation.Side != "a" && expectation.Side != "b" && expectation.Side != "both") {
+				problems = append(problems, fmt.Errorf("%s: an expected header names side a, b or both, a header and a valid match pattern", label))
+				continue
+			}
+			expectation.match = compiled
+		}
 		problems = append(problems, prepareFields(request.Fields, label+" fields")...)
+		problems = append(problems, shadowedRules(append(append([]FieldRule(nil), request.Fields...), s.Fields...), label)...)
 		problems = append(problems, prepareMasks(request.BodyMasks, label+" bodyMasks")...)
 	}
 	return errors.Join(problems...)
@@ -206,10 +226,47 @@ func countSet(flags ...bool) int {
 	return count
 }
 
+var stateChangingReads = map[string]bool{
+	"/api/tv-pairing/status":          true,
+	"/api/auth/oidc/callback":         true,
+	"/quickconnect/initiate":          true,
+	"/jellyfin/quickconnect/initiate": true,
+}
+
 func (r Request) changesState() bool {
+	if r.Changes {
+		return true
+	}
 	switch r.Method {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
-		return false
+		path, _, _ := strings.Cut(r.Path, "?")
+		return stateChangingReads[strings.TrimSuffix(strings.ToLower(path), "/")]
+	}
+	return true
+}
+
+func shadowedRules(rules []FieldRule, label string) []error {
+	var problems []error
+	for _, ignored := range rules {
+		if ignored.Match != "" {
+			continue
+		}
+		for _, rule := range rules {
+			ignoredSteps := strings.Split(ignored.Path, ".")
+			steps := strings.Split(rule.Path, ".")
+			if len(steps) > len(ignoredSteps) && overlaps(ignoredSteps, steps[:len(ignoredSteps)]) {
+				problems = append(problems, fmt.Errorf("%s: field rule %s sits under %s, which is ignored, so it would never be checked", label, rule.Path, ignored.Path))
+			}
+		}
+	}
+	return problems
+}
+
+func overlaps(a, b []string) bool {
+	for i := range a {
+		if a[i] != "*" && b[i] != "*" && a[i] != b[i] {
+			return false
+		}
 	}
 	return true
 }
