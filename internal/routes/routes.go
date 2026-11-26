@@ -83,5 +83,6 @@ func All(env nodeenv.Options) []api.Route {
 
 func personalRoutes(env nodeenv.Options, routes []api.Route) []api.Route {
 	routes = append(routes, collectionRoutes{media: env.Media}.routes(env)...)
+	routes = append(routes, playlistRoutes{media: env.Media}.routes(env)...)
 	return routes
 }
