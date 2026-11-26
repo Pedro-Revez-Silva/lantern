@@ -190,15 +190,29 @@ type Querier interface {
 }
 
 type Row struct {
-	row *sql.Row
-	err error
+	row  *sql.Row
+	rows *sql.Rows
+	err  error
 }
 
 func (r Row) Scan(dest ...any) error {
-	if r.err != nil {
+	switch {
+	case r.err != nil:
 		return r.err
+	case r.row != nil:
+		return r.row.Scan(dest...)
 	}
-	return r.row.Scan(dest...)
+	defer r.rows.Close()
+	if !r.rows.Next() {
+		if err := r.rows.Err(); err != nil {
+			return err
+		}
+		return sql.ErrNoRows
+	}
+	if err := r.rows.Scan(dest...); err != nil {
+		return err
+	}
+	return r.rows.Close()
 }
 
 func (s *Store) QueryRow(ctx context.Context, query string, args ...any) Row {
@@ -216,21 +230,31 @@ func (s *Store) Query(ctx context.Context, query string, args ...any) (*sql.Rows
 }
 
 type ReadTx struct {
-	conn *sql.Conn
+	conn    *sql.Conn
+	cursors []*sql.Rows
 }
 
 func (t *ReadTx) QueryRow(ctx context.Context, query string, args ...any) Row {
-	if err := checkStatement(query); err != nil {
-		return Row{err: err}
-	}
-	return Row{row: t.conn.QueryRowContext(ctx, query, args...)}
+	rows, err := t.Query(ctx, query, args...)
+	return Row{rows: rows, err: err}
 }
 
 func (t *ReadTx) Query(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
 	if err := checkStatement(query); err != nil {
 		return nil, err
 	}
-	return t.conn.QueryContext(ctx, query, args...)
+	rows, err := t.conn.QueryContext(ctx, query, args...)
+	if err == nil {
+		t.cursors = append(t.cursors, rows)
+	}
+	return rows, err
+}
+
+func (t *ReadTx) closeCursors() {
+	for _, rows := range t.cursors {
+		_ = rows.Close()
+	}
+	t.cursors = nil
 }
 
 type Tx struct {
@@ -253,8 +277,12 @@ func (s *Store) Read(ctx context.Context, work func(*ReadTx) error) error {
 	if err := s.control(ctx, conn, "BEGIN DEFERRED"); err != nil {
 		return err
 	}
-	defer s.end(conn)
-	return work(&ReadTx{conn: conn})
+	tx := &ReadTx{conn: conn}
+	defer func() {
+		tx.closeCursors()
+		s.end(conn)
+	}()
+	return work(tx)
 }
 
 func (s *Store) Write(ctx context.Context, work func(*Tx) error) error {
@@ -276,15 +304,18 @@ func (s *Store) Write(ctx context.Context, work func(*Tx) error) error {
 		}
 		return err
 	}
+	tx := &Tx{ReadTx{conn: conn}}
 	open := true
 	defer func() {
+		tx.closeCursors()
 		if open {
 			s.end(conn)
 		}
 	}()
-	if err := work(&Tx{ReadTx{conn: conn}}); err != nil {
+	if err := work(tx); err != nil {
 		return err
 	}
+	tx.closeCursors()
 	if err := s.control(context.Background(), conn, "COMMIT"); err != nil {
 		return err
 	}
