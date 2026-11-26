@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 ARG BUN_VERSION=1.4.4
 FROM oven/bun:${BUN_VERSION} AS bun
-FROM node:24-bookworm-slim AS toolchain
+FROM node:24.22.3-bookworm-slim AS toolchain
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /app
 
@@ -15,7 +15,7 @@ RUN bun install --frozen-lockfile
 COPY . .
 RUN bun run build
 
-FROM node:24-bookworm-slim AS media-filesystem
+FROM node:24.22.3-bookworm-slim AS media-filesystem
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev linux-libc-dev \
     && rm -rf /var/lib/apt/lists/*
 COPY src/native/media-fs.c /build/media-fs.c
@@ -23,7 +23,7 @@ RUN cc -std=gnu11 -O2 -Wall -Wextra -Werror -fstack-protector-strong -D_FORTIFY_
     /build/media-fs.c -o /build/lantern-media-fs \
     && /build/lantern-media-fs --version
 
-FROM node:24-bookworm-slim AS runtime
+FROM node:24.22.3-bookworm-slim AS runtime
 # Opt-in VAAPI userspace drivers (docs/hardware-encoding.md). Empty by default, so the
 # default image keeps exactly the software package set. LANTERN_VAAPI_NONFREE=true also
 # enables Debian's non-free component, needed by intel-media-va-driver-non-free.
