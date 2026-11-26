@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"lantern/internal/api"
+	"lantern/internal/delivery"
 	"lantern/internal/nodeenv"
 	"lantern/internal/store"
 )
@@ -87,5 +88,6 @@ func personalRoutes(env nodeenv.Options, routes []api.Route) []api.Route {
 	routes = append(routes, watchedRoutes{media: env.Media}.routes(env)...)
 	routes = append(routes, activityRoutes{media: env.Media}.routes(env)...)
 	routes = append(routes, historyExportRoutes()...)
+	routes = append(routes, deliveryRoutes{config: delivery.Resolve(env.Notification.Options()), media: env.Media}.routes(env)...)
 	return append(routes, requestRoutes()...)
 }

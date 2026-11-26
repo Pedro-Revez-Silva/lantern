@@ -14,6 +14,7 @@ import (
 
 	"lantern/internal/api"
 	"lantern/internal/config"
+	"lantern/internal/delivery"
 	"lantern/internal/frontdoor"
 	"lantern/internal/media"
 	"lantern/internal/nodeenv"
@@ -47,6 +48,7 @@ func newFixtureWith(t *testing.T, env nodeenv.Options) *fixture {
 		root := t.TempDir()
 		env.Media = media.Options{PlaybackCacheRoot: root + "/cache/vod", LiveCacheRoot: root + "/cache/live"}
 	}
+	env.Notification.Owner = delivery.OwnerLanternd
 	path := storetest.NewDatabase(t)
 	f := &fixture{t: t, raw: storetest.Raw(t, path)}
 	storetest.CreateFirstUseTables(t, f.raw)

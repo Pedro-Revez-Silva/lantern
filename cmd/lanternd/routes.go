@@ -4,10 +4,12 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 
 	"lantern/internal/api"
 	"lantern/internal/config"
+	"lantern/internal/delivery"
 	"lantern/internal/frontdoor"
 	"lantern/internal/nodeenv"
 	"lantern/internal/routes"
@@ -25,6 +27,7 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 	if err := chosen.Validate(all); err != nil {
 		return nil, nil, err
 	}
+	deliveryHere := logDeliveryOwner(logger, env, chosen)
 	if !chosen.All && len(chosen.Groups) == 0 {
 		logger.Info("native routes are off; every request is proxied to Node", "LANTERN_NATIVE_ROUTES", cfg.NativeRoutes.String())
 		return nil, func() {}, nil
@@ -68,9 +71,41 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 		}
 		logger.Warn("route group proxied to Node: the kernel's own tables are missing", "group", group.Group, "missing", strings.Join(group.Missing, ", "))
 	}
+	stopDelivery := func() {}
+	if deliveryHere {
+		stopDelivery = startDelivery(ctx, kernel, env, logger)
+	}
 	version, _ := db.SQLiteVersion(ctx)
 	logger.Info("native routes", "groups", strings.Join(router.Enabled(), ","), "waiting", strings.Join(router.Waiting(), ","), "available", strings.Join(api.Groups(all), ","), "LANTERN_NATIVE_ROUTES", cfg.NativeRoutes.String(), "database", db.Path(), "sqlite", version, "demo", cfg.Demo, "write_wait", cfg.WriteWait, "write_queue", cfg.WriteQueue)
-	return router, func() { db.Close() }, nil
+	return router, func() { stopDelivery(); db.Close() }, nil
+}
+
+func logDeliveryOwner(logger *slog.Logger, env nodeenv.Options, chosen api.Selection) bool {
+	selected := chosen.All || slices.Contains(chosen.Groups, "notification-delivery")
+	switch {
+	case env.Notification.LanterndOwns() && selected:
+		logger.Info("lanternd owns notification delivery; Node does not start its worker", delivery.OwnerVariable, delivery.OwnerLanternd)
+		return true
+	case env.Notification.LanterndOwns():
+		logger.Warn("notification delivery runs nowhere: " + delivery.OwnerVariable + "=lanternd stops Node's worker, but LANTERN_NATIVE_ROUTES does not include notification-delivery")
+	default:
+		logger.Info("Node owns notification delivery", delivery.OwnerVariable, env.Notification.Owner)
+	}
+	return false
+}
+
+func startDelivery(ctx context.Context, kernel *api.Kernel, env nodeenv.Options, logger *slog.Logger) func() {
+	worker := routes.NewDeliveryWorker(kernel, env, logger, os.LookupEnv, delivery.Timing{})
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		worker.Run(runCtx)
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
 }
 
 func usable(ctx context.Context, db *store.Store) (bool, string) {
