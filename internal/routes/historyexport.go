@@ -131,13 +131,27 @@ type historyExport struct {
 }
 
 func groupedInteger(value float64) string {
-	digits := strconv.FormatFloat(value, 'f', -1, 64)
+	text := api.JSString(value)
 	var out strings.Builder
-	for i, digit := range digits {
-		if i > 0 && (len(digits)-i)%3 == 0 {
-			out.WriteByte(',')
+	for i := 0; i < len(text); {
+		if text[i] < '0' || text[i] > '9' {
+			out.WriteByte(text[i])
+			i++
+			continue
 		}
-		out.WriteRune(digit)
+		end := i
+		for end < len(text) && text[end] >= '0' && text[end] <= '9' {
+			end++
+		}
+		run := text[i:end]
+		wordBefore := i > 0 && (text[i-1] == '_' || text[i-1] >= 'a' && text[i-1] <= 'z' || text[i-1] >= 'A' && text[i-1] <= 'Z')
+		for j := range len(run) {
+			if (j > 0 || wordBefore) && (len(run)-j)%3 == 0 {
+				out.WriteByte(',')
+			}
+			out.WriteByte(run[j])
+		}
+		i = end
 	}
 	return out.String()
 }

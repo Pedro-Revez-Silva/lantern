@@ -8,13 +8,13 @@ import (
 	"lantern/internal/store/storetest"
 )
 
-func TestCountsInMessagesAreGroupedLikeToLocaleStringEn(t *testing.T) {
+func TestCountsInMessagesAreGroupedLikeNodesGroupDigits(t *testing.T) {
 	for value, node := range map[float64]string{
 		0: "0", 999: "999", 1000: "1,000", 50000: "50,000", 50001: "50,001", 123456: "123,456", 1234567: "1,234,567",
-		2147483648: "2,147,483,648", 9007199254740991: "9,007,199,254,740,991", 1152921504606846976: "1,152,921,504,606,847,000", 1e21: "1,000,000,000,000,000,000,000",
+		2147483648: "2,147,483,648", 9007199254740991: "9,007,199,254,740,991", 1152921504606846976: "1,152,921,504,606,847,000", 1e21: "1e+21", 1234.5678: "1,234.5,678",
 	} {
 		if got := groupedInteger(value); got != node {
-			t.Errorf("groupedInteger(%v) = %q; Node's toLocaleString('en') gives %q", value, got, node)
+			t.Errorf("groupedInteger(%v) = %q; Node's groupDigits gives %q", value, got, node)
 		}
 	}
 }
