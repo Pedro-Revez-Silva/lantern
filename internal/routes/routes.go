@@ -48,5 +48,7 @@ func All(env nodeenv.Options) []api.Route {
 		{Group: "watchlist", Method: http.MethodPost, Path: "list/:title/*", Tables: watchlistTables, Handle: toggleWatchlist},
 		{Group: "watchlist", Method: http.MethodPost, Path: "titles/:title/watch-later", Tables: watchlistTables, Handle: setWatchLater},
 		{Group: "bootstrap", Method: http.MethodGet, Path: "bootstrap", Access: api.SessionAccess, Tables: identityTables, Ready: ready, Withheld: withheld, Handle: h.bootstrap},
+		{Group: "profile-selection", Method: http.MethodPost, Path: "profiles/select", Access: api.DeviceAccess, Tables: identityTables, Ready: ready, Withheld: withheld, Handle: h.selectProfile},
+		{Group: "profile-selection", Method: http.MethodPost, Path: "profiles/clear", Access: api.DeviceAccess, Tables: identityTables, Ready: ready, Withheld: withheld, Handle: h.clearProfile},
 	}
 }
