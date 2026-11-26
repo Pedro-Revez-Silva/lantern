@@ -19,24 +19,36 @@ type libraryScope struct {
 	consolidated bool
 }
 
-func (s *Scope) tablePresent(name string) (bool, error) {
-	var found any
-	err := s.QueryRow("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", name).Scan(&found)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+func (s *Scope) scopeTables() (redirects, scopes bool, err error) {
+	rows, err := s.Query("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('title_redirects','library_access_scopes')")
+	if err != nil {
+		return false, false, err
 	}
-	return err == nil, err
+	defer rows.Close()
+	for rows.Next() {
+		var name store.Value
+		if err := rows.Scan(&name); err != nil {
+			return false, false, err
+		}
+		switch name.JS() {
+		case "title_redirects":
+			redirects = true
+		case "library_access_scopes":
+			scopes = true
+		}
+	}
+	return redirects, scopes, rows.Err()
 }
 
 func (s *Scope) libraryScope() (*libraryScope, error) {
 	if s.scope.resolved {
 		return &s.scope, nil
 	}
-	consolidated, err := s.tablePresent("title_redirects")
+	consolidated, scopes, err := s.scopeTables()
 	if err != nil {
 		return nil, err
 	}
-	restricted, allowed, err := s.allowedLibraries()
+	restricted, allowed, err := s.allowedLibraries(scopes)
 	if err != nil {
 		return nil, err
 	}
@@ -44,13 +56,12 @@ func (s *Scope) libraryScope() (*libraryScope, error) {
 	return &s.scope, nil
 }
 
-func (s *Scope) allowedLibraries() (bool, []string, error) {
-	present, err := s.tablePresent("library_access_scopes")
-	if err != nil || !present {
-		return false, nil, err
+func (s *Scope) allowedLibraries(present bool) (bool, []string, error) {
+	if !present {
+		return false, nil, nil
 	}
 	var owner store.Value
-	err = s.QueryRow("SELECT account_id FROM profiles WHERE id=?", s.Profile.ID).Scan(&owner)
+	err := s.QueryRow("SELECT account_id FROM profiles WHERE id=?", s.Profile.ID).Scan(&owner)
 	if errors.Is(err, sql.ErrNoRows) {
 		return true, []string{}, nil
 	}
