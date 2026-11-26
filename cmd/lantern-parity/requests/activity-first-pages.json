@@ -1,0 +1,27 @@
+{
+  "headers": [
+    {"name": "Content-Type"},
+    {"name": "Cache-Control"},
+    {"name": "X-Content-Type-Options"},
+    {"name": "Access-Control-Allow-Origin"},
+    {"name": "Retry-After"},
+    {"name": "Content-Disposition", "mask": "\\d{4}-\\d{2}-\\d{2}"}
+  ],
+  "rows": [
+    {"table": "notifications", "orderBy": ["profile_id", "event_key"], "ignore": ["id", "created_at", "read_at"]}
+  ],
+  "requests": [
+    {"name": "legacy inbox (materializes), owner", "method": "GET", "path": "/api/notifications", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "status": 200, "fields": [{"path": "items.*.id", "match": "^([0-9a-f]{32}|n-[a-z]+-[0-9a-z-]+)$"}, {"path": "items.*.at", "match": "^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$"}]},
+    {"name": "notifications first page, owner", "method": "GET", "path": "/api/activity/notifications", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "status": 200, "fields": [{"path": "items"}, {"path": "nextCursor"}]},
+    {"name": "notifications first page again (no new rows), owner", "method": "GET", "path": "/api/activity/notifications?limit=3", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "status": 200, "fields": [{"path": "items"}, {"path": "nextCursor"}]},
+    {"name": "legacy inbox (materializes), member", "method": "GET", "path": "/api/notifications", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{member}}"}, "status": 200, "fields": [{"path": "items.*.id", "match": "^([0-9a-f]{32}|n-[a-z]+-[0-9a-z-]+)$"}, {"path": "items.*.at", "match": "^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$"}]},
+    {"name": "notifications first page, member", "method": "GET", "path": "/api/activity/notifications", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{member}}"}, "status": 200, "fields": [{"path": "items"}, {"path": "nextCursor"}]},
+    {"name": "notifications first page again (no new rows), member", "method": "GET", "path": "/api/activity/notifications?limit=3", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{member}}"}, "status": 200, "fields": [{"path": "items"}, {"path": "nextCursor"}]},
+    {"name": "legacy inbox (materializes), little", "method": "GET", "path": "/api/notifications", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{little}}"}, "status": 200, "fields": [{"path": "items.*.id", "match": "^([0-9a-f]{32}|n-[a-z]+-[0-9a-z-]+)$"}, {"path": "items.*.at", "match": "^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$"}]},
+    {"name": "notifications first page, little", "method": "GET", "path": "/api/activity/notifications", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{little}}"}, "status": 200, "fields": [{"path": "items"}, {"path": "nextCursor"}]},
+    {"name": "notifications first page again (no new rows), little", "method": "GET", "path": "/api/activity/notifications?limit=3", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{little}}"}, "status": 200, "fields": [{"path": "items"}, {"path": "nextCursor"}]},
+    {"name": "legacy inbox (materializes), scoped", "method": "GET", "path": "/api/notifications", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{scoped}}"}, "status": 200, "fields": [{"path": "items.*.id", "match": "^([0-9a-f]{32}|n-[a-z]+-[0-9a-z-]+)$"}, {"path": "items.*.at", "match": "^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$"}]},
+    {"name": "notifications first page, scoped", "method": "GET", "path": "/api/activity/notifications", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{scoped}}"}, "status": 200, "fields": [{"path": "items"}, {"path": "nextCursor"}]},
+    {"name": "notifications first page again (no new rows), scoped", "method": "GET", "path": "/api/activity/notifications?limit=3", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{scoped}}"}, "status": 200, "fields": [{"path": "items"}, {"path": "nextCursor"}]}
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "headers": [
+    {"name": "Content-Type"},
+    {"name": "Content-Length"},
+    {"name": "Cache-Control"},
+    {"name": "X-Content-Type-Options"},
+    {"name": "Access-Control-Allow-Origin"},
+    {"name": "Retry-After"},
+    {"name": "Content-Disposition", "mask": "\\d{4}-\\d{2}-\\d{2}"}
+  ],
+  "requests": [
+    {"name": "history export, owner", "method": "GET", "path": "/api/history-export", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "fields": [{"path": "exportedAt", "match": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"}]},
+    {"name": "history export, scoped", "method": "GET", "path": "/api/history-export", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{scoped}}"}, "fields": [{"path": "exportedAt", "match": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"}]},
+    {"name": "history export, guest", "method": "GET", "path": "/api/history-export", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{guest}}"}, "fields": [{"path": "exportedAt", "match": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"}]},
+    {"name": "history export, member", "method": "GET", "path": "/api/history-export", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{member}}"}, "compare": "bytes"},
+    {"name": "history export POST", "method": "POST", "path": "/api/history-export", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}", "X-Lantern-Request": "1"}, "json": {}, "compare": "bytes"},
+    {"name": "history export HEAD", "method": "HEAD", "path": "/api/history-export", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes"},
+    {"name": "history export OPTIONS", "method": "OPTIONS", "path": "/api/history-export", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes"},
+    {"name": "history export DELETE", "method": "DELETE", "path": "/api/history-export", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}", "X-Lantern-Request": "1"}, "json": {}, "compare": "bytes"},
+    {"name": "history export PATCH", "method": "PATCH", "path": "/api/history-export", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}", "X-Lantern-Request": "1"}, "json": {}, "compare": "bytes"},
+    {"name": "history export PUT (never reaches Node's API, not counted)", "method": "PUT", "path": "/api/history-export", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}", "X-Lantern-Request": "1"}, "json": {}, "compare": "length"},
+    {"name": "history export POST (sixth counted)", "method": "POST", "path": "/api/history-export", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}", "X-Lantern-Request": "1"}, "json": {}, "compare": "bytes"},
+    {"name": "history export over the limit", "method": "GET", "path": "/api/history-export", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes"},
+    {"name": "history export over the limit, POST", "method": "POST", "path": "/api/history-export", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}", "X-Lantern-Request": "1"}, "json": {}, "compare": "bytes"},
+    {"name": "history export POST without the Lantern header", "method": "POST", "path": "/api/history-export", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{scoped}}"}, "compare": "bytes"},
+    {"name": "history export with query", "method": "GET", "path": "/api/history-export?profile=x", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{scoped}}"}, "compare": "bytes"},
+    {"name": "history export trailing slash", "method": "GET", "path": "/api/history-export/", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{guest}}"}, "fields": [{"path": "exportedAt", "match": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"}]},
+    {"name": "history export subpath", "method": "GET", "path": "/api/history-export/x", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{guest}}"}, "compare": "bytes"}
+  ]
+}

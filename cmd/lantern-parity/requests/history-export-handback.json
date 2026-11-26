@@ -1,0 +1,15 @@
+{
+  "headers": [
+    {"name": "Content-Type"},
+    {"name": "Content-Length"},
+    {"name": "Cache-Control"},
+    {"name": "X-Content-Type-Options"},
+    {"name": "Access-Control-Allow-Origin"},
+    {"name": "Retry-After"},
+    {"name": "Content-Disposition", "mask": "\\d{4}-\\d{2}-\\d{2}"}
+  ],
+  "requests": [
+    {"name": "history export hand-back, little", "method": "GET", "path": "/api/history-export", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{little}}"}, "fields": [{"path": "exportedAt", "match": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"}]},
+    {"name": "history export hand-back, kid", "method": "GET", "path": "/api/history-export", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{kid}}"}, "fields": [{"path": "exportedAt", "match": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"}]}
+  ]
+}
