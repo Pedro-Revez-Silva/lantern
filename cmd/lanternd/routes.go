@@ -1,0 +1,63 @@
+package main
+
+import (
+	"context"
+	"log/slog"
+	"strings"
+
+	"lantern/internal/api"
+	"lantern/internal/config"
+	"lantern/internal/frontdoor"
+	"lantern/internal/routes"
+	"lantern/internal/store"
+)
+
+func selection(cfg config.Config) api.Selection {
+	return api.Selection{All: cfg.NativeRoutes.All, Groups: cfg.NativeRoutes.Groups}
+}
+
+func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (frontdoor.Native, func(), error) {
+	all := routes.All()
+	chosen := selection(cfg)
+	if err := chosen.Validate(all); err != nil {
+		return nil, nil, err
+	}
+	if !chosen.All && len(chosen.Groups) == 0 {
+		logger.Info("native routes are off; every request is proxied to Node", "LANTERN_NATIVE_ROUTES", cfg.NativeRoutes.String())
+		return nil, func() {}, nil
+	}
+	db, err := store.Open(cfg.Database)
+	if err != nil {
+		logger.Warn("native routes are off: the database cannot be opened, so every request is proxied to Node", "database", cfg.Database, "error", err)
+		return nil, func() {}, nil
+	}
+	if ready, reason := usable(ctx, db); !ready {
+		logger.Warn("native routes are off: "+reason+"; every request is proxied to Node", "database", db.Path())
+		db.Close()
+		return nil, func() {}, nil
+	}
+	kernel := api.NewKernel(api.Options{Store: db, Demo: cfg.Demo, Logger: logger, Origin: frontdoor.ExternalOrigin})
+	router, disabled, err := api.NewRouter(ctx, kernel, all, chosen)
+	if err != nil {
+		logger.Warn("native routes are off: the schema cannot be checked, so every request is proxied to Node", "database", db.Path(), "error", err)
+		db.Close()
+		return nil, func() {}, nil
+	}
+	for _, group := range disabled {
+		logger.Warn("route group proxied to Node: Node has not created what it needs yet", "group", group.Group, "missing", strings.Join(group.Missing, ", "))
+	}
+	version, _ := db.SQLiteVersion(ctx)
+	logger.Info("native routes", "groups", strings.Join(router.Enabled(), ","), "available", strings.Join(api.Groups(all), ","), "LANTERN_NATIVE_ROUTES", cfg.NativeRoutes.String(), "database", db.Path(), "sqlite", version, "demo", cfg.Demo)
+	return router, func() { db.Close() }, nil
+}
+
+func usable(ctx context.Context, db *store.Store) (bool, string) {
+	mode, err := db.JournalMode(ctx)
+	if err != nil {
+		return false, "the journal mode cannot be read (" + err.Error() + ")"
+	}
+	if mode != "wal" {
+		return false, "the database is in " + mode + " journal mode, not WAL (Node has not opened it yet)"
+	}
+	return true, ""
+}

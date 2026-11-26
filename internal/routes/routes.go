@@ -1,0 +1,15 @@
+package routes
+
+import (
+	"net/http"
+
+	"lantern/internal/api"
+)
+
+func All() []api.Route {
+	return []api.Route{
+		{Group: "preferences", Method: http.MethodGet, Path: "preferences", Tables: preferenceTables, Handle: readPreferences},
+		{Group: "preferences", Method: http.MethodPost, Path: "preferences", Tables: preferenceTables, Handle: savePreferences},
+		{Group: "household", Method: http.MethodGet, Path: "household", Tables: householdTables, Handle: household},
+	}
+}

@@ -1,0 +1,424 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"lantern/internal/store"
+	"lantern/internal/store/storetest"
+)
+
+func ownerAnswer(device string) string {
+	return `{"profile":"` + owner + `","device":"` + Digest(device) + `"}`
+}
+
+func TestPathsAreClaimedExactlyAsNodeNormalisesThem(t *testing.T) {
+	f := newFixture(t)
+	for _, path := range []string{"/api/probe", "/api/probe/", "/api/probe?x=1"} {
+		f.do(call{path: path, cookie: signedIn(cookieToken)}).expect(t, 200, ownerAnswer(cookieToken))
+	}
+	for _, path := range []string{"/api/probe//", "/api//probe", "/api/prob%65", "/api/./probe", "/api/PROBE", "/apiprobe", "/probe", "/api/probe/x"} {
+		if got := f.do(call{path: path, cookie: signedIn(cookieToken)}); got.status != http.StatusTeapot {
+			t.Errorf("%s was claimed: %d %s", path, got.status, got.body)
+		}
+	}
+	if got := f.do(call{method: http.MethodHead, path: "/api/probe", cookie: signedIn(cookieToken)}); got.status != http.StatusTeapot {
+		t.Errorf("HEAD was claimed: %d", got.status)
+	}
+}
+
+func TestResponsesCarryNodeHeaders(t *testing.T) {
+	f := newFixture(t)
+	got := f.do(call{path: "/api/probe", cookie: signedIn(cookieToken)})
+	for name, want := range map[string]string{
+		"Content-Type":           "application/json",
+		"Cache-Control":          "no-store",
+		"X-Content-Type-Options": "nosniff",
+		"Content-Length":         strconv.Itoa(len(ownerAnswer(cookieToken))),
+	} {
+		if got.header.Get(name) != want {
+			t.Errorf("%s: %q, want %q", name, got.header.Get(name), want)
+		}
+	}
+	if got.header.Get("Access-Control-Allow-Origin") != "" {
+		t.Error("a cookie request received CORS headers")
+	}
+}
+
+func TestMutationsNeedTheLanternMarker(t *testing.T) {
+	f := newFixture(t)
+	cookie := signedIn(cookieToken)
+	f.do(call{method: "POST", path: "/api/probe", cookie: cookie}).expect(t, 403, errorJSON(MessageNotFromLantern))
+	f.do(call{method: "POST", path: "/api/probe", cookie: cookie, headers: map[string][]string{"X-Lantern-Request": {"true"}}}).expect(t, 403, errorJSON(MessageNotFromLantern))
+	f.do(call{method: "POST", path: "/api/probe", cookie: cookie, headers: map[string][]string{"X-Lantern-Request": {"1", "1"}}}).expect(t, 403, errorJSON(MessageNotFromLantern))
+	f.do(call{method: "POST", path: "/api/probe", headers: mutation(nil)}).expect(t, 401, errorJSON(MessageSignIn))
+	f.do(call{method: "POST", path: "/api/probe", cookie: cookie, headers: mutation(nil)}).expect(t, 200, ownerAnswer(cookieToken))
+	f.do(call{path: "/api/probe", cookie: cookie}).expect(t, 200, ownerAnswer(cookieToken))
+}
+
+func TestCrossOriginMutationsAreRefusedUnlessPairedTV(t *testing.T) {
+	f := newFixture(t)
+	cookie := signedIn(cookieToken)
+	post := func(headers map[string][]string, cookie string) answer {
+		return f.do(call{method: "POST", path: "/api/probe", cookie: cookie, headers: mutation(headers)})
+	}
+	post(map[string][]string{"Origin": {"https://evil.example"}}, cookie).expect(t, 403, errorJSON(MessageCrossOrigin))
+	post(map[string][]string{"Origin": {external, external}}, cookie).expect(t, 403, errorJSON(MessageCrossOrigin))
+	post(map[string][]string{"Origin": {"http://lantern.test:80"}}, cookie).expect(t, 403, errorJSON(MessageCrossOrigin))
+	post(map[string][]string{"Origin": {external}}, cookie).expect(t, 200, ownerAnswer(cookieToken))
+	post(map[string][]string{"Origin": {""}}, cookie).expect(t, 200, ownerAnswer(cookieToken))
+	post(map[string][]string{"Origin": {"null"}, "Authorization": {"LanternDevice " + nativeToken}}, "").expect(t, 200, ownerAnswer(nativeToken))
+	post(map[string][]string{"Origin": {"null"}, "Authorization": {"LanternDevice " + cookieToken}}, cookie).expect(t, 403, errorJSON(MessageCrossOrigin))
+	post(map[string][]string{"Origin": {"null"}, "Authorization": {"LanternDevice " + strings.ToUpper(nativeToken)}}, "").expect(t, 403, errorJSON(MessageCrossOrigin))
+}
+
+func TestCookieSessions(t *testing.T) {
+	f := newFixture(t)
+	cases := map[string]struct {
+		cookie string
+		status int
+		body   string
+	}{
+		"no cookie":                 {"", 401, errorJSON(MessageSignIn)},
+		"short token":               {signedIn(cookieToken[:63]), 401, errorJSON(MessageSignIn)},
+		"upper-case token":          {signedIn(strings.ToUpper(cookieToken)), 401, errorJSON(MessageSignIn)},
+		"unknown token":             {signedIn(unknownToken), 401, errorJSON(MessageSignIn)},
+		"expired":                   {signedIn(expiredToken), 401, errorJSON(MessageSignIn)},
+		"first of two":              {signedIn(cookieToken) + "; " + signedIn(expiredToken), 200, ownerAnswer(cookieToken)},
+		"expired first":             {signedIn(expiredToken) + "; " + signedIn(cookieToken), 401, errorJSON(MessageSignIn)},
+		"among others with padding": {"theme=dark;\u00a0 " + signedIn(cookieToken) + " ;x=1", 200, ownerAnswer(cookieToken)},
+		"name prefix only":          {"xlantern_device=" + cookieToken, 401, errorJSON(MessageSignIn)},
+		"no active profile":         {signedIn(choosyToken), 401, errorJSON(MessageChooseProfile)},
+		"disabled active profile":   {signedIn(hiddenToken), 403, errorJSON(MessageProfileGone)},
+		"member":                    {signedIn(memberToken), 200, `{"profile":"` + member + `","device":"` + Digest(memberToken) + `"}`},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			f.do(call{path: "/api/probe", cookie: c.cookie}).expect(t, c.status, c.body)
+		})
+	}
+}
+
+func TestTwoCookieHeadersJoinLikeNode(t *testing.T) {
+	f := newFixture(t)
+	got := f.do(call{path: "/api/probe", headers: map[string][]string{"Cookie": {"theme=dark", signedIn(cookieToken)}}})
+	got.expect(t, 200, ownerAnswer(cookieToken))
+}
+
+func TestPairedTVSessions(t *testing.T) {
+	f := newFixture(t)
+	cookie := signedIn(cookieToken)
+	cases := map[string]struct {
+		authorization string
+		cookie        string
+		status        int
+		body          string
+	}{
+		"valid":                         {"LanternDevice " + nativeToken, "", 200, ownerAnswer(nativeToken)},
+		"browser session as TV token":   {"LanternDevice " + cookieToken, "", 401, errorJSON(MessageSignIn)},
+		"malformed with a valid cookie": {"LanternDevice not-a-token", cookie, 401, errorJSON(MessageSignIn)},
+		"unknown with a valid cookie":   {"LanternDevice " + unknownToken, cookie, 401, errorJSON(MessageSignIn)},
+		"trailing text":                 {"LanternDevice " + nativeToken + " x", cookie, 401, errorJSON(MessageSignIn)},
+		"pairing scheme uses cookie":    {"LanternPair " + nativeToken, cookie, 200, ownerAnswer(cookieToken)},
+		"bearer uses cookie":            {"Bearer " + nativeToken, cookie, 200, ownerAnswer(cookieToken)},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := f.do(call{path: "/api/probe", cookie: c.cookie, headers: map[string][]string{"Authorization": {c.authorization}}})
+			got.expect(t, c.status, c.body)
+			wantCORS := strings.HasPrefix(c.authorization, "LanternDevice ") || strings.HasPrefix(c.authorization, "LanternPair ")
+			if hasCORS := got.header.Get("Access-Control-Allow-Origin") == "*"; hasCORS != wantCORS {
+				t.Fatalf("CORS %v, want %v", hasCORS, wantCORS)
+			}
+			if wantCORS && (got.header.Get("Access-Control-Allow-Methods") != "GET,HEAD,POST,PATCH,DELETE,OPTIONS" ||
+				got.header.Get("Access-Control-Allow-Headers") != "Authorization,Content-Type,X-Lantern-Request,X-Lantern-Profile" ||
+				got.header.Get("Access-Control-Max-Age") != "600") {
+				t.Fatalf("CORS headers %v", got.header)
+			}
+		})
+	}
+}
+
+func TestSessionExpiryIsCheckedAgainstTheClock(t *testing.T) {
+	f := newFixture(t)
+	f.do(call{path: "/api/probe", cookie: signedIn(cookieToken)}).expect(t, 200, ownerAnswer(cookieToken))
+	f.now.Add(86400000)
+	f.do(call{path: "/api/probe", cookie: signedIn(cookieToken)}).expect(t, 401, errorJSON(MessageSignIn))
+}
+
+func TestExpectedProfileMustBeTheActiveOne(t *testing.T) {
+	f := newFixture(t)
+	cookie := signedIn(cookieToken)
+	cases := map[string]struct {
+		path    string
+		headers map[string][]string
+		status  int
+	}{
+		"header matches":           {"/api/probe", map[string][]string{"X-Lantern-Profile": {owner}}, 200},
+		"header differs":           {"/api/probe", map[string][]string{"X-Lantern-Profile": {member}}, 409},
+		"query matches":            {"/api/probe?profile=" + owner, nil, 200},
+		"query differs":            {"/api/probe?profile=" + member, nil, 409},
+		"query encoded":            {"/api/probe?profile=profile%2Downer", nil, 200},
+		"query plus is a space":    {"/api/probe?profile=profile+owner", nil, 409},
+		"first query value counts": {"/api/probe?profile=" + owner + "&profile=" + member, nil, 200},
+		"empty query ignored":      {"/api/probe?profile=", nil, 200},
+		"header wins over query":   {"/api/probe?profile=" + member, map[string][]string{"X-Lantern-Profile": {owner}}, 200},
+		"empty header uses query":  {"/api/probe?profile=" + member, map[string][]string{"X-Lantern-Profile": {""}}, 409},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := f.do(call{path: c.path, cookie: cookie, headers: c.headers})
+			if got.status != c.status {
+				t.Fatalf("status %d %s, want %d", got.status, got.body, c.status)
+			}
+			if c.status == 409 && got.body != errorJSON(MessageProfileChanged) {
+				t.Fatalf("body %s", got.body)
+			}
+		})
+	}
+}
+
+func TestSearchParamFollowsURLSearchParams(t *testing.T) {
+	cases := map[string]struct {
+		query string
+		value string
+		found bool
+	}{
+		"plain":          {"profile=abc", "abc", true},
+		"absent":         {"other=1", "", false},
+		"no equals":      {"profile", "", true},
+		"bad escape":     {"profile=%zz%4", "%zz%4", true},
+		"utf-8 escape":   {"profile=%C3%A9", "é", true},
+		"invalid utf-8":  {"profile=%FF", "\uFFFD", true},
+		"encoded name":   {"pro%66ile=x", "x", true},
+		"empty pairs":    {"&&profile=y&", "y", true},
+		"fragment":       {"profile=a#b", "a", true},
+		"raw latin byte": {"profile=\xe9", "é", true},
+	}
+	for name, c := range cases {
+		request, _ := http.NewRequest(http.MethodGet, "http://x/", nil)
+		request.URL.RawQuery = c.query
+		value, found := searchParam(request, "profile")
+		if value != c.value || found != c.found {
+			t.Errorf("%s: got %q %v, want %q %v", name, value, found, c.value, c.found)
+		}
+	}
+}
+
+func lastSeen(t *testing.T, f *fixture, token string) any {
+	t.Helper()
+	var value any
+	if err := f.raw.QueryRow("SELECT last_seen_at FROM account_sessions WHERE device_token=?", Digest(token)).Scan(&value); err != nil {
+		t.Fatal(err)
+	}
+	return value
+}
+
+func TestTouchGrantWritesAtMostOncePerMinute(t *testing.T) {
+	f := newFixture(t)
+	cookie := signedIn(cookieToken)
+	start := f.now.Load()
+	f.do(call{path: "/api/probe", cookie: cookie}).expect(t, 200, ownerAnswer(cookieToken))
+	if got := lastSeen(t, f, cookieToken); got != start {
+		t.Fatalf("first request: last_seen_at %v, want %d", got, start)
+	}
+	f.now.Add(60000)
+	f.do(call{path: "/api/probe", cookie: cookie})
+	if got := lastSeen(t, f, cookieToken); got != start {
+		t.Fatalf("exactly 60 s later: last_seen_at %v, want it unchanged at %d", got, start)
+	}
+	f.now.Add(1)
+	time.Sleep(store.ReleaseGap)
+	f.do(call{path: "/api/probe", cookie: cookie, headers: map[string][]string{"X-Lantern-Profile": {member}}}).expect(t, 409, errorJSON(MessageProfileChanged))
+	if got := lastSeen(t, f, cookieToken); got != start+60001 {
+		t.Fatalf("after 60.001 s: last_seen_at %v, want %d (even when the request then fails)", got, start+60001)
+	}
+}
+
+func TestTouchGrantLeavesTheLockToOthersRightAfterAGoWrite(t *testing.T) {
+	f := newFixture(t)
+	f.do(call{path: "/api/probe", cookie: signedIn(cookieToken)})
+	first := lastSeen(t, f, cookieToken)
+	f.now.Add(120000)
+	f.do(call{path: "/api/probe", cookie: signedIn(memberToken)})
+	if got := lastSeen(t, f, memberToken); got != nil {
+		t.Fatalf("a second activity write followed the first within %s: %v", store.ReleaseGap, got)
+	}
+	if first == nil {
+		t.Fatal("the first activity write did not happen")
+	}
+}
+
+func TestTouchGrantSkipsQuietlyWhenAnotherWriterHoldsTheLock(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	holder, err := f.raw.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Close()
+	storetest.ExecConn(t, holder, "BEGIN IMMEDIATE")
+	started := time.Now()
+	f.do(call{path: "/api/probe", cookie: signedIn(cookieToken)}).expect(t, 200, ownerAnswer(cookieToken))
+	if waited := time.Since(started); waited > 2*time.Second {
+		t.Fatalf("the request waited %s for the other writer", waited)
+	}
+	storetest.ExecConn(t, holder, "ROLLBACK")
+	if got := lastSeen(t, f, cookieToken); got != nil {
+		t.Fatalf("last_seen_at %v was written despite the lock", got)
+	}
+	f.do(call{path: "/api/probe", cookie: signedIn(cookieToken)})
+	if got := lastSeen(t, f, cookieToken); got != f.now.Load() {
+		t.Fatalf("the next request did not record activity: %v", got)
+	}
+}
+
+func TestCheckedProfileNoticesAProfileSwitch(t *testing.T) {
+	var f *fixture
+	switched := Route{Group: "switch", Method: http.MethodPost, Path: "switch", Handle: func(r *Request) (Response, error) {
+		if _, err := r.ReadJSON(); err != nil {
+			return Response{}, err
+		}
+		f.exec("UPDATE devices SET active_profile_id=? WHERE token=?", member, Digest(cookieToken))
+		if _, err := r.CheckedProfile(); err != nil {
+			return Response{}, err
+		}
+		return JSON(true), nil
+	}}
+	f = newFixture(t, switched)
+	f.do(call{method: "POST", path: "/api/switch", cookie: signedIn(cookieToken), headers: mutation(nil)}).expect(t, 409, errorJSON(MessageProfileSwitched))
+	f.do(call{method: "POST", path: "/api/switch", cookie: signedIn(cookieToken), headers: mutation(nil)}).expect(t, 200, "true")
+}
+
+func TestBodyReader(t *testing.T) {
+	f := newFixture(t)
+	post := func(body string, headers map[string][]string) answer {
+		return f.do(call{method: "POST", path: "/api/body", body: body, cookie: signedIn(cookieToken), headers: mutation(headers)})
+	}
+	padded := `{"a":1}` + strings.Repeat(" ", MaxBodyBytes-7)
+	post(padded, nil).expect(t, 200, `{"a":1}`)
+	post(padded+" ", nil).expect(t, 413, errorJSON(MessageTooLarge))
+	post("", nil).expect(t, 200, `{}`)
+	post("\ufeff", nil).expect(t, 200, `{}`)
+	post("\ufeff{\"b\":2}", nil).expect(t, 200, `{"b":2}`)
+	post("\ufeff\ufeff{}", nil).expect(t, 400, errorJSON(MessageInvalidFields))
+	post("{\"s\":\"a\xffb\xc3\"}", nil).expect(t, 200, "{\"s\":\"a\uFFFDb\uFFFD\"}")
+	post("{bad", nil).expect(t, 400, errorJSON(MessageInvalidFields))
+	post("[1,2]", nil).expect(t, 200, `[1,2]`)
+}
+
+func TestBodyReaderRefusesADeclaredOversizedBodyBeforeReading(t *testing.T) {
+	f := newFixture(t)
+	request, err := http.NewRequest(http.MethodPost, f.server.URL+"/api/body", strings.NewReader(strings.Repeat("x", MaxBodyBytes+1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Cookie", signedIn(cookieToken))
+	request.Header.Set("X-Lantern-Request", "1")
+	response, err := http.DefaultTransport.RoundTrip(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != 413 || request.ContentLength != MaxBodyBytes+1 {
+		t.Fatalf("status %d", response.StatusCode)
+	}
+}
+
+func TestChunkedBodiesAreCutAtTheLimit(t *testing.T) {
+	f := newFixture(t)
+	reader, writer := io.Pipe()
+	go func() {
+		chunk := []byte(strings.Repeat(" ", 4096))
+		for range 64 {
+			if _, err := writer.Write(chunk); err != nil {
+				return
+			}
+		}
+		writer.Close()
+	}()
+	request, err := http.NewRequest(http.MethodPost, f.server.URL+"/api/body", reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Cookie", signedIn(cookieToken))
+	request.Header.Set("X-Lantern-Request", "1")
+	response, err := http.DefaultTransport.RoundTrip(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	reader.Close()
+	if response.StatusCode != 413 || request.ContentLength > 0 {
+		t.Fatalf("status %d, content length %d", response.StatusCode, request.ContentLength)
+	}
+}
+
+func TestUnexpectedErrorsBecomeTheGenericFailure(t *testing.T) {
+	f := newFixture(t, Route{Group: "broken", Method: http.MethodGet, Path: "broken", Handle: func(r *Request) (Response, error) {
+		return Response{}, errors.New("database exploded")
+	}}, Route{Group: "private", Method: http.MethodGet, Path: "private", Handle: func(r *Request) (Response, error) {
+		if r.HTTP.URL.Query().Get("fail") != "" {
+			return Response{}, &Error{Status: 404, Message: "Gone.", Code: "gone"}
+		}
+		return Response{Status: 201, Body: []string{}, CacheControl: "private, no-store"}, nil
+	}})
+	broken := f.do(call{path: "/api/broken", cookie: signedIn(cookieToken)})
+	broken.expect(t, 500, errorJSON(MessageInternal))
+	private := f.do(call{path: "/api/private", cookie: signedIn(cookieToken)})
+	private.expect(t, 201, `[]`)
+	if private.header.Get("Cache-Control") != "private, no-store" {
+		t.Fatalf("cache control %q", private.header.Get("Cache-Control"))
+	}
+	failed := f.do(call{path: "/api/private?fail=1", cookie: signedIn(cookieToken)})
+	failed.expect(t, 404, `{"error":"Gone.","code":"gone"}`)
+	if failed.header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("an error kept the route's cache control: %q", failed.header.Get("Cache-Control"))
+	}
+}
+
+func TestRouteSelectionSwitchesGroupsOff(t *testing.T) {
+	f := newFixture(t)
+	router, disabled, err := NewRouter(t.Context(), f.kernel, probeRoutes(), Selection{Groups: []string{"body"}})
+	if err != nil || len(disabled) != 0 {
+		t.Fatal(err, disabled)
+	}
+	claims := func(method, path string) bool {
+		request, _ := http.NewRequest(method, "http://lantern.test"+path, nil)
+		_, ok := router.Claim(request)
+		return ok
+	}
+	if claims("GET", "/api/probe") || claims("POST", "/api/probe") || !claims("POST", "/api/body") {
+		t.Fatalf("enabled groups %v", router.Enabled())
+	}
+	none, _, err := NewRouter(t.Context(), f.kernel, probeRoutes(), Selection{})
+	if err != nil || len(none.Enabled()) != 0 {
+		t.Fatalf("none: %v %v", err, none.Enabled())
+	}
+	if _, _, err := NewRouter(t.Context(), f.kernel, probeRoutes(), Selection{Groups: []string{"probe", "nonsense"}}); err == nil || !strings.Contains(err.Error(), "nonsense") {
+		t.Fatalf("an unknown group was accepted: %v", err)
+	}
+}
+
+func TestGroupsWhoseTablesNodeHasNotCreatedAreProxied(t *testing.T) {
+	f := newFixture(t)
+	routes := append(probeRoutes(), Route{Group: "lazy", Method: http.MethodGet, Path: "lazy", Tables: []store.Table{
+		{Name: "not_created_yet"}, {Name: "profiles", Columns: []string{"id", "column_from_the_future"}},
+	}, Handle: func(*Request) (Response, error) { return JSON(nil), nil }})
+	router, disabled, err := NewRouter(t.Context(), f.kernel, routes, Selection{All: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(disabled) != 1 || disabled[0].Group != "lazy" || strings.Join(disabled[0].Missing, "|") != "column profiles.column_from_the_future|table not_created_yet" {
+		t.Fatalf("disabled %+v", disabled)
+	}
+	if strings.Join(router.Enabled(), ",") != "probe,body" {
+		t.Fatalf("enabled %v", router.Enabled())
+	}
+}

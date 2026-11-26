@@ -1,0 +1,188 @@
+package config
+
+import (
+	"net"
+	"net/netip"
+	"reflect"
+	"strings"
+	"testing"
+
+	"lantern/internal/origin"
+)
+
+func lookup(values map[string]string) func(string) string {
+	return func(name string) string { return values[name] }
+}
+
+func TestDefaults(t *testing.T) {
+	cfg, err := Load(lookup(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Listen != "127.0.0.1:4317" || cfg.Upstream.String() != "http://127.0.0.1:4318" || !cfg.PublicOrigin.IsZero() || cfg.TrustedProxies != nil || cfg.MaxBodyBytes != 1<<20 ||
+		!cfg.NativeRoutes.All || cfg.Database != ".data/lantern.sqlite" || !cfg.Demo {
+		t.Fatalf("defaults: %+v", cfg)
+	}
+}
+
+func loopbackResolver(host string) ([]string, error) {
+	return []string{"127.0.0.1", "::1"}, nil
+}
+
+func TestFullConfiguration(t *testing.T) {
+	cfg, err := LoadWith(lookup(map[string]string{
+		"LANTERN_LISTEN":            ":8080",
+		"LANTERN_UPSTREAM":          "http://localhost:4400/",
+		"LANTERN_PUBLIC_URL":        "https://Lantern.Example.org:443/",
+		"LANTERN_TRUSTED_PROXIES":   "127.0.0.1/32, 172.16.0.0/12,::1/128",
+		"LANTERN_MAX_BODY_BYTES":    "2097152",
+		"LANTERN_NATIVE_ROUTES":     " preferences, household ",
+		"LANTERN_DB":                "/srv/lantern/lantern.sqlite",
+		"LANTERN_DEMO":              "false",
+		"LANTERN_MAX_CONNECTIONS":   "2048",
+		"LANTERN_OIDC_REDIRECT_URI": "https://lantern.example.org/api/auth/oidc/callback",
+	}), loopbackResolver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Config{
+		Listen:       ":8080",
+		PublicOrigin: origin.Origin{Scheme: "https", Host: "lantern.example.org"},
+		TrustedProxies: []netip.Prefix{
+			netip.MustParsePrefix("127.0.0.1/32"),
+			netip.MustParsePrefix("172.16.0.0/12"),
+			netip.MustParsePrefix("::1/128"),
+		},
+		MaxBodyBytes:   2 << 20,
+		MaxConnections: 2048,
+		NativeRoutes:   NativeRoutes{Groups: []string{"preferences", "household"}},
+		Database:       "/srv/lantern/lantern.sqlite",
+	}
+	if cfg.Upstream.String() != "http://localhost:4400" {
+		t.Fatalf("upstream %s", cfg.Upstream)
+	}
+	cfg.Upstream = nil
+	if !reflect.DeepEqual(cfg, want) {
+		t.Fatalf("got %+v, want %+v", cfg, want)
+	}
+}
+
+func TestInvalidValuesAreRefusedWithTheirName(t *testing.T) {
+	cases := map[string]map[string]string{
+		"LANTERN_LISTEN: \"4317\" must be host:port":                                              {"LANTERN_LISTEN": "4317"},
+		"LANTERN_LISTEN: \"127.0.0.1:99999\": the port must be":                                   {"LANTERN_LISTEN": "127.0.0.1:99999"},
+		"LANTERN_LISTEN: \"lantern.lan:4317\": the host must be":                                  {"LANTERN_LISTEN": "lantern.lan:4317"},
+		"LANTERN_UPSTREAM: \"https://127.0.0.1:4318\" must be an http://":                         {"LANTERN_UPSTREAM": "https://127.0.0.1:4318"},
+		"LANTERN_UPSTREAM: \"http://192.168.1.5:4318\" must point at a loopback address":          {"LANTERN_UPSTREAM": "http://192.168.1.5:4318"},
+		"LANTERN_UPSTREAM: \"http://lantern.lan:4318\" must point at a loopback address":          {"LANTERN_UPSTREAM": "http://lantern.lan:4318"},
+		"LANTERN_UPSTREAM: \"http://127.0.0.1:4318/api\": must not contain a path":                {"LANTERN_UPSTREAM": "http://127.0.0.1:4318/api"},
+		"LANTERN_UPSTREAM: \"http://***@127.0.0.1:4318\": must not contain credentials":           {"LANTERN_UPSTREAM": "http://user:pw@127.0.0.1:4318"},
+		"LANTERN_PUBLIC_URL: \"lantern.example.org\" must be an http:// or https:// origin":       {"LANTERN_PUBLIC_URL": "lantern.example.org"},
+		"LANTERN_PUBLIC_URL: \"ftp://lantern.example.org\" must be":                               {"LANTERN_PUBLIC_URL": "ftp://lantern.example.org"},
+		"LANTERN_PUBLIC_URL: \"https://lantern.example.org/app\": must not contain a path":        {"LANTERN_PUBLIC_URL": "https://lantern.example.org/app"},
+		"LANTERN_PUBLIC_URL: \"https://lantern.example.org?x=1\": must not contain a query":       {"LANTERN_PUBLIC_URL": "https://lantern.example.org?x=1"},
+		"LANTERN_PUBLIC_URL: \"https://lantern.example.org#top\": must not contain a fragment":    {"LANTERN_PUBLIC_URL": "https://lantern.example.org#top"},
+		"LANTERN_PUBLIC_URL: \"https://lantern.example.org:0\": not a valid host":                 {"LANTERN_PUBLIC_URL": "https://lantern.example.org:0"},
+		"LANTERN_TRUSTED_PROXIES: \"10.0.0.1\" is not a CIDR range":                               {"LANTERN_TRUSTED_PROXIES": "10.0.0.1"},
+		"LANTERN_TRUSTED_PROXIES: \"\" is not a CIDR range":                                       {"LANTERN_TRUSTED_PROXIES": "10.0.0.0/8,"},
+		"LANTERN_TRUSTED_PROXIES: \"10.0.0.1/8\" has bits set outside its mask; write 10.0.0.0/8": {"LANTERN_TRUSTED_PROXIES": "10.0.0.1/8"},
+		"LANTERN_MAX_BODY_BYTES: \"1MiB\" must be a whole number of bytes":                        {"LANTERN_MAX_BODY_BYTES": "1MiB"},
+		"LANTERN_MAX_BODY_BYTES: \"-5\" must be a whole number of bytes":                          {"LANTERN_MAX_BODY_BYTES": "-5"},
+		"LANTERN_MAX_BODY_BYTES: \"0\" must be at least 1":                                        {"LANTERN_MAX_BODY_BYTES": "0"},
+		"LANTERN_NATIVE_ROUTES: \"Preferences\" must be all, none, or":                            {"LANTERN_NATIVE_ROUTES": "Preferences"},
+		"LANTERN_NATIVE_ROUTES: \"all,household\" must be all, none, or":                          {"LANTERN_NATIVE_ROUTES": "all,household"},
+		"LANTERN_NATIVE_ROUTES: \"preferences,,household\" must be all, none, or":                 {"LANTERN_NATIVE_ROUTES": "preferences,,household"},
+		"LANTERN_NATIVE_ROUTES: \"household,household\" names household twice":                    {"LANTERN_NATIVE_ROUTES": "household,household"},
+	}
+	for want, values := range cases {
+		_, err := Load(lookup(values))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%v: error %v, want it to contain %q", values, err, want)
+		}
+	}
+}
+
+func TestSecurityLimitsOnConfiguration(t *testing.T) {
+	offLoopback := func(host string) ([]string, error) { return []string{"127.0.0.1", "192.0.2.10"}, nil }
+	unresolvable := func(host string) ([]string, error) { return nil, &net.DNSError{Err: "no such host", Name: host} }
+	cases := []struct {
+		values  map[string]string
+		resolve Resolver
+		want    string
+	}{
+		{map[string]string{"LANTERN_UPSTREAM": "http://localhost:4318"}, offLoopback, `LANTERN_UPSTREAM: "http://localhost:4318": localhost resolves to 192.0.2.10, which is not a loopback address`},
+		{map[string]string{"LANTERN_UPSTREAM": "http://localhost:4318"}, unresolvable, `LANTERN_UPSTREAM: "http://localhost:4318": localhost does not resolve`},
+		{map[string]string{"LANTERN_UPSTREAM": "http://[fe80::1%25lo]:4318"}, loopbackResolver, "must point at a loopback address"},
+		{map[string]string{"LANTERN_LISTEN": "127.0.0.1:4318"}, loopbackResolver, "LANTERN_UPSTREAM: http://127.0.0.1:4318 is lanternd's own address (LANTERN_LISTEN 127.0.0.1:4318)"},
+		{map[string]string{"LANTERN_LISTEN": ":4318"}, loopbackResolver, "is lanternd's own address"},
+		{map[string]string{"LANTERN_LISTEN": "0.0.0.0:4318"}, loopbackResolver, "is lanternd's own address"},
+		{map[string]string{"LANTERN_LISTEN": "[::]:4318"}, loopbackResolver, "is lanternd's own address"},
+		{map[string]string{"LANTERN_LISTEN": "localhost:4400", "LANTERN_UPSTREAM": "http://127.0.0.1:4400"}, loopbackResolver, "is lanternd's own address"},
+		{map[string]string{"LANTERN_LISTEN": "127.0.0.1:80", "LANTERN_UPSTREAM": "http://[::ffff:127.0.0.1]"}, loopbackResolver, "is lanternd's own address"},
+		{map[string]string{"LANTERN_PUBLIC_URL": "https://alice:hunter2@lantern.example.org"}, loopbackResolver, `LANTERN_PUBLIC_URL: "https://***@lantern.example.org": must not contain credentials`},
+		{map[string]string{"LANTERN_TRUSTED_PROXIES": "0.0.0.0/0"}, loopbackResolver, `"0.0.0.0/0" trusts every address; list only the reverse proxy's own address or network. A trusted proxy must itself overwrite X-Forwarded-Proto on every request`},
+		{map[string]string{"LANTERN_TRUSTED_PROXIES": "::/0"}, loopbackResolver, `"::/0" trusts every address`},
+		{map[string]string{"LANTERN_TRUSTED_PROXIES": "::ffff:0.0.0.0/96"}, loopbackResolver, `"::ffff:0.0.0.0/96" trusts every address`},
+		{map[string]string{"LANTERN_MAX_CONNECTIONS": "0"}, loopbackResolver, `LANTERN_MAX_CONNECTIONS: "0" must be from 1 to 100000`},
+		{map[string]string{"LANTERN_MAX_CONNECTIONS": "lots"}, loopbackResolver, `LANTERN_MAX_CONNECTIONS: "lots" must be a whole number of connections`},
+		{map[string]string{"LANTERN_PUBLIC_URL": "https://lantern.example.org", "LANTERN_OIDC_REDIRECT_URI": "https://sso.example.org/api/auth/oidc/callback"}, loopbackResolver, `LANTERN_OIDC_REDIRECT_URI: "https://sso.example.org/api/auth/oidc/callback" is on https://sso.example.org, but LANTERN_PUBLIC_URL is https://lantern.example.org`},
+		{map[string]string{"LANTERN_PUBLIC_URL": "https://lantern.example.org", "LANTERN_OIDC_REDIRECT_URI": "http://lantern.example.org/api/auth/oidc/callback"}, loopbackResolver, "is on http://lantern.example.org, but LANTERN_PUBLIC_URL is https://lantern.example.org"},
+		{map[string]string{"LANTERN_PUBLIC_URL": "https://lantern.example.org", "LANTERN_OIDC_REDIRECT_URI": "/api/auth/oidc/callback"}, loopbackResolver, "is not an absolute http(s) URL"},
+	}
+	for _, c := range cases {
+		_, err := LoadWith(lookup(c.values), c.resolve)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%v: error %v, want it to contain %q", c.values, err, c.want)
+		}
+		if err != nil && (strings.Contains(err.Error(), "hunter2") || strings.Contains(err.Error(), "alice")) {
+			t.Errorf("%v: credentials echoed in %q", c.values, err)
+		}
+	}
+}
+
+func TestAcceptedTrustAndSingleSignOnShapes(t *testing.T) {
+	cfg, err := LoadWith(lookup(map[string]string{
+		"LANTERN_TRUSTED_PROXIES":   "::ffff:10.0.0.0/104,2001:db8::/64",
+		"LANTERN_PUBLIC_URL":        "https://lantern.example.org",
+		"LANTERN_OIDC_REDIRECT_URI": "https://LANTERN.example.org:443/api/auth/oidc/callback",
+		"LANTERN_LISTEN":            "127.0.0.1:4317",
+		"LANTERN_UPSTREAM":          "http://127.0.0.2:4317",
+	}), loopbackResolver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("2001:db8::/64")}
+	if !reflect.DeepEqual(cfg.TrustedProxies, want) {
+		t.Fatalf("trusted %v, want %v", cfg.TrustedProxies, want)
+	}
+	if _, err := LoadWith(lookup(map[string]string{"LANTERN_OIDC_REDIRECT_URI": "https://sso.example.org/cb"}), loopbackResolver); err != nil {
+		t.Fatalf("without a public URL the callback is Node's business: %v", err)
+	}
+}
+
+func TestEveryInvalidValueIsReportedAtOnce(t *testing.T) {
+	_, err := Load(lookup(map[string]string{
+		"LANTERN_UPSTREAM":       "http://example.org",
+		"LANTERN_MAX_BODY_BYTES": "lots",
+	}))
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	lines := strings.Split(err.Error(), "\n")
+	if len(lines) != 2 || !strings.HasPrefix(lines[0], "LANTERN_UPSTREAM:") || !strings.HasPrefix(lines[1], "LANTERN_MAX_BODY_BYTES:") {
+		t.Fatalf("error %q", err)
+	}
+}
+
+func TestNativeRoutesNoneAndDemoFollowNode(t *testing.T) {
+	cfg, err := Load(lookup(map[string]string{"LANTERN_NATIVE_ROUTES": "none", "LANTERN_DEMO": "FALSE"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.NativeRoutes.All || len(cfg.NativeRoutes.Groups) != 0 || cfg.NativeRoutes.String() != "none" {
+		t.Fatalf("none: %+v", cfg.NativeRoutes)
+	}
+	if !cfg.Demo {
+		t.Fatal("Node turns the demo off only for the exact value false")
+	}
+}

@@ -1,0 +1,117 @@
+{
+  "headers": [
+    {"name": "Content-Type"},
+    {"name": "Content-Length"},
+    {"name": "Content-Range"},
+    {"name": "Accept-Ranges"},
+    {"name": "ETag"},
+    {"name": "Last-Modified"},
+    {"name": "Cache-Control"},
+    {"name": "Location"},
+    {"name": "X-Content-Type-Options"},
+    {"name": "Access-Control-Allow-Origin"},
+    {"name": "Access-Control-Allow-Methods"},
+    {"name": "Access-Control-Allow-Headers"},
+    {"name": "Access-Control-Expose-Headers"},
+    {"name": "Content-Security-Policy"},
+    {"name": "Cross-Origin-Resource-Policy"},
+    {"name": "Content-Disposition"},
+    {"name": "Set-Cookie", "mask": "[0-9a-f]{64}"}
+  ],
+  "fields": [],
+  "bodyMasks": [{"pattern": "\\bu:[0-9]{13}\\b"}],
+  "requests": [
+    {"name": "app shell", "path": "/", "status": 200},
+    {"name": "static asset", "path": "/favicon.svg", "status": 200},
+    {"name": "static asset HEAD", "method": "HEAD", "path": "/favicon.svg", "status": 200},
+    {"name": "range on a static asset", "path": "/favicon.svg", "headers": {"Range": "bytes=0-15"}},
+    {"name": "health", "path": "/api/health", "status": 200},
+    {"name": "unauthenticated bootstrap", "path": "/api/bootstrap", "status": 200},
+    {"name": "unauthenticated protected read", "path": "/api/library/status", "status": 401},
+    {
+      "name": "sign-in failure",
+      "method": "POST",
+      "path": "/api/auth/login",
+      "headers": {"Host": "lantern.test", "Origin": "http://lantern.test", "X-Lantern-Request": "1"},
+      "json": {"username": "{{username}}", "password": "not the password"},
+      "status": 401
+    },
+    {
+      "name": "sign-in success",
+      "method": "POST",
+      "path": "/api/auth/login",
+      "headers": {"Host": "lantern.test", "Origin": "http://lantern.test", "X-Lantern-Request": "1"},
+      "json": {"username": "{{username}}", "password": "{{password}}"},
+      "jar": "owner",
+      "status": 200
+    },
+    {"name": "authenticated read", "path": "/api/bootstrap", "headers": {"Host": "lantern.test"}, "jar": "owner", "status": 200},
+    {
+      "name": "authenticated write",
+      "method": "POST",
+      "path": "/api/profiles/select",
+      "headers": {"Host": "lantern.test", "Origin": "http://lantern.test", "X-Lantern-Request": "1"},
+      "json": {"profileId": "{{profile}}"},
+      "jar": "owner",
+      "status": 200
+    },
+    {"name": "range on a media file", "path": "/api/stream/{{file}}", "headers": {"Host": "lantern.test", "Range": "bytes=1000-1999"}, "jar": "owner", "status": 206},
+    {"name": "suffix range on a media file", "path": "/api/stream/{{file}}", "headers": {"Host": "lantern.test", "Range": "bytes=-500"}, "jar": "owner", "status": 206},
+    {"name": "unsatisfiable range on a media file", "path": "/api/stream/{{file}}", "headers": {"Host": "lantern.test", "Range": "bytes=99999999-"}, "jar": "owner"},
+    {"name": "media file HEAD", "method": "HEAD", "path": "/api/stream/{{file}}", "headers": {"Host": "lantern.test"}, "jar": "owner", "status": 200},
+    {"name": "artwork", "path": "{{artwork}}", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{session}}"}, "status": 200},
+    {"name": "artwork revalidation", "path": "{{artwork}}", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{session}}", "If-None-Match": "\"{{artworkTag}}\""}, "status": 304, "knownDifferences": [{"header": "Content-Type", "reason": "Go's HTTP/1 server drops Content-Type from every 304"}]},
+    {
+      "name": "sign-in behind the TLS proxy",
+      "method": "POST",
+      "path": "/api/auth/login",
+      "headers": {"Host": "lantern.example.org", "X-Forwarded-Proto": "https", "Origin": "https://lantern.example.org", "X-Lantern-Request": "1"},
+      "json": {"username": "{{username}}", "password": "{{password}}"},
+      "statusA": 403,
+      "statusB": 200
+    },
+    {
+      "name": "write behind the TLS proxy",
+      "method": "POST",
+      "path": "/api/profiles/select",
+      "headers": {"Host": "lantern.example.org", "X-Forwarded-Proto": "https", "Origin": "https://lantern.example.org", "X-Lantern-Request": "1", "Cookie": "lantern_device={{session}}"},
+      "json": {"profileId": "{{profile}}"},
+      "statusA": 403,
+      "statusB": 200
+    },
+    {
+      "name": "write behind the TLS proxy from Node's own http origin",
+      "method": "POST",
+      "path": "/api/profiles/select",
+      "headers": {"Host": "lantern.example.org", "X-Forwarded-Proto": "https", "Origin": "http://lantern.example.org", "X-Lantern-Request": "1", "Cookie": "lantern_device={{session}}"},
+      "json": {"profileId": "{{profile}}"},
+      "statusA": 200,
+      "statusB": 403
+    },
+    {
+      "name": "write behind the TLS proxy from a hostile origin",
+      "method": "POST",
+      "path": "/api/profiles/select",
+      "headers": {"Host": "lantern.example.org", "X-Forwarded-Proto": "https", "Origin": "https://evil.example", "X-Lantern-Request": "1", "Cookie": "lantern_device={{session}}"},
+      "json": {"profileId": "{{profile}}"},
+      "compare": "bytes",
+      "status": 403
+    },
+    {
+      "name": "tailnet write from a hostile origin",
+      "method": "POST",
+      "path": "/api/profiles/select",
+      "headers": {"Host": "lantern.test", "Origin": "https://evil.example", "X-Lantern-Request": "1", "Cookie": "lantern_device={{session}}"},
+      "json": {"profileId": "{{profile}}"},
+      "compare": "bytes",
+      "status": 403
+    },
+    {"name": "unknown page", "path": "/no-such-page", "status": 404},
+    {"name": "unknown API endpoint", "path": "/api/no-such-endpoint", "headers": {"Host": "lantern.test"}, "jar": "owner", "status": 404},
+    {"name": "CORS preflight", "method": "OPTIONS", "path": "/api/tv-pairing", "headers": {"Origin": "null", "Access-Control-Request-Method": "POST"}, "status": 204},
+    {"name": "Jellyfin public system info", "path": "/System/Info/Public", "headers": {"Host": "lantern.test"}, "status": 200},
+    {"name": "Jellyfin public system info under /jellyfin", "path": "/jellyfin/System/Info/Public", "headers": {"Host": "lantern.test"}, "status": 200},
+    {"name": "Jellyfin sign-in failure", "method": "POST", "path": "/Users/AuthenticateByName", "headers": {"Host": "lantern.test", "X-Emby-Authorization": "MediaBrowser Client=\"parity\", Device=\"parity\", DeviceId=\"parity-1\", Version=\"1.0\""}, "json": {"Username": "{{username}}", "Pw": "not the password"}},
+    {"name": "websocket upgrade is answered as a plain request", "path": "/socket?api_key=none", "headers": {"Connection": "Upgrade", "Upgrade": "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="}}
+  ]
+}
