@@ -192,7 +192,7 @@ export function effectiveUpgradedFile(
   )
   const rows: Row[] = store
     .all(
-      'SELECT file_id,position,completed,progress_order FROM media_version_progress WHERE profile_id=? AND item_id=? AND title_id=?',
+      'SELECT file_id,position,completed,progress_order FROM media_version_progress WHERE profile_id=? AND item_id=? AND title_id=? ORDER BY progress_order,rowid',
       profileId,
       itemId,
       titleId,
