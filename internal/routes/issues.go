@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"lantern/internal/api"
+	"lantern/internal/jsjson"
 	"lantern/internal/store"
 )
 
@@ -114,16 +115,20 @@ func (row issueRecord) own(s *api.Scope) bool {
 	return ok && profile == s.Profile.ID
 }
 
-func issueDTO(s *api.Scope, row issueRecord) (mediaIssue, error) {
+func issueBody(s *api.Scope, row issueRecord) mediaIssue {
 	reportedBy := row.reporter.JS()
 	if !row.own(s) {
 		reportedBy = api.JSString(row.reporter.JS()) + " · " + api.JSString(row.household.JS())
 	}
-	issue := mediaIssue{
+	return mediaIssue{
 		ID: row.id.JS(), TitleID: row.titleID.JS(), TitleName: row.titleName.JS(), EpisodeID: row.episodeID.JS(),
 		EpisodeName: row.episodeName.JS(), Category: row.category.JS(), State: row.state.JS(), Description: row.description.JS(),
 		CreatedAt: row.createdAt.JS(), UpdatedAt: row.updatedAt.JS(), ReportedBy: reportedBy, Own: row.own(s), Comments: []issueComment{},
 	}
+}
+
+func issueDTO(s *api.Scope, row issueRecord) (mediaIssue, error) {
+	issue := issueBody(s, row)
 	rows, err := s.Query("SELECT c.id,p.name,c.message,c.state,c.created_at FROM issue_comments c JOIN profiles p ON p.id=c.profile_id WHERE c.issue_id=? ORDER BY c.created_at,c.rowid", row.id.JS())
 	if err != nil {
 		return mediaIssue{}, err
@@ -356,4 +361,75 @@ func commentIssue(r *api.Request) (api.Response, error) {
 		return api.Response{}, err
 	}
 	return api.JSON(issue), nil
+}
+
+func loadIssues(s *api.Scope, ids []string) ([]mediaIssue, error) {
+	issues := make([]mediaIssue, 0, len(ids))
+	if len(ids) == 0 {
+		return issues, nil
+	}
+	encoded, err := jsjson.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	clause, params, err := s.TitleScopeSQL("t")
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.Query(`SELECT i.id,i.profile_id,i.title_id,i.episode_id,i.category,i.state,i.description,i.created_at,i.updated_at,t.name,t.age_rating,p.name,a.name,e.name,CASE WHEN `+clause+` THEN 1 ELSE 0 END FROM issues i JOIN titles t ON t.id=i.title_id JOIN profiles p ON p.id=i.profile_id JOIN accounts a ON a.id=p.account_id LEFT JOIN episodes e ON e.id=i.episode_id WHERE i.id IN (SELECT value FROM json_each(?))`,
+		append(params, string(encoded))...)
+	if err != nil {
+		return nil, err
+	}
+	found := map[string]issueRecord{}
+	shown := map[string]bool{}
+	for rows.Next() {
+		var row issueRecord
+		var library bool
+		if err := rows.Scan(&row.id, &row.profileID, &row.titleID, &row.episodeID, &row.category, &row.state, &row.description, &row.createdAt, &row.updatedAt, &row.titleName, &row.ageRating, &row.reporter, &row.household, &row.episodeName, &library); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		id, _ := row.id.Text()
+		found[id], shown[id] = row, library && s.AgeAllows(row.ageRating)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, err
+	}
+	var admin *bool
+	byIssue := map[string]int{}
+	for _, id := range ids {
+		row, ok := found[id]
+		visible := ok && shown[id]
+		if visible && !row.own(s) {
+			if admin == nil {
+				value, err := administrator(s)
+				if err != nil {
+					return nil, err
+				}
+				admin = &value
+			}
+			visible = *admin
+		}
+		if !visible {
+			return nil, api.Fail(404, "This report is not available for this profile.")
+		}
+		byIssue[id] = len(issues)
+		issues = append(issues, issueBody(s, row))
+	}
+	comments, err := s.Query("SELECT c.issue_id,c.id,p.name,c.message,c.state,c.created_at FROM issue_comments c JOIN profiles p ON p.id=c.profile_id WHERE c.issue_id IN (SELECT value FROM json_each(?)) ORDER BY c.created_at,c.rowid", string(encoded))
+	if err != nil {
+		return nil, err
+	}
+	defer comments.Close()
+	for comments.Next() {
+		var issue string
+		var id, author, message, state, at store.Value
+		if err := comments.Scan(&issue, &id, &author, &message, &state, &at); err != nil {
+			return nil, err
+		}
+		i := byIssue[issue]
+		issues[i].Comments = append(issues[i].Comments, issueComment{ID: id.JS(), Author: author.JS(), Message: message.JS(), State: state.JS(), At: at.JS()})
+	}
+	return issues, comments.Err()
 }

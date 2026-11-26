@@ -227,6 +227,8 @@ func countSet(flags ...bool) int {
 }
 
 var stateChangingReads = map[string]bool{
+	"/api/notifications":              true,
+	"/api/activity/notifications":     true,
 	"/api/tv-pairing/status":          true,
 	"/api/auth/oidc/callback":         true,
 	"/quickconnect/initiate":          true,
