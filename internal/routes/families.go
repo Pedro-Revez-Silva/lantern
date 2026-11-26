@@ -11,9 +11,9 @@ const (
 )
 
 type familyMember struct {
-	Node  string
-	Route string
-	Mode  familyMode
+	Node   string
+	Routes []string
+	Mode   familyMode
 }
 
 type rateFamily struct {
@@ -32,27 +32,43 @@ func (f *rateFamily) count(suffix func(*api.Request) string) *api.Count {
 }
 
 var pairingFamily = rateFamily{Bucket: "tv-pairing", Limit: 10, Group: "tv-pairing", Members: []familyMember{
-	{Node: "http.ts: if (path === 'tv-pairing' && method === 'POST') {", Route: "POST tv-pairing"},
+	{Node: "http.ts: if (path === 'tv-pairing' && method === 'POST') {", Routes: []string{"POST tv-pairing"}},
 }}
 
 var approvalFamily = rateFamily{Bucket: "tv-approve:", Limit: 10, Group: "tv-pairing", Members: []familyMember{
-	{Node: "http.ts: if (path === 'tv-pairing/approve' && method === 'POST') { / if (path.startsWith('tv-pairing/')) {", Route: "POST tv-pairing/approve"},
+	{Node: "http.ts: if (path === 'tv-pairing/approve' && method === 'POST') { / if (path.startsWith('tv-pairing/')) {", Routes: []string{"POST tv-pairing/approve"}},
 }}
 
 var codeLookupFamily = rateFamily{Bucket: "tv-code:", Limit: 30, Group: "pairing-code", Members: []familyMember{
-	{Node: "http.ts: if (method === 'GET') { / if (path.startsWith('tv-pairing/')) {", Route: "GET tv-pairing/...code"},
+	{Node: "http.ts: if (method === 'GET') { / if (path.startsWith('tv-pairing/')) {", Routes: []string{"GET tv-pairing/...code"}},
 }}
 
 var profileFamily = rateFamily{Bucket: "profile:", Limit: 10, Group: "profile-selection", Members: []familyMember{
-	{Node: "http.ts: if (path === 'profiles/select' && method === 'POST') {", Route: "POST profiles/select"},
+	{Node: "http.ts: if (path === 'profiles/select' && method === 'POST') {", Routes: []string{"POST profiles/select"}},
 }}
 
 var loginFamily = rateFamily{Bucket: "login:", Limit: 10, Group: "sign-in", Members: []familyMember{
-	{Node: "http.ts: } else if (path === 'auth/login') { / if (path.startsWith('auth/') && method === 'POST') {", Route: "POST auth/login"},
+	{Node: "http.ts: } else if (path === 'auth/login') { / if (path.startsWith('auth/') && method === 'POST') {", Routes: []string{"POST auth/login"}},
 }}
 
 var registrationFamily = rateFamily{Bucket: "registration", Limit: 10, Group: "sign-in", Members: []familyMember{
-	{Node: "http.ts: } else if (path === 'auth/register') { / if (path.startsWith('auth/') && method === 'POST') {", Route: "POST auth/register"},
+	{Node: "http.ts: } else if (path === 'auth/register') { / if (path.startsWith('auth/') && method === 'POST') {", Routes: []string{"POST auth/register"}},
 }}
 
-var rateFamilies = []*rateFamily{&pairingFamily, &approvalFamily, &codeLookupFamily, &profileFamily, &loginFamily, &registrationFamily}
+var manageFamily = rateFamily{Bucket: "manage:", Limit: 10, Group: "household-management", Members: []familyMember{
+	{Node: "http.ts: if (path === 'profiles/create' && method === 'POST') {", Routes: []string{"POST profiles/create"}},
+	{Node: "http.ts: if (path === 'profiles/protect' && method === 'POST') {", Routes: []string{"POST profiles/protect"}},
+	{Node: "http.ts: if (path === 'profiles/edit' && method === 'POST') {", Routes: []string{"POST profiles/edit"}},
+	{Node: "http.ts: if (path === 'household/password' && method === 'POST') {", Routes: []string{"POST household/password"}},
+	{Node: "http.ts: if (path === 'household/devices' && method === 'POST') {", Routes: []string{"POST household/devices"}},
+	{Node: "http.ts: if (path === 'manage/accounts' && method === 'POST') {", Routes: []string{"POST manage/accounts"}},
+	{Node: "http.ts: if (accountMatch && method === 'POST') {", Routes: []string{"POST manage/accounts/:account", "POST manage/accounts/:account/password"}},
+	{Node: "http.ts: else if (path.includes('/labels/')) / if (method === 'POST') { / if (path.startsWith('media-versions/')) {", Routes: []string{"POST media-versions/*"}, Mode: countedMember},
+	{Node: "identity-provider.ts: } else if (input.purpose === 'link') { / async function start(route: IdentityProviderRoute): Promise<Response> {", Mode: singleSignOnMember},
+	{Node: "identity-provider.ts: async function setPassword(route: IdentityProviderRoute): Promise<Response> {", Mode: singleSignOnMember},
+	{Node: "identity-provider.ts: async function unlinkOwn(route: IdentityProviderRoute): Promise<Response> {", Mode: singleSignOnMember},
+	{Node: "identity-provider.ts: async function invite(route: IdentityProviderRoute): Promise<Response> {", Mode: singleSignOnMember},
+	{Node: "identity-provider.ts: async function manageChange(route: IdentityProviderRoute, action: 'cancel' | 'unlink') {", Mode: singleSignOnMember},
+}}
+
+var rateFamilies = []*rateFamily{&pairingFamily, &approvalFamily, &codeLookupFamily, &profileFamily, &loginFamily, &registrationFamily, &manageFamily}

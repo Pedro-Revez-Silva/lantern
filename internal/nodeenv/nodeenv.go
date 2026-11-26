@@ -153,6 +153,10 @@ func (c Compat) QuickConnectAvailable() bool {
 	return quick
 }
 
+func (c Compat) SwitchedOn() bool {
+	return c.Defined && c.Enabled != "" && c.Enabled != "off" && c.Enabled != "false"
+}
+
 func (c Compat) NeedsStoredServerID() bool {
 	return c.QuickConnectAvailable() && c.ServerID == ""
 }

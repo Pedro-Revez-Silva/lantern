@@ -288,3 +288,20 @@ func TestDotSegmentAliasesOfNativeRoutesNeverReachNode(t *testing.T) {
 		t.Fatalf("%d aliases of a native route reached Node", reached.Load())
 	}
 }
+
+func (f *fixture) sendWithCookie(method, path, token string, body io.Reader) (int, string, string) {
+	f.t.Helper()
+	request, err := http.NewRequest(method, f.server.URL+path, body)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	request.Header.Set("Cookie", "lantern_device="+token)
+	request.Header.Set("X-Lantern-Request", "1")
+	response, err := http.DefaultTransport.RoundTrip(request)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer response.Body.Close()
+	payload, _ := io.ReadAll(response.Body)
+	return response.StatusCode, string(payload), response.Header.Get("Set-Cookie")
+}

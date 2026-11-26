@@ -1,0 +1,88 @@
+package routes
+
+import (
+	"strings"
+	"testing"
+
+	"lantern/internal/api"
+	"lantern/internal/nodeenv"
+	"lantern/internal/store/storetest"
+)
+
+func withPassword(t *testing.T, f *fixture) (string, string) {
+	t.Helper()
+	password, other := nodeHash(t, "correct horse battery"), nodeHash(t, "2468")
+	storetest.Exec(t, f.raw, "UPDATE accounts SET password=? WHERE id='home'", password)
+	return password, other
+}
+
+func TestManagementWritesRecheckTheHouseholdPasswordInsideTheirTransaction(t *testing.T) {
+	cases := []struct {
+		name, path, body, message string
+		unchanged                 string
+	}{
+		{"create a profile", "/api/profiles/create", `{"accountId":"home","password":"correct horse battery","name":"Newcomer","avatar":"sage","ageLimit":null,"canRequest":false}`, "Household access changed. Try again.", "SELECT COUNT(*) FROM profiles"},
+		{"protect a profile", "/api/profiles/protect", `{"profileId":"member","password":"correct horse battery","pin":"1357"}`, "Household access changed. Try again.", "SELECT COUNT(*) FROM profiles WHERE pin IS NOT NULL"},
+		{"edit a profile", "/api/profiles/edit", `{"accountId":"home","profileId":"member","password":"correct horse battery","name":"Renamed","avatar":"sage","ageLimit":12,"canRequest":false,"disabled":false}`, "Household access changed. Sign in again.", "SELECT COUNT(*) FROM profiles WHERE name='Renamed'"},
+		{"change the password", "/api/household/password", `{"password":"correct horse battery","newPassword":"another long secret"}`, "Household access changed. Sign in again.", "SELECT COUNT(*) FROM devices"},
+		{"revoke the other devices", "/api/household/devices", `{"action":"revoke-others","password":"correct horse battery"}`, "Household access changed. Sign in again.", "SELECT COUNT(*) FROM device_accounts"},
+		{"create a household", "/api/manage/accounts", `{"name":"Guests","canRequest":true,"ageLimit":null,"isAdmin":false,"disabled":false,"requestLimit":20,"requiresApproval":false,"username":"guests","password":"correct horse battery","newPassword":"guest household secret"}`, "Household access changed. Sign in again.", "SELECT COUNT(*) FROM accounts"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			_, other := withPassword(t, f)
+			before := count(t, f, c.unchanged)
+			events := count(t, f, "SELECT COUNT(*) FROM identity_events")
+			got := changedBeforeTheWrite(t, f, []string{"UPDATE accounts SET password='" + other + "' WHERE id='home'"}, "POST", c.path, c.body)
+			expect(t, got.status, got.body, 409, `{"error":"`+c.message+`"}`)
+			if count(t, f, c.unchanged) != before || count(t, f, "SELECT COUNT(*) FROM identity_events") != events {
+				t.Fatal("the write went ahead after the password changed")
+			}
+		})
+	}
+}
+
+func TestChangingThePasswordRevokesOtherDevicesAndRotatesThisOne(t *testing.T) {
+	f := newFixture(t)
+	withPassword(t, f)
+	request := strings.NewReader(`{"password":"correct horse battery","newPassword":"another long secret"}`)
+	status, body, cookie := f.sendWithCookie("POST", "/api/household/password", ownerToken, request)
+	if status != 200 || !strings.Contains(body, `"activeProfile":{"id":"owner"`) {
+		t.Fatalf("%d %s", status, body)
+	}
+	if !strings.HasPrefix(cookie, "lantern_device=") || !strings.HasSuffix(cookie, "; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000") {
+		t.Fatalf("cookie %q", cookie)
+	}
+	raw := strings.TrimSuffix(strings.TrimPrefix(cookie, "lantern_device="), "; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000")
+	if n := count(t, f, "SELECT COUNT(*) FROM devices WHERE token='"+api.Digest(ownerToken)+"'"); n != 0 {
+		t.Fatal("the old cookie still names a device")
+	}
+	if n := count(t, f, "SELECT COUNT(*) FROM device_accounts WHERE device_token='"+api.Digest(memberToken)+"'"); n != 0 {
+		t.Fatal("the other device kept its household")
+	}
+	if n := count(t, f, "SELECT COUNT(*) FROM device_accounts WHERE device_token='"+api.Digest(raw)+"' AND account_id='home'"); n != 1 {
+		t.Fatal("the new device lost its household")
+	}
+	if n := count(t, f, "SELECT COUNT(*) FROM identity_events WHERE kind='password-changed' AND actor_id='owner'"); n != 1 {
+		t.Fatal("the change was not audited")
+	}
+}
+
+func TestHouseholdManagementStaysWithNodeWhileTheJellyfinCompatibleAPIIsOn(t *testing.T) {
+	for _, enabled := range []string{"on", "true", "anything"} {
+		env := nodeenv.Options{Compat: nodeenv.Compat{Defined: true, Enabled: enabled}}
+		for _, route := range All(env) {
+			if route.Group == manageFamily.Group && route.Withheld != compatWithheld {
+				t.Fatalf("%s %s stays native with LANTERN_JELLYFIN_COMPAT=%s", route.Method, route.Path, enabled)
+			}
+		}
+	}
+	for _, off := range []nodeenv.Compat{{}, {Defined: true, Enabled: "off"}, {Defined: true, Enabled: "false"}, {Defined: true}} {
+		for _, route := range All(nodeenv.Options{Compat: off}) {
+			if route.Group == manageFamily.Group && route.Withheld != "" {
+				t.Fatalf("household management withheld with %+v", off)
+			}
+		}
+	}
+}

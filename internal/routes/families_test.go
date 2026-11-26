@@ -146,22 +146,27 @@ func TestFamilyMembersAreRoutesOfTheirGroup(t *testing.T) {
 					}
 					continue
 				}
-				index := slices.IndexFunc(all, func(route api.Route) bool {
-					return route.Group == family.Group && routeName(route) == member.Route
-				})
-				if index < 0 {
-					t.Errorf("family %s: no route %s in group %s", family.Bucket, member.Route, family.Group)
-					continue
+				if len(member.Routes) == 0 {
+					t.Errorf("%s lists no Go route", member.Node)
 				}
-				route := all[index]
-				switch member.Mode {
-				case nativeMember:
-					if route.Count != nil || route.Handle == nil {
-						t.Errorf("%s should be served natively", member.Route)
+				for _, name := range member.Routes {
+					index := slices.IndexFunc(all, func(route api.Route) bool {
+						return route.Group == family.Group && routeName(route) == name
+					})
+					if index < 0 {
+						t.Errorf("family %s: no route %s in group %s", family.Bucket, name, family.Group)
+						continue
 					}
-				case countedMember:
-					if route.Count == nil || route.Handle != nil || route.Count.Limit != family.Limit {
-						t.Errorf("%s should be counted against %s and then proxied", member.Route, family.Bucket)
+					route := all[index]
+					switch member.Mode {
+					case nativeMember:
+						if route.Count != nil || route.Handle == nil {
+							t.Errorf("%s should be served natively", name)
+						}
+					case countedMember:
+						if route.Count == nil || route.Handle != nil || route.Count.Limit != family.Limit {
+							t.Errorf("%s should be counted against %s and then proxied", name, family.Bucket)
+						}
 					}
 				}
 			}
