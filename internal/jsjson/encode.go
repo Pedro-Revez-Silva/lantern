@@ -154,8 +154,15 @@ func appendFields(dst []byte, v reflect.Value, first bool) ([]byte, bool, error)
 	for i := range v.NumField() {
 		field := v.Type().Field(i)
 		if spread(field) {
+			embedded := v.Field(i)
+			if embedded.Kind() == reflect.Pointer {
+				if embedded.IsNil() {
+					continue
+				}
+				embedded = embedded.Elem()
+			}
 			var err error
-			if dst, first, err = appendFields(dst, v.Field(i), first); err != nil {
+			if dst, first, err = appendFields(dst, embedded, first); err != nil {
 				return nil, false, err
 			}
 			continue
@@ -183,7 +190,11 @@ func appendFields(dst []byte, v reflect.Value, first bool) ([]byte, bool, error)
 
 func spread(field reflect.StructField) bool {
 	_, tagged := field.Tag.Lookup("json")
-	return field.Anonymous && !tagged && field.Type.Kind() == reflect.Struct
+	kind := field.Type.Kind()
+	if kind == reflect.Pointer {
+		kind = field.Type.Elem().Kind()
+	}
+	return field.Anonymous && !tagged && kind == reflect.Struct
 }
 
 func fieldName(field reflect.StructField) (string, bool) {

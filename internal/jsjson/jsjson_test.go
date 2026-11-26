@@ -272,3 +272,58 @@ func TestUndefinedMatchesJSONStringify(t *testing.T) {
 		}
 	}
 }
+
+type unexportedPart struct {
+	Visible string        `json:"visible"`
+	Later   Optional[int] `json:"later"`
+	Set     Optional[int] `json:"set"`
+	Dynamic any           `json:"dynamic"`
+	Bytes   Uint8Array    `json:"bytes"`
+	List    []any         `json:"list"`
+	secret  string
+}
+
+type withUnexportedPart struct {
+	unexportedPart
+	After bool `json:"after"`
+}
+
+func TestEmbeddedUnexportedStructsSpreadTheirExportedFields(t *testing.T) {
+	object := NewObject()
+	object.Set("k", 1.0)
+	value := withUnexportedPart{
+		unexportedPart: unexportedPart{Visible: "v", Set: Some(2), Dynamic: object, Bytes: Uint8Array{7}, List: []any{Optional[int]{}, "x"}, secret: "no"},
+		After:          true,
+	}
+	for _, candidate := range []any{value, &value} {
+		got, err := Marshal(candidate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := `{"visible":"v","set":2,"dynamic":{"k":1},"bytes":{"0":7},"list":[null,"x"],"after":true}`; string(got) != want {
+			t.Fatalf("got  %s\nwant %s", got, want)
+		}
+	}
+}
+
+type withUnexportedPointer struct {
+	*unexportedPart
+	After bool `json:"after"`
+}
+
+func TestEmbeddedStructPointersSpreadLikeTheirStructs(t *testing.T) {
+	got, err := Marshal(withUnexportedPointer{unexportedPart: &unexportedPart{Visible: "v"}, After: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"visible":"v","dynamic":null,"bytes":{},"list":[],"after":true}`; string(got) != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+	got, err = Marshal(withUnexportedPointer{After: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"after":true}`; string(got) != want {
+		t.Fatalf("a nil embedded pointer: got %s, want %s", got, want)
+	}
+}
