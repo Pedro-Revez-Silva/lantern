@@ -219,14 +219,14 @@ func (s *Store) QueryRow(ctx context.Context, query string, args ...any) Row {
 	if err := checkStatement(query); err != nil {
 		return Row{err: err}
 	}
-	return Row{row: s.read.QueryRowContext(ctx, query, args...)}
+	return Row{row: s.read.QueryRowContext(ctx, query, bindable(args)...)}
 }
 
 func (s *Store) Query(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
 	if err := checkStatement(query); err != nil {
 		return nil, err
 	}
-	return s.read.QueryContext(ctx, query, args...)
+	return s.read.QueryContext(ctx, query, bindable(args)...)
 }
 
 type ReadTx struct {
@@ -243,7 +243,7 @@ func (t *ReadTx) Query(ctx context.Context, query string, args ...any) (*sql.Row
 	if err := checkStatement(query); err != nil {
 		return nil, err
 	}
-	rows, err := t.conn.QueryContext(ctx, query, args...)
+	rows, err := t.conn.QueryContext(ctx, query, bindable(args)...)
 	if err == nil {
 		t.cursors = append(t.cursors, rows)
 	}
@@ -265,7 +265,7 @@ func (t *Tx) Exec(ctx context.Context, query string, args ...any) (sql.Result, e
 	if err := checkStatement(query); err != nil {
 		return nil, err
 	}
-	return t.conn.ExecContext(ctx, query, args...)
+	return t.conn.ExecContext(ctx, query, bindable(args)...)
 }
 
 func (s *Store) Read(ctx context.Context, work func(*ReadTx) error) error {
@@ -397,7 +397,7 @@ func (s *Store) ExecWithoutWaiting(ctx context.Context, query string, args ...an
 	if err := s.control(ctx, conn, "PRAGMA busy_timeout = 0"); err != nil {
 		return err
 	}
-	_, err = conn.ExecContext(ctx, query, args...)
+	_, err = conn.ExecContext(ctx, query, bindable(args)...)
 	if IsBusy(err) {
 		return errors.Join(ErrBusy, err)
 	}

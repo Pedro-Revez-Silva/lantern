@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -85,4 +86,21 @@ func (t *Text) Scan(source any) error {
 	}
 	t.Value = text
 	return nil
+}
+
+func bindable(args []any) []any {
+	for i, arg := range args {
+		text, ok := arg.(string)
+		if !ok || utf8.ValidString(text) {
+			continue
+		}
+		converted := slices.Clone(args)
+		for j := i; j < len(converted); j++ {
+			if text, ok := converted[j].(string); ok && !utf8.ValidString(text) {
+				converted[j] = jsstring.WellFormed(text)
+			}
+		}
+		return converted
+	}
+	return args
 }
