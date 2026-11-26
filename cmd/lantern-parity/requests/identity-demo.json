@@ -1,0 +1,33 @@
+{
+  "headers": [
+    {"name": "Content-Type"},
+    {"name": "Content-Length"},
+    {"name": "Cache-Control"},
+    {"name": "X-Content-Type-Options"},
+    {"name": "Access-Control-Allow-Origin"},
+    {"name": "Retry-After"},
+    {"name": "Set-Cookie", "mask": "[0-9a-f]{64}"}
+  ],
+  "rows": [
+    {"table": "accounts", "orderBy": ["id"]},
+    {"table": "profiles", "orderBy": ["id"]},
+    {"table": "devices", "orderBy": ["active_profile_id"], "ignore": ["token", "expires_at"]},
+    {"table": "device_accounts", "orderBy": ["account_id"], "ignore": ["device_token"]},
+    {"table": "account_sessions", "orderBy": ["account_id", "label"], "ignore": ["id", "device_token", "created_at", "last_seen_at", "expires_at"]},
+    {"table": "identity_events", "orderBy": ["account_id", "kind", "actor_id", "subject_id", "detail"], "ignore": ["id", "at"]}
+  ],
+  "requests": [
+    {"name": "bootstrap, signed out, demo on and sign-up off", "method": "GET", "path": "/api/bootstrap", "headers": {"Host": "lantern.test"}, "status": 200, "compare": "bytes"},
+    {"name": "demo sign-in", "method": "POST", "path": "/api/auth/demo", "headers": {"Host": "lantern.test", "X-Lantern-Request": "1"}, "jar": "demo", "status": 200, "compare": "bytes", "expectHeaders": [{"side": "both", "name": "Set-Cookie", "match": "^lantern_device=[0-9a-f]{64}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000$"}]},
+    {"name": "bootstrap, demo session", "method": "GET", "path": "/api/bootstrap", "headers": {"Host": "lantern.test"}, "jar": "demo", "status": 200, "compare": "bytes"},
+    {"name": "select the demo kids profile", "method": "POST", "path": "/api/profiles/select", "headers": {"Host": "lantern.test", "X-Lantern-Request": "1"}, "jar": "demo", "json": {"profileId": "kids"}, "status": 200, "compare": "bytes"},
+    {"name": "select a profile of no household", "method": "POST", "path": "/api/profiles/select", "headers": {"Host": "lantern.test", "X-Lantern-Request": "1"}, "jar": "demo", "json": {"profileId": "nobody"}, "status": 403, "compare": "bytes"},
+    {"name": "clear the demo selection", "method": "POST", "path": "/api/profiles/clear", "headers": {"Host": "lantern.test", "X-Lantern-Request": "1"}, "jar": "demo", "status": 200, "compare": "bytes"},
+    {"name": "demo sign-in again rotates the device", "method": "POST", "path": "/api/auth/demo", "headers": {"Host": "lantern.test", "X-Lantern-Request": "1"}, "jar": "demo", "status": 200, "compare": "bytes", "expectHeaders": [{"side": "both", "name": "Set-Cookie", "match": "^lantern_device=[0-9a-f]{64}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000$"}]},
+    {"name": "bootstrap after rotation", "method": "GET", "path": "/api/bootstrap", "headers": {"Host": "lantern.test"}, "jar": "demo", "status": 200, "compare": "bytes"},
+    {"name": "sign out of the demo household", "method": "POST", "path": "/api/auth/logout", "headers": {"Host": "lantern.test", "X-Lantern-Request": "1"}, "jar": "demo", "json": {"accountId": "demo-household"}, "status": 200, "compare": "bytes"},
+    {"name": "bootstrap after signing out", "method": "GET", "path": "/api/bootstrap", "headers": {"Host": "lantern.test"}, "jar": "demo", "status": 200, "compare": "bytes"},
+    {"name": "demo sign-in behind the TLS proxy", "method": "POST", "path": "/api/auth/demo", "headers": {"Host": "lantern.example.org", "X-Lantern-Request": "1", "X-Forwarded-Proto": "https", "Origin": "https://lantern.example.org"}, "statusA": 403, "statusB": 200, "expectHeaders": [{"side": "b", "name": "Set-Cookie", "match": "^lantern_device=[0-9a-f]{64}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000; Secure$"}]},
+    {"name": "demo sign-in through the TLS host from Node's own origin", "method": "POST", "path": "/api/auth/demo", "headers": {"Host": "lantern.example.org", "X-Lantern-Request": "1", "X-Forwarded-Proto": "https", "Origin": "http://lantern.example.org"}, "statusA": 200, "statusB": 403}
+  ]
+}

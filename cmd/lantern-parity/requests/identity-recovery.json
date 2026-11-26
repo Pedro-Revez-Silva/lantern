@@ -1,0 +1,29 @@
+{
+  "headers": [
+    {"name": "Content-Type"},
+    {"name": "Content-Length"},
+    {"name": "Cache-Control"},
+    {"name": "X-Content-Type-Options"},
+    {"name": "Access-Control-Allow-Origin"},
+    {"name": "Access-Control-Allow-Methods"},
+    {"name": "Access-Control-Allow-Headers"},
+    {"name": "Access-Control-Max-Age"},
+    {"name": "Retry-After"},
+    {"name": "Set-Cookie", "mask": "[0-9a-f]{64}"}
+  ],
+  "rows": [
+    {"table": "accounts", "orderBy": ["id"]},
+    {"table": "profiles", "orderBy": ["id"]},
+    {"table": "devices", "orderBy": ["active_profile_id"], "ignore": ["token", "expires_at"]},
+    {"table": "device_accounts", "orderBy": ["account_id"], "ignore": ["device_token"]},
+    {"table": "account_sessions", "orderBy": ["account_id", "label"], "ignore": ["id", "device_token", "created_at", "last_seen_at", "expires_at"]},
+    {"table": "native_devices", "orderBy": ["device_token"], "ignore": ["device_token", "created_at"]},
+    {"table": "tv_pairing", "orderBy": ["label", "approved_account_id"], "ignore": ["token_hash", "code", "expires_at"]},
+    {"table": "identity_events", "orderBy": ["account_id", "kind", "actor_id", "subject_id", "detail"], "ignore": ["id", "at"]}
+  ],
+  "requests": [
+    {"name": "select recovers after the window", "method": "POST", "path": "/api/profiles/select", "headers": {"Host": "lantern.test", "X-Lantern-Request": "1", "Cookie": "lantern_device={{spare}}"}, "json": {"profileId": "{{childProfile}}"}, "status": 200, "compare": "bytes"},
+    {"name": "pairing recovers after the window", "method": "POST", "path": "/api/tv-pairing", "headers": {"Host": "lantern.test", "X-Lantern-Request": "1"}, "json": {"label": "Recovered TV"}, "status": 201, "fields": [{"path": "token", "match": "^[0-9a-f]{64}$"}, {"path": "code", "match": "^[A-HJ-NP-Z2-9]{8}$"}, {"path": "expiresAt"}]},
+    {"name": "approve recovers after the window", "method": "POST", "path": "/api/tv-pairing/approve", "headers": {"Host": "lantern.test", "X-Lantern-Request": "1", "Cookie": "lantern_device={{owner}}"}, "json": {"code": "ZZZZZZZZ", "password": "{{password}}"}, "status": 404, "compare": "bytes"}
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "headers": [
+    {"name": "Content-Type"},
+    {"name": "Content-Length"},
+    {"name": "Cache-Control"},
+    {"name": "X-Content-Type-Options"},
+    {"name": "Access-Control-Allow-Origin"},
+    {"name": "Access-Control-Allow-Methods"},
+    {"name": "Access-Control-Allow-Headers"},
+    {"name": "Access-Control-Max-Age"},
+    {"name": "Retry-After"},
+    {"name": "Set-Cookie", "mask": "[0-9a-f]{64}"}
+  ],
+  "requests": [
+    {"name": "bootstrap, owner", "method": "GET", "path": "/api/bootstrap", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "status": 200, "compare": "bytes"},
+    {"name": "bootstrap, member", "method": "GET", "path": "/api/bootstrap", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{member}}"}, "status": 200, "compare": "bytes"},
+    {"name": "bootstrap, choosy", "method": "GET", "path": "/api/bootstrap", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{choosy}}"}, "status": 200, "compare": "bytes"},
+    {"name": "bootstrap, expired", "method": "GET", "path": "/api/bootstrap", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{expired}}"}, "status": 200, "compare": "bytes"},
+    {"name": "bootstrap, locked", "method": "GET", "path": "/api/bootstrap", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{locked}}"}, "status": 200, "compare": "bytes"},
+    {"name": "bootstrap, guest", "method": "GET", "path": "/api/bootstrap", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{guest}}"}, "status": 200, "compare": "bytes"},
+    {"name": "bootstrap, both", "method": "GET", "path": "/api/bootstrap", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{both}}"}, "status": 200, "compare": "bytes"},
+    {"name": "bootstrap, signed out", "method": "GET", "path": "/api/bootstrap", "headers": {"Host": "lantern.test"}, "status": 200, "compare": "bytes"},
+    {"name": "bootstrap, malformed cookie", "method": "GET", "path": "/api/bootstrap", "headers": {"Host": "lantern.test", "Cookie": "lantern_device=nope"}, "status": 200, "compare": "bytes"},
+    {"name": "bootstrap, paired TV", "method": "GET", "path": "/api/bootstrap", "headers": {"Host": "lantern.test", "Authorization": "LanternDevice {{tv}}"}, "status": 200, "compare": "bytes"},
+    {"name": "bootstrap, malformed TV token with a valid cookie", "method": "GET", "path": "/api/bootstrap", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}", "Authorization": "LanternDevice nope"}, "status": 200, "compare": "bytes"},
+    {"name": "bootstrap, pairing scheme with a valid cookie", "method": "GET", "path": "/api/bootstrap", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}", "Authorization": "LanternPair {{pendingToken}}"}, "status": 200, "compare": "bytes"},
+    {"name": "bootstrap, trailing slash", "method": "GET", "path": "/api/bootstrap/", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "status": 200, "compare": "bytes"},
+    {"name": "bootstrap, dot segment", "method": "GET", "path": "/api/./bootstrap", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "status": 200, "compare": "bytes"},
+    {"name": "bootstrap, wrong profile header is ignored", "method": "GET", "path": "/api/bootstrap", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}", "X-Lantern-Profile": "{{memberProfile}}"}, "status": 200, "compare": "bytes"},
+    {"name": "unclaimed: HEAD bootstrap", "method": "HEAD", "path": "/api/bootstrap", "headers": {"Host": "lantern.test", "X-Lantern-Request": "1", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes"}
+  ]
+}
