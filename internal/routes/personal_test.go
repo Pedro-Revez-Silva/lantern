@@ -2,6 +2,7 @@ package routes
 
 import (
 	"encoding/json"
+	"net/http"
 	"slices"
 	"testing"
 
@@ -160,5 +161,20 @@ func TestCollectionAndPlaylistBodiesLeaveOutWhatTheProfileCannotSee(t *testing.T
 	}
 	if status, body := f.send("GET", "/api/playlists/"+playlistB, memberToken, ""); status != 404 {
 		t.Errorf("another profile's playlist: %d %s", status, body)
+	}
+}
+
+func TestAPlaylistEditIsStoredEvenWhenItsResponseCannotBeBuiltLikeNode(t *testing.T) {
+	f := newFixture(t)
+	storetest.Exec(t, f.raw, "INSERT INTO titles (id, name, genres, age_rating) VALUES ('broken', 'Broken', '{', 10)")
+	seedPlaylist(t, f, playlistA, "owner", "broken")
+	status, body := f.send(http.MethodPost, "/api/playlists/"+playlistA, ownerToken, `{"name":"Renamed","description":"","revision":1}`)
+	if status != http.StatusInternalServerError {
+		t.Fatalf("answered %d %s; the malformed entry title makes the response fail on Node too", status, body)
+	}
+	var name string
+	var revision int
+	if err := f.raw.QueryRow("SELECT name, revision FROM playlists WHERE id=?", playlistA).Scan(&name, &revision); err != nil || name != "Renamed" || revision != 2 {
+		t.Fatalf("stored %q at revision %d (%v); Node commits the edit before building the response", name, revision, err)
 	}
 }

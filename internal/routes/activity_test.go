@@ -148,7 +148,7 @@ func TestMalformedRowsNodesRequestMapperParsesFailTheInboxAndWriteNothing(t *tes
 		t.Fatal(err)
 	}
 	for name, seed := range map[string][]string{
-		"a download job scope that is not JSON": {"INSERT INTO download_jobs (id, title_id, info_hash, release_title, indexer_id, indexer_name, policy, scope, state, selected_by) VALUES ('j', 'film', 'h', 'r', 1, 'i', '{}', '{', 'failed', 'owner')"},
+		"a download job scope that is not JSON":                 {"INSERT INTO download_jobs (id, title_id, info_hash, release_title, indexer_id, indexer_name, policy, scope, state, selected_by) VALUES ('j', 'film', 'h', 'r', 1, 'i', '{}', '{', 'failed', 'owner')"},
 		"a live import hold whose source statuses are not JSON": {"INSERT INTO request_import_holds (interest_id, source, instance_id, migration_id, requested_at, decision_state, decision_seasons, decision_updated_at, quality, source_statuses, created_at, allowed_at) VALUES ('i', 'seerr', 'x', 'y', '2026-11-01 00:00:00', 'approved', 'null', '2026-11-01 00:00:00', 'standard', '{', 1, 1)"},
 	} {
 		t.Run(name, func(t *testing.T) {

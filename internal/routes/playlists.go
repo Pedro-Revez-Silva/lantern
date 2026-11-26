@@ -442,8 +442,23 @@ func (p playlistRoutes) write(r *api.Request, spec []api.Field, status int, work
 	if err != nil {
 		return api.Response{}, err
 	}
+	if id, built := out.(playlistDetailsAfter); built {
+		err = r.Read(func(s *api.Scope) error {
+			m, err := catalogue.NewModel(s, p.media)
+			if err != nil {
+				return err
+			}
+			out, err = newPlaylistView(s, m).details(s.Profile.ID, string(id))
+			return err
+		})
+		if err != nil {
+			return api.Response{}, err
+		}
+	}
 	return private(out, status), nil
 }
+
+type playlistDetailsAfter string
 
 func currentPlaylist(w *api.Writing, v *playlistView, id string, input fields) (media.Row, error) {
 	row, err := ownedPlaylist(v.m, w.Profile.ID, id)
@@ -481,7 +496,7 @@ func (p playlistRoutes) create(r *api.Request) (api.Response, error) {
 		if _, err := w.Exec("INSERT INTO playlists (id,profile_id,name,description,revision,created_at,updated_at) VALUES (?,?,?,?,1,?,?)", id, w.Profile.ID, input.text("name"), optionalText(input, "description"), now, now); err != nil {
 			return nil, err
 		}
-		return v.details(w.Profile.ID, id)
+		return playlistDetailsAfter(id), nil
 	})
 }
 
@@ -494,7 +509,7 @@ func (p playlistRoutes) edit(r *api.Request) (api.Response, error) {
 		if _, err := w.Exec("UPDATE playlists SET name=?,description=?,revision=revision+1,updated_at=? WHERE id=?", input.text("name"), optionalText(input, "description"), w.Now(), id); err != nil {
 			return nil, err
 		}
-		return v.details(w.Profile.ID, id)
+		return playlistDetailsAfter(id), nil
 	})
 }
 
@@ -548,7 +563,7 @@ func (p playlistRoutes) append(r *api.Request) (api.Response, error) {
 		if err := touchPlaylist(w, id, now); err != nil {
 			return nil, err
 		}
-		return v.details(w.Profile.ID, id)
+		return playlistDetailsAfter(id), nil
 	})
 }
 
@@ -586,7 +601,7 @@ func (p playlistRoutes) entry(r *api.Request) (api.Response, error) {
 			if err := touchPlaylist(w, id, w.Now()); err != nil {
 				return nil, err
 			}
-			return v.details(w.Profile.ID, id)
+			return playlistDetailsAfter(id), nil
 		})
 	}
 	return p.write(r, playlistMove, 200, func(w *api.Writing, v *playlistView, input fields) (any, error) {
@@ -628,6 +643,6 @@ func (p playlistRoutes) entry(r *api.Request) (api.Response, error) {
 		if err := touchPlaylist(w, id, w.Now()); err != nil {
 			return nil, err
 		}
-		return v.details(w.Profile.ID, id)
+		return playlistDetailsAfter(id), nil
 	})
 }
