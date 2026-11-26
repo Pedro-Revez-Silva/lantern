@@ -1,6 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { compareNames, nameKey } from '../src/server/name-order.ts'
+import { Store } from '../src/server/store.ts'
+import { catalogue } from '../src/server/domain.ts'
+import type { Profile } from '../src/lib/types.ts'
 
 test('the name key drops marks, folds compatibility forms and lowercases', () => {
   assert.equal(nameKey('Ação'), 'acao')
@@ -78,4 +81,52 @@ test('identical names compare equal so a stable sort keeps their order', () => {
   assert.equal(compareNames('é', 'é'), 'é' < 'é' ? -1 : 1)
   assert.equal(Math.sign(compareNames('a', 'b')), -1)
   assert.equal(Math.sign(compareNames('b', 'a')), 1)
+})
+
+function titled(rows: [string, string, number, string][]) {
+  const store = new Store(':memory:')
+  for (const [id, name, year, external] of rows)
+    store.run(
+      "INSERT INTO titles (id,name,kind,year,external_ids) VALUES (?,?,'movie',?,?)",
+      id,
+      name,
+      year,
+      external,
+    )
+  return store
+}
+const viewer = { id: 'viewer', ageLimit: null } as unknown as Profile
+const names = (store: Store, filters: Record<string, string>) =>
+  catalogue(store, viewer, filters).map((title) => title.name)
+
+test('the catalogue sorts and breaks year ties by the name key', () => {
+  const store = titled([
+    ['t1', 'Zebra', 2020, '{}'],
+    ['t2', 'Øresund', 2020, '{}'],
+    ['t3', 'a quiet place', 2020, '{}'],
+    ['t4', 'A Quiet Place', 2020, '{}'],
+    ['t5', 'Ångström', 2019, '{}'],
+  ])
+  assert.deepEqual(names(store, { sort: 'name' }), [
+    'A Quiet Place',
+    'a quiet place',
+    'Ångström',
+    'Zebra',
+    'Øresund',
+  ])
+  assert.deepEqual(names(store, {}), [
+    'A Quiet Place',
+    'a quiet place',
+    'Zebra',
+    'Øresund',
+    'Ångström',
+  ])
+})
+
+test('one card per identity keeps the title whose name comes first by the key', () => {
+  const store = titled([
+    ['t1', 'Øre', 2020, '{"tmdb":7}'],
+    ['t2', 'Zed', 2020, '{"tmdb":7}'],
+  ])
+  assert.deepEqual(names(store, { library: 'any' }), ['Zed'])
 })
