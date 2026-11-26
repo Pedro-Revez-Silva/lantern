@@ -32,6 +32,7 @@ import {
 } from '../lib/history-export.ts'
 import { Store, fail, type Row } from './store.ts'
 import { titleScopeSql } from './library-access.ts'
+import { groupDigits } from './code-units.ts'
 
 export type HistoryExportLimits = { events: number; imported: number; bytes: number }
 const DEFAULT_LIMITS: HistoryExportLimits = {
@@ -136,7 +137,7 @@ function imported(r: Row): HistoryExportImportedRecord {
 const tooLarge = (what: string, found: number, limit: number) =>
   fail(
     413,
-    `Your viewing history has ${found.toLocaleString('en')} ${what}, more than the ${limit.toLocaleString('en')} this server exports in one file. Nothing was downloaded. Ask your server administrator for help exporting it.`,
+    `Your viewing history has ${groupDigits(found)} ${what}, more than the ${groupDigits(limit)} this server exports in one file. Nothing was downloaded. Ask your server administrator for help exporting it.`,
   )
 
 /**

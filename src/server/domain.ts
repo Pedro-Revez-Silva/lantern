@@ -54,6 +54,7 @@ import {
 import { exactIdentities, oneCardPerIdentity } from './title-identity.ts'
 import { compareNames } from './name-order.ts'
 import { arrRequestStage } from './arr-fence.ts'
+import { compareCodeUnits } from './code-units.ts'
 
 export function profileDto(row: Row): Profile {
   const ageLimit =
@@ -755,7 +756,7 @@ function catalogueCandidates(
     .filter(
       (row) =>
         !filters.q ||
-        `${row.name} ${row.overview}`.toLocaleLowerCase().includes(filters.q.toLocaleLowerCase()),
+        `${row.name} ${row.overview}`.toLowerCase().includes(filters.q.toLowerCase()),
     )
     .filter((row) => !filters.kind || filters.kind === 'all' || row.kind === filters.kind)
     .filter((row) => !filters.genre || JSON.parse(row.genres).includes(filters.genre))
@@ -850,7 +851,8 @@ export function feed(store: Store, profile: Profile): Feed {
   )
   const recentActivity = (a: CatalogueCandidate, b: CatalogueCandidate) =>
     (activity.get(b.id)?.activity_order ?? 0) - (activity.get(a.id)?.activity_order ?? 0) ||
-    String(activity.get(b.id)?.updated_at ?? '').localeCompare(
+    compareCodeUnits(
+      String(activity.get(b.id)?.updated_at ?? ''),
       String(activity.get(a.id)?.updated_at ?? ''),
     )
   const feedback = new Map(

@@ -147,10 +147,10 @@ function parseUncached(raw: unknown): Parsed {
   for (const d of descriptors) {
     if (ids.has(d.id))
       return { descriptors: [], error: `Library id "${d.id}" is used more than once.`, paths }
-    if (names.has(d.name.toLocaleLowerCase()))
+    if (names.has(d.name.toLowerCase()))
       return { descriptors: [], error: `Library name "${d.name}" is used more than once.`, paths }
     ids.add(d.id)
-    names.add(d.name.toLocaleLowerCase())
+    names.add(d.name.toLowerCase())
   }
   return { descriptors, error: null, paths }
 }

@@ -1,5 +1,6 @@
 import type { Store } from './store.ts'
 import { compareNames } from './name-order.ts'
+import { compareCodeUnits } from './code-units.ts'
 
 type Row = Record<string, any>
 
@@ -38,14 +39,14 @@ export type IdentityRank = { row: Row; owned: boolean; requested: boolean }
 export function preferredTitle(
   a: IdentityRank,
   b: IdentityRank,
-  names: (a: string, b: string) => number = (x, y) => x.localeCompare(y),
+  names: (a: string, b: string) => number = compareCodeUnits,
 ) {
   return (
     Number(b.owned) - Number(a.owned) ||
     Number(b.requested) - Number(a.requested) ||
     Number(b.row.year ?? 0) - Number(a.row.year ?? 0) ||
     names(String(a.row.name), String(b.row.name)) ||
-    String(a.row.id).localeCompare(String(b.row.id))
+    compareCodeUnits(String(a.row.id), String(b.row.id))
   )
 }
 
