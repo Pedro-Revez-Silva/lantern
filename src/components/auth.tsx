@@ -1,9 +1,12 @@
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { ArrowRight, ChevronLeft, KeyRound, LockKeyhole, Plus, UserPlus, Users } from 'lucide-react'
 import { api, useApp } from '../lib/client'
 import type { Bootstrap, Profile } from '../lib/types'
 import { Avatar, Brand, ErrorState, Loading, Modal } from './ui'
+import { IdentityProviderSignIn } from './identity-provider'
+import { AccountSetupSignIn } from './account-setup'
+import { accountSetupFragment } from '../lib/account-setup'
 
 export function Gate({ children }: { children: ReactNode }) {
   const app = useApp()
@@ -20,6 +23,21 @@ export function AuthScreen() {
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
   const [fields, setFields] = useState({ username: '', password: '', name: '' })
+  const [setupToken, setSetupToken] = useState<string | null>(null),
+    [setupDone, setSetupDone] = useState(false),
+    [setupUnreadable, setSetupUnreadable] = useState(false)
+  useEffect(() => {
+    const fragment = accountSetupFragment(window.location.hash)
+    if (!fragment) return
+    window.history.replaceState(
+      window.history.state,
+      '',
+      `${window.location.pathname}${window.location.search}`,
+    )
+    if (fragment.token) setSetupToken(fragment.token)
+    else setSetupUnreadable(true)
+  }, [])
+  const setup = register ? null : setupToken
   const submit = async (event?: FormEvent, demo = false) => {
     event?.preventDefault()
     setBusy(true)
@@ -76,18 +94,45 @@ export function AuthScreen() {
             <Users size={25} />
           </span>
           <h2>
-            {register
-              ? 'Make room for everyone.'
-              : app.data?.accounts.length
-                ? 'Add another household.'
-                : 'Welcome home.'}
+            {setup
+              ? 'Choose your password.'
+              : register
+                ? 'Make room for everyone.'
+                : app.data?.accounts.length
+                  ? 'Add another household.'
+                  : 'Welcome home.'}
           </h2>
           <p>
-            {register
-              ? 'One account for your household. A profile for every person.'
-              : 'Sign in to your household, then choose who’s watching.'}
+            {setup
+              ? 'Your household has moved to Lantern. Choose the password you will sign in with.'
+              : register
+                ? 'One account for your household. A profile for every person.'
+                : 'Sign in to your household, then choose who’s watching.'}
           </p>
-          <form onSubmit={(e) => submit(e)}>
+          {setupDone && (
+            <p className="subtle-note" role="status">
+              <KeyRound size={15} />
+              Your password is saved. Sign in with it below.
+            </p>
+          )}
+          {setupUnreadable && !setup && (
+            <p className="form-error" role="alert">
+              This setup link is incomplete. Open the whole link you were sent, or ask your Lantern
+              administrator for a new one.
+            </p>
+          )}
+          {setup && (
+            <AccountSetupSignIn
+              token={setup}
+              onDone={(name) => {
+                setSetupToken(null)
+                setSetupDone(true)
+                setFields({ ...fields, username: name, password: '' })
+              }}
+              onLeave={() => setSetupToken(null)}
+            />
+          )}
+          <form hidden={!!setup} onSubmit={(e) => submit(e)}>
             {register && (
               <label>
                 Your name
@@ -135,7 +180,8 @@ export function AuthScreen() {
               <ArrowRight size={18} />
             </button>
           </form>
-          {app.data?.allowSignup && (
+          {!register && !setup && <IdentityProviderSignIn disabled={busy} />}
+          {!setup && app.data?.allowSignup && (
             <p className="auth-toggle">
               {register ? 'Already have an account?' : 'Starting a new household?'}{' '}
               <button
@@ -149,14 +195,14 @@ export function AuthScreen() {
               </button>
             </p>
           )}
-          {app.data?.jellyfinMigration && !register && (
+          {!setup && app.data?.jellyfinMigration && !register && (
             <p className="subtle-note">
               <KeyRound size={15} />
               Your existing Jellyfin username and password work here. Your account moves to Lantern
               on first sign-in.
             </p>
           )}
-          {app.data?.demo && (
+          {!setup && app.data?.demo && (
             <>
               <div className="divider">
                 <span>JUST LOOKING AROUND?</span>
@@ -354,6 +400,7 @@ export function CreateProfile({ onClose }: { onClose: () => void }) {
     avatar: 'sage',
     ageLimit: '',
     canRequest: app.data!.accounts[0].canRequest,
+    canRecord: app.data!.accounts[0].canRecord,
     pin: '',
     password: '',
   })
@@ -395,6 +442,7 @@ export function CreateProfile({ onClose }: { onClose: () => void }) {
                 ...form,
                 accountId: e.target.value,
                 canRequest: app.data!.accounts.find((a) => a.id === e.target.value)!.canRequest,
+                canRecord: app.data!.accounts.find((a) => a.id === e.target.value)!.canRecord,
               })
             }
           >
@@ -466,6 +514,15 @@ export function CreateProfile({ onClose }: { onClose: () => void }) {
             onChange={(e) => setForm({ ...form, canRequest: e.target.checked })}
           />
           Allow requests within household permissions
+        </label>
+        <label className="checkbox-label">
+          <input
+            type="checkbox"
+            checked={form.canRecord}
+            disabled={!app.data!.accounts.find((a) => a.id === form.accountId)?.canRecord}
+            onChange={(e) => setForm({ ...form, canRecord: e.target.checked })}
+          />
+          Allow TV recordings within household permissions
         </label>
         <label>
           Household password

@@ -1,26 +1,43 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
+import { useInfiniteQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Circle, Radio, ArrowLeft, Play, Clock, RefreshCw } from 'lucide-react'
-import { useApp, useData } from '../lib/client'
-import type { Recording, Recordings, TvProgramme } from '../lib/types'
+import { ApiError, useApp, useData } from '../lib/client'
+import type { Recording, Recordings, TvProgramme, TvReviewedRecording } from '../lib/types'
 import { Shell } from './shell'
 import { Modal, Loading, Empty, ErrorState, timeLabel } from './ui'
 import { RecordingPlayer } from './recording-player'
+import { DvrRulesSection } from './dvr-rules'
+import { EpisodeRulesSection } from './dvr-episode-identity'
+import { DvrPlanSection, RecordingPriority } from './dvr-plan'
+import { RecordingTrims } from './dvr-edits'
+import { RecordingProtection } from './media-keep'
+import { RecordingLifecycleSection, useRecordingPlayerHold } from './recording-lifecycle'
+import { RecordingPurgeSection } from './recording-purge'
 const time = (at: number) =>
   new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 export function RecordChannel({
   channelId,
   name,
   programme,
+  review,
+  onReviewAgain,
 }: {
   channelId: string
   name: string
   programme?: TvProgramme
+  /**
+   * Server-issued reviewed-airing evidence (docs/programme-search.md). The
+   * server refuses it when the reviewed airing changed; `onReviewAgain`
+   * reloads the review.
+   */
+  review?: string
+  onReviewAgain?: () => void
 }) {
   const app = useApp(),
     [open, setOpen] = useState(false)
   if (
-    !app.profile?.canRequest ||
+    !app.profile?.canRecord ||
     app.profile.accountId === 'demo-household' ||
     programme?.restricted
   )
@@ -34,13 +51,22 @@ export function RecordChannel({
         onClick={() => setOpen(true)}
       >
         <Circle size={15} />
-        {programme ? 'Record programme' : 'Record channel'}
+        {review ? 'Record this airing' : programme ? 'Record programme' : 'Record channel'}
       </button>
       {open && (
         <ScheduleRecording
           channelId={channelId}
           name={name}
           programme={programme}
+          review={programme ? review : undefined}
+          onReviewAgain={
+            onReviewAgain
+              ? () => {
+                  setOpen(false)
+                  onReviewAgain()
+                }
+              : undefined
+          }
           onClose={() => setOpen(false)}
         />
       )}
@@ -51,40 +77,77 @@ function ScheduleRecording({
   channelId,
   name,
   programme,
+  review,
+  onReviewAgain,
   onClose,
 }: {
   channelId: string
   name: string
   programme?: TvProgramme
+  review?: string
+  onReviewAgain?: () => void
   onClose: () => void
 }) {
   const app = useApp(),
     [minutes, setMinutes] = useState(30),
+    [before, setBefore] = useState(0),
+    [after, setAfter] = useState(0),
+    [priority, setPriority] = useState(50),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
-    [saved, setSaved] = useState<Recording | null>(null)
+    [stale, setStale] = useState(false),
+    [saved, setSaved] = useState<Recording | TvReviewedRecording | null>(null),
+    // Synchronous guard: a second press before the busy render never sends twice.
+    sending = useRef(false)
   const submit = async (e: FormEvent) => {
     e.preventDefault()
+    if (sending.current) return
+    sending.current = true
     setBusy(true)
     setError('')
+    setStale(false)
     try {
-      const result = await app.request<Recording>(`recordings/${channelId}/schedule`, {
-        method: 'POST',
-        body: JSON.stringify(
-          programme ? { programmeId: programme.id } : { durationSeconds: minutes * 60 },
-        ),
-      })
+      const result = await app.request<Recording | TvReviewedRecording>(
+        `recordings/${channelId}/schedule`,
+        {
+          method: 'POST',
+          body: JSON.stringify(
+            programme
+              ? {
+                  programmeId: programme.id,
+                  paddingBeforeSeconds: before * 60,
+                  paddingAfterSeconds: after * 60,
+                  priority,
+                  ...(review ? { review } : {}),
+                }
+              : { durationSeconds: minutes * 60, priority },
+          ),
+        },
+      )
       setSaved(result)
       await app.refresh()
     } catch (e) {
       setError((e as Error).message)
+      setStale(!!review && e instanceof ApiError && e.status === 409)
     } finally {
+      sending.current = false
       setBusy(false)
     }
   }
+  // A retried confirmation reports the recording's current state, never a new schedule.
+  const existing = !!saved && 'reviewOutcome' in saved && saved.reviewOutcome === 'existing'
+  const active = !!saved && ['scheduled', 'recording'].includes(saved.state)
   return (
     <Modal
-      title={saved ? 'Recording scheduled' : `Record ${programme?.title ?? name}`}
+      title={
+        !saved
+          ? `Record ${programme?.title ?? name}`
+          : !existing
+            ? 'Recording scheduled'
+            : active
+              ? 'Already scheduled'
+              : 'Recording not scheduled'
+      }
       onClose={() => {
         if (!busy) onClose()
       }}
@@ -94,9 +157,27 @@ function ScheduleRecording({
           <p className="modal-description">
             {saved.title} · {time(saved.startsAt)}–{time(saved.endsAt)}
           </p>
-          <Link to="/recordings" className="button primary" onClick={onClose}>
-            Your recordings
-          </Link>
+          {existing && (
+            <p className="field-hint" role="status">
+              {active
+                ? 'This confirmation already scheduled this recording. Nothing new was added.'
+                : `This confirmation’s recording is now ${saved.state}. Nothing new was scheduled.`}
+            </p>
+          )}
+          {review ? (
+            <Link
+              to="/recording/$id"
+              params={{ id: saved.id }}
+              className="button primary"
+              onClick={onClose}
+            >
+              Open recording
+            </Link>
+          ) : (
+            <Link to="/recordings" className="button primary" onClick={onClose}>
+              Your recordings
+            </Link>
+          )}
         </>
       ) : (
         <form className="access-form" onSubmit={submit}>
@@ -118,6 +199,40 @@ function ScheduleRecording({
               />
             </label>
           )}
+          {programme && (
+            <div className="inline-fields">
+              <label>
+                Minutes before
+                <input
+                  type="number"
+                  min={0}
+                  max={30}
+                  required
+                  value={before}
+                  onChange={(e) => setBefore(Number(e.target.value))}
+                />
+              </label>
+              <label>
+                Minutes after
+                <input
+                  type="number"
+                  min={0}
+                  max={60}
+                  required
+                  value={after}
+                  onChange={(e) => setAfter(Number(e.target.value))}
+                />
+              </label>
+            </div>
+          )}
+          <label>
+            Recording priority
+            <select value={priority} onChange={(e) => setPriority(Number(e.target.value))}>
+              <option value={25}>Low</option>
+              <option value={50}>Normal</option>
+              <option value={75}>High</option>
+            </select>
+          </label>
           <p className="field-hint">
             The recording belongs to {app.profile?.name}. Available recordings are shared subject to
             each profile’s content limits. Recording uses a TV tuner; busy tuners may delay capture.
@@ -127,6 +242,11 @@ function ScheduleRecording({
             <p className="form-error" role="alert">
               {error}
             </p>
+          )}
+          {stale && onReviewAgain && (
+            <button type="button" className="button secondary full" onClick={onReviewAgain}>
+              Review the programme again
+            </button>
           )}
           <button className="button primary full" disabled={busy}>
             {busy ? 'Scheduling…' : 'Schedule recording'}
@@ -195,13 +315,24 @@ export function RecordingsPage() {
   )
 }
 function RecordingsContent() {
+  const app = useApp()
   const [own, setOwn] = useState(false),
     [q, setQ] = useState('')
-  const data = useData<Recordings>(
-    'recordings',
-    `recordings?${new URLSearchParams({ own: String(own), q })}`,
-    { refetchInterval: 5000 },
-  )
+  const data = useInfiniteQuery({
+    queryKey: ['recordings', app.profile?.id, own, q],
+    initialPageParam: '',
+    queryFn: ({ pageParam }) =>
+      app.request<Recordings>(
+        `recordings?${new URLSearchParams({ own: String(own), q, limit: '50', ...(pageParam ? { cursor: pageParam } : {}) })}`,
+      ),
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+    refetchInterval: 5000,
+  })
+  const items = [
+    ...new Map(
+      data.data?.pages.flatMap((page) => page.items).map((item) => [item.id, item]) ?? [],
+    ).values(),
+  ]
   return (
     <div className="page-content">
       <div className="page-heading">
@@ -209,6 +340,11 @@ function RecordingsContent() {
         <h1>Your recordings.</h1>
         <p>Plan ahead, keep a programme, and watch when you’re ready.</p>
       </div>
+      {app.profile?.accountId !== 'demo-household' && <DvrRulesSection />}
+      {app.profile?.accountId !== 'demo-household' && (
+        <EpisodeRulesSection key={`episode-rules:${app.profile?.id}`} />
+      )}
+      {app.profile?.accountId !== 'demo-household' && <DvrPlanSection />}
       <div className="catalogue-tools">
         <Link to="/tv" className="text-button">
           <ArrowLeft size={16} />
@@ -236,15 +372,15 @@ function RecordingsContent() {
         <ErrorState error={data.error} />
       ) : (
         <>
-          {!data.data.configured && (
+          {!data.data?.pages[0]?.configured && (
             <p className="tv-source-note">
               Recording storage is not configured. An administrator needs to connect a dedicated
               archive directory. Existing schedules and history are retained.
             </p>
           )}
-          {data.data.items.length ? (
+          {items.length ? (
             <div className="recordings-grid">
-              {data.data.items.map((r) => (
+              {items.map((r) => (
                 <RecordingCard key={r.id} recording={r} />
               ))}
             </div>
@@ -254,11 +390,16 @@ function RecordingsContent() {
               description="Choose Record on a live channel or a programme in its guide."
             />
           )}
-          {data.data.more && (
-            <p className="field-hint">
-              Showing the latest 100 recordings. Search or filter your recordings to narrow the
-              list.
-            </p>
+          {data.hasNextPage && (
+            <button
+              className="button secondary"
+              disabled={data.isFetchingNextPage}
+              onClick={() => {
+                void data.fetchNextPage()
+              }}
+            >
+              {data.isFetchingNextPage ? 'Loading recordings…' : 'Show more recordings'}
+            </button>
           )}
         </>
       )}
@@ -270,6 +411,9 @@ export function RecordingPage({ id }: { id: string }) {
   return (
     <Shell>
       <RecordingContent key={`${app.profile?.id}:${id}`} id={id} />
+      <RecordingProtection key={`media-keep:${app.profile?.id}:${id}`} id={id} />
+      <RecordingLifecycleSection key={`recording-lifecycle:${app.profile?.id}:${id}`} id={id} />
+      <RecordingPurgeSection key={`recording-purge:${app.profile?.id}:${id}`} id={id} />
     </Shell>
   )
 }
@@ -279,7 +423,10 @@ function RecordingContent({ id }: { id: string }) {
       refetchInterval: 5000,
       refetchOnMount: 'always',
     }),
-    [busy, setBusy] = useState(false)
+    [busy, setBusy] = useState(false),
+    [editing, setEditing] = useState(false),
+    // An administrator's reviewed media hide may stop this page's own player.
+    held = useRecordingPlayerHold(id)
   const control = async (action: 'stop' | 'retry') => {
     setBusy(true)
     try {
@@ -296,8 +443,12 @@ function RecordingContent({ id }: { id: string }) {
   }
   if (data.isPending || !data.isFetchedAfterMount)
     return <Loading message="Getting your recording ready…" />
-  if (data.error) return <ErrorState error={data.error} />
-  const r = data.data
+  // A transient refresh failure keeps the open player (and any stopped/Retry
+  // state) on its last confirmed details. A server refusal (4xx) never keeps
+  // showing cached private details.
+  if (data.error && (!data.data || (data.error instanceof ApiError && data.error.status < 500)))
+    return <ErrorState error={data.error} />
+  const r = data.data!
   return (
     <div className="page-content recording-detail">
       <Link to="/recordings" className="back-link">
@@ -313,17 +464,36 @@ function RecordingContent({ id }: { id: string }) {
           {time(r.startsAt)}–{time(r.endsAt)} · {r.ownerName}
         </p>
       </div>
-      {r.available ? (
+      {r.available && held ? (
+        <Empty
+          title="Playback stopped for a media review."
+          description="Resume this page’s player from Recording media availability."
+        />
+      ) : r.available ? (
         <RecordingPlayer key={r.id} recording={r} />
       ) : (
         <Empty
-          title={r.restricted ? 'Unavailable for this profile.' : 'Waiting for your programme.'}
+          title={
+            r.restricted
+              ? 'Unavailable for this profile.'
+              : ['scheduled', 'recording'].includes(r.state)
+                ? 'Waiting for your programme.'
+                : 'Recording media is unavailable.'
+          }
           description={
-            r.message || 'Playback becomes available after the first fragments are captured.'
+            r.message ||
+            (['scheduled', 'recording'].includes(r.state)
+              ? 'Playback becomes available after the first fragments are captured.'
+              : 'An administrator can review its media availability.')
           }
         />
       )}
       <div className="recording-actions">
+        {r.canManage && !r.restricted && (
+          <button className="button secondary compact" onClick={() => setEditing(true)}>
+            Edit recording details
+          </button>
+        )}
         {r.canManage && ['scheduled', 'recording'].includes(r.state) && (
           <button
             className="button secondary compact"
@@ -371,7 +541,17 @@ function RecordingContent({ id }: { id: string }) {
         </span>
       </div>
       {r.description && <p>{r.description}</p>}
+      {r.canManage && !r.restricted && r.state === 'scheduled' && (
+        <RecordingPriority key={`${r.id}:${r.priority}`} id={r.id} priority={r.priority} />
+      )}
+      {(r.paddingBeforeSeconds > 0 || r.paddingAfterSeconds > 0) && (
+        <p className="field-hint">
+          Programme padding: {r.paddingBeforeSeconds / 60} minutes before ·{' '}
+          {r.paddingAfterSeconds / 60} minutes after.
+        </p>
+      )}
       {r.message && <p className="tv-source-note">{r.message}</p>}
+      <RecordingTrims key={`trims:${r.id}`} recording={r} />
       <section className="settings-section">
         <h2>Recording history</h2>
         <div className="settings-card">
@@ -386,6 +566,86 @@ function RecordingContent({ id }: { id: string }) {
           ))}
         </div>
       </section>
+      {editing && (
+        <RecordingMetadataForm
+          recording={r}
+          onClose={() => setEditing(false)}
+          onSaved={async () => {
+            setEditing(false)
+            await app.refresh()
+          }}
+        />
+      )}
     </div>
+  )
+}
+function RecordingMetadataForm({
+  recording,
+  onClose,
+  onSaved,
+}: {
+  recording: Recording
+  onClose: () => void
+  onSaved: () => Promise<void>
+}) {
+  const app = useApp(),
+    [title, setTitle] = useState(recording.title),
+    [description, setDescription] = useState(recording.description),
+    [revision] = useState(recording.metadataRevision),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState('')
+  return (
+    <Modal
+      title="Edit recording details"
+      onClose={() => {
+        if (!busy) onClose()
+      }}
+    >
+      <form
+        className="access-form"
+        onSubmit={async (e) => {
+          e.preventDefault()
+          setBusy(true)
+          setError('')
+          try {
+            await app.request(`recordings/${recording.id}/metadata`, {
+              method: 'POST',
+              body: JSON.stringify({ title, description, revision }),
+            })
+            await onSaved()
+          } catch (e) {
+            setError((e as Error).message)
+          } finally {
+            setBusy(false)
+          }
+        }}
+      >
+        <label>
+          Recording title
+          <input
+            required
+            maxLength={200}
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+          />
+        </label>
+        <label>
+          Description
+          <textarea
+            maxLength={4000}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+          />
+        </label>
+        {error && (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        )}
+        <button className="button primary" disabled={busy}>
+          {busy ? 'Saving…' : 'Save details'}
+        </button>
+      </form>
+    </Modal>
   )
 }

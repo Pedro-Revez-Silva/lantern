@@ -1,0 +1,6 @@
+{
+ "status": 410,
+ "body": {
+  "error": "This live session has expired. Reload the channel."
+ }
+}

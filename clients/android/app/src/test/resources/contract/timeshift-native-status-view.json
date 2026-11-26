@@ -1,0 +1,15 @@
+{
+ "available": true,
+ "reason": null,
+ "message": null,
+ "maximumSeconds": 60,
+ "window": {
+  "oldest": 0,
+  "live": 36
+ },
+ "view": {
+  "id": "854cc58bfb05012acec8324ae2c2cf30",
+  "start": 0,
+  "end": 36
+ }
+}

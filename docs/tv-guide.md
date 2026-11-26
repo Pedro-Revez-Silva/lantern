@@ -36,6 +36,8 @@ A network refresh is attempted on use after one hour; failed attempts have a one
 
 Playlist: 5,000 channels/8 MB. XMLTV: 100,000 programmes, 10,000 guide channels, 40 MB decompressed, 5,000 distinct content labels, 32 ratings per programme, 100 characters per rating system/value, 512 characters per guide ID and 250,000 mapped programme rows. Entity declarations are rejected. Management lists/searches are bounded; personal channel lists initially return 60 now/next entries, detailed schedules up to 100 entries in six hours. Existing source-origin and redirect restrictions also apply to nested HLS resources.
 
+[Programme search](programme-search.md) finds upcoming titles across visible channels for the next seven days, reviews one exact airing and records it only after confirmation. It applies these same access rules before matching.
+
 `tests/tv-guide.test.ts` uses isolated native households and a loopback provider to verify mapping/rating persistence, atomic refresh, metadata masking, unknown labels, gaps/overlaps/open ends, cached-resource and HEAD denial at boundaries, stale forms/source tokens and profile/permission changes during asynchronous provider work. The existing IPTV tests continue to cover gzip, Basic authentication, nested keys/maps and host restrictions.
 
 Browser verification uses a generated 640×360 H.264/AAC HLS fixture, mismatched playlist/guide IDs, a custom FAMILY label and native adult/child profiles. The guide editor, 390-pixel layout, decoded child playback and the transition to a restricted 18+ slot were exercised against the production build. This is not evidence of real provider guide accuracy, television codec compatibility or Samsung remote behaviour.

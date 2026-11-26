@@ -1,0 +1,134 @@
+{
+ "protocol": 1,
+ "channelId": "tv-042887dd2bf9cfee8f7a418c",
+ "status": {
+  "protocol": 1,
+  "available": true,
+  "reason": null,
+  "message": null,
+  "windowHours": 1
+ },
+ "serverTime": "2026-11-10T05:28:42.067Z",
+ "programmes": [
+  {
+   "id": "tv-042887dd2bf9cfee8f7a418c-2f0ef4e92b861bab816df5928012dd7f",
+   "title": "Family past",
+   "description": "Programme description",
+   "start": "2026-11-10T05:18:41.000Z",
+   "end": "2026-11-10T05:23:41.000Z",
+   "category": "Fixture",
+   "ratings": [
+    {
+     "system": "age",
+     "value": "6+"
+    }
+   ],
+   "ageRating": 6,
+   "restricted": false,
+   "playable": true,
+   "message": null
+  },
+  {
+   "id": "tv-042887dd2bf9cfee8f7a418c-837daf17e3501dce96e1851405866d7e",
+   "title": "Restricted programme",
+   "description": "",
+   "start": "2026-11-10T05:13:41.000Z",
+   "end": "2026-11-10T05:18:41.000Z",
+   "category": "",
+   "ratings": [],
+   "ageRating": null,
+   "restricted": true,
+   "playable": false,
+   "message": "This past programme is unavailable on profiles with content limits."
+  },
+  {
+   "id": "tv-042887dd2bf9cfee8f7a418c-79648a9f5617d90d9ec76c9e60edb097",
+   "title": "Restricted programme",
+   "description": "",
+   "start": "2026-11-10T05:08:41.000Z",
+   "end": "2026-11-10T05:13:41.000Z",
+   "category": "",
+   "ratings": [],
+   "ageRating": null,
+   "restricted": true,
+   "playable": false,
+   "message": "This past programme is unavailable on profiles with content limits."
+  },
+  {
+   "id": "tv-042887dd2bf9cfee8f7a418c-b50ab3077579f7ed85a4ea632bca69c8",
+   "title": "Restricted programme",
+   "description": "",
+   "start": "2026-11-10T05:03:41.000Z",
+   "end": "2026-11-10T05:08:41.000Z",
+   "category": "",
+   "ratings": [],
+   "ageRating": null,
+   "restricted": true,
+   "playable": false,
+   "message": "This past programme is unavailable on profiles with content limits."
+  },
+  {
+   "id": "tv-042887dd2bf9cfee8f7a418c-339c87d6587e3823e07422346959e2d0",
+   "title": "Restricted programme",
+   "description": "",
+   "start": "2026-11-10T04:55:21.000Z",
+   "end": "2026-11-10T04:57:01.000Z",
+   "category": "",
+   "ratings": [],
+   "ageRating": null,
+   "restricted": true,
+   "playable": false,
+   "message": "This past programme is unavailable on profiles with content limits."
+  },
+  {
+   "id": "tv-042887dd2bf9cfee8f7a418c-5a18f55fbf1fbbd2b33b333251a6ba2d",
+   "title": "Restricted programme",
+   "description": "",
+   "start": "2026-11-10T04:53:41.000Z",
+   "end": "2026-11-10T04:58:41.000Z",
+   "category": "",
+   "ratings": [],
+   "ageRating": null,
+   "restricted": true,
+   "playable": false,
+   "message": "This past programme is unavailable on profiles with content limits."
+  },
+  {
+   "id": "tv-042887dd2bf9cfee8f7a418c-0e341bf8e993466feade5784665d7ed3",
+   "title": "Misaligned past",
+   "description": "Programme description",
+   "start": "2026-11-10T04:48:41.000Z",
+   "end": "2026-11-10T04:53:41.000Z",
+   "category": "Fixture",
+   "ratings": [
+    {
+     "system": "age",
+     "value": "6+"
+    }
+   ],
+   "ageRating": 6,
+   "restricted": false,
+   "playable": true,
+   "message": null
+  },
+  {
+   "id": "tv-042887dd2bf9cfee8f7a418c-18497fcb28e1176fcd3a66e31d334cff",
+   "title": "Encrypted past",
+   "description": "Programme description",
+   "start": "2026-11-10T04:43:41.000Z",
+   "end": "2026-11-10T04:48:41.000Z",
+   "category": "Fixture",
+   "ratings": [
+    {
+     "system": "age",
+     "value": "6+"
+    }
+   ],
+   "ageRating": 6,
+   "restricted": false,
+   "playable": true,
+   "message": null
+  }
+ ],
+ "next": null
+}

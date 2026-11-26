@@ -231,7 +231,7 @@ test('recording archive deduplicates physical assets, rejects foreign ownership/
 test('record scheduling validates profile authority, known programme ends, and changing sources without copying credentials into history', async (t) => {
   const f = await fixture(t),
     { store, owner, channel, request } = f
-  store.run('UPDATE profiles SET can_request=0 WHERE id=?', owner.id)
+  store.run('UPDATE profiles SET can_record=0 WHERE id=?', owner.id)
   assert.equal(
     (
       await handleRequest(
@@ -241,7 +241,7 @@ test('record scheduling validates profile authority, known programme ends, and c
     ).status,
     403,
   )
-  store.run('UPDATE profiles SET can_request=1 WHERE id=?', owner.id)
+  store.run('UPDATE profiles SET can_record=1 WHERE id=?', owner.id)
   assert.equal(
     (
       await handleRequest(

@@ -1,8 +1,17 @@
 import { useState } from 'react'
+import { useInfiniteQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { useApp, useData } from '../lib/client'
+import { useApp } from '../lib/client'
 import type { AutomationSettings, AutomationStatus } from '../lib/types'
 import { ErrorState, Loading } from './ui'
+import { JobEventRetentionSection } from './job-retention'
+import { JobEventExportButton } from './job-event-export'
+import { LibraryRecoverySection } from './library-recovery'
+import { RecordingRetentionSection } from './recording-retention'
+// library-retention island import (docs/library-retention.md)
+import { LibraryRetentionSection } from './library-retention'
+import { RecordingOrphanSection } from './recording-orphans'
+import { RecordingOrphanPurgeSection } from './recording-orphan-purge'
 
 export function AutomationPanel() {
   const app = useApp()
@@ -13,17 +22,44 @@ export function AutomationPanel() {
         demo stays disconnected.
       </p>
     )
-  return <AutomationControls />
+  // A sibling outside AutomationControls' polling loading/error returns, so a
+  // refresh never unmounts a pending library-recovery review or lost write.
+  return (
+    <>
+      <AutomationControls />
+      <LibraryRecoverySection key={app.profile?.id ?? 'none'} />
+      <RecordingRetentionSection key={`recording-retention:${app.profile?.id ?? 'none'}`} />
+      {/* BEGIN library-retention island */}
+      <LibraryRetentionSection key={`library-retention:${app.profile?.id ?? 'none'}`} />
+      {/* END library-retention island */}
+      <RecordingOrphanSection key={`recording-orphans:${app.profile?.id ?? 'none'}`} />
+      <RecordingOrphanPurgeSection key={`recording-orphan-purge:${app.profile?.id ?? 'none'}`} />
+    </>
+  )
 }
 function AutomationControls() {
+  const [kind, setKind] = useState(''),
+    [jobState, setJobState] = useState('')
   const app = useApp(),
-    status = useData<AutomationStatus>('automation', 'manage/automation', {
+    status = useInfiniteQuery({
+      queryKey: ['automation', app.profile?.id, kind, jobState],
+      initialPageParam: '',
+      queryFn: ({ pageParam }) =>
+        app.request<AutomationStatus>(
+          `manage/automation?${new URLSearchParams({ limit: '50', kind, state: jobState, ...(pageParam ? { cursor: pageParam } : {}) })}`,
+        ),
+      getNextPageParam: (page) => page.nextCursor ?? undefined,
+      enabled: !!app.profile && !app.needsPicker,
       refetchInterval: 10000,
     })
   const [busy, setBusy] = useState<string | null>(null),
     [error, setError] = useState('')
   if (status.isPending) return <Loading />
   if (status.error) return <ErrorState error={status.error} retry={() => status.refetch()} />
+  const settings = status.data.pages[0].settings,
+    jobs = Array.from(
+      new Map(status.data.pages.flatMap((page) => page.jobs).map((job) => [job.id, job])).values(),
+    )
   const update = async (next: AutomationSettings) => {
     setBusy('settings')
     setError('')
@@ -55,9 +91,9 @@ function AutomationControls() {
           <label className="toggle-row" key={key}>
             <input
               type="checkbox"
-              checked={status.data.settings[key]}
+              checked={settings[key]}
               disabled={busy !== null}
-              onChange={(e) => update({ ...status.data.settings, [key]: e.target.checked })}
+              onChange={(e) => update({ ...settings, [key]: e.target.checked })}
             />
             {label}
           </label>
@@ -67,12 +103,12 @@ function AutomationControls() {
         <summary>Refresh intervals</summary>
         <form
           className="automation-intervals"
-          key={JSON.stringify(status.data.settings)}
+          key={JSON.stringify(settings)}
           onSubmit={(e) => {
             e.preventDefault()
             const fields = new FormData(e.currentTarget)
             update({
-              ...status.data.settings,
+              ...settings,
               searchMinutes: Number(fields.get('searchMinutes')),
               libraryMinutes: Number(fields.get('libraryMinutes')),
               iptvMinutes: Number(fields.get('iptvMinutes')),
@@ -93,7 +129,7 @@ function AutomationControls() {
                 name={key}
                 min={5}
                 max={1440}
-                defaultValue={status.data.settings[key]}
+                defaultValue={settings[key]}
                 required
               />
             </label>
@@ -103,10 +139,47 @@ function AutomationControls() {
           </button>
         </form>
       </details>
+      <JobEventRetentionSection key={app.profile?.id} />
       {error && <p role="alert">{error}</p>}
-      {status.data.jobs.length > 0 ? (
+      <div className="inline-fields">
+        <label>
+          Job type
+          <select value={kind} onChange={(event) => setKind(event.target.value)}>
+            <option value="">All types</option>
+            <option value="acquire">Acquisition</option>
+            <option value="library">Library</option>
+            <option value="iptv">Channels and guide</option>
+          </select>
+        </label>
+        <label>
+          Job status
+          <select value={jobState} onChange={(event) => setJobState(event.target.value)}>
+            <option value="">All statuses</option>
+            {[
+              'queued',
+              'running',
+              'waiting',
+              'retry',
+              'review',
+              'completed',
+              'failed',
+              'cancelled',
+            ].map((state) => (
+              <option value={state} key={state}>
+                {state}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <JobEventExportButton
+        key={`job-event-export:${app.profile?.id ?? ''}`}
+        kind={kind}
+        state={jobState}
+      />
+      {jobs.length > 0 ? (
         <div className="automation-jobs">
-          {status.data.jobs.map((job) => (
+          {jobs.map((job) => (
             <article key={job.id}>
               <div>
                 <h3>
@@ -164,6 +237,15 @@ function AutomationControls() {
         </div>
       ) : (
         <p>Jobs appear when approved requests or scheduled refreshes need work.</p>
+      )}
+      {status.hasNextPage && (
+        <button
+          className="button secondary"
+          disabled={status.isFetchingNextPage}
+          onClick={() => status.fetchNextPage()}
+        >
+          {status.isFetchingNextPage ? 'Loading jobs…' : 'Show older jobs'}
+        </button>
       )}
     </section>
   )

@@ -4,6 +4,17 @@ import { dirname, resolve } from 'node:path'
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import { demoTitles } from './seed.ts'
+import type { LibraryKind } from '../lib/library-sources.ts'
+import type { NotificationWebhookOptions } from './notification-delivery.ts'
+import type { SubtitleEvidenceOptions } from './subtitle-evidence.ts'
+import type { SubtitleOwnerOptions } from './subtitle-owner.ts'
+// metadata-sources island (docs/metadata-sources.md)
+import type { MetadataSourcesOptions } from './jellyfin-source.ts'
+import type { JellyfinCompatOptions } from './jellyfin-compat/config.ts'
+import type { SeerrMigrationOptions } from './seerr-migration-source.ts'
+import type { IdentityProviderOptions } from './identity-provider-config.ts'
+import type { ArrOptions } from './arr-config.ts'
+import { INVALID_RECORDING_REFERENCE_SQL } from './recording-media.ts'
 
 export class HttpError extends Error {
   status: number
@@ -33,11 +44,37 @@ export async function checkPassword(password: string, encoded: string) {
 
 export type Row = Record<string, any>
 export type StoreOptions = {
+  /** Operator webhook or ntfy destination. Runtime only; profiles must also opt in. */
+  notificationWebhook?: NotificationWebhookOptions
+  /** Optional read-only evidence from the existing subtitle owner. */
+  subtitleEvidence?: SubtitleEvidenceOptions
+  /** Optional reviewed exact-file requests to the subtitle owner (subtitle-owner.ts). */
+  subtitleOwner?: SubtitleOwnerOptions
+  /** Read-only Jellyfin import (LANTERN_JELLYFIN_IMPORT_*), separate from jellyfinUrl sign-in migration. */
+  metadataSources?: MetadataSourcesOptions
+  jellyfinCompat?: JellyfinCompatOptions
+  seerrMigration?: SeerrMigrationOptions
+  arr?: ArrOptions
+  identityProvider?: IdentityProviderOptions
   demo?: boolean
   playbackCacheRoot?: string
   playbackCacheBytes?: number
   playbackConcurrency?: number
+  /** LANTERN_VOD_ENCODER: software (default/unset) or vaapi. Invalid values refuse Auto. docs/hardware-encoding.md */
+  vodEncoder?: string
+  /** LANTERN_VAAPI_DEVICE: DRM render node for vaapi (default /dev/dri/renderD128). */
+  vaapiDevice?: string
   mediaRoot?: string
+  libraries?:
+    { id: string; name: string; path: string; kind?: LibraryKind; quarantine?: string }[] | string
+  /** Trusted operator executable; defaults to the packaged Linux helper. Never an HTTP field. */
+  mediaFilesystemHelper?: string
+  /**
+   * LANTERN_SCAN_MAX_FILES: eligible video files one library scan may discover.
+   * Unset/blank is 500; 1-50000 whole numbers; anything else refuses scans.
+   * Trusted operator setting, never an HTTP field. docs/library-scan-budget.md
+   */
+  libraryScanMaxFiles?: number | string
   demoRoot?: string
   jellyfinUrl?: string
   allowSignup?: boolean
@@ -45,10 +82,24 @@ export type StoreOptions = {
   iptvGuide?: string
   iptvAllowedOrigins?: string[]
   iptvTuners?: number
+  /** Raw LANTERN_IPTV_TUNER_GROUPS JSON; see docs/tuner-groups.md. Invalid values fail live/DVR opens. */
+  iptvTunerGroups?: string
+  /** Raw TS processing: adaptive (default) or source-quality copy. Invalid values fail playback. */
+  iptvVideoMode?: string
+  /** LANTERN_IPTV_TIMESHIFT_MINUTES: 0/unset off, 1-30 minutes; invalid stays off. docs/live-timeshift.md */
+  iptvTimeshiftMinutes?: string
+  /** Raw LANTERN_IPTV_PROGRAM_SELECTIONS JSON; see docs/tv-program-selection.md. Invalid values fail live/DVR opens. */
+  iptvProgramSelections?: string
+  /** LANTERN_IPTV_CATCHUP: unset/`off` off, `reviewed` reviewed bindings may play; else invalid. docs/provider-catchup.md */
+  iptvCatchup?: string
   iptvCacheRoot?: string
   iptvCacheBytes?: number
   recordingsRoot?: string
   recordingsBytes?: number
+  /** Private disk-backed reconstruction workspace, separate from retained media. */
+  recordingEditsRoot?: string
+  /** Maximum source bytes reconstructed for one trimmed copy (default 8 GiB). */
+  recordingEditsSourceBytes?: number
   /** Isolated fixtures only; public demo profiles never access configured acquisition services. */
   allowDemoAcquisition?: boolean
   /** Isolated fixtures only. Public demo credentials never grant server administration. */
@@ -59,6 +110,15 @@ export type StoreOptions = {
   qbittorrentUrl?: string
   qbittorrentUsername?: string
   qbittorrentPassword?: string
+  /** Explicit downloader selection; unset retains qBittorrent. Never falls back. */
+  downloader?: string
+  transmissionUrl?: string
+  transmissionUsername?: string
+  transmissionPassword?: string
+  /** Deluge Web UI JSON endpoint; runtime-only password; required Connection Manager host ID. */
+  delugeUrl?: string
+  delugePassword?: string
+  delugeHostId?: string
   downloadRoot?: string
   downloadClientPath?: string
   metadataToken?: string
@@ -99,6 +159,14 @@ export class Store {
       CREATE TABLE IF NOT EXISTS device_accounts (
         device_token TEXT NOT NULL REFERENCES devices(token) ON DELETE CASCADE,
         account_id TEXT NOT NULL REFERENCES accounts(id), PRIMARY KEY(device_token, account_id)
+      );
+      CREATE TABLE IF NOT EXISTS native_devices (
+        device_token TEXT PRIMARY KEY REFERENCES devices(token) ON DELETE CASCADE ON UPDATE CASCADE,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS tv_pairing (
+        token_hash TEXT PRIMARY KEY,code TEXT UNIQUE NOT NULL,label TEXT NOT NULL,expires_at INTEGER NOT NULL,
+        approved_account_id TEXT REFERENCES accounts(id)
       );
       CREATE TABLE IF NOT EXISTS account_sessions (
         id TEXT PRIMARY KEY,device_token TEXT NOT NULL,account_id TEXT NOT NULL,
@@ -158,6 +226,20 @@ export class Store {
         path TEXT NOT NULL, mime TEXT NOT NULL, duration REAL NOT NULL DEFAULT 0, resolution TEXT,
         present INTEGER NOT NULL DEFAULT 1, source TEXT NOT NULL DEFAULT 'library',
         UNIQUE(title_id,path)
+      );
+      CREATE TABLE IF NOT EXISTS collections (
+        id TEXT PRIMARY KEY,profile_id TEXT NOT NULL REFERENCES profiles(id),name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',archived_at INTEGER,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS collection_names ON collections(profile_id,name COLLATE NOCASE) WHERE archived_at IS NULL;
+      CREATE TABLE IF NOT EXISTS collection_titles (
+        collection_id TEXT NOT NULL REFERENCES collections(id),title_id TEXT NOT NULL REFERENCES titles(id),
+        position INTEGER NOT NULL,PRIMARY KEY(collection_id,title_id)
+      );
+      CREATE TABLE IF NOT EXISTS recommendation_feedback (
+        profile_id TEXT NOT NULL REFERENCES profiles(id),title_id TEXT NOT NULL REFERENCES titles(id),
+        signal TEXT NOT NULL CHECK(signal IN ('like','dislike','hide')),updated_at INTEGER NOT NULL,
+        PRIMARY KEY(profile_id,title_id)
       );
       CREATE TABLE IF NOT EXISTS subtitles (
         id TEXT PRIMARY KEY, file_id TEXT NOT NULL REFERENCES files(id), path TEXT NOT NULL, language TEXT NOT NULL,
@@ -241,6 +323,28 @@ export class Store {
         description TEXT NOT NULL,starts_at TEXT NOT NULL,ends_at TEXT,category TEXT NOT NULL,ratings TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS tv_guide_programmes_channel ON tv_guide_programmes(guide_id,starts_at);
+      -- An interpolated end is useful to live listings but cannot establish a
+      -- past programme's permission boundary. Legacy rows stay unknown until
+      -- a fresh guide actually declares their stop; no existing row is changed.
+      CREATE TABLE IF NOT EXISTS tv_guide_declared_ends (
+        programme_id TEXT PRIMARY KEY REFERENCES tv_guide_programmes(id) ON DELETE CASCADE,
+        declared_end TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS tv_programme_declared_ends (
+        programme_id TEXT PRIMARY KEY REFERENCES tv_programmes(id) ON DELETE CASCADE,
+        declared_end TEXT NOT NULL
+      );
+      -- Source-asserted episode/repeat evidence parsed from the current guide,
+      -- replaced with every guide save (see src/lib/guide-evidence.ts).
+      CREATE TABLE IF NOT EXISTS tv_guide_episode_evidence (
+        programme_id TEXT PRIMARY KEY REFERENCES tv_guide_programmes(id) ON DELETE CASCADE,
+        newness TEXT NOT NULL,evidence TEXT NOT NULL
+      );
+      -- Per-channel projection; namespace binds it to the guide source and guide channel.
+      CREATE TABLE IF NOT EXISTS tv_programme_episode_evidence (
+        programme_id TEXT PRIMARY KEY REFERENCES tv_programmes(id) ON DELETE CASCADE,
+        namespace TEXT NOT NULL,newness TEXT NOT NULL,evidence TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS tv_guide_ratings (
         system TEXT NOT NULL,value TEXT NOT NULL,programmes INTEGER NOT NULL,PRIMARY KEY(system,value)
       );
@@ -276,6 +380,12 @@ export class Store {
         created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS dvr_due ON dvr_recordings(state,retry_at,starts_at);
+      -- Airing-policy snapshot of a rule schedule, rechecked at every capture start.
+      CREATE TABLE IF NOT EXISTS dvr_recording_guide_policy (
+        recording_id TEXT PRIMARY KEY REFERENCES dvr_recordings(id) ON DELETE CASCADE,
+        rule_id TEXT,policy TEXT NOT NULL,programme_id TEXT NOT NULL,namespace TEXT NOT NULL,
+        created_at INTEGER NOT NULL,refused_at INTEGER,refused_reason TEXT
+      );
       CREATE TABLE IF NOT EXISTS dvr_tracks (
         id TEXT PRIMARY KEY,recording_id TEXT NOT NULL REFERENCES dvr_recordings(id),track_index INTEGER NOT NULL,
         kind TEXT NOT NULL,attributes TEXT NOT NULL,UNIQUE(recording_id,track_index)
@@ -286,6 +396,12 @@ export class Store {
         init_asset TEXT,key_asset TEXT,iv TEXT,created_at INTEGER NOT NULL,UNIQUE(track_id,run_id,source_key)
       );
       CREATE INDEX IF NOT EXISTS dvr_fragment_track ON dvr_fragments(track_id,created_at);
+      -- Built at Store startup, before serving requests or starting capture work.
+      -- Purge looks up only candidate hashes and skips duplicate track references.
+      CREATE INDEX IF NOT EXISTS dvr_fragment_asset ON dvr_fragments(asset,track_id);
+      CREATE INDEX IF NOT EXISTS dvr_fragment_init ON dvr_fragments(init_asset,track_id) WHERE init_asset IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS dvr_fragment_key ON dvr_fragments(key_asset,track_id) WHERE key_asset IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS dvr_fragment_invalid_reference ON dvr_fragments(track_id) WHERE ${INVALID_RECORDING_REFERENCE_SQL};
       CREATE TABLE IF NOT EXISTS dvr_progress (
         recording_id TEXT NOT NULL REFERENCES dvr_recordings(id),profile_id TEXT NOT NULL REFERENCES profiles(id),
         position REAL NOT NULL,duration REAL NOT NULL,completed INTEGER NOT NULL,updated_at INTEGER NOT NULL,
@@ -348,6 +464,21 @@ export class Store {
     for (const table of ['accounts', 'profiles'])
       if (!this.all(`PRAGMA table_info(${table})`).some((c) => c.name === 'disabled'))
         this.db.exec(`ALTER TABLE ${table} ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0`)
+    for (const table of ['accounts', 'profiles']) {
+      if (!this.all(`PRAGMA table_info(${table})`).some((c) => c.name === 'can_record')) {
+        // Preserve the former request-based recording ceiling once, then keep
+        // recording and acquisition permissions independent.
+        this.transaction(() => {
+          this.db.exec(`ALTER TABLE ${table} ADD COLUMN can_record INTEGER NOT NULL DEFAULT 1`)
+          this.db.exec(`UPDATE ${table} SET can_record=can_request`)
+        })
+      }
+    }
+    for (const column of ['padding_before', 'padding_after'])
+      if (!this.all('PRAGMA table_info(dvr_recordings)').some((c) => c.name === column))
+        this.db.exec(`ALTER TABLE dvr_recordings ADD COLUMN ${column} INTEGER NOT NULL DEFAULT 0`)
+    if (!this.all('PRAGMA table_info(dvr_recordings)').some((c) => c.name === 'priority'))
+      this.db.exec('ALTER TABLE dvr_recordings ADD COLUMN priority INTEGER NOT NULL DEFAULT 50')
     if (!this.all('PRAGMA table_info(tv_channels)').some((c) => c.name === 'source_key'))
       this.db.exec("ALTER TABLE tv_channels ADD COLUMN source_key TEXT NOT NULL DEFAULT ''")
     // Existing grants retain their former expiry. Unknown creation/activity stays

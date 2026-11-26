@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=1920, initial-scale=1" />
+    <title>Lantern</title>
+    <link rel="stylesheet" href="tv.css" />
+    <script src="$WEBAPIS/webapis/webapis.js"></script>
+    <script defer src="app.js"></script>
+  </head>
+  <body>
+    <object id="native-player" type="application/avplayer"></object>
+    <main id="app" aria-label="Lantern TV"></main>
+    <div id="captions" aria-live="off"></div>
+    <div id="player-bar">
+      <div id="position"></div>
+      <div id="controls" hidden></div>
+    </div>
+    <p id="message" role="status" aria-live="polite"></p>
+  </body>
+</html>

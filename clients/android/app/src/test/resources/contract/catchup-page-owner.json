@@ -1,0 +1,82 @@
+{
+ "protocol": 1,
+ "channelId": "tv-042887dd2bf9cfee8f7a418c",
+ "status": {
+  "protocol": 1,
+  "available": true,
+  "reason": null,
+  "message": null,
+  "windowHours": 1
+ },
+ "serverTime": "2026-11-10T05:28:41.921Z",
+ "programmes": [
+  {
+   "id": "tv-042887dd2bf9cfee8f7a418c-2f0ef4e92b861bab816df5928012dd7f",
+   "title": "Family past",
+   "description": "Programme description",
+   "start": "2026-11-10T05:18:41.000Z",
+   "end": "2026-11-10T05:23:41.000Z",
+   "category": "Fixture",
+   "ratings": [
+    {
+     "system": "age",
+     "value": "6+"
+    }
+   ],
+   "ageRating": 6,
+   "restricted": false,
+   "playable": true,
+   "message": null
+  },
+  {
+   "id": "tv-042887dd2bf9cfee8f7a418c-837daf17e3501dce96e1851405866d7e",
+   "title": "Adult past",
+   "description": "Programme description",
+   "start": "2026-11-10T05:13:41.000Z",
+   "end": "2026-11-10T05:18:41.000Z",
+   "category": "Fixture",
+   "ratings": [
+    {
+     "system": "age",
+     "value": "18+"
+    }
+   ],
+   "ageRating": 18,
+   "restricted": false,
+   "playable": true,
+   "message": null
+  },
+  {
+   "id": "tv-042887dd2bf9cfee8f7a418c-79648a9f5617d90d9ec76c9e60edb097",
+   "title": "Unrated past",
+   "description": "Programme description",
+   "start": "2026-11-10T05:08:41.000Z",
+   "end": "2026-11-10T05:13:41.000Z",
+   "category": "Fixture",
+   "ratings": [],
+   "ageRating": 6,
+   "restricted": false,
+   "playable": true,
+   "message": null
+  },
+  {
+   "id": "tv-042887dd2bf9cfee8f7a418c-b50ab3077579f7ed85a4ea632bca69c8",
+   "title": "Custom label past",
+   "description": "Programme description",
+   "start": "2026-11-10T05:03:41.000Z",
+   "end": "2026-11-10T05:08:41.000Z",
+   "category": "Fixture",
+   "ratings": [
+    {
+     "system": "provider",
+     "value": "FAMILY"
+    }
+   ],
+   "ageRating": null,
+   "restricted": false,
+   "playable": true,
+   "message": null
+  }
+ ],
+ "next": "eyJ2IjoxLCJzIjoiMjAyNi0xMS0xMFQwNTowMzo0MS4wMDBaIiwicCI6InR2LTA0Mjg4N2RkMmJmOWNmZWU4ZjdhNDE4Yy1iNTBhYjMwNzc1NzlmN2VkODVhNGVhNjMyYmNhNjljOCIsImIiOiJjM2Y5MjdlZjRmZjE1NjI5ZTkwODMzZDZkZTI1YWZjOCIsInUiOiJlOWIxMzUyZDE1M2JiMWE0Y2E4YzE1ZTE2NTFhNDg5MiJ9.7KxBKiJO_elpW2hF3AUwON"
+}

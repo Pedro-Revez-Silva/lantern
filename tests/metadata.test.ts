@@ -173,6 +173,46 @@ test('discovery is server-authenticated, cached, typed and guarded by native ses
   assert.equal(calls[0].authorization, 'Bearer fixture-token-must-not-leak')
   assert.equal(calls[0].query.get('include_adult'), 'false')
 })
+test('title HTTP responses tolerate incomplete stored details without rewriting identity, classification or source data', async (t) => {
+  const { store, pedro, req } = await fixture(t)
+  const title = await importMetadata(store, pedro, 'movie', 42)
+  for (const details of [
+    '{}',
+    'null',
+    '[]',
+    '{invalid',
+    JSON.stringify({
+      originalLanguage: 'en',
+      directors: [null, 'Known director'],
+      cast: [null, { name: 'Known actor' }, { name: false }],
+      trailer: 'javascript:invalid',
+      providerId: 999,
+    }),
+  ]) {
+    store.run('UPDATE title_metadata SET details=? WHERE title_id=?', details, title.id)
+    const response = await handleRequest(store, req(`titles/${title.id}`))
+    assert.equal(response.status, 200, await response.clone().text())
+    const safe = await response.json()
+    assert.equal(safe.id, title.id)
+    assert.equal(safe.ageRating, title.ageRating)
+    assert.equal(safe.metadata.providerId, 42)
+    assert.equal(typeof safe.metadata.originalLanguage, 'string')
+    assert.ok(Array.isArray(safe.metadata.directors))
+    assert.ok(Array.isArray(safe.metadata.cast))
+    assert.equal(safe.metadata.trailer, null)
+    assert.equal(
+      store.one('SELECT details FROM title_metadata WHERE title_id=?', title.id)!.details,
+      details,
+    )
+  }
+  const partial = titleDto(store, pedro, titleRow(store, pedro, title.id))
+  assert.deepEqual(partial.metadata!.directors, ['Known director'])
+  assert.deepEqual(partial.metadata!.cast, [{ name: 'Known actor', character: '' }])
+  const refreshed = await importMetadata(store, pedro, 'movie', 42)
+  assert.equal(refreshed.id, title.id)
+  assert.equal(refreshed.metadata!.originalName, 'A Native Story')
+  assert.deepEqual(refreshed.metadata!.directors, ['Lee'])
+})
 test('concurrent imports have one native identity and refresh preserves requests, progress and explicit classification', async (t) => {
   const { store, pedro, req } = await fixture(t)
   const titles = await Promise.all([

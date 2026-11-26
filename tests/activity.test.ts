@@ -48,6 +48,80 @@ async function fixture(t: TestContext) {
     })
   return { store, device, pedro, sofia, kids, req }
 }
+
+test('marking explicit notification IDs respects current age visibility and profile ownership', async (t) => {
+  const f = await fixture(t)
+  f.store.run(
+    "INSERT INTO titles(id,name,age_rating) VALUES ('read-family','Family',6),('read-adult','Adult',18),('read-unknown','Unknown',NULL)",
+  )
+  for (const [notification, title, profile] of [
+    ['read-visible', 'read-family', 'pedro'],
+    ['read-hidden', 'read-adult', 'pedro'],
+    ['read-unclassified', 'read-unknown', 'pedro'],
+    ['read-other', 'read-family', 'sofia'],
+  ])
+    f.store.run(
+      'INSERT INTO notifications(id,profile_id,title_id,event_key,kind,message) VALUES (?,?,?,?,?,?)',
+      notification,
+      profile,
+      title,
+      notification,
+      'request',
+      'Synthetic update',
+    )
+  f.store.run("UPDATE profiles SET age_limit=12 WHERE id='pedro'")
+  const response = await handleRequest(
+    f.store,
+    f.req('notifications/read', 'POST', {
+      ids: [
+        'read-visible',
+        'read-hidden',
+        'read-unclassified',
+        'read-other',
+        'read-visible',
+        'not-found',
+      ],
+    }),
+  )
+  assert.equal(response.status, 200)
+  assert.deepEqual(await response.json(), { ok: true })
+  assert.ok(f.store.one("SELECT read_at FROM notifications WHERE id='read-visible'")!.read_at)
+  for (const id of ['read-hidden', 'read-unclassified', 'read-other'])
+    assert.equal(f.store.one('SELECT read_at FROM notifications WHERE id=?', id)!.read_at, null, id)
+  assert.deepEqual(
+    inbox(f.store, active(f.store, f.device))
+      .items.filter((n) => n.id.startsWith('read-'))
+      .map((n) => n.id),
+    ['read-visible'],
+  )
+})
+
+test('an individual read cannot mark a notification hidden while its HTTP body is arriving', async (t) => {
+  const f = await fixture(t)
+  f.store.run("INSERT INTO titles(id,name,age_rating) VALUES ('read-late-title','Adult',18)")
+  f.store.run(
+    "INSERT INTO notifications(id,profile_id,title_id,event_key,kind,message) VALUES ('read-late','pedro','read-late-title','read-late','request','Synthetic update')",
+  )
+  let controller!: ReadableStreamDefaultController<Uint8Array>
+  const template = f.req('notifications/read', 'POST', {})
+  const request = new Request(template.url, {
+    method: 'POST',
+    headers: template.headers,
+    body: new ReadableStream<Uint8Array>({
+      start: (value) => {
+        controller = value
+      },
+    }),
+    duplex: 'half',
+  } as RequestInit & { duplex: 'half' })
+  const pending = handleRequest(f.store, request)
+  assert.equal(request.body?.locked, true)
+  f.store.run("UPDATE profiles SET age_limit=12 WHERE id='pedro'")
+  controller.enqueue(new TextEncoder().encode('{"ids":["read-late"]}'))
+  controller.close()
+  assert.equal((await pending).status, 200)
+  assert.equal(f.store.one("SELECT read_at FROM notifications WHERE id='read-late'")!.read_at, null)
+})
 test('media issue threads are private to their reporter and administrators, including within a household', async (t) => {
   const { store, pedro, sofia, kids } = await fixture(t)
   const report = reportIssue(
@@ -112,6 +186,46 @@ test('request decision notifications are personal and idempotent, with independe
   reviewRequest(store, pedro, request.id, 'approved', 'Suitable policy is now available.')
   assert.equal(inbox(store, sofia).items.length, 2)
   assert.equal(inbox(store, sofia).unread, 1)
+})
+test('restricted event backlogs cannot starve visible inbox decisions and remain available after permission changes', async (t) => {
+  const { store, device, kids } = await fixture(t)
+  store.run(
+    "INSERT INTO titles (id,name,age_rating) VALUES ('backlog-adult','Adult event',18),('backlog-unknown','Unknown event',NULL),('backlog-family','Family event',6)",
+  )
+  store.transaction(() => {
+    for (let i = 0; i < 250; i++)
+      store.run(
+        "INSERT INTO request_events (id,title_id,profile_id,kind,occurred_at) VALUES (?,?,?,'approved','2020-01-01 00:00:00')",
+        `hidden-event-${i}`,
+        i % 2 ? 'backlog-adult' : 'backlog-unknown',
+        kids.id,
+      )
+    store.run(
+      "INSERT INTO request_events (id,title_id,profile_id,kind,occurred_at) VALUES ('visible-event','backlog-family',?,'approved','2021-01-01 00:00:00')",
+      kids.id,
+    )
+  })
+  const first = inbox(store, kids)
+  assert.ok(first.items.some((n) => n.titleId === 'backlog-family'))
+  assert.ok(first.items.every((n) => !['backlog-adult', 'backlog-unknown'].includes(n.titleId)))
+  inbox(store, kids)
+  assert.equal(store.one('SELECT COUNT(*) n FROM notifications WHERE profile_id=?', kids.id)!.n, 1)
+  assert.equal(
+    store.one("SELECT COUNT(*) n FROM request_events WHERE id LIKE 'hidden-event-%'")!.n,
+    250,
+  )
+  store.run('UPDATE profiles SET age_limit=NULL WHERE id=?', kids.id)
+  const unrestricted = profiles(store, device).find((p) => p.id === kids.id)!
+  inbox(store, unrestricted)
+  inbox(store, unrestricted)
+  assert.equal(
+    store.one('SELECT COUNT(*) n FROM notifications WHERE profile_id=?', kids.id)!.n,
+    251,
+  )
+  assert.equal(
+    store.one("SELECT COUNT(*) n FROM notifications WHERE event_key='visible-event'")!.n,
+    1,
+  )
 })
 test('availability notifications require real file presence and are deduplicated by request scope and payload', async (t) => {
   const { store, pedro, sofia } = await fixture(t)

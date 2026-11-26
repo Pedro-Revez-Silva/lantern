@@ -1,0 +1,48 @@
+{
+  "titleId": "library-9e03f16aad1848ff727c9832",
+  "episodeId": "library-9e03f16aad1848ff727c9832-s1e3",
+  "itemId": "library-9e03f16aad1848ff727c9832-s1e3",
+  "versions": [
+    {
+      "fileId": "file-8ddb41a1a3b813b552f78ad3",
+      "sourceKind": "parts",
+      "segmentId": null,
+      "partsId": "66f57e006a6ee8584658e601e362d6b9",
+      "parts": {
+        "contract": 1,
+        "count": 2,
+        "digest": "b23814f5512f9dd673d50459ff93e62f"
+      },
+      "versionKey": "parts:66f57e006a6ee8584658e601e362d6b9",
+      "allowedModes": ["auto"],
+      "range": null,
+      "ordinal": 1,
+      "label": null,
+      "edition": null,
+      "note": null,
+      "reviewed": false,
+      "displayName": "Version 1",
+      "isDefault": true,
+      "selected": true,
+      "duration": 8,
+      "resolution": "120p",
+      "container": "MP4",
+      "sizeBytes": null,
+      "containerSizeBytes": null,
+      "origin": "library",
+      "libraryName": "Shows",
+      "subtitles": [],
+      "resume": {
+        "position": 0,
+        "duration": 0,
+        "completed": false,
+        "basis": "none"
+      }
+    }
+  ],
+  "defaultFileId": null,
+  "selectedFileId": null,
+  "defaultVersionKey": "parts:66f57e006a6ee8584658e601e362d6b9",
+  "selectedVersionKey": "parts:66f57e006a6ee8584658e601e362d6b9",
+  "selectionUnavailable": false
+}

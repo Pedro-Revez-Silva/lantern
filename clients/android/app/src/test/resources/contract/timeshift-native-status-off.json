@@ -1,0 +1,8 @@
+{
+ "available": false,
+ "reason": "off",
+ "message": "Pause and rewind are not turned on for this server.",
+ "maximumSeconds": 0,
+ "window": null,
+ "view": null
+}

@@ -1,0 +1,6 @@
+{
+  "status": 409,
+  "body": {
+    "error": "DVB captions do not mark any captions as forced, so Forced captions only is not available for this track. Choose All captions, another track, or turn captions off."
+  }
+}

@@ -1,0 +1,20 @@
+# Opt-in VAAPI hardware encoding for whole-file SDR Auto playback (docs/hardware-encoding.md).
+# The default compose.yaml stays software-only. Use both files explicitly:
+#   LANTERN_RENDER_GID="$(getent group render | cut -d: -f3)" \
+#     docker compose -f compose.yaml -f compose.vaapi.yaml up -d --build
+# Only one render node is passed through; no privileges or capabilities are added.
+services:
+  lantern:
+    build:
+      args:
+        # Intel Gen9+ default; AMD uses mesa-va-drivers with LANTERN_VAAPI_NONFREE=false.
+        LANTERN_VAAPI_PACKAGES: ${LANTERN_VAAPI_PACKAGES:-intel-media-va-driver-non-free}
+        LANTERN_VAAPI_NONFREE: ${LANTERN_VAAPI_NONFREE:-true}
+    image: ${LANTERN_IMAGE:-lantern:local-vaapi}
+    devices:
+      - ${LANTERN_VAAPI_HOST_DEVICE:-/dev/dri/renderD128}:/dev/dri/renderD128
+    group_add:
+      - '${LANTERN_RENDER_GID:?Set LANTERN_RENDER_GID to the host render group id}'
+    environment:
+      LANTERN_VOD_ENCODER: vaapi
+      LANTERN_VAAPI_DEVICE: /dev/dri/renderD128

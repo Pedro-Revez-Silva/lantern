@@ -3,20 +3,53 @@ import { Store, id, digest, fail, HttpError, type Row } from './store.ts'
 import { profileDto, active } from './domain.ts'
 import { recordingChannel, recordingConfigurationKey, openRecordingSource } from './tv.ts'
 import { channelProgrammes, guideState, classificationAge, classifyProgramme } from './tv-guide.ts'
-import { recordingStorage } from './dvr-storage.ts'
+import { recordingStorage, type HeldRecordingAsset } from './dvr-storage.ts'
+import { acquireMediaClaim, type MediaClaim } from './media-claims.ts'
 import { hlsTracks, hlsParts, type HlsPart } from './dvr-hls.ts'
+import { requestedQualityCap, capPlaylist, withQualityCap } from './hls-quality.ts'
 import { recordingClassification } from './tv-guide.ts'
+import { DEFAULT_RECORDING_PRIORITY } from '../lib/dvr-plan.ts'
+import type { DvrRuleAiringPolicy } from '../lib/guide-evidence.ts'
+import {
+  newOnlyCheck,
+  saveGuidePolicySnapshot,
+  captureGuidePolicyProblem,
+  guidePolicyRefusal,
+  noteGuidePolicyCheck,
+} from './guide-evidence.ts'
+import {
+  captureEpisodeIdentityProblem,
+  episodeRetryConflict,
+  noteEpisodeIdentityCheck,
+} from './episode-identity.ts'
+import { episodeIdentityRefusal } from '../lib/dvr-episode-identity.ts'
+import { checkTunerPolicyAuthority } from './dvr-tuner-policy.ts'
+import { borrowRecordingViewer, recordingViewerBody } from './recording-viewers.ts'
+import { recordingMediaState } from './recording-media.ts'
+import { recordingMediaScope } from './archive-claims.ts'
 
 const terminal = ['complete', 'partial', 'failed', 'cancelled', 'blocked']
+/**
+ * Optional reviewed-airing hook for scheduleRecording. All three run with the
+ * owner re-resolved after the channel refresh. `replay` returns the recording
+ * an identical earlier confirmation created; `verify` runs inside the insert
+ * transaction and throws when the reviewed airing, channel, source or access
+ * changed; `remember` stores the receipt in that same transaction.
+ */
+export type ReviewedAiringCheck = {
+  replay: (p: Profile) => string | null
+  verify: (p: Profile, channel: Row) => void
+  remember: (p: Profile, recording: string) => void
+}
 function owner(store: Store, profileId: string) {
   const r = store.one(
-    'SELECT p.*,a.name account_name,a.age_limit account_age_limit,a.can_request account_can_request,a.disabled account_disabled FROM profiles p JOIN accounts a ON a.id=p.account_id WHERE p.id=?',
+    'SELECT p.*,a.name account_name,a.age_limit account_age_limit,a.can_request account_can_request,a.can_record account_can_record,a.disabled account_disabled FROM profiles p JOIN accounts a ON a.id=p.account_id WHERE p.id=?',
     profileId,
   )
   if (!r || r.disabled || r.account_disabled || r.account_id === 'demo-household')
     fail(403, 'The recording owner is unavailable.')
   const p = profileDto(r!)
-  if (!p.canRequest) fail(403, 'Requests and recording are disabled for this profile.')
+  if (!p.canRecord) fail(403, 'Recording is disabled for this profile or household.')
   return p
 }
 function canManage(store: Store, p: Profile, r: Row) {
@@ -63,8 +96,10 @@ function dto(store: Store, p: Profile, r: Row): Recording {
     )?.seconds ?? 0
   return {
     id: r.id,
+    viewerProtocol: 1,
     title: permitted ? r.title : 'Restricted recording',
     description: permitted ? r.description : '',
+    metadataRevision: permitted ? digest(JSON.stringify([r.id, r.title, r.description])) : '',
     channelId: r.channel_id,
     channelName:
       store.one('SELECT name FROM tv_channels WHERE id=?', r.channel_id)?.name ??
@@ -78,6 +113,9 @@ function dto(store: Store, p: Profile, r: Row): Recording {
     restricted: !permitted,
     startsAt: r.starts_at,
     endsAt: r.ends_at,
+    paddingBeforeSeconds: r.padding_before,
+    paddingAfterSeconds: r.padding_after,
+    priority: r.priority,
     state: r.state,
     message: r.message,
     ageRating: permitted ? r.age_rating : null,
@@ -86,6 +124,7 @@ function dto(store: Store, p: Profile, r: Row): Recording {
     completed: !!progress?.completed,
     available:
       permitted &&
+      recordingMediaState(store.db, r.id) === 'available' &&
       duration > 0 &&
       !!r.master &&
       !!store.options.recordingsRoot &&
@@ -108,7 +147,28 @@ export function recordings(
   filters: Record<string, string> = {},
 ): Recordings {
   if (p.accountId === 'demo-household')
-    return { configured: false, items: [], more: false, usedBytes: null, maximumBytes: null }
+    return {
+      configured: false,
+      items: [],
+      more: false,
+      nextCursor: null,
+      usedBytes: null,
+      maximumBytes: null,
+    }
+  const limit = filters.limit === undefined ? 100 : Number(filters.limit)
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100)
+    fail(400, 'Choose a recording page size from 1 to 100.')
+  if ((filters.q?.length ?? 0) > 160) fail(400, 'Keep recording searches within 160 characters.')
+  const scope = digest(
+    JSON.stringify([
+      p.id,
+      p.ageLimit,
+      p.isManager,
+      filters.q ?? '',
+      filters.own === 'true',
+      filters.continue === 'true',
+    ]),
+  )
   const account = store.one('SELECT * FROM accounts WHERE id=? AND disabled=0', p.accountId)
   const admin = !!(p.isManager && account?.is_admin && p.accountId !== 'demo-household')
   const args: any[] = [
@@ -131,11 +191,31 @@ export function recordings(
     args.push(p.ageLimit == null ? 1 : 0, p.ageLimit, '%' + filters.q.toLowerCase() + '%')
   }
   if (filters.continue === 'true') where += ' AND progress.position>0 AND progress.completed=0'
-  const items = store
-    .all(
-      `SELECT r.* FROM dvr_recordings r JOIN profiles owner ON owner.id=r.profile_id LEFT JOIN dvr_progress progress ON progress.recording_id=r.id AND progress.profile_id=? WHERE ${where} ORDER BY r.starts_at DESC,r.id DESC LIMIT 101`,
-      ...args,
-    )
+  if (filters.cursor) {
+    try {
+      if (filters.cursor.length > 512) throw new Error()
+      const cursor = JSON.parse(Buffer.from(filters.cursor, 'base64url').toString())
+      if (
+        !Number.isSafeInteger(cursor.at) ||
+        typeof cursor.id !== 'string' ||
+        !/^[a-f0-9]{32}$/.test(cursor.id) ||
+        cursor.scope !== scope
+      )
+        throw new Error()
+      where += ' AND (r.starts_at<? OR (r.starts_at=? AND r.id<?))'
+      args.push(cursor.at, cursor.at, cursor.id)
+    } catch {
+      fail(400, 'This recording page expired. Start again with the current filters.')
+    }
+  }
+  const rows = store.all(
+    `SELECT r.* FROM dvr_recordings r JOIN profiles owner ON owner.id=r.profile_id LEFT JOIN dvr_progress progress ON progress.recording_id=r.id AND progress.profile_id=? WHERE ${where} ORDER BY r.starts_at DESC,r.id DESC LIMIT ?`,
+    ...args,
+    limit + 1,
+  )
+  const page = rows.slice(0, limit),
+    last = page[page.length - 1]
+  const items = page
     .map((r) => dto(store, p, r))
     .filter(
       (r) =>
@@ -145,8 +225,14 @@ export function recordings(
     .filter((r) => filters.continue !== 'true' || r.available)
   return {
     configured: !!store.options.recordingsRoot,
-    items: items.slice(0, 100),
-    more: items.length > 100,
+    items,
+    more: rows.length > limit,
+    nextCursor:
+      rows.length > limit && last
+        ? Buffer.from(JSON.stringify({ at: last.starts_at, id: last.id, scope })).toString(
+            'base64url',
+          )
+        : null,
     usedBytes: null,
     maximumBytes: store.options.recordingsBytes ?? 20 * 1024 ** 3,
   }
@@ -158,23 +244,80 @@ export function recordingDetails(store: Store, p: Profile, recording: string) {
   if (!allowed(p, r) && !canManage(store, p, r)) fail(404, 'Recording unavailable.')
   return dto(store, p, r)
 }
+export function editRecordingMetadata(
+  store: Store,
+  p: Profile,
+  recording: string,
+  input: { title: string; description: string; revision?: string },
+) {
+  return store.transaction(() => {
+    const r = row(store, recording)
+    r.age_rating = recordingClassification(store, r)
+    if (!canManage(store, p, r))
+      fail(403, 'Only the recording owner or a manager can edit this recording.')
+    if (!allowed(p, r)) fail(403, 'This recording is unavailable under your content limits.')
+    if (
+      input.revision !== undefined &&
+      input.revision !== digest(JSON.stringify([r.id, r.title, r.description]))
+    )
+      fail(409, 'Recording details changed. Refresh and review the latest details before saving.')
+    const title = input.title.trim(),
+      description = input.description.trim()
+    if (!title || title.length > 200 || description.length > 4000)
+      fail(400, 'Use a title up to 200 characters and description up to 4000 characters.')
+    if (title !== r.title || description !== r.description) {
+      store.run(
+        'UPDATE dvr_recordings SET title=?,description=?,updated_at=? WHERE id=?',
+        title,
+        description,
+        Date.now(),
+        recording,
+      )
+      event(
+        store,
+        recording,
+        'metadata-updated',
+        'The recording title or description was edited. Capture, content limits and viewing history are unchanged.',
+      )
+    }
+    return dto(store, p, row(store, recording))
+  })
+}
 export async function scheduleRecording(
   store: Store,
   p: Profile,
   channelId: string,
-  input: { programmeId?: string; durationSeconds?: number },
+  input: {
+    programmeId?: string
+    durationSeconds?: number
+    paddingBeforeSeconds?: number
+    paddingAfterSeconds?: number
+    priority?: number
+    /**
+     * Recurring-rule airing policy. guide-new-only rechecks the broadcast's
+     * guide evidence after the refresh and stores a snapshot that capture
+     * start rechecks; all-airings (and manual schedules) keep no snapshot.
+     */
+    airingPolicy?: { policy: DvrRuleAiringPolicy; ruleId: string }
+    /** Reviewed-airing contract from programme search (docs/programme-search.md). */
+    reviewed?: ReviewedAiringCheck
+  },
   device?: string,
 ) {
   if (!store.options.recordingsRoot)
     fail(409, 'An administrator must configure recording storage first.')
   p = owner(store, p.id)
   const channel = await recordingChannel(store, p, channelId)
+  p = owner(store, p.id)
   if (device) {
     const current = active(store, device)
     if (current.id !== p.id) fail(409, 'The active profile changed.')
     p = owner(store, current.id)
   }
   if (channel.sample) fail(409, 'Demo trailers cannot be recorded.')
+  // A retried confirmation returns its recording's current state; never a second insert.
+  const replayed = input.reviewed?.replay(p)
+  if (replayed) return dto(store, p, row(store, replayed))
   const programmeRow =
     input.programmeId && guideState(store, channel).status === 'matched'
       ? store.one(
@@ -199,12 +342,45 @@ export async function scheduleRecording(
   if (input.programmeId && !programme)
     fail(409, 'Refresh the current guide before scheduling this programme.')
   if (programme?.restricted) fail(403, 'This programme is unavailable for this profile.')
-  const starts = programme ? Math.max(Date.now(), Date.parse(programme.start)) : Date.now(),
+  const before = input.paddingBeforeSeconds ?? 0,
+    after = input.paddingAfterSeconds ?? 0
+  const priority = input.priority ?? DEFAULT_RECORDING_PRIORITY
+  if (!Number.isInteger(priority) || priority < 0 || priority > 100)
+    fail(400, 'Choose a recording priority from 0 to 100.')
+  if (
+    !Number.isInteger(before) ||
+    before < 0 ||
+    before > 1800 ||
+    !Number.isInteger(after) ||
+    after < 0 ||
+    after > 3600
+  )
+    fail(400, 'Padding must be up to 30 minutes before and 60 minutes after a programme.')
+  if (!programme && (before || after))
+    fail(400, 'Padding applies to guide programmes; choose a duration for a manual recording.')
+  if (
+    input.durationSeconds !== undefined &&
+    (!Number.isInteger(input.durationSeconds) ||
+      input.durationSeconds < 10 ||
+      input.durationSeconds > 28800)
+  )
+    fail(400, 'Choose a recording duration from ten seconds to eight hours.')
+  if (
+    programme &&
+    (Date.parse(programme.start) > Date.now() + 7 * 86400000 ||
+      (programme.end && Date.parse(programme.end) <= Date.now()))
+  )
+    fail(400, 'Choose a programme that has not ended and starts within seven days.')
+  const starts = programme
+      ? Math.max(Date.now(), Date.parse(programme.start) - before * 1000)
+      : Date.now(),
     ends = programme?.end
-      ? Date.parse(programme.end)
+      ? Date.parse(programme.end) + after * 1000
       : starts + (input.durationSeconds ?? 1800) * 1000
   if (
     (programme && !programme.end) ||
+    !Number.isFinite(starts) ||
+    !Number.isFinite(ends) ||
     ends <= starts ||
     ends - starts > 8 * 3600000 ||
     starts > Date.now() + 7 * 86400000
@@ -213,7 +389,25 @@ export async function scheduleRecording(
   const age = programme?.ageRating ?? classificationAge(store, channel)
   if (p.ageLimit != null && (age == null || age > p.ageLimit))
     fail(403, 'This programme is unavailable for this profile.')
+  const newOnly = input.airingPolicy?.policy === 'guide-new-only'
+  if (newOnly && !programme) fail(400, 'Only guide programmes can use a new-broadcast policy.')
   return store.transaction(() => {
+    // BEGIN IMMEDIATE may wait for another connection. Resolve authority only
+    // after acquiring it, so a permission/profile change committed while we
+    // waited cannot authorize this insert with the earlier snapshot.
+    p = owner(store, p.id)
+    if (device) {
+      const current = active(store, device)
+      if (current.id !== p.id) fail(409, 'The active profile changed.')
+      p = owner(store, current.id)
+    }
+    if (p.ageLimit != null && (age == null || age > p.ageLimit))
+      fail(403, 'This programme is unavailable for this profile.')
+    // Evaluated after the refresh, in the same transaction as the insert.
+    // The exact reviewed airing, rechecked after the refresh, before any insert.
+    input.reviewed?.verify(p, channel)
+    const evidence = newOnly ? newOnlyCheck(store, channel, programme!.id) : null
+    if (evidence && !evidence.eligible) fail(409, evidence.reason)
     if (
       store.one(
         "SELECT COUNT(*) n FROM dvr_recordings WHERE profile_id=? AND state IN ('scheduled','recording')",
@@ -233,7 +427,7 @@ export async function scheduleRecording(
     const recording = id(),
       now = Date.now()
     store.run(
-      'INSERT INTO dvr_recordings (id,profile_id,channel_id,programme_id,title,description,starts_at,ends_at,age_rating,source_key,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+      'INSERT INTO dvr_recordings (id,profile_id,channel_id,programme_id,title,description,starts_at,ends_at,age_rating,source_key,created_at,updated_at,padding_before,padding_after,priority) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       recording,
       p.id,
       channelId,
@@ -246,7 +440,18 @@ export async function scheduleRecording(
       recordingConfigurationKey(store, channelId),
       now,
       now,
+      before,
+      after,
+      priority,
     )
+    if (evidence?.eligible)
+      saveGuidePolicySnapshot(store, recording, {
+        policy: 'guide-new-only',
+        ruleId: input.airingPolicy!.ruleId,
+        programmeId: programme!.id,
+        namespace: evidence.namespace,
+      })
+    input.reviewed?.remember(p, recording)
     event(store, recording, 'scheduled', 'Recording scheduled. Captured media is kept.')
     return dto(store, p, row(store, recording))
   })
@@ -264,15 +469,40 @@ export function changeRecording(
       'Only the owner, household manager or server administrator can manage this recording.',
     )
   if (action === 'retry') {
-    owner(store, r.profile_id)
-    if (r.ends_at <= Date.now())
-      fail(409, 'This programme has ended. Its captured media and history are retained.')
-    if (!terminal.includes(r.state)) fail(409, 'This recording is already scheduled or running.')
-    store.run(
-      "UPDATE dvr_recordings SET state='scheduled',retry_at=0,lease_owner=NULL,lease_until=0,message='Retry requested.',updated_at=? WHERE id=?",
-      Date.now(),
-      recording,
-    )
+    store.transaction(() => {
+      const current = row(store, recording)
+      owner(store, current.profile_id)
+      if (current.ends_at <= Date.now())
+        fail(409, 'This programme has ended. Its captured media and history are retained.')
+      if (!terminal.includes(current.state))
+        fail(409, 'This recording is already scheduled or running.')
+      // Hidden/purged media is never revived by a retry (docs/recording-lifecycle.md).
+      if (recordingMediaState(store.db, recording) !== 'available')
+        fail(409, 'This recording’s media is unavailable now. Its history is retained.')
+      if (
+        current.programme_id &&
+        store.one(
+          "SELECT id FROM dvr_recordings WHERE profile_id=? AND channel_id=? AND programme_id=? AND id<>? AND state IN ('scheduled','recording','complete') LIMIT 1",
+          current.profile_id,
+          current.channel_id,
+          current.programme_id,
+          recording,
+        )
+      )
+        fail(
+          409,
+          'Another recording already covers this programme. Existing media and history are kept.',
+        )
+      // Native-episode rule schedules: never retried into a duplicate of the
+      // episode's automatic replacement (docs/dvr-episode-identity.md).
+      const episodeConflict = episodeRetryConflict(store, current)
+      if (episodeConflict) fail(409, episodeConflict)
+      store.run(
+        "UPDATE dvr_recordings SET state='scheduled',retry_at=0,lease_owner=NULL,lease_until=0,message='Retry requested.',updated_at=? WHERE id=?",
+        Date.now(),
+        recording,
+      )
+    })
   } else if (!['scheduled', 'recording'].includes(r.state))
     fail(409, 'This recording is no longer running.')
   if (action === 'stop')
@@ -333,6 +563,8 @@ const masterAttrs = new Set([
   'GROUP-ID',
   'NAME',
   'LANGUAGE',
+  'CHANNELS',
+  'CHARACTERISTICS',
   'DEFAULT',
   'AUTOSELECT',
   'FORCED',
@@ -346,12 +578,26 @@ const masterAttrs = new Set([
   'CLOSED-CAPTIONS',
   'VIDEO-RANGE',
 ])
+const quotedMasterAttrs = new Set([
+  'GROUP-ID',
+  'NAME',
+  'LANGUAGE',
+  'CHANNELS',
+  'CHARACTERISTICS',
+  'CODECS',
+  'AUDIO',
+  'SUBTITLES',
+  'CLOSED-CAPTIONS',
+])
 const formatAttrs = (a: Record<string, string>) =>
   Object.entries(a)
-    .map(
-      ([k, v]) =>
-        `${k}=${/^\d+(?:\.\d+)?$|^\d+x\d+$|^(?:YES|NO|NONE|AUDIO|SUBTITLES|VIDEO)$/.test(v) ? v : JSON.stringify(v)}`,
-    )
+    .map(([key, value]) => {
+      const quoted = quotedMasterAttrs.has(key) && !(key === 'CLOSED-CAPTIONS' && value === 'NONE')
+      const literal = /^\d+(?:\.\d+)?$|^\d+x\d+$|^(?:YES|NO|NONE|AUDIO|SUBTITLES|VIDEO)$/.test(
+        value,
+      )
+      return `${key}=${quoted || !literal ? JSON.stringify(value) : value}`
+    })
     .join(',')
 export class DvrWorker {
   private store: Store
@@ -390,6 +636,9 @@ export class DvrWorker {
   async tick() {
     const store = this.store
     if (store.closed || this.stopped || !store.options.recordingsRoot) return
+    // A tuner policy whose confirming administrator lost authority is paused
+    // promptly (docs/dvr-tuner-policy.md); restored rights never resume it.
+    checkTunerPolicyAuthority(store)
     const now = Date.now()
     for (const r of store.all(
       "SELECT * FROM dvr_recordings WHERE state IN ('scheduled','recording') AND ends_at+8000<? AND (state<>'recording' OR lease_until<?)",
@@ -410,7 +659,7 @@ export class DvrWorker {
     }
     if (this.running.size >= 16) return
     const r = store.one(
-      "SELECT * FROM dvr_recordings WHERE starts_at<=? AND ends_at>? AND retry_at<=? AND (state='scheduled' OR (state='recording' AND lease_until<?)) ORDER BY starts_at,id LIMIT 1",
+      "SELECT * FROM dvr_recordings WHERE starts_at<=? AND ends_at>? AND retry_at<=? AND (state='scheduled' OR (state='recording' AND lease_until<?)) ORDER BY priority DESC,starts_at,created_at,id LIMIT 1",
       now,
       now,
       now,
@@ -418,40 +667,67 @@ export class DvrWorker {
     )
     if (!r) return
     if (this.running.has(r.id)) return
-    const token = id(),
-      changed = store.run(
-        "UPDATE dvr_recordings SET state='recording',lease_owner=?,lease_until=?,updated_at=? WHERE id=? AND (state='scheduled' OR (state='recording' AND lease_until<?))",
-        token,
-        now + 30000,
-        now,
+    let media: MediaClaim
+    try {
+      media = acquireMediaClaim(store, 'capture', [recordingMediaScope(r.id)])
+    } catch (error) {
+      if (!(error instanceof HttpError) || error.status !== 409) throw error
+      store.run(
+        "UPDATE dvr_recordings SET retry_at=?,message='Media maintenance is using this recording. Capture will retry.' WHERE id=? AND (state='scheduled' OR (state='recording' AND lease_until<?))",
+        Date.now() + 5000,
         r.id,
-        now,
+        Date.now(),
       )
-    if (!changed.changes) return
-    event(
-      store,
-      r.id,
-      'started',
-      r.state === 'recording'
-        ? 'Recovered an expired recording lease; a discontinuity may remain.'
-        : 'Capture started.',
-    )
-    const controller = new AbortController(),
-      promise = this.capture(r.id, token, controller).finally(() => {
-        if (this.running.get(r.id)?.controller === controller) this.running.delete(r.id)
-      })
-    this.running.set(r.id, { controller, promise })
-    const next = setTimeout(() => this.wake(), 0)
-    next.unref()
-    promise.catch(() => {})
+      return
+    }
+    let handedOff = false
+    try {
+      const token = id(),
+        changed = store.run(
+          "UPDATE dvr_recordings SET state='recording',message='',lease_owner=?,lease_until=?,updated_at=? WHERE id=? AND (state='scheduled' OR (state='recording' AND lease_until<?))",
+          token,
+          now + 30000,
+          now,
+          r.id,
+          now,
+        )
+      if (!changed.changes) return
+      event(
+        store,
+        r.id,
+        'started',
+        r.state === 'recording'
+          ? 'Recovered an expired recording lease; a discontinuity may remain.'
+          : 'Capture started.',
+      )
+      const controller = new AbortController(),
+        promise = this.capture(r.id, token, controller, media).finally(() => {
+          if (this.running.get(r.id)?.controller === controller) this.running.delete(r.id)
+        })
+      this.running.set(r.id, { controller, promise })
+      handedOff = true
+      const next = setTimeout(() => this.wake(), 0)
+      next.unref()
+      promise.catch(() => {})
+    } finally {
+      if (!handedOff) media.release()
+    }
   }
-  private async capture(recording: string, token: string, controller: AbortController) {
+  private async capture(
+    recording: string,
+    token: string,
+    controller: AbortController,
+    media: MediaClaim,
+  ) {
     const store = this.store,
       run = id()
     let source: Awaited<ReturnType<typeof openRecordingSource>> | null = null,
       heartbeat: ReturnType<typeof setInterval> | null = null
+    const lostMedia = () => controller.abort()
+    media.signal.addEventListener('abort', lostMedia, { once: true })
     const check = () => {
       if (store.closed || this.stopped || controller.signal.aborted) fail(499, 'Recording stopped.')
+      media.check()
       const current = row(store, recording)
       if (
         current.state !== 'recording' ||
@@ -461,9 +737,24 @@ export class DvrWorker {
         fail(409, 'The recording lease changed.')
       return owner(store, current.profile_id)
     }
+    const checkGuidePolicy = () => {
+      const actor = check()
+      const refusal = captureGuidePolicyProblem(store, row(store, recording))
+      noteGuidePolicyCheck(store, recording, refusal)
+      if (refusal) fail(403, guidePolicyRefusal(refusal))
+      // Native-episode rule schedules recheck their immutable identity snapshot
+      // at the same admission points; a read-only no-op for other recordings.
+      const identity = captureEpisodeIdentityProblem(store, row(store, recording), actor)
+      noteEpisodeIdentityCheck(store, recording, identity)
+      if (identity) fail(403, episodeIdentityRefusal(identity))
+    }
     try {
       const r = row(store, recording)
       const actor = check()
+      // New-only rule schedules recheck their target broadcast at every capture
+      // (re)start, before a tuner is used. Guide labels cannot prove what the
+      // media contains, so later mid-capture guide changes are not rechecked.
+      checkGuidePolicy()
       heartbeat = setInterval(() => {
         try {
           check()
@@ -488,6 +779,18 @@ export class DvrWorker {
         r.source_key,
         check,
         controller.signal,
+        checkGuidePolicy,
+        // This worker's DB lease of a due capture: the only authority that may
+        // ask a recording-first tuner policy to stop live-only channels.
+        {
+          endsAt: r.ends_at,
+          verify: () => {
+            check()
+            const current = row(store, recording)
+            if (current.starts_at > Date.now() || current.ends_at <= Date.now())
+              fail(409, 'The recording window changed.')
+          },
+        },
       )
       const storage = recordingStorage(store),
         rootText = (await source.read(source.root)).toString(),
@@ -574,52 +877,65 @@ export class DvrWorker {
               fail(403, 'The recording fragment is unavailable under the current content limits.')
             if (part.map && part.key)
               fail(502, 'Encrypted initialization fragments are not supported by recording yet.')
-            const asset = await storage.put(
-              await source.read(source.resolve(part.uri, uri), part.range),
-            )
-            const init = part.map
-              ? await storage.put(
-                  await source.read(source.resolve(part.map.uri, uri), part.map.range),
+            const held: HeldRecordingAsset[] = []
+            try {
+              const put = async (bytes: Buffer) => {
+                const ticket = await storage.putHeld(bytes, 'capture')
+                held.push(ticket)
+                return ticket.hash
+              }
+              const asset = await put(await source.read(source.resolve(part.uri, uri), part.range))
+              const init = part.map
+                ? await put(await source.read(source.resolve(part.map.uri, uri), part.map.range))
+                : null
+              let keyAsset: string | null = null
+              if (part.key) {
+                const bytes = await source.read(source.resolve(part.key.uri, uri))
+                if (bytes.length !== 16) fail(502, 'A recording key is not a valid AES-128 key.')
+                keyAsset = await put(bytes)
+              }
+              store.transaction(() => {
+                const actor = check()
+                for (const ticket of held) ticket.check()
+                source!.touch()
+                const committedAge = segmentAge(store, actor, r.channel_id, part)
+                if (
+                  actor.ageLimit != null &&
+                  (committedAge == null || committedAge > actor.ageLimit)
                 )
-              : null
-            let keyAsset: string | null = null
-            if (part.key) {
-              const bytes = await source.read(source.resolve(part.key.uri, uri))
-              if (bytes.length !== 16) fail(502, 'A recording key is not a valid AES-128 key.')
-              keyAsset = await storage.put(bytes)
+                  fail(
+                    403,
+                    'The recording fragment is unavailable under the current content limits.',
+                  )
+                const prior = row(store, recording)
+                store.run(
+                  'UPDATE dvr_recordings SET age_rating=?,updated_at=? WHERE id=?',
+                  prior.age_rating == null || committedAge == null
+                    ? null
+                    : Math.max(prior.age_rating, committedAge),
+                  Date.now(),
+                  recording,
+                )
+                store.run(
+                  'INSERT INTO dvr_fragments VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+                  id(),
+                  definitions[i].id,
+                  run,
+                  key,
+                  asset,
+                  part.duration,
+                  part.at,
+                  part.discontinuity ? 1 : 0,
+                  init,
+                  keyAsset,
+                  part.key?.iv ?? null,
+                  Date.now(),
+                )
+              })
+              newParts++
+            } finally {
+              for (const ticket of held) ticket.release()
             }
-            store.transaction(() => {
-              const actor = check()
-              source!.touch()
-              const committedAge = segmentAge(store, actor, r.channel_id, part)
-              if (actor.ageLimit != null && (committedAge == null || committedAge > actor.ageLimit))
-                fail(403, 'The recording fragment is unavailable under the current content limits.')
-              const prior = row(store, recording)
-              store.run(
-                'UPDATE dvr_recordings SET age_rating=?,updated_at=? WHERE id=?',
-                prior.age_rating == null || committedAge == null
-                  ? null
-                  : Math.max(prior.age_rating, committedAge),
-                Date.now(),
-                recording,
-              )
-              store.run(
-                'INSERT INTO dvr_fragments VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
-                id(),
-                definitions[i].id,
-                run,
-                key,
-                asset,
-                part.duration,
-                part.at,
-                part.discontinuity ? 1 : 0,
-                init,
-                keyAsset,
-                part.key?.iv ?? null,
-                Date.now(),
-              )
-            })
-            newParts++
           }
         }
         if (newParts) lastNew = Date.now()
@@ -698,7 +1014,12 @@ export class DvrWorker {
       }
     } finally {
       if (heartbeat) clearInterval(heartbeat)
-      source?.close()
+      try {
+        source?.close()
+      } finally {
+        media.signal.removeEventListener('abort', lostMedia)
+        media.release()
+      }
     }
   }
 }
@@ -765,85 +1086,131 @@ export async function recordingResource(
     const r = row(store, recording)
     r.age_rating = recordingClassification(store, r)
     if (!allowed(current, r)) fail(404, 'Recording unavailable.')
+    if (recordingMediaState(store.db, recording) !== 'available')
+      fail(404, 'Recording unavailable.')
     return r
   }
+  const url = new URL(request.url)
+  if (url.searchParams.getAll('viewer').length > 1) fail(400, 'Invalid recording viewer.')
+  const viewer = url.searchParams.get('viewer')
+  const cap = requestedQualityCap(url)
   const r = check(),
     base = `/api/recordings/${recording}`,
-    profile = `?profile=${encodeURIComponent(p.id)}`
-  let body: Buffer | string,
-    type = 'application/vnd.apple.mpegurl'
-  if (kind === 'master.m3u8') {
-    if (!r.master) fail(409, 'This recording has no captured media yet.')
-    body = r.master
-      .split('\n')
-      .map((line: string) =>
-        line.startsWith('track/')
-          ? base + '/' + line + profile
-          : line.replace(/URI="(track\/[^"]+)"/g, `URI="${base}/$1${profile}"`),
-      )
-      .join('\n')
-  } else if (kind === 'track' && key) {
-    const track =
-      store.one('SELECT * FROM dvr_tracks WHERE id=? AND recording_id=?', key, recording) ??
-      fail(404, 'Recording track unavailable.')
-    const parts = store.all(
-      'SELECT * FROM dvr_fragments WHERE track_id=? ORDER BY created_at,rowid',
-      track.id,
-    )
-    if (!parts.length) fail(409, 'This recording track is not ready yet.')
-    body = `#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:${Math.ceil(Math.max(...parts.map((f) => f.duration)))}\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:EVENT\n`
-    let previousRun: string | null = null
-    for (const part of parts) {
-      if (part.discontinuity || (previousRun && previousRun !== part.run_id))
-        body += '#EXT-X-DISCONTINUITY\n'
-      if (part.init_asset)
-        body += `#EXT-X-KEY:METHOD=NONE\n#EXT-X-MAP:URI="${base}/asset/${part.init_asset}${profile}"\n`
-      body += part.key_asset
-        ? `#EXT-X-KEY:METHOD=AES-128,URI="${base}/asset/${part.key_asset}${profile}",IV=${part.iv}\n`
-        : '#EXT-X-KEY:METHOD=NONE\n'
-      if (part.starts_at != null)
-        body += `#EXT-X-PROGRAM-DATE-TIME:${new Date(part.starts_at).toISOString()}\n`
-      body += `#EXTINF:${part.duration.toFixed(6)},\n${base}/asset/${part.asset}${profile}\n`
-      previousRun = part.run_id
-    }
-    if (terminal.includes(r.state)) body += '#EXT-X-ENDLIST\n'
-  } else if (kind === 'asset' && key) {
-    if (
-      !/^[a-f0-9]{64}$/.test(key) ||
-      !store.one(
-        'SELECT f.id FROM dvr_fragments f JOIN dvr_tracks t ON t.id=f.track_id WHERE t.recording_id=? AND (f.asset=? OR f.init_asset=? OR f.key_asset=?) LIMIT 1',
-        recording,
-        key,
-        key,
-        key,
-      )
-    )
-      fail(404, 'Recording asset unavailable.')
-    body = await recordingStorage(store).get(key)
-    check()
-    type =
-      body.length === 16
-        ? 'application/octet-stream'
-        : body.subarray(0, 6).toString() === 'WEBVTT'
-          ? 'text/vtt'
-          : body[0] === 0x47
-            ? 'video/mp2t'
-            : body
-                  .subarray(4, 8)
-                  .toString()
-                  .match(/ftyp|styp|moof|moov/)
-              ? 'video/mp4'
-              : 'video/mp2t'
-  } else return fail(404, 'Unknown recording resource.')
-  check()
-  return new Response(
-    request.method === 'HEAD' ? null : typeof body === 'string' ? body : new Uint8Array(body),
-    {
-      headers: {
-        'Content-Type': type,
-        'Cache-Control': 'private, no-store',
-        'X-Content-Type-Options': 'nosniff',
-      },
-    },
+    profile = `?${new URLSearchParams({ profile: p.id, ...(viewer === null ? {} : { viewer }) })}`,
+    trackQuery = withQualityCap(profile, cap)
+  const read = borrowRecordingViewer(
+    store,
+    p,
+    device,
+    recording,
+    viewer,
+    check,
+    request.method === 'HEAD',
   )
+  try {
+    let body: Buffer | string,
+      type = 'application/vnd.apple.mpegurl'
+    if (kind === 'master.m3u8') {
+      if (!r.master) fail(409, 'This recording has no captured media yet.')
+      // Captured masters keep the source's declared RESOLUTION. A cap removes
+      // larger variants; it never relabels a variant or synthesises a new one.
+      const master =
+        cap == null
+          ? r.master
+          : capPlaylist(r.master, cap, { top: true, subject: 'recording' }).text
+      body = master
+        .split('\n')
+        .map((line: string) =>
+          line.startsWith('track/')
+            ? base + '/' + line + trackQuery
+            : line.replace(/URI="(track\/[^"]+)"/g, `URI="${base}/$1${trackQuery}"`),
+        )
+        .join('\n')
+    } else if (kind === 'track' && key) {
+      if (
+        cap != null &&
+        (!r.master ||
+          !capPlaylist(r.master, cap, { top: true, subject: 'recording' }).allowed.has(
+            `track/${key}`,
+          ))
+      )
+        fail(403, 'This recording version is above the selected quality cap. Reopen the recording.')
+      const track =
+        store.one('SELECT * FROM dvr_tracks WHERE id=? AND recording_id=?', key, recording) ??
+        fail(404, 'Recording track unavailable.')
+      const parts = store.all(
+        'SELECT * FROM dvr_fragments WHERE track_id=? ORDER BY created_at,rowid',
+        track.id,
+      )
+      if (!parts.length) fail(409, 'This recording track is not ready yet.')
+      body = `#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:${Math.ceil(Math.max(...parts.map((f) => f.duration)))}\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:EVENT\n`
+      let previousRun: string | null = null
+      for (const part of parts) {
+        if (part.discontinuity || (previousRun && previousRun !== part.run_id))
+          body += '#EXT-X-DISCONTINUITY\n'
+        if (part.init_asset)
+          body += `#EXT-X-KEY:METHOD=NONE\n#EXT-X-MAP:URI="${base}/asset/${part.init_asset}${profile}"\n`
+        body += part.key_asset
+          ? `#EXT-X-KEY:METHOD=AES-128,URI="${base}/asset/${part.key_asset}${profile}",IV=${part.iv}\n`
+          : '#EXT-X-KEY:METHOD=NONE\n'
+        if (part.starts_at != null)
+          body += `#EXT-X-PROGRAM-DATE-TIME:${new Date(part.starts_at).toISOString()}\n`
+        body += `#EXTINF:${part.duration.toFixed(6)},\n${base}/asset/${part.asset}${profile}\n`
+        previousRun = part.run_id
+      }
+      if (terminal.includes(r.state)) body += '#EXT-X-ENDLIST\n'
+    } else if (kind === 'asset' && key) {
+      if (
+        !/^[a-f0-9]{64}$/.test(key) ||
+        !store.one(
+          'SELECT f.id FROM dvr_fragments f JOIN dvr_tracks t ON t.id=f.track_id WHERE t.recording_id=? AND (f.asset=? OR f.init_asset=? OR f.key_asset=?) LIMIT 1',
+          recording,
+          key,
+          key,
+          key,
+        )
+      )
+        fail(404, 'Recording asset unavailable.')
+      body = await recordingStorage(store).get(key)
+      check()
+      type =
+        body.length === 16
+          ? 'application/octet-stream'
+          : body.subarray(0, 6).toString() === 'WEBVTT'
+            ? 'text/vtt'
+            : body[0] === 0x47
+              ? 'video/mp2t'
+              : body
+                    .subarray(4, 8)
+                    .toString()
+                    .match(/ftyp|styp|moof|moov/)
+                ? 'video/mp4'
+                : 'video/mp2t'
+    } else return fail(404, 'Unknown recording resource.')
+    check()
+    read.check()
+    if (request.method === 'HEAD') read.done()
+    return new Response(
+      request.method === 'HEAD' ? null : recordingViewerBody(read, body, request),
+      {
+        headers: {
+          'Content-Type': type,
+          'Cache-Control': 'private, no-store',
+          'X-Content-Type-Options': 'nosniff',
+        },
+      },
+    )
+  } catch (error) {
+    read.done()
+    throw error
+  }
+}
+// Shared with dvr-edits.ts (trimmed copies) so derived recordings use the same
+// ownership/permission rules and the same quoted master attribute formatting.
+export {
+  owner as recordingOwnerProfile,
+  canManage as canManageRecording,
+  allowed as recordingAllowed,
+  formatAttrs as formatArchiveAttrs,
+  masterAttrs as archiveMasterAttrs,
 }

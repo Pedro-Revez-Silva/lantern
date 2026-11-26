@@ -1,0 +1,14 @@
+{
+ "id": "c9b1a330016a6ebeb8a7a04fa340c1e7",
+ "channelId": "tv-13a92c81900884eb20d974d2",
+ "streamUrl": "/api/tv/stream/tv-13a92c81900884eb20d974d2?profile=aa16f2c42ed9a7cf57d91e01a9204d0d&session=c9b1a330016a6ebeb8a7a04fa340c1e7",
+ "leaseSeconds": 45,
+ "timeshift": {
+  "available": false,
+  "reason": "starting",
+  "message": "Pause and rewind become available a few seconds after the channel starts playing.",
+  "maximumSeconds": 60,
+  "window": null,
+  "view": null
+ }
+}

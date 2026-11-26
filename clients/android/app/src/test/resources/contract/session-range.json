@@ -1,0 +1,131 @@
+{
+  "id": "3b70a372163cc259a2dc3a565e83d44c",
+  "startTime": 0,
+  "frameRate": 12,
+  "fileId": "file-2c2f90ca2707a8d0de888055",
+  "mode": "adaptive",
+  "url": "/api/playback/3b70a372163cc259a2dc3a565e83d44c/master.m3u8?profile=d3d4fd1049fefb3523185df866944446",
+  "duration": 10.083333333333334,
+  "width": 320,
+  "height": 180,
+  "audio": [
+    {
+      "id": "embedded-1",
+      "index": 1,
+      "language": "en",
+      "label": "EN · pcm_s16le · 1 channels",
+      "role": "main",
+      "codec": "pcm_s16le",
+      "supported": true
+    },
+    {
+      "id": "embedded-2",
+      "index": 2,
+      "language": "pt",
+      "label": "PT · pcm_s16le · 1 channels",
+      "role": "main",
+      "codec": "pcm_s16le",
+      "supported": true
+    }
+  ],
+  "selectedAudio": 1,
+  "subtitles": [
+    {
+      "id": "embedded-3",
+      "index": 3,
+      "language": "en",
+      "label": "EN · mov_text",
+      "role": "main",
+      "codec": "mov_text",
+      "supported": true,
+      "url": "/api/playback/3b70a372163cc259a2dc3a565e83d44c/subtitle/3.vtt?profile=d3d4fd1049fefb3523185df866944446",
+      "burnIn": null
+    }
+  ],
+  "burnInSubtitleTrack": null,
+  "burnInSubtitleMode": null,
+  "levels": [
+    {
+      "id": "144",
+      "height": 144,
+      "width": 256,
+      "videoHeight": 144,
+      "bitrate": 150000
+    },
+    {
+      "id": "180",
+      "height": 180,
+      "width": 320,
+      "videoHeight": 180,
+      "bitrate": 350000
+    }
+  ],
+  "sourceCodec": "h264",
+  "hdr": false,
+  "expiresAt": 1794256553218,
+  "mediaOwnership": {
+    "protocol": 1,
+    "state": "offered",
+    "heartbeatSeconds": 15
+  },
+  "capabilities": {
+    "contract": "lantern-vod-capabilities-1",
+    "output": "adaptive",
+    "state": "offered",
+    "container": "mpegts",
+    "binding": "5c58cbed667a410bbe1464fd32e68a6c",
+    "audio": {
+      "codec": "mp4a.40.2",
+      "sampleRate": 48000,
+      "channels": 2,
+      "bitrate": 128000
+    },
+    "levels": [
+      {
+        "id": "144",
+        "height": 144,
+        "width": 256,
+        "videoHeight": 144,
+        "frameRate": 12,
+        "bitrate": 150000,
+        "bandwidth": 319700,
+        "videoCodec": "avc1.64001f"
+      },
+      {
+        "id": "180",
+        "height": 180,
+        "width": 320,
+        "videoHeight": 180,
+        "frameRate": 12,
+        "bitrate": 350000,
+        "bandwidth": 549700,
+        "videoCodec": "avc1.64001f"
+      }
+    ],
+    "decision": null
+  },
+  "segmentId": "8ad2110b50a3caece8d46064794b7342",
+  "versionKey": "segment:8ad2110b50a3caece8d46064794b7342",
+  "timeline": "episode-relative",
+  "mediaTimeOffset": 0.021333333333333333,
+  "allowedModes": ["auto"],
+  "sourceRange": {
+    "start": 17.75,
+    "end": 27.833333333333332
+  },
+  "sidecars": [
+    {
+      "id": "824b3583592dd09155930c6616d68ded",
+      "language": "en",
+      "label": "English",
+      "url": "/api/playback/3b70a372163cc259a2dc3a565e83d44c/sidecar/824b3583592dd09155930c6616d68ded.vtt?profile=d3d4fd1049fefb3523185df866944446"
+    },
+    {
+      "id": "2f756e760417e0b2c08cf20d90b2a8c2",
+      "language": "pt-PT",
+      "label": "Português (Portugal)",
+      "url": "/api/playback/3b70a372163cc259a2dc3a565e83d44c/sidecar/2f756e760417e0b2c08cf20d90b2a8c2.vtt?profile=d3d4fd1049fefb3523185df866944446"
+    }
+  ],
+  "progressGrant": "462b922fba090fb8286cbb72dad6b0580b66541c938410bb"
+}

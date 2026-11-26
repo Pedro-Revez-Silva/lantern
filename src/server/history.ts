@@ -1,5 +1,6 @@
 import type { Profile, ViewingSession } from '../lib/types.ts'
-import { Store, id, fail } from './store.ts'
+import { Store, id, fail, type Row } from './store.ts'
+import { titleScopeSql } from './library-access.ts'
 
 export function recordViewing(
   store: Store,
@@ -46,23 +47,28 @@ export function viewingHistory(store: Store, profile: Profile): ViewingSession[]
   return store
     .all(
       `SELECT v.*,t.name title_name,e.name episode_name,e.season,e.number FROM viewing_sessions v JOIN titles t ON t.id=v.title_id LEFT JOIN episodes e ON e.id=v.item_id
-    WHERE v.profile_id=? AND (? IS NULL OR (t.age_rating IS NOT NULL AND t.age_rating<=?)) ORDER BY v.updated_at DESC,v.rowid DESC LIMIT 100`,
+    WHERE v.profile_id=? AND (? IS NULL OR (t.age_rating IS NOT NULL AND t.age_rating<=?)) AND ${titleScopeSql(store, profile).sql} ORDER BY v.updated_at DESC,v.rowid DESC LIMIT 100`,
       profile.id,
       profile.ageLimit,
       profile.ageLimit,
+      ...titleScopeSql(store, profile).params,
     )
-    .map((r) => ({
-      id: r.id,
-      titleId: r.title_id,
-      titleName: r.title_name,
-      episodeName: r.episode_name,
-      season: r.season ?? null,
-      episode: r.number ?? null,
-      source: r.source,
-      position: r.position,
-      duration: r.duration,
-      completed: !!r.completed,
-      startedAt: r.started_at,
-      updatedAt: r.updated_at,
-    }))
+    .map(viewingSession)
+}
+/** Maps a viewing-session row joined with title/episode names to the API contract. */
+export function viewingSession(r: Row): ViewingSession {
+  return {
+    id: r.id,
+    titleId: r.title_id,
+    titleName: r.title_name,
+    episodeName: r.episode_name,
+    season: r.season ?? null,
+    episode: r.number ?? null,
+    source: r.source,
+    position: r.position,
+    duration: r.duration,
+    completed: !!r.completed,
+    startedAt: r.started_at,
+    updatedAt: r.updated_at,
+  }
 }

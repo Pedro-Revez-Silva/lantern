@@ -1,0 +1,135 @@
+{
+  "id": "1b66c86c56f2d7c9dcf7c9b94d4ad2c4",
+  "startTime": 0,
+  "frameRate": 12,
+  "fileId": "file-3c8062c2bb3c75a7e2dab65e",
+  "mode": "adaptive",
+  "url": "/api/playback/1b66c86c56f2d7c9dcf7c9b94d4ad2c4/master.m3u8?profile=958979d3db25a5e0d67e35b40d417586",
+  "duration": 13.25,
+  "width": 320,
+  "height": 180,
+  "audio": [
+    {
+      "id": "embedded-1",
+      "index": 1,
+      "language": "en",
+      "label": "EN · pcm_s16le · 1 channels",
+      "role": "main",
+      "codec": "pcm_s16le",
+      "supported": true
+    },
+    {
+      "id": "embedded-2",
+      "index": 2,
+      "language": "pt",
+      "label": "PT · pcm_s16le · 1 channels",
+      "role": "main",
+      "codec": "pcm_s16le",
+      "supported": true
+    }
+  ],
+  "selectedAudio": 1,
+  "subtitles": [
+    {
+      "id": "embedded-3",
+      "index": 3,
+      "language": "en",
+      "label": "EN · hdmv_pgs_subtitle",
+      "role": "main",
+      "codec": "hdmv_pgs_subtitle",
+      "supported": false,
+      "url": null,
+      "burnIn": {
+        "available": true,
+        "reason": null
+      }
+    },
+    {
+      "id": "embedded-4",
+      "index": 4,
+      "language": "pt",
+      "label": "PT · hdmv_pgs_subtitle",
+      "role": "main",
+      "codec": "hdmv_pgs_subtitle",
+      "supported": false,
+      "url": null,
+      "burnIn": {
+        "available": true,
+        "reason": null
+      }
+    }
+  ],
+  "burnInSubtitleTrack": 3,
+  "burnInSubtitleMode": "all",
+  "levels": [
+    {
+      "id": "144",
+      "height": 144,
+      "width": 256,
+      "videoHeight": 144,
+      "bitrate": 150000
+    },
+    {
+      "id": "180",
+      "height": 180,
+      "width": 320,
+      "videoHeight": 180,
+      "bitrate": 350000
+    }
+  ],
+  "sourceCodec": "h264",
+  "hdr": false,
+  "expiresAt": 1794262571282,
+  "mediaOwnership": {
+    "protocol": 1,
+    "state": "tracked",
+    "heartbeatSeconds": 15
+  },
+  "capabilities": {
+    "contract": "lantern-vod-capabilities-1",
+    "output": "adaptive",
+    "state": "offered",
+    "container": "mpegts",
+    "binding": "1838696a2563a5ea1a2b9edfdc23d4ca",
+    "audio": {
+      "codec": "mp4a.40.2",
+      "sampleRate": 48000,
+      "channels": 2,
+      "bitrate": 128000
+    },
+    "levels": [
+      {
+        "id": "144",
+        "height": 144,
+        "width": 256,
+        "videoHeight": 144,
+        "frameRate": 12,
+        "bitrate": 150000,
+        "bandwidth": 319700,
+        "videoCodec": "avc1.64001f"
+      },
+      {
+        "id": "180",
+        "height": 180,
+        "width": 320,
+        "videoHeight": 180,
+        "frameRate": 12,
+        "bitrate": 350000,
+        "bandwidth": 549700,
+        "videoCodec": "avc1.64001f"
+      }
+    ],
+    "decision": null
+  },
+  "segmentId": "d0554fc802e6168c7d632cd94ff45c73",
+  "versionKey": "segment:d0554fc802e6168c7d632cd94ff45c73",
+  "timeline": "episode-relative",
+  "mediaTimeOffset": 0.021333333333333333,
+  "allowedModes": ["auto"],
+  "sourceRange": {
+    "start": 2,
+    "end": 15.25
+  },
+  "sidecars": [],
+  "progressGrant": "09d31946e50977ee9eacef79757e2ef82ea1d3af668277c7"
+}

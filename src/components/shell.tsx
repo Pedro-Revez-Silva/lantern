@@ -24,7 +24,7 @@ const navigation = [
   { to: '/discover' as const, label: 'Discover', icon: Compass },
   { to: '/tv' as const, label: 'Live TV', icon: Tv },
   { to: '/requests' as const, label: 'My requests', icon: Ticket },
-  { to: '/list' as const, label: 'My list', icon: Bookmark },
+  { to: '/list' as const, label: 'Watch later', icon: Bookmark },
 ]
 export function Shell({
   children,
@@ -142,13 +142,7 @@ export function Shell({
                 activeProps={{ className: 'active' }}
               >
                 <n.icon size={21} />
-                <span>
-                  {n.label === 'My requests'
-                    ? 'Requests'
-                    : n.label === 'My list'
-                      ? 'My list'
-                      : n.label}
-                </span>
+                <span>{n.label === 'My requests' ? 'Requests' : n.label}</span>
               </Link>
             ))}
         </nav>

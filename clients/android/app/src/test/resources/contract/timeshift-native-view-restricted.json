@@ -1,0 +1,6 @@
+{
+ "status": 403,
+ "body": {
+  "error": "Pause and rewind are available only on profiles without content limits. Live TV still works."
+ }
+}

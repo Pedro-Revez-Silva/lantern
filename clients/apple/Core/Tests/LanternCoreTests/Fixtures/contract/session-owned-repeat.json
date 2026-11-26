@@ -1,0 +1,120 @@
+{
+  "id": "dd663d859e06e04034a530bd66c6b5ec",
+  "startTime": 0,
+  "frameRate": 12,
+  "fileId": "film-a",
+  "mode": "adaptive",
+  "url": "/api/playback/dd663d859e06e04034a530bd66c6b5ec/master.m3u8?profile=d3d4fd1049fefb3523185df866944446",
+  "duration": 20,
+  "width": 640,
+  "height": 360,
+  "audio": [
+    {
+      "id": "embedded-1",
+      "index": 1,
+      "language": "en",
+      "label": "EN · aac · 1 channels",
+      "role": "main",
+      "codec": "aac",
+      "supported": true
+    },
+    {
+      "id": "embedded-2",
+      "index": 2,
+      "language": "pt",
+      "label": "PT · aac · 1 channels",
+      "role": "main",
+      "codec": "aac",
+      "supported": true
+    }
+  ],
+  "selectedAudio": 1,
+  "subtitles": [],
+  "burnInSubtitleTrack": null,
+  "burnInSubtitleMode": null,
+  "levels": [
+    {
+      "id": "144",
+      "height": 144,
+      "width": 256,
+      "videoHeight": 144,
+      "bitrate": 150000
+    },
+    {
+      "id": "240",
+      "height": 240,
+      "width": 426,
+      "videoHeight": 240,
+      "bitrate": 350000
+    },
+    {
+      "id": "360",
+      "height": 360,
+      "width": 640,
+      "videoHeight": 360,
+      "bitrate": 800000
+    }
+  ],
+  "sourceCodec": "h264",
+  "hdr": false,
+  "expiresAt": 1794254812654,
+  "mediaOwnership": {
+    "protocol": 1,
+    "state": "tracked",
+    "heartbeatSeconds": 15
+  },
+  "capabilities": {
+    "contract": "lantern-vod-capabilities-1",
+    "output": "adaptive",
+    "state": "negotiated",
+    "container": "mpegts",
+    "binding": "1de3fdab6ccd936cf6d9277b14cbddc5",
+    "audio": {
+      "codec": "mp4a.40.2",
+      "sampleRate": 48000,
+      "channels": 2,
+      "bitrate": 128000
+    },
+    "levels": [
+      {
+        "id": "144",
+        "height": 144,
+        "width": 256,
+        "videoHeight": 144,
+        "frameRate": 12,
+        "bitrate": 150000,
+        "bandwidth": 319700,
+        "videoCodec": "avc1.64001f"
+      },
+      {
+        "id": "240",
+        "height": 240,
+        "width": 426,
+        "videoHeight": 240,
+        "frameRate": 12,
+        "bitrate": 350000,
+        "bandwidth": 549700,
+        "videoCodec": "avc1.64001f"
+      },
+      {
+        "id": "360",
+        "height": 360,
+        "width": 640,
+        "videoHeight": 360,
+        "frameRate": 12,
+        "bitrate": 800000,
+        "bandwidth": 1067200,
+        "videoCodec": "avc1.64001f"
+      }
+    ],
+    "decision": {
+      "source": "not-checked",
+      "reason": "no-api",
+      "state": "unknown",
+      "allowed": ["144", "240", "360"],
+      "removed": [],
+      "bound": null,
+      "unchecked": ["144", "240", "360"]
+    }
+  }
+}

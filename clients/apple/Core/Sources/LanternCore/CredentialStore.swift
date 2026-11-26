@@ -1,0 +1,166 @@
+import Foundation
+#if canImport(Security)
+import Security
+#endif
+
+/// One small secret record, keyed by a fixed account. Implementations never log values.
+public protocol SecretVault: AnyObject {
+    /// Nil when nothing is stored or it cannot be read.
+    func read() -> Data?
+    /// False when secure storage is unavailable.
+    func write(_ data: Data) -> Bool
+    /// True when nothing remains afterwards.
+    @discardableResult func remove() -> Bool
+}
+
+#if canImport(Security)
+/// Keychain generic password, never synchronized to iCloud Keychain
+/// (`kSecAttrSynchronizable` false) and `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`:
+/// Apple documents that such items never migrate to another device, so a backup
+/// restored onto a different device does not carry the credential. (A backup
+/// restored onto the same device can; the origin and grant-expiry binding and the
+/// server's revocation still apply.)
+public final class KeychainVault: SecretVault {
+    let service: String
+    let account: String
+
+    public init(service: String = "local.lantern.apple.device", account: String = "device-credential-v1") {
+        self.service = service
+        self.account = account
+    }
+
+    private var base: [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
+            kSecUseDataProtectionKeychain as String: true,
+        ]
+    }
+
+    public func read() -> Data? {
+        var query = base
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }
+        return result as? Data
+    }
+
+    public func write(_ data: Data) -> Bool {
+        remove()
+        var item = base
+        item[kSecValueData as String] = data
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
+    }
+
+    @discardableResult
+    public func remove() -> Bool {
+        let status = SecItemDelete(base as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
+    }
+}
+#endif
+
+/// In-memory vault for tests and for a visit-only connection.
+public final class MemoryVault: SecretVault {
+    public var stored: Data?
+    public var available: Bool
+
+    public init(available: Bool = true) { self.available = available }
+
+    public func read() -> Data? { stored }
+
+    public func write(_ data: Data) -> Bool {
+        guard available else { return false }
+        stored = data
+        return true
+    }
+
+    @discardableResult
+    public func remove() -> Bool {
+        stored = nil
+        return true
+    }
+}
+
+/// The remembered device credential, bound to the exact origin and grant
+/// expiry. Household passwords, PINs and pairing codes are never stored. A
+/// record for another origin, an expired grant or an unreadable record is
+/// removed and the device pairs again. Operations are serialized, so a slow
+/// save can never restore a credential after `forget()`.
+public final class CredentialStore: @unchecked Sendable {
+    public struct Saved: Equatable {
+        public let origin: String
+        public let token: String
+        /// Server grant expiry, epoch milliseconds.
+        public let expiresAt: Double
+    }
+
+    private let vault: SecretVault
+    private let now: () -> Double
+    private let lock = NSLock()
+
+    public init(vault: SecretVault, now: @escaping () -> Double = { Date().timeIntervalSince1970 * 1000 }) {
+        self.vault = vault
+        self.now = now
+    }
+
+    public static func validToken(_ token: String) -> Bool { Read.isHex(token, count: 64 ... 64) }
+
+    public func read(origin: String) -> Saved? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let data = vault.read() else { return nil }
+        guard data.count <= 4096, let value = try? JSON.parse(data).objectValue,
+              value["version"]?.isExactly(1) == true,
+              let savedOrigin = value.string("origin"), let token = value.string("token"),
+              let expiresAt = value.number("expiresAt")
+        else {
+            vault.remove()
+            return nil
+        }
+        guard savedOrigin == origin, Self.validToken(token), expiresAt > now() else {
+            vault.remove()
+            return nil
+        }
+        return Saved(origin: savedOrigin, token: token, expiresAt: expiresAt)
+    }
+
+    /// False when secure storage is unavailable; the connection then lasts for this visit only.
+    public func remember(origin: String, token: String, expiresAt: Double) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard Self.validToken(token), expiresAt.isFinite, expiresAt > now() else { return false }
+        let record: JSONValue = .object(JSONObject([
+            ("version", 1), ("origin", .string(origin)), ("token", .string(token)), ("expiresAt", .number(expiresAt)),
+        ]))
+        if vault.write(JSON.data(record)) { return true }
+        vault.remove()
+        return false
+    }
+
+    @discardableResult
+    public func forget() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return vault.remove()
+    }
+}
+
+/// The non-secret server address the viewer chose (origin only, no credential).
+public final class OriginPreference {
+    private let defaults: UserDefaults
+    private let key = "lantern.origin.v1"
+
+    public init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+
+    public var origin: ServerOrigin? {
+        get { defaults.string(forKey: key).flatMap(ServerOrigin.restore) }
+        set {
+            if let newValue { defaults.set(newValue.value, forKey: key) } else { defaults.removeObject(forKey: key) }
+        }
+    }
+}

@@ -1,0 +1,44 @@
+# syntax=docker/dockerfile:1
+# Opt-in local owner runtime; build the standard Lantern image first.
+# Supply the reviewed Subtitler checkout as the subtitler-source build context.
+# See docs/subtitle-owner-container.md. This never starts Subtitler's daemon.
+ARG LANTERN_BASE_IMAGE=lantern:local
+ARG GO_VERSION=1.27.3
+ARG PYTHON_VERSION=3.12
+
+FROM golang:${GO_VERSION}-alpine AS owner-build
+WORKDIR /src
+COPY --from=subtitler-source /go.mod /go.sum ./
+RUN go mod download
+COPY --from=subtitler-source /cmd ./cmd
+COPY --from=subtitler-source /internal ./internal
+ARG SUBTITLER_VERSION=dev
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-X main.version=${SUBTITLER_VERSION}" \
+    -o /out/subtitler ./cmd/subtitler
+
+FROM python:${PYTHON_VERSION}-slim-bookworm AS owner-python
+ENV PYTHONDONTWRITEBYTECODE=1
+COPY --from=subtitler-source /manager/requirements.txt /opt/subtitler/requirements.txt
+RUN python -m pip install --no-cache-dir -r /opt/subtitler/requirements.txt
+COPY --from=subtitler-source /manager /opt/subtitler
+RUN chmod -R a+rX /opt/subtitler
+
+FROM ${LANTERN_BASE_IMAGE} AS runtime
+USER root
+# The Python runtime and this base must use the same Debian release. Keep all
+# Lantern files, Node, entrypoint, healthcheck and optional VAAPI drivers intact.
+RUN . /etc/os-release && test "$ID:$VERSION_CODENAME" = debian:bookworm \
+    && apt-get update && apt-get install -y --no-install-recommends \
+      libgomp1 mkvtoolnix tesseract-ocr tesseract-ocr-eng tesseract-ocr-por \
+      libbz2-1.0 libdb5.3 libexpat1 libffi8 libgdbm6 libgdbm-compat4 liblzma5 \
+      libncursesw6 libreadline8 libsqlite3-0 libssl3 libuuid1 zlib1g \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=owner-python /usr/local/ /usr/local/
+COPY --from=owner-python /opt/subtitler /opt/subtitler
+COPY --from=owner-build --chmod=755 /out/subtitler /usr/local/bin/subtitler
+RUN ldconfig \
+    && python3 -m pip check \
+    && python3 -c "import sqlite3, ssl, bz2, lzma, ctypes, readline, dbm.gnu; import numpy, av, ffsubsync, faster_whisper, subliminal, yaml, PIL, langdetect; import sys; sys.path.insert(0, '/opt/subtitler'); import scoped" \
+    && subtitler version
+ENV PYTHONDONTWRITEBYTECODE=1
+USER node

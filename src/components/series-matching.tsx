@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { useApp, useData } from '../lib/client'
 import type { Title, SeriesMatching, SeriesSource } from '../lib/types'
 import { Loading, ErrorState } from './ui'
+import { CoordinateAliases } from './source-coordinates'
 
 export function SeriesMatchingPanel({ title }: { title: Title }) {
   const [open, setOpen] = useState(false)
@@ -197,6 +198,13 @@ function MatchingControls({ title }: { title: Title }) {
               Source season {s.season}: {s.episodeCount} episodes · {s.evidence}
             </p>
           ))}
+          <CoordinateAliases
+            key={source.id}
+            title={title}
+            source={source}
+            matching={data.data}
+            reload={() => data.refetch()}
+          />
         </>
       )}
       {error && <p role="alert">{error}</p>}

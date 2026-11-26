@@ -1,0 +1,6 @@
+{
+ "status": 403,
+ "body": {
+  "error": "This live session belongs to another viewer."
+ }
+}

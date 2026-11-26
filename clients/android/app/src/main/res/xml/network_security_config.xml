@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- HTTPS uses the system trust store only (no user-added CAs). Cleartext is permitted
+     at the platform level because a household LAN server address is not known at build
+     time; the app itself only allows http:// after the viewer explicitly chooses an
+     unencrypted local-network connection to a loopback/private/.local host
+     (ServerOrigin.kt), and every request is pinned to that one origin. -->
+<network-security-config xmlns:tools="http://schemas.android.com/tools">
+    <base-config cleartextTrafficPermitted="true" tools:ignore="InsecureBaseConfiguration">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

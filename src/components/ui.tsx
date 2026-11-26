@@ -75,12 +75,16 @@ export function Modal({
   title,
   children,
   onClose,
+  dismissible = true,
   wide = false,
+  initialFocusRef,
 }: {
   title: string
   children: ReactNode
   onClose: () => void
+  dismissible?: boolean
   wide?: boolean
+  initialFocusRef?: { readonly current: HTMLElement | null }
 }) {
   const ref = useRef<HTMLDialogElement>(null),
     label = useId()
@@ -88,11 +92,12 @@ export function Modal({
     const previous = document.activeElement as HTMLElement
     const dialog = ref.current
     dialog?.showModal()
+    initialFocusRef?.current?.focus()
     return () => {
       dialog?.close()
       if (previous?.isConnected) previous.focus()
     }
-  }, [])
+  }, [initialFocusRef])
   return (
     <dialog
       ref={ref}
@@ -100,10 +105,10 @@ export function Modal({
       aria-labelledby={label}
       onCancel={(event) => {
         event.preventDefault()
-        onClose()
+        if (dismissible) onClose()
       }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) {
+        if (dismissible && e.target === e.currentTarget) {
           const r = e.currentTarget.getBoundingClientRect()
           if (
             e.clientX < r.left ||
@@ -117,7 +122,12 @@ export function Modal({
     >
       <div className="modal-heading">
         <h2 id={label}>{title}</h2>
-        <button className="icon-button" aria-label="Close dialog" onClick={onClose}>
+        <button
+          className="icon-button"
+          aria-label="Close dialog"
+          disabled={!dismissible}
+          onClick={onClose}
+        >
           <X size={20} />
         </button>
       </div>

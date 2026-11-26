@@ -1,0 +1,14 @@
+{
+ "id": "0bf2c0275b7f7c0c63662033f149679b",
+ "channelId": "tv-13a92c81900884eb20d974d2",
+ "streamUrl": "/api/tv/stream/tv-13a92c81900884eb20d974d2?profile=aa16f2c42ed9a7cf57d91e01a9204d0d&session=0bf2c0275b7f7c0c63662033f149679b",
+ "leaseSeconds": 45,
+ "timeshift": {
+  "available": false,
+  "reason": "update",
+  "message": "Pause and rewind for this channel need an updated Lantern app. Update the app, then tune the channel again. Live TV still works.",
+  "maximumSeconds": 60,
+  "window": null,
+  "view": null
+ }
+}

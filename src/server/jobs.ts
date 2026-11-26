@@ -4,10 +4,22 @@ import type { Profile, AutomationSettings, BackgroundJob } from '../lib/types.ts
 import { requireAcquisitionAdmin, approvedScope } from './acquisition.ts'
 import { acquisitionPolicy } from './acquisition-policy.ts'
 import { automaticAcquisition, type JobOutcome } from './automatic-acquisition.ts'
+import { automaticUpgrade, requireUpgradeWork, upgradeWorkTargets } from './acquisition-upgrades.ts'
 import { scanLibrary } from './library.ts'
 import { scheduledTvRefresh } from './tv.ts'
 import { withExecution } from './execution.ts'
 import { startDvr } from './dvr.ts'
+import { startDvrEdits } from './dvr-edits.ts'
+import { startDvrRules, wakeDvrRules } from './dvr-rules.ts'
+import { startDvrEpisodeRules, wakeDvrEpisodeRules } from './dvr-episode-rules.ts'
+import { startNotificationDelivery } from './notification-delivery.ts'
+import { startJobEventRetention } from './job-retention.ts'
+import { startRecordingRetention } from './recording-retention.ts'
+// library-retention island import (docs/library-retention.md)
+import { startLibraryRetention } from './library-retention.ts'
+import { observeAttempt, startOperationalMetrics } from './operational-metrics.ts'
+import { arrSignature } from './arr-fence.ts'
+import type { MetricOutcome } from '../lib/operational-metrics.ts'
 
 const defaults: AutomationSettings = {
   acquisition: false,
@@ -75,13 +87,71 @@ function jobDto(store: Store, row: Row): BackgroundJob {
     ) as BackgroundJob['events'],
   }
 }
-export function automationStatus(store: Store, actor: Profile) {
+export function automationStatus(
+  store: Store,
+  actor: Profile,
+  filters: Record<string, string> = {},
+) {
   requireAcquisitionAdmin(store, actor)
   const { actorId, revision, ...settings } = automationSettings(store)
+  const kind = filters.kind ?? '',
+    state = filters.state ?? '',
+    limit = filters.limit === undefined ? 100 : Number(filters.limit)
+  if (
+    !Number.isInteger(limit) ||
+    limit < 1 ||
+    limit > 100 ||
+    (kind && !['acquire', 'library', 'iptv', 'upgrade'].includes(kind)) ||
+    (state &&
+      ![
+        'queued',
+        'running',
+        'waiting',
+        'retry',
+        'review',
+        'completed',
+        'failed',
+        'cancelled',
+      ].includes(state))
+  )
+    fail(400, 'Choose a valid job filter and page size between one and 100.')
+  const scope = digest(JSON.stringify([actor.id, actor.ageLimit, kind, state]))
+  let cursor: { at: number; id: string } | null = null
+  if (filters.cursor) {
+    try {
+      if (filters.cursor.length > 512 || !/^[A-Za-z0-9_-]+$/.test(filters.cursor)) throw new Error()
+      const parsed = JSON.parse(Buffer.from(filters.cursor, 'base64url').toString())
+      if (
+        Object.keys(parsed).sort().join(',') !== 'at,id,scope' ||
+        parsed.scope !== scope ||
+        !Number.isSafeInteger(parsed.at) ||
+        parsed.at < 0 ||
+        typeof parsed.id !== 'string' ||
+        !/^[a-f0-9]{32}$/.test(parsed.id)
+      )
+        throw new Error()
+      cursor = parsed
+    } catch {
+      fail(400, 'The job cursor is invalid for these filters or profile.')
+    }
+  }
+  const rows = store.all(
+    `SELECT * FROM background_jobs WHERE (?='' OR kind=?) AND (?='' OR state=?) AND (? IS NULL OR updated_at<? OR (updated_at=? AND id<?)) ORDER BY updated_at DESC,id DESC LIMIT ?`,
+    kind,
+    kind,
+    state,
+    state,
+    cursor?.at ?? null,
+    cursor?.at ?? null,
+    cursor?.at ?? null,
+    cursor?.id ?? '',
+    limit + 1,
+  )
+  const page = rows.slice(0, limit),
+    last = page[page.length - 1]
   return {
     settings,
-    jobs: store
-      .all('SELECT * FROM background_jobs ORDER BY updated_at DESC,rowid DESC LIMIT 100')
+    jobs: page
       .filter(
         (j) =>
           !j.title_id ||
@@ -95,6 +165,12 @@ export function automationStatus(store: Store, actor: Profile) {
           })(),
       )
       .map((j) => jobDto(store, j)),
+    nextCursor:
+      rows.length > limit && last
+        ? Buffer.from(JSON.stringify({ at: last.updated_at, id: last.id, scope })).toString(
+            'base64url',
+          )
+        : null,
   }
 }
 export function retryBackgroundJob(store: Store, actor: Profile, jobId: string) {
@@ -129,6 +205,18 @@ if (import.meta.hot)
   })
 export function startBackgroundJobs(store: Store) {
   startDvr(store)
+  startDvrEdits(store)
+  startDvrRules(store)
+  // Native-episode rules: nothing is scheduled until a profile confirms a rule.
+  startDvrEpisodeRules(store)
+  startNotificationDelivery(store)
+  startJobEventRetention(store)
+  // Reviewed recording retention: reads only until an administrator confirms a policy.
+  startRecordingRetention(store)
+  // BEGIN library-retention island: reads only until an administrator confirms a policy.
+  startLibraryRetention(store)
+  // END library-retention island
+  startOperationalMetrics(store)
   let worker = workers.get(store)
   if (!worker) {
     worker = new BackgroundWorker(store)
@@ -147,6 +235,7 @@ export class BackgroundWorker {
   private controller?: AbortController
   private stopped = false
   private cursor = ''
+  private upgradeCursor = ''
   constructor(store: Store) {
     this.store = store
     store.disposers.add(() => this.stop())
@@ -258,14 +347,18 @@ export class BackgroundWorker {
       if (actor && scope.approved) {
         try {
           const title = titleDto(store, actor, titleRow(store, actor, row.id))
+          const arr = arrSignature(store, row.id)
           signature = digest(
             JSON.stringify([
               config.revision,
               scope,
               acquisitionPolicy(store, titleRow(store, actor, row.id)).signature,
               title.fileId,
-              title.episodes.map((e) => [e.id, e.fileId]),
+              title.episodes.map((e) =>
+                e.playable?.segmentId ? [e.id, e.fileId, e.playable.versionKey] : [e.id, e.fileId],
+              ),
               title.seasons.map((s) => [s.number, s.episodeCount]),
+              ...(arr ? [arr] : []),
             ]),
           )
         } catch {
@@ -274,6 +367,18 @@ export class BackgroundWorker {
       }
       this.enqueue('acquire', row.id, row.id, signature, config.acquisition && scope.approved)
     }
+    // Reviewed upgrade policies (acquisition-upgrades.ts): bounded pages; an
+    // active policy runs only while acquisition automation is on.
+    const upgrades = upgradeWorkTargets(store, this.upgradeCursor)
+    this.upgradeCursor = upgrades.next
+    for (const target of upgrades.targets)
+      this.enqueue(
+        'upgrade',
+        target.id,
+        target.titleId,
+        digest(JSON.stringify([config.revision, target.signature])),
+        config.acquisition && target.active,
+      )
     this.enqueue('library', 'default', null, config.revision, config.library)
     this.enqueue('iptv', 'default', null, config.revision, config.iptv)
   }
@@ -317,10 +422,9 @@ export class BackgroundWorker {
     if (!row) return false
     const controller = (this.controller = new AbortController()),
       data: Row = JSON.parse(row.data)
-    const owns = () =>
+    const holdsLease = () =>
       !store.closed &&
       !this.stopped &&
-      !controller.signal.aborted &&
       !!store.one(
         'SELECT id FROM background_jobs WHERE id=? AND owner=? AND state=? AND lease_until>?',
         row.id,
@@ -328,17 +432,20 @@ export class BackgroundWorker {
         'running',
         Date.now(),
       )
+    const owns = () => !controller.signal.aborted && holdsLease()
     const check = () => {
       if (!owns()) fail(499, 'Background work was cancelled or its lease expired.')
       const current = automationSettings(store),
         enabled =
-          row.kind === 'acquire'
+          row.kind === 'acquire' || row.kind === 'upgrade'
             ? current.acquisition
             : row.kind === 'library'
               ? current.library
               : current.iptv
       if (!enabled || current.revision !== config.revision)
         fail(499, 'Automation configuration changed.')
+      // Before the shared actor check: a reviewer's lost rights pause the policy.
+      if (row.kind === 'upgrade') requireUpgradeWork(store, row.target)
       const liveActor = actorFor(store, current.actorId)
       if (row.title_id) titleRow(store, liveActor, row.title_id)
       if (row.kind === 'acquire' && !approvedScope(store, row.target).approved)
@@ -350,13 +457,17 @@ export class BackgroundWorker {
         return
       }
       store.run(
-        'UPDATE background_jobs SET lease_until=? WHERE id=? AND owner=?',
+        "UPDATE background_jobs SET lease_until=? WHERE id=? AND owner=? AND state='running' AND lease_until>?",
         Date.now() + 120000,
         row.id,
         owner,
+        Date.now(),
       )
     }, 15000)
     heartbeat.unref()
+    // Process-local metrics only observe; they never change leases or outcomes.
+    const observation = observeAttempt(store, row.kind, row.previousState === 'running')
+    let observed: MetricOutcome = 'lost'
     try {
       const outcome = await withExecution(
         {
@@ -365,18 +476,21 @@ export class BackgroundWorker {
           linkDownload: (downloadId) => {
             check()
             data.downloadId = downloadId
-            store.run(
-              'UPDATE background_jobs SET data=? WHERE id=? AND owner=?',
+            const updated = store.run(
+              "UPDATE background_jobs SET data=? WHERE id=? AND owner=? AND state='running' AND lease_until>?",
               JSON.stringify(data),
               row.id,
               owner,
+              Date.now(),
             )
+            if (!updated.changes) fail(499, 'Background work was cancelled or its lease expired.')
           },
         },
         async () => {
           check()
           const actor = actorFor(store, config.actorId)
           if (row.kind === 'acquire') return automaticAcquisition(store, actor, row.target, data)
+          if (row.kind === 'upgrade') return automaticUpgrade(store, actor, row.target, data)
           if (row.kind === 'library') {
             await scanLibrary(store)
             check()
@@ -387,6 +501,8 @@ export class BackgroundWorker {
             } as JobOutcome
           }
           await scheduledTvRefresh(store)
+          wakeDvrRules(store)
+          wakeDvrEpisodeRules(store)
           check()
           return {
             state: 'waiting',
@@ -398,36 +514,37 @@ export class BackgroundWorker {
       if (owns()) {
         data.failures = 0
         store.run(
-          'UPDATE background_jobs SET data=? WHERE id=? AND owner=?',
+          "UPDATE background_jobs SET data=? WHERE id=? AND owner=? AND state='running' AND lease_until>?",
           JSON.stringify(data),
           row.id,
           owner,
+          Date.now(),
         )
-        this.finish(
-          row,
-          owner,
-          outcome.state,
-          outcome.message,
-          outcome.delay ?? config.searchMinutes * 60000,
+        if (
+          this.finish(
+            row,
+            owner,
+            outcome.state,
+            outcome.message,
+            outcome.delay ?? config.searchMinutes * 60000,
+          )
         )
+          observed = outcome.state
       }
     } catch (error) {
-      if (
-        !store.closed &&
-        !this.stopped &&
-        store.one('SELECT id FROM background_jobs WHERE id=? AND owner=?', row.id, owner)
-      ) {
+      if (holdsLease()) {
         const cancelled =
           controller.signal.aborted || (error instanceof HttpError && error.status === 499)
         const review = error instanceof HttpError && [400, 403, 404, 409].includes(error.status)
         data.failures = cancelled || review ? 0 : Number(data.failures || 0) + 1
         store.run(
-          'UPDATE background_jobs SET data=? WHERE id=? AND owner=?',
+          "UPDATE background_jobs SET data=? WHERE id=? AND owner=? AND state='running' AND lease_until>?",
           JSON.stringify(data),
           row.id,
           owner,
+          Date.now(),
         )
-        this.finish(
+        const recorded = this.finish(
           row,
           owner,
           cancelled ? 'queued' : review ? 'review' : 'retry',
@@ -440,28 +557,33 @@ export class BackgroundWorker {
             ? 0
             : Math.min(3600000, 30000 * 2 ** Math.min(7, Math.max(0, data.failures - 1))),
         )
+        if (recorded) observed = cancelled ? 'interrupted' : review ? 'review' : 'retry'
       }
     } finally {
       clearInterval(heartbeat)
+      observation.end(observed)
       if (this.controller === controller) this.controller = undefined
     }
     return true
   }
+  /** Returns whether this owner's outcome was written. */
   private finish(row: Row, owner: string, state: string, message: string, delay: number) {
     const now = Date.now(),
       store = this.store
-    store.transaction(() => {
+    return store.transaction(() => {
       const result = store.run(
-        'UPDATE background_jobs SET state=?,message=?,next_at=?,owner=NULL,lease_until=0,updated_at=? WHERE id=? AND owner=?',
+        "UPDATE background_jobs SET state=?,message=?,next_at=?,owner=NULL,lease_until=0,updated_at=? WHERE id=? AND owner=? AND state='running' AND lease_until>?",
         state,
         message.slice(0, 1000),
         now + delay,
         now,
         row.id,
         owner,
+        now,
       )
       if (result.changes && (state !== row.previousState || message !== row.previousMessage))
         event(store, row.id, state, message, now)
+      return result.changes > 0
     })
   }
 }

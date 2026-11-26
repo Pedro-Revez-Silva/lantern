@@ -1,0 +1,135 @@
+{
+  "id": "44031fa08d8515506740f7d2b816f27c",
+  "startTime": 0,
+  "frameRate": 12,
+  "fileId": "file-6c96c73bca637976c8f82cac",
+  "mode": "adaptive",
+  "url": "/api/playback/44031fa08d8515506740f7d2b816f27c/master.m3u8?profile=fc0728e5c4c7598332e503e909cdbb8f",
+  "duration": 13.25,
+  "width": 320,
+  "height": 180,
+  "audio": [
+    {
+      "id": "embedded-1",
+      "index": 1,
+      "language": "en",
+      "label": "EN · pcm_s16le · 1 channels",
+      "role": "main",
+      "codec": "pcm_s16le",
+      "supported": true
+    },
+    {
+      "id": "embedded-2",
+      "index": 2,
+      "language": "pt",
+      "label": "PT · pcm_s16le · 1 channels",
+      "role": "main",
+      "codec": "pcm_s16le",
+      "supported": true
+    }
+  ],
+  "selectedAudio": 1,
+  "subtitles": [
+    {
+      "id": "embedded-3",
+      "index": 3,
+      "language": "en",
+      "label": "EN · dvd_subtitle",
+      "role": "main",
+      "codec": "dvd_subtitle",
+      "supported": false,
+      "url": null,
+      "burnIn": {
+        "available": true,
+        "reason": null
+      }
+    },
+    {
+      "id": "embedded-4",
+      "index": 4,
+      "language": "pt",
+      "label": "PT · dvd_subtitle",
+      "role": "main",
+      "codec": "dvd_subtitle",
+      "supported": false,
+      "url": null,
+      "burnIn": {
+        "available": true,
+        "reason": null
+      }
+    }
+  ],
+  "burnInSubtitleTrack": 3,
+  "burnInSubtitleMode": "forced-only",
+  "levels": [
+    {
+      "id": "144",
+      "height": 144,
+      "width": 256,
+      "videoHeight": 144,
+      "bitrate": 150000
+    },
+    {
+      "id": "180",
+      "height": 180,
+      "width": 320,
+      "videoHeight": 180,
+      "bitrate": 350000
+    }
+  ],
+  "sourceCodec": "h264",
+  "hdr": false,
+  "expiresAt": 1794278599335,
+  "mediaOwnership": {
+    "protocol": 1,
+    "state": "offered",
+    "heartbeatSeconds": 15
+  },
+  "capabilities": {
+    "contract": "lantern-vod-capabilities-1",
+    "output": "adaptive",
+    "state": "offered",
+    "container": "mpegts",
+    "binding": "f036bb7095a289026a4ea3aaa1fc8dfd",
+    "audio": {
+      "codec": "mp4a.40.2",
+      "sampleRate": 48000,
+      "channels": 2,
+      "bitrate": 128000
+    },
+    "levels": [
+      {
+        "id": "144",
+        "height": 144,
+        "width": 256,
+        "videoHeight": 144,
+        "frameRate": 12,
+        "bitrate": 150000,
+        "bandwidth": 319700,
+        "videoCodec": "avc1.64001f"
+      },
+      {
+        "id": "180",
+        "height": 180,
+        "width": 320,
+        "videoHeight": 180,
+        "frameRate": 12,
+        "bitrate": 350000,
+        "bandwidth": 549700,
+        "videoCodec": "avc1.64001f"
+      }
+    ],
+    "decision": null
+  },
+  "segmentId": "2f018d02cae92141898a705e9283cedc",
+  "versionKey": "segment:2f018d02cae92141898a705e9283cedc",
+  "timeline": "episode-relative",
+  "mediaTimeOffset": 0.021333333333333333,
+  "allowedModes": ["auto"],
+  "sourceRange": {
+    "start": 2,
+    "end": 15.25
+  },
+  "sidecars": [],
+  "progressGrant": "121e51e98b8dcc58aa4dd930ca0b5e814126699faf29805a"
+}

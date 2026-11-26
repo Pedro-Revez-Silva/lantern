@@ -1,0 +1,6 @@
+{
+ "status": 410,
+ "body": {
+  "error": "That point is no longer in the pause buffer. Choose the oldest available point or return to live."
+ }
+}

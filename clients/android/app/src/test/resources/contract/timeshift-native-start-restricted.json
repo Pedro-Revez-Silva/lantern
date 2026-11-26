@@ -1,0 +1,14 @@
+{
+ "id": "c219002e8937f778565a12b437be4f27",
+ "channelId": "tv-eb4785eacea0254090a544f9",
+ "streamUrl": "/api/tv/stream/tv-eb4785eacea0254090a544f9?profile=315cf7f0cab865e648c8bc6d84bd0516&session=c219002e8937f778565a12b437be4f27",
+ "leaseSeconds": 45,
+ "timeshift": {
+  "available": false,
+  "reason": "restricted",
+  "message": "Pause and rewind are available only on profiles without content limits. Live TV still works.",
+  "maximumSeconds": 60,
+  "window": null,
+  "view": null
+ }
+}

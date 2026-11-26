@@ -1,0 +1,16 @@
+.git
+.data
+.env
+.env.*
+node_modules
+dist
+coverage
+.opencode
+.entire
+*.sqlite
+*.sqlite-*
+*.wgt
+*.p12
+*.pem
+*.key
+deploy/runtime.env

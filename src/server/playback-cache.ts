@@ -4,9 +4,31 @@ import { resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { inside, mediaRoots } from './media-paths.ts'
 import { Store, id, fail, HttpError } from './store.ts'
+import { acquireMediaClaim, type MediaClaim, type MediaClaimResource } from './media-claims.ts'
+import { openFileBody, type FileBodyHooks } from './media-file-reader.ts'
 
 type Entry = { path: string; size: number; bytes: number; touched: number; readers: number }
-type Work = { promise: Promise<Entry>; controller: AbortController; waiters: number }
+export const PLAYBACK_QUEUE_LIMIT = 16
+/** Configured concurrent media processing slots (pure; reads options only). */
+export function playbackSlotLimit(store: Store) {
+  const configured = store.options.playbackConcurrency
+  return Number.isFinite(configured) ? Math.max(1, Math.min(4, Math.floor(configured!))) : 2
+}
+/**
+ * Source ownership of one shared build, independent of whichever session
+ * created it: `resources` are claimed from before slot queuing until the
+ * process and its output were cleaned up or published; `verify` checks the
+ * current physical source/binding (never a creator's session) after the slot
+ * wait and before publication.
+ */
+export type CacheSourceOwner = { resources: MediaClaimResource[]; verify: () => void }
+type Subscriber = { check?: () => void; refuse: (error: unknown) => void }
+type Work = {
+  promise: Promise<Entry>
+  controller: AbortController
+  waiters: number
+  subscribers: Set<Subscriber>
+}
 export class PlaybackCache {
   readonly root: string
   readonly maximum: number
@@ -65,7 +87,7 @@ export class PlaybackCache {
     } else if ((await readFile(marker, 'utf8')) !== 'lantern-playback-cache-v1\n')
       fail(503, 'Playback cache ownership could not be verified.')
     for (const name of files) {
-      if (/^\.part-[a-f0-9]{32}\.(?:ts|vtt|mp4)$/.test(name)) {
+      if (/^\.part-[a-f0-9]{32}\.(?:ts|vtt|mp4|sup)$/.test(name)) {
         const path = resolve(this.root, name),
           info = await lstat(path)
         if (info.isFile() && !info.isSymbolicLink()) {
@@ -76,7 +98,7 @@ export class PlaybackCache {
         }
         continue
       }
-      if (!/^[a-f0-9]{64}\.(?:ts|vtt|mp4)$/.test(name)) continue
+      if (!/^[a-f0-9]{64}\.(?:ts|vtt|mp4|sup)$/.test(name)) continue
       const path = resolve(this.root, name),
         info = await lstat(path)
       if (!info.isFile() || info.isSymbolicLink()) continue
@@ -110,15 +132,13 @@ export class PlaybackCache {
   }
   private async slot(signal: AbortSignal) {
     if (signal.aborted || this.closed) throw new HttpError(499, 'Playback request was cancelled.')
-    const configured = this.store.options.playbackConcurrency
-    const limit = Number.isFinite(configured)
-      ? Math.max(1, Math.min(4, Math.floor(configured!)))
-      : 2
+    const limit = playbackSlotLimit(this.store)
     if (this.active < limit) {
       this.active++
       return
     }
-    if (this.queue.length >= 16) fail(503, 'The playback encoder queue is full. Retry shortly.')
+    if (this.queue.length >= PLAYBACK_QUEUE_LIMIT)
+      fail(503, 'The playback encoder queue is full. Retry shortly.')
     await new Promise<void>((resolve, reject) => {
       const abort = () => {
         this.queue = this.queue.filter((q) => q !== entry)
@@ -152,12 +172,20 @@ export class PlaybackCache {
       break
     }
   }
+  /**
+   * `check` is this subscriber's own fresh access check. It runs before
+   * joining and again for every current subscriber when the shared work is
+   * admitted to a slot: a refused subscriber leaves alone, and the work starts
+   * only while one valid subscriber remains. The caller rechecks on return.
+   */
   async get(
     hash: string,
-    extension: 'ts' | 'vtt' | 'mp4',
+    extension: 'ts' | 'vtt' | 'mp4' | 'sup',
     estimate: number,
     build: (path: string, signal: AbortSignal) => Promise<void>,
     signal?: AbortSignal,
+    owner?: CacheSourceOwner,
+    check?: () => void,
   ) {
     await this.ready
     this.safe()
@@ -177,14 +205,34 @@ export class PlaybackCache {
       entry.readers--
       this.entries.delete(key)
     }
+    check?.()
     let work = this.work.get(key)
     if (!work) {
+      // Claimed before queuing for a slot, outside any write transaction.
+      const claim: MediaClaim | null = owner
+        ? acquireMediaClaim(this.store, 'cache', owner.resources)
+        : null
       const controller = new AbortController(),
-        partial = resolve(this.root, `.part-${id()}.${extension}`)
+        partial = resolve(this.root, `.part-${id()}.${extension}`),
+        buildSignal = claim ? AbortSignal.any([controller.signal, claim.signal]) : controller.signal
+      const holder: { work?: Work } = {}
       const promise = (async () => {
-        await this.slot(controller.signal)
-        let reservation = false
+        let slot = false,
+          reservation = false
         try {
+          await this.slot(buildSignal)
+          slot = true
+          // The slot may have waited: each subscriber's own access, then the source.
+          for (const subscriber of [...(holder.work?.subscribers ?? [])])
+            if (subscriber.check)
+              try {
+                subscriber.check()
+              } catch (error) {
+                subscriber.refuse(error)
+              }
+          if (buildSignal.aborted) throw new HttpError(499, 'Playback request was cancelled.')
+          claim?.check()
+          owner?.verify()
           const allocation = this.allocation.then(async () => {
             await this.evict(estimate)
             this.reserved += estimate
@@ -192,11 +240,13 @@ export class PlaybackCache {
           })
           this.allocation = allocation.catch(() => {})
           await allocation
-          await build(partial, controller.signal)
+          await build(partial, buildSignal)
           const info = await lstat(partial)
           if (!info.isFile() || info.isSymbolicLink() || !info.size || info.blocks * 512 > estimate)
             fail(503, 'The generated playback segment exceeded its cache allowance.')
-          if (controller.signal.aborted) throw new HttpError(499, 'Playback request was cancelled.')
+          if (buildSignal.aborted) throw new HttpError(499, 'Playback request was cancelled.')
+          claim?.check()
+          owner?.verify()
           const path = resolve(this.root, key)
           await rename(partial, path)
           const result = {
@@ -212,47 +262,94 @@ export class PlaybackCache {
         } finally {
           if (reservation) this.reserved -= estimate
           await unlink(partial).catch(() => {})
-          this.release()
+          if (slot) this.release()
           const tracked = this.work.get(key)
           if (tracked?.controller === controller && tracked.waiters === 0) this.work.delete(key)
+          // Only after the process and its output were cleaned up or published.
+          claim?.release()
         }
       })()
-      work = { promise, controller, waiters: 0 }
+      work = { promise, controller, waiters: 0, subscribers: new Set() }
+      holder.work = work
       this.work.set(key, work)
     }
     const current = work
     current.waiters++
     let aborted = false
     const cancel = () => {
+      if (aborted) return
       aborted = true
       current.waiters--
+      current.subscribers.delete(subscriber)
       if (current.waiters === 0) current.controller.abort()
     }
+    let refuse!: (error: unknown) => void
+    const refused = new Promise<never>((_, reject) => {
+      refuse = reject
+    })
+    refused.catch(() => {})
+    const subscriber: Subscriber = {
+      check,
+      refuse(error) {
+        cancel()
+        refuse(error)
+      },
+    }
+    current.subscribers.add(subscriber)
     let listener: (() => void) | undefined
     try {
       if (signal?.aborted) {
         cancel()
         return fail(499, 'Playback request was cancelled.')
       }
-      const result = await Promise.race([
-        current.promise,
-        new Promise<never>((_, reject) => {
-          if (signal) {
-            listener = () => {
-              cancel()
-              reject(new HttpError(499, 'Playback request was cancelled.'))
-            }
-            signal.addEventListener('abort', listener, { once: true })
-          }
-        }),
-      ])
+      if (signal) {
+        listener = () => subscriber.refuse(new HttpError(499, 'Playback request was cancelled.'))
+        signal.addEventListener('abort', listener, { once: true })
+      }
+      const result = await Promise.race([current.promise, refused])
       result.readers++
       return result
     } finally {
       if (listener) signal?.removeEventListener('abort', listener)
+      current.subscribers.delete(subscriber)
       if (!aborted) current.waiters--
       if (current.waiters === 0 && this.work.get(key) === current) this.work.delete(key)
     }
+  }
+  /**
+   * A demand-driven body of one held entry: bounded reads, `check` after every
+   * wait and before each chunk, and `closed` (with the entry's reader count)
+   * only after the descriptor really closed. HEAD opens nothing.
+   */
+  async body(
+    entry: Entry,
+    head: boolean,
+    signal: AbortSignal,
+    check: () => void,
+    hooks: FileBodyHooks = {},
+  ) {
+    entry.touched = Date.now()
+    let closed = false
+    const done = () => {
+      if (closed) return
+      closed = true
+      entry.readers--
+      hooks.closed?.()
+    }
+    if (head) {
+      done()
+      return null
+    }
+    return openFileBody(
+      entry.path,
+      null,
+      signal,
+      () => {
+        check()
+      },
+      null,
+      { delivered: hooks.delivered, closed: done },
+    )
   }
   stream(entry: Entry, head: boolean) {
     entry.touched = Date.now()
@@ -279,6 +376,21 @@ export class PlaybackCache {
   async worker(signal: AbortSignal) {
     await this.slot(signal)
     return () => this.release()
+  }
+  /** In-memory aggregate for operational metrics. No filesystem access or state change. */
+  aggregate() {
+    let allocated = this.orphanBytes
+    for (const entry of this.entries.values()) allocated += entry.bytes
+    return {
+      active: this.active,
+      queued: this.queue.length,
+      allocatedBytes: allocated,
+      reservedBytes: this.reserved,
+      maximum: this.maximum,
+      files: this.entries.size,
+      hits: this.hits,
+      renders: this.renders,
+    }
   }
   stats() {
     return {

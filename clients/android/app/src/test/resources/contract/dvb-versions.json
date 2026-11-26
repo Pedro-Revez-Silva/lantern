@@ -1,0 +1,46 @@
+{
+  "titleId": "film",
+  "episodeId": null,
+  "itemId": "film",
+  "versions": [
+    {
+      "fileId": "film-dvb",
+      "sourceKind": "file",
+      "segmentId": null,
+      "versionKey": "file:film-dvb",
+      "allowedModes": [
+        "auto",
+        "direct",
+        "remux"
+      ],
+      "range": null,
+      "ordinal": 1,
+      "label": null,
+      "edition": null,
+      "note": null,
+      "reviewed": false,
+      "displayName": "Version 1",
+      "isDefault": true,
+      "selected": true,
+      "duration": 30,
+      "resolution": "576p",
+      "container": "Matroska",
+      "sizeBytes": 3130147,
+      "containerSizeBytes": null,
+      "origin": "library",
+      "libraryName": null,
+      "subtitles": [],
+      "resume": {
+        "position": 0,
+        "duration": 0,
+        "completed": false,
+        "basis": "none"
+      }
+    }
+  ],
+  "defaultFileId": "film-dvb",
+  "selectedFileId": "film-dvb",
+  "defaultVersionKey": "file:film-dvb",
+  "selectedVersionKey": "file:film-dvb",
+  "selectionUnavailable": false
+}

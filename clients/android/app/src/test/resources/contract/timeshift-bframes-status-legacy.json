@@ -1,0 +1,8 @@
+{
+ "available": false,
+ "reason": "update",
+ "message": "Pause and rewind for this channel need an updated Lantern app. Update the app, then tune the channel again. Live TV still works.",
+ "maximumSeconds": 60,
+ "window": null,
+ "view": null
+}

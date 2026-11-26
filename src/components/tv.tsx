@@ -18,6 +18,11 @@ import { ErrorState, Empty, Loading } from './ui'
 import { Shell } from './shell'
 import { TvVideo } from './tv-video'
 import { RecordChannel } from './recordings'
+import { RecordAllAirings } from './dvr-rules'
+import { ProgrammeSearch } from './programme-search'
+import { guideEpisodeText } from '../lib/guide-evidence'
+import { CatchupPlayer, CatchupSection } from './tv-catchup'
+import type { TvCatchupProgramme } from '../lib/types'
 
 export function programmeTime(value: string) {
   return new Date(value).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
@@ -51,7 +56,13 @@ function ChannelFavorite({ channel }: { channel: TvChannel }) {
     </button>
   )
 }
+/** Source-attributed guide numbers/labels; nothing when the guide supplied none. */
+function GuideEpisode({ programme }: { programme: TvProgramme }) {
+  const text = guideEpisodeText(programme.guideEpisode)
+  return text ? <p className="field-hint">{text}</p> : null
+}
 function Programme({ programme, label }: { programme: TvProgramme | null; label: string }) {
+  const episode = guideEpisodeText(programme?.guideEpisode)
   return (
     <div className="tv-programme">
       <span>
@@ -63,6 +74,7 @@ function Programme({ programme, label }: { programme: TvProgramme | null; label:
       <strong>{programme?.title ?? 'Programme information unavailable'}</strong>
       {programme?.ageRating != null && <small>{programme.ageRating}+</small>}
       {programme?.category && <small>{programme.category}</small>}
+      {episode ? <small>{episode}</small> : null}
     </div>
   )
 }
@@ -83,7 +95,8 @@ function TvContent() {
     [limit, setLimit] = useState(60),
     [offset, setOffset] = useState(0),
     [baseTime] = useState(() => Date.now()),
-    [refreshing, setRefreshing] = useState(false)
+    [refreshing, setRefreshing] = useState(false),
+    [findProgramme, setFindProgramme] = useState(false)
   useEffect(() => {
     const timer = setTimeout(() => setQuery(q), 200)
     return () => clearTimeout(timer)
@@ -147,6 +160,14 @@ function TvContent() {
             </button>
           )}
         </label>
+        <button
+          className={`filter-pill ${findProgramme ? 'selected' : ''}`}
+          aria-pressed={findProgramme}
+          onClick={() => setFindProgramme((open) => !open)}
+        >
+          <Search size={15} />
+          Find a programme
+        </button>
         <div className="filter-controls">
           <div className="segmented" role="group" aria-label="Live TV view">
             <button
@@ -197,6 +218,10 @@ function TvContent() {
           )}
         </div>
       </div>
+      {findProgramme && (
+        // Keyed by profile: another profile never sees this profile's query or results.
+        <ProgrammeSearch key={app.profile?.id ?? ''} onClose={() => setFindProgramme(false)} />
+      )}
       {view === 'guide' && (
         <div className="tv-time-controls">
           <button
@@ -344,8 +369,9 @@ function TvContent() {
           </p>
           <p>
             Provider HLS uses its available quality variants. Lantern converts raw transport streams
-            for browser playback and shares one ingest between viewers of the same channel.
-            Recording and timeshift are not implemented yet.
+            for browser playback and shares one ingest between viewers of the same channel. Record
+            channels and guide programmes in Recordings. Pause and rewind are available on supported
+            native channels when enabled for your server and profile.
           </p>
           <Link to="/library" className="text-button">
             Library and settings
@@ -366,9 +392,13 @@ export function LivePage({ id }: { id: string }) {
 function LiveContent({ id }: { id: string }) {
   const app = useApp(),
     channel = useData<TvChannel>('tv-channel', `tv/channel/${id}`, { refetchInterval: 30000 }),
-    [rating, setRating] = useState<string | null>(null),
+    [rating, setRating] = useState<{ value: string; revision?: string } | null>(null),
     [busy, setBusy] = useState(false),
-    [recheckAt, setRecheckAt] = useState<number | null>(null)
+    [recheckAt, setRecheckAt] = useState<number | null>(null),
+    // A past airing replaces live until the viewer chooses Back or Return to live.
+    [archive, setArchive] = useState<TvCatchupProgramme | null>(null),
+    // After Back from catch-up, live waits for an explicit Watch live.
+    [liveHeld, setLiveHeld] = useState(false)
   useEffect(() => {
     if (app.profile?.ageLimit == null || !channel.data?.accessChangeAt) return
     const at = Date.parse(channel.data.accessChangeAt),
@@ -406,11 +436,16 @@ function LiveContent({ id }: { id: string }) {
   const classify = async () => {
     setBusy(true)
     try {
-      const value = rating ?? String(c.ageRating ?? '')
+      const value = rating?.value ?? String(c.ageRating ?? '')
       await app.request(`tv/channel/${id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ ageRating: value === '' ? null : Number(value) }),
+        body: JSON.stringify({
+          ageRating: value === '' ? null : Number(value),
+          classificationRevision: rating ? rating.revision : c.classificationRevision,
+        }),
       })
+      setRating(null)
+      await channel.refetch()
       await app.refresh()
       app.notify('Channel classification updated.')
     } catch (e) {
@@ -441,8 +476,30 @@ function LiveContent({ id }: { id: string }) {
           This channel loops an official trailer. Its guide is a demonstration.
         </p>
       )}
-      {c.available && <TvVideo channel={c} suspended={checking || !c.playbackAllowed} />}
-      {checking ? (
+      {archive ? (
+        <CatchupPlayer
+          key={`${app.profile?.id}:${archive.id}`}
+          channel={c}
+          programme={archive}
+          onBack={() => {
+            setArchive(null)
+            setLiveHeld(true)
+          }}
+          onLive={() => {
+            setArchive(null)
+            setLiveHeld(false)
+          }}
+        />
+      ) : liveHeld && c.available ? (
+        <div className="tv-live-held">
+          <button className="button primary" onClick={() => setLiveHeld(false)}>
+            <Play size={16} aria-hidden /> Watch live
+          </button>
+        </div>
+      ) : (
+        c.available && <TvVideo channel={c} suspended={checking || !c.playbackAllowed} />
+      )}
+      {archive ? null : checking ? (
         <Loading message="Checking the current programme…" />
       ) : c.available && !c.playbackAllowed ? (
         <Empty
@@ -472,12 +529,23 @@ function LiveContent({ id }: { id: string }) {
               </time>
               <div>
                 <h3>{p.title}</h3>
+                <GuideEpisode programme={p} />
                 <p>{p.description}</p>
               </div>
               <RecordChannel channelId={c.id} name={c.name} programme={p} />
+              <RecordAllAirings channelId={c.id} channelName={c.name} programme={p} />
             </article>
           ))}
       </section>
+      <CatchupSection
+        key={app.profile?.id}
+        channel={c}
+        playing={archive?.id ?? null}
+        onPlay={(p) => {
+          setArchive(p)
+          window.scrollTo?.({ top: 0 })
+        }}
+      />
       {admin && (
         <div className="classification-form">
           <Link to="/tv-settings" className="text-button">
@@ -486,8 +554,11 @@ function LiveContent({ id }: { id: string }) {
           <label>
             Channel age classification
             <select
-              value={rating ?? String(c.ageRating ?? '')}
-              onChange={(e) => setRating(e.target.value)}
+              value={rating?.value ?? String(c.ageRating ?? '')}
+              onChange={(e) =>
+                setRating({ value: e.target.value, revision: c.classificationRevision })
+              }
+              disabled={busy}
             >
               <option value="">Unclassified</option>
               {[0, 6, 8, 10, 12, 14, 16, 18].map((age) => (

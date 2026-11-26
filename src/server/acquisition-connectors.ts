@@ -1,6 +1,13 @@
-import { createHash } from 'node:crypto'
 import { Store, fail, HttpError, type Row } from './store.ts'
 import { checkpoint, executionSignal } from './execution.ts'
+import {
+  parseTorrent,
+  parseMagnet,
+  applyReleaseClaim,
+  artifactEvidence,
+  expectedDownloaderId,
+  primaryKey,
+} from './torrent-identity.ts'
 
 export function serviceBase(value: string | undefined) {
   try {
@@ -88,7 +95,12 @@ async function login(store: Store) {
     return fail(502, 'qBittorrent sign-in failed. Check the server credentials.')
   return { cookie: `SID=${cookie}`, expires: Date.now() + 600000 }
 }
-export async function qbittorrent(store: Store, path: string, body?: BodyInit) {
+export async function qbittorrent(
+  store: Store,
+  path: string,
+  body?: BodyInit,
+  beforeMutation?: () => Promise<void>,
+) {
   let pending = sessions.get(store)
   if (!pending) {
     pending = login(store)
@@ -103,14 +115,16 @@ export async function qbittorrent(store: Store, path: string, body?: BodyInit) {
   }
   if (session.expires < Date.now()) {
     sessions.delete(store)
-    return qbittorrent(store, path, body)
+    return qbittorrent(store, path, body, beforeMutation)
   }
-  const send = () =>
-    request(store, new URL(`api/v2/${path}`, serviceBase(store.options.qbittorrentUrl)), {
+  const send = async () => {
+    await beforeMutation?.()
+    return request(store, new URL(`api/v2/${path}`, serviceBase(store.options.qbittorrentUrl)), {
       method: body ? 'POST' : 'GET',
       headers: { Cookie: session.cookie, Referer: serviceBase(store.options.qbittorrentUrl).href },
       ...(body ? { body } : {}),
     })
+  }
   let response = await send()
   if (response.status === 403) {
     await response.body?.cancel()
@@ -142,81 +156,9 @@ export async function qbJson(store: Store, path: string) {
     return fail(502, 'qBittorrent returned invalid metadata.')
   }
 }
-function magnetHash(url: string) {
-  const u = new URL(url)
-  if (u.protocol !== 'magnet:') return fail(502, 'Unsupported download artifact.')
-  const value = u.searchParams
-    .getAll('xt')
-    .find((x) => /^urn:btih:/i.test(x))
-    ?.slice(9)
-  if (value && /^[a-f0-9]{40}$/i.test(value)) return value.toLowerCase()
-  if (value && /^[a-z2-7]{32}$/i.test(value)) {
-    let bits = 0,
-      acc = 0
-    const bytes: number[] = []
-    for (const c of value.toUpperCase()) {
-      acc = (acc << 5) | 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c)
-      bits += 5
-      if (bits >= 8) {
-        bits -= 8
-        bytes.push((acc >> bits) & 255)
-      }
-    }
-    return Buffer.from(bytes).toString('hex')
-  }
-  return fail(502, 'A BitTorrent v1/hybrid info hash is required for tracked dispatch.')
-}
+/** Primary key of a .torrent (v1 SHA-1 for v1/hybrid, full SHA-256 for v2-only). */
 export function torrentHash(bytes: Buffer) {
-  let offset = 0,
-    nodes = 0,
-    info: Buffer | undefined,
-    pieces = false
-  const string = () => {
-    const start = offset
-    while (offset < bytes.length && bytes[offset] >= 48 && bytes[offset] <= 57) offset++
-    if (offset === start || bytes[offset] !== 58) fail(502, 'Invalid torrent metadata.')
-    const length = Number(bytes.subarray(start, offset).toString())
-    offset++
-    if (!Number.isSafeInteger(length) || length < 0 || offset + length > bytes.length)
-      fail(502, 'Invalid torrent metadata.')
-    const value = bytes.subarray(offset, offset + length)
-    offset += length
-    return value
-  }
-  const walk = (depth: number, parent = ''): void => {
-    if (depth > 30 || ++nodes > 100000 || offset >= bytes.length)
-      fail(502, 'Invalid torrent metadata.')
-    const ch = bytes[offset]
-    if (ch >= 48 && ch <= 57) {
-      string()
-      return
-    }
-    if (ch === 105) {
-      const end = bytes.indexOf(101, ++offset)
-      if (end < 0 || !/^-?\d{1,20}$/.test(bytes.subarray(offset, end).toString()))
-        fail(502, 'Invalid torrent metadata.')
-      offset = end + 1
-      return
-    }
-    if (ch !== 100 && ch !== 108) fail(502, 'Invalid torrent metadata.')
-    offset++
-    while (offset < bytes.length && bytes[offset] !== 101) {
-      const key = ch === 100 ? string().toString() : ''
-      const begin = offset
-      walk(depth + 1, key)
-      if (depth === 0 && key === 'info') {
-        if (info) fail(502, 'Duplicate torrent info dictionary.')
-        info = bytes.subarray(begin, offset)
-      }
-      if (depth === 1 && parent === 'info' && key === 'pieces') pieces = true
-    }
-    if (bytes[offset++] !== 101) fail(502, 'Invalid torrent metadata.')
-  }
-  if (bytes[0] !== 100) fail(502, 'Invalid torrent metadata.')
-  walk(0)
-  if (offset !== bytes.length || !info || info[0] !== 100 || !pieces)
-    fail(502, 'A BitTorrent v1/hybrid torrent is required for tracked dispatch.')
-  return createHash('sha1').update(info!).digest('hex')
+  return primaryKey(parseTorrent(bytes).identity)
 }
 export async function downloadArtifact(store: Store, release: Row) {
   const address = release.downloadUrl || release.magnetUrl
@@ -261,20 +203,50 @@ export async function downloadArtifact(store: Store, release: Row) {
       }
     }
   }
-  const hash = magnet ? magnetHash(magnet) : torrentHash(bytes!)
-  if (
-    release.infoHash &&
-    /^[a-f0-9]{40}$/i.test(release.infoHash) &&
-    release.infoHash.toLowerCase() !== hash
-  )
-    fail(502, 'The downloaded torrent hash does not match the selected release.')
-  return { hash, bytes, magnet }
+  const parsed = magnet ? undefined : parseTorrent(bytes!)
+  const declared = magnet ? parseMagnet(magnet) : parsed!.identity
+  const claimed = applyReleaseClaim(declared, release.infoHash)
+  const identity = claimed.identity
+  return {
+    hash: primaryKey(identity),
+    identity,
+    version: parsed?.version,
+    evidence: [
+      ...artifactEvidence(identity, magnet ? 'magnet' : 'torrent-file'),
+      ...claimed.evidence,
+    ],
+    bytes,
+    magnet,
+  }
+}
+export type DownloadArtifact = Awaited<ReturnType<typeof downloadArtifact>>
+/**
+ * libtorrent 1.2 builds of qBittorrent cannot download v2-only torrents. Hybrids
+ * still work there through their v1 description.
+ */
+export async function requireV2Client(store: Store) {
+  const response = await qbittorrent(store, 'app/buildInfo')
+  let info: Row
+  try {
+    info = JSON.parse((await bounded(response, 65536)).toString())
+  } catch (e) {
+    if (e instanceof HttpError) throw e
+    return fail(502, 'qBittorrent returned invalid build information.')
+  }
+  const major = Number(/^(\d+)\./.exec(String(info?.libtorrent ?? ''))?.[1])
+  if (!(major >= 2))
+    fail(
+      409,
+      'This qBittorrent build uses libtorrent 1.x and cannot download BitTorrent v2-only torrents.',
+    )
 }
 export async function addTorrent(
   store: Store,
-  artifact: Awaited<ReturnType<typeof downloadArtifact>>,
+  artifact: DownloadArtifact,
   tag: string,
-) {
+  beforeMutation?: () => Promise<void>,
+  savePath?: string,
+): Promise<'accepted' | 'rejected' | 'uncertain'> {
   const body = new FormData()
   if (artifact.magnet) body.set('urls', artifact.magnet)
   else
@@ -283,10 +255,28 @@ export async function addTorrent(
       new Blob([new Uint8Array(artifact.bytes!)], { type: 'application/x-bittorrent' }),
       'release.torrent',
     )
-  body.set('savepath', store.options.downloadClientPath || store.options.downloadRoot!)
+  body.set(
+    'savepath',
+    savePath ?? (store.options.downloadClientPath || store.options.downloadRoot!),
+  )
   body.set('autoTMM', 'false')
   body.set('skip_checking', 'false')
   body.set('tags', tag)
-  const response = await qbittorrent(store, 'torrents/add', body)
-  return (await bounded(response, 4096)).toString().trim() === 'Ok.'
+  const response = await qbittorrent(store, 'torrents/add', body, beforeMutation)
+  const text = (await bounded(response, 65536)).toString().trim()
+  if (text === 'Ok.') return 'accepted'
+  if (text === 'Fails.') return 'rejected'
+  // qBittorrent API >= 2.13 (master) answers with JSON and 409 when nothing was added.
+  try {
+    const result = JSON.parse(text)
+    const ids = Array.isArray(result?.added_torrent_ids)
+      ? result.added_torrent_ids.map((x: unknown) => String(x).toLowerCase())
+      : []
+    const expected = expectedDownloaderId(artifact.identity)
+    if (expected && ids.includes(expected)) return 'accepted'
+    if (artifact.identity.v1 && ids.includes(artifact.identity.v1)) return 'accepted'
+    if (!ids.length && !Number(result?.pending_count) && Number(result?.failure_count) > 0)
+      return 'rejected'
+  } catch {}
+  return 'uncertain'
 }

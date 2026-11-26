@@ -1,0 +1,37 @@
+# Explicit opt-in; defaults remain in compose.yaml. Build the base image first.
+# Required paths must already exist; no empty host directories are created.
+# docs/subtitle-owner-container.md explains shared inventory/lock path identity.
+services:
+  lantern:
+    build:
+      context: .
+      dockerfile: Dockerfile.subtitle-owner
+      args:
+        LANTERN_BASE_IMAGE: ${LANTERN_SUBTITLE_BASE_IMAGE:?Set the already-built Lantern base image}
+      additional_contexts:
+        subtitler-source: ${LANTERN_SUBTITLER_SOURCE:?Set the reviewed Subtitler checkout}
+    image: ${LANTERN_IMAGE:-lantern:local-subtitle-owner}
+    environment:
+      LANTERN_SUBTITLE_OWNER_COMMAND: /usr/local/bin/subtitler
+      LANTERN_SUBTITLE_OWNER_CONFIG: /subtitler-config/config.yaml
+      LANTERN_SUBTITLE_OWNER_STATE: /data/subtitle-owner-locks
+      LANTERN_SUBTITLE_OWNER_ENV: ${LANTERN_SUBTITLE_OWNER_ENV:-TMPDIR,PYTHONDONTWRITEBYTECODE}
+      LANTERN_SUBTITLER_CATALOGUE: /subtitler-state/ownership.sqlite
+      PYTHONDONTWRITEBYTECODE: '1'
+    volumes:
+      - type: bind
+        source: ${LANTERN_SUBTITLER_CONFIG_DIR:?Set the existing owner config directory}
+        target: /subtitler-config
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${LANTERN_SUBTITLER_STATE_DIR:?Set the existing owner state directory}
+        target: /subtitler-state
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${LANTERN_SUBTITLE_MEDIA_ROOT:?Set the reviewed media root}
+        target: /media
+        bind:
+          create_host_path: false

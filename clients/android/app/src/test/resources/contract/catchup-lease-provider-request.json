@@ -1,0 +1,22 @@
+{
+ "channelId": "tv-042887dd2bf9cfee8f7a418c",
+ "programme": {
+  "id": "tv-042887dd2bf9cfee8f7a418c-0e341bf8e993466feade5784665d7ed3",
+  "title": "Misaligned past",
+  "description": "Programme description",
+  "start": "2026-11-10T04:48:41.000Z",
+  "end": "2026-11-10T04:53:41.000Z",
+  "category": "Fixture",
+  "ratings": [
+   {
+    "system": "age",
+    "value": "6+"
+   }
+  ],
+  "ageRating": 6,
+  "restricted": false,
+  "playable": true,
+  "message": null
+ },
+ "profileId": "e9b1352d153bb1a4ca8c15e1651a4892"
+}

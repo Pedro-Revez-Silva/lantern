@@ -3,8 +3,22 @@ import type { Profile, TvProgramme, TvManagement } from '../lib/types.ts'
 import { Store, digest, fail, id, type Row } from './store.ts'
 import { requireManager } from './domain.ts'
 import { liveManager } from './tv-sessions.ts'
+import { programmeBinding } from './tv-program-selection.ts'
+import {
+  guideEvidence,
+  guideEpisodeLabel,
+  guideEvidenceLimits,
+  type GuideEpisodeEvidence,
+  type RawGuideEvidence,
+} from '../lib/guide-evidence.ts'
 
-export type GuideEntry = TvProgramme & { guideId: string }
+/** `evidence` is present only when the guide supplied episode/repeat fields. */
+export type GuideEntry = TvProgramme & {
+  guideId: string
+  evidence?: GuideEpisodeEvidence
+  /** Server-only source assertion; inference below must never populate this. */
+  declaredEnd?: string
+}
 export type GuideDocument = { channels: { id: string; name: string }[]; programmes: GuideEntry[] }
 export function xmltvTime(value: string): string | null {
   const m =
@@ -67,6 +81,43 @@ function xmlText(value: any): string {
     },
   )
 }
+/** An EMPTY element: no attributes, children or text. */
+const emptyElement = (value: any) => value === '' || (typeof value === 'string' && !value.trim())
+/** Attributes only; previously-shown is EMPTY with optional start/channel. */
+const attributesOnly = (value: any) =>
+  emptyElement(value) ||
+  (!!value &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Object.keys(value).every((k) => k.startsWith('@_')))
+/**
+ * Episode/repeat fields of one programme. Bad optional values only make the
+ * evidence unknown, invalid or conflicting; they never reject the guide.
+ */
+function rawEvidence(p: any): RawGuideEvidence {
+  const numbers = array(p['episode-num'])
+  return {
+    episodeNumberCount: numbers.length,
+    episodeNumbers: numbers.slice(0, guideEvidenceLimits.episodeNumbers).map((n) => ({
+      system:
+        n && typeof n === 'object' && !Array.isArray(n)
+          ? String(n['@_system'] ?? '').slice(0, 100)
+          : '',
+      // Child elements or a missing text node are not an understood value.
+      text:
+        n &&
+        typeof n === 'object' &&
+        (Array.isArray(n) ||
+          !('#text' in n) ||
+          Object.keys(n).some((k) => k !== '#text' && !k.startsWith('@_')))
+          ? '\u0000'
+          : xmlText(n),
+    })),
+    newLabels: array(p.new).map(emptyElement),
+    repeatLabels: array(p['previously-shown']).map(attributesOnly),
+    premiere: p.premiere !== undefined,
+  }
+}
 export function parseXmltv(contents: string): GuideEntry[] {
   return parseXmltvDocument(contents).programmes
 }
@@ -108,13 +159,16 @@ export function parseXmltvDocument(contents: string): GuideDocument {
     if (ratings.some((r) => r.system.length > 100 || r.value.length > 100))
       fail(400, 'An XMLTV rating exceeds 100 characters.')
     if (ratings.length > 32) fail(400, 'A programme has too many content ratings.')
+    const evidence = guideEvidence(rawEvidence(p))
     result.push({
+      ...(evidence ? { evidence } : {}),
       id: digest(`${guideId}:${start}:${title}`).slice(0, 32),
       guideId,
       title,
       description: xmlText(p.desc).slice(0, 3000),
       start,
       end,
+      ...(end ? { declaredEnd: end } : {}),
       category: xmlText(p.category).slice(0, 100),
       ratings,
       ageRating: null,
@@ -134,9 +188,36 @@ export function parseXmltvDocument(contents: string): GuideDocument {
 }
 
 export const guideKey = (store: Store) => digest(store.options.iptvGuide ?? 'no-guide')
+/**
+ * Trust namespace of guide episode evidence: the configured guide source and
+ * the guide channel that supplied it. Stable across ordinary refreshes of the
+ * same feed; a different feed or a remapped guide channel is a different
+ * namespace. Not derived from guide content and never exposed.
+ */
+export const guideEvidenceNamespace = (store: Store, guideId: string, channelId?: string) =>
+  digest(
+    `guide-episode-evidence:${guideKey(store)}:${guideId}${channelId ? programmeBinding(store, channelId) : ''}`,
+  ).slice(0, 32)
 export const playlistKey = (store: Store) => digest(store.options.iptvPlaylist ?? 'no-playlist')
+/**
+ * Programme selections (docs/tv-program-selection.md) change what a channel
+ * carries, so a selected channel's age classification and guide mapping are
+ * bound to its selection. Unselected channels keep the historical keys; a
+ * former programme's review never applies to a newly selected one.
+ */
+export function channelClassificationKey(store: Store, channelId: string) {
+  const binding = programmeBinding(store, channelId)
+  return binding ? digest(`${playlistKey(store)}${binding}`) : playlistKey(store)
+}
+function guideMappingKey(store: Store, channelId: string) {
+  const binding = programmeBinding(store, channelId)
+  return binding ? digest(`${guideKey(store)}${binding}`) : guideKey(store)
+}
 function guideRevision(store: Store) {
-  const signature = digest(`${playlistKey(store)}:${guideKey(store)}`)
+  const selections = store.options.iptvProgramSelections?.trim()
+  const signature = digest(
+    `${playlistKey(store)}:${guideKey(store)}${selections ? `:${digest(selections)}` : ''}`,
+  )
   const prior = store.one("SELECT value FROM settings WHERE key='tv_config_revision'")
   const saved = prior ? JSON.parse(prior.value) : null
   if (saved?.signature === signature) return saved.revision as string
@@ -153,7 +234,9 @@ export function guideCurrent(store: Store) {
   )
 }
 export function classificationAge(store: Store, row: Row): number | null {
-  return row.sample || row.source_key === playlistKey(store) ? row.age_rating : null
+  return row.sample || row.source_key === channelClassificationKey(store, row.id)
+    ? row.age_rating
+    : null
 }
 export function saveGuideDocument(store: Store, document: GuideDocument) {
   const labels = new Map<string, { system: string; value: string; programmes: number }>()
@@ -174,7 +257,7 @@ export function saveGuideDocument(store: Store, document: GuideDocument) {
     store.run('INSERT INTO tv_guide_ratings VALUES (?,?,?)', r.system, r.value, r.programmes)
   for (const c of document.channels)
     store.run('INSERT INTO tv_guide_channels VALUES (?,?)', c.id, c.name)
-  for (const p of document.programmes)
+  for (const p of document.programmes) {
     store.run(
       'INSERT INTO tv_guide_programmes VALUES (?,?,?,?,?,?,?,?)',
       p.id,
@@ -186,6 +269,16 @@ export function saveGuideDocument(store: Store, document: GuideDocument) {
       p.category,
       JSON.stringify(p.ratings),
     )
+    if (p.declaredEnd && p.declaredEnd === p.end)
+      store.run('INSERT INTO tv_guide_declared_ends VALUES (?,?)', p.id, p.declaredEnd)
+    if (p.evidence)
+      store.run(
+        'INSERT INTO tv_guide_episode_evidence VALUES (?,?,?)',
+        p.id,
+        p.evidence.newness,
+        JSON.stringify(p.evidence),
+      )
+  }
   store.run(
     "INSERT INTO settings (key,value) VALUES ('tv_guide_source',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
     guideKey(store),
@@ -195,10 +288,14 @@ export function guideState(store: Store, row: Row) {
   const mapping = store.one(
     'SELECT * FROM tv_channel_mapping WHERE channel_id=? AND source_key=?',
     row.id,
-    guideKey(store),
+    guideMappingKey(store, row.id),
   )
+  // A selected programme never inherits the playlist guide ID implicitly: its
+  // guide stays unmapped until an administrator saves a mapping for it.
+  const review = !row.sample && !mapping && !!programmeBinding(store, row.id)
   const mode: 'auto' | 'manual' | 'none' = mapping?.mode ?? 'auto'
-  const guideId = mode === 'none' ? null : mode === 'manual' ? mapping!.guide_id : row.guide_id
+  const guideId =
+    review || mode === 'none' ? null : mode === 'manual' ? mapping!.guide_id : row.guide_id
   const current = guideCurrent(store)
   const guide =
     current && guideId
@@ -213,7 +310,7 @@ export function guideState(store: Store, row: Row) {
         : guide
           ? 'matched'
           : 'unmapped'
-  return { mode, guideId, guide, status }
+  return { mode, guideId, guide, status, review }
 }
 export function rebuildGuide(store: Store) {
   const rows = store.all('SELECT * FROM tv_channels WHERE present=1 AND sample=0')
@@ -243,8 +340,24 @@ export function rebuildGuide(store: Store) {
       state.guideId,
     )
     store.run(
+      `INSERT INTO tv_programme_declared_ends (programme_id,declared_end)
+       SELECT ?||'-'||g.id,d.declared_end FROM tv_guide_programmes g
+       JOIN tv_guide_declared_ends d ON d.programme_id=g.id AND d.declared_end=g.ends_at
+       WHERE g.guide_id=?`,
+      row.id,
+      state.guideId,
+    )
+    store.run(
       `INSERT INTO tv_programme_ratings (programme_id,ratings) SELECT ?||'-'||id,ratings FROM tv_guide_programmes WHERE guide_id=?`,
       row.id,
+      state.guideId,
+    )
+    store.run(
+      `INSERT INTO tv_programme_episode_evidence (programme_id,namespace,newness,evidence)
+      SELECT ?||'-'||e.programme_id,?,e.newness,e.evidence FROM tv_guide_episode_evidence e
+      JOIN tv_guide_programmes g ON g.id=e.programme_id WHERE g.guide_id=?`,
+      row.id,
+      guideEvidenceNamespace(store, state.guideId!, row.id),
       state.guideId,
     )
   }
@@ -290,9 +403,11 @@ export function classifyProgramme(
     floor = classificationAge(store, row)
   const age = rating.unknown ? null : rating.age == null ? floor : Math.max(floor ?? 0, rating.age)
   const restricted = profile.ageLimit != null && (age == null || age > profile.ageLimit)
+  // Guide episode labels are masked exactly like the title and description.
+  const { guideEpisode: _masked, ...visible } = programme
   return restricted
     ? {
-        ...programme,
+        ...visible,
         title: 'Restricted programme',
         description: '',
         category: '',
@@ -302,8 +417,12 @@ export function classifyProgramme(
       }
     : { ...programme, ageRating: age, restricted: false }
 }
-function storedProgramme(row: Row): TvProgramme {
+export function storedProgramme(row: Row): TvProgramme {
+  const label = row.episode_evidence
+    ? guideEpisodeLabel(JSON.parse(row.episode_evidence) as GuideEpisodeEvidence)
+    : null
   return {
+    ...(label ? { guideEpisode: label } : {}),
     id: row.id,
     title: row.title,
     description: row.description,
@@ -319,7 +438,8 @@ export function channelProgrammes(store: Store, profile: Profile, row: Row, at: 
   if (!['matched', 'demo'].includes(guideState(store, row).status)) return []
   return store
     .all(
-      `SELECT p.*,r.ratings FROM tv_programmes p LEFT JOIN tv_programme_ratings r ON r.programme_id=p.id
+      `SELECT p.*,r.ratings,e.evidence episode_evidence FROM tv_programmes p LEFT JOIN tv_programme_ratings r ON r.programme_id=p.id
+    LEFT JOIN tv_programme_episode_evidence e ON e.programme_id=p.id
     WHERE p.channel_id=? AND (p.ends_at>? OR p.ends_at IS NULL) AND p.starts_at<? ORDER BY p.starts_at,p.id LIMIT 100`,
       row.id,
       new Date(at).toISOString(),
@@ -405,7 +525,7 @@ export function setGuideMapping(
     store.run(
       'INSERT INTO tv_channel_mapping VALUES (?,?,?,?) ON CONFLICT(channel_id) DO UPDATE SET source_key=excluded.source_key,mode=excluded.mode,guide_id=excluded.guide_id',
       row.id,
-      guideKey(store),
+      guideMappingKey(store, row.id),
       input.mode,
       input.mode === 'manual' ? input.guideId! : null,
     )
@@ -538,7 +658,9 @@ export function tvManagement(
               )!.count
             : 0,
         ageRating: classificationAge(store, row),
-        classificationStale: !row.sample && row.source_key !== playlistKey(store),
+        classificationStale:
+          !row.sample && row.source_key !== channelClassificationKey(store, row.id),
+        ...(state.review ? { guideReviewRequired: true } : {}),
       }
     }),
     guides: filtered

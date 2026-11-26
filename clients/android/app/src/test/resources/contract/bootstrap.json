@@ -1,0 +1,77 @@
+{
+  "accounts": [
+    {
+      "id": "969b253e1626cf627b9344ef5ed97a63",
+      "name": "Guest",
+      "username": "combined-guest",
+      "isAdmin": false,
+      "canRequest": true,
+      "canRecord": true,
+      "ageLimit": null
+    },
+    {
+      "id": "d077578045dc498fbd80ea36a850c025",
+      "name": "Owner",
+      "username": "combined-admin",
+      "isAdmin": true,
+      "canRequest": true,
+      "canRecord": true,
+      "ageLimit": null
+    }
+  ],
+  "profiles": [
+    {
+      "id": "d3d4fd1049fefb3523185df866944446",
+      "accountId": "d077578045dc498fbd80ea36a850c025",
+      "accountName": "Owner",
+      "name": "Owner",
+      "avatar": "amber",
+      "ageLimit": null,
+      "canRequest": true,
+      "canRecord": true,
+      "locked": false,
+      "isManager": true
+    },
+    {
+      "id": "0cceb1dae2419a6c94a99f2c22a49b4c",
+      "accountId": "969b253e1626cf627b9344ef5ed97a63",
+      "accountName": "Guest",
+      "name": "Guest",
+      "avatar": "amber",
+      "ageLimit": null,
+      "canRequest": true,
+      "canRecord": true,
+      "locked": false,
+      "isManager": true
+    },
+    {
+      "id": "child",
+      "accountId": "d077578045dc498fbd80ea36a850c025",
+      "accountName": "Owner",
+      "name": "Child",
+      "avatar": "sage",
+      "ageLimit": 6,
+      "canRequest": true,
+      "canRecord": true,
+      "locked": false,
+      "isManager": false
+    }
+  ],
+  "activeProfile": {
+    "id": "d3d4fd1049fefb3523185df866944446",
+    "accountId": "d077578045dc498fbd80ea36a850c025",
+    "accountName": "Owner",
+    "name": "Owner",
+    "avatar": "amber",
+    "ageLimit": null,
+    "canRequest": true,
+    "canRecord": true,
+    "locked": false,
+    "isManager": true
+  },
+  "demo": false,
+  "jellyfinMigration": false,
+  "recordingsConfigured": false,
+  "acquisition": false,
+  "allowSignup": false
+}

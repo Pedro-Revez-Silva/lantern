@@ -29,6 +29,7 @@ import { Artwork, Meta } from './media'
 import { RequestButton, WithdrawRequest } from './request-actions'
 import { Shell } from './shell'
 import { Empty, ErrorState, Loading } from './ui'
+import { importHoldText } from '../lib/seerr-migration'
 
 const requestFilters = [
   ['all', 'Active'],
@@ -433,6 +434,12 @@ function RequestDetail({ id }: { id: string }) {
                 {request.review.note && <p>{request.review.note}</p>}
               </dd>
             </div>
+            {request.importHold && (
+              <div>
+                <dt>Moved from Seerr</dt>
+                <dd>{importHoldText(request.importHold)}</dd>
+              </div>
+            )}
             <div>
               <dt>Requested for</dt>
               <dd>

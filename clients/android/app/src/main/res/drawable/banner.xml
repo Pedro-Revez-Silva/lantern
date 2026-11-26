@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android TV launcher banner (320x180dp): Lantern flame on the brand background. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp" android:height="180dp"
+    android:viewportWidth="320" android:viewportHeight="180">
+    <path android:fillColor="#191A1C" android:pathData="M0,0h320v180h-320z" />
+    <group android:translateX="112" android:translateY="42" android:scaleX="1.5" android:scaleY="1.5">
+        <path android:fillColor="#EFBA65"
+            android:pathData="M35,9c2,13 -16,17 -16,31a14,14 0,0 0,28 0c0,-9 -5,-16 -8,-19 0,9 -4,12 -8,14 4,-10 6,-17 4,-26Z" />
+    </group>
+</vector>

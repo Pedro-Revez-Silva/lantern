@@ -1,0 +1,17 @@
+{
+ "id": "372bf88c6a8e693a3ad6e3220458209a",
+ "channelId": "tv-eb4785eacea0254090a544f9",
+ "streamUrl": "/api/tv/stream/tv-eb4785eacea0254090a544f9?profile=44c46bab8ca4b32dd1be062d2c316e08&session=372bf88c6a8e693a3ad6e3220458209a",
+ "leaseSeconds": 45,
+ "timeshift": {
+  "available": true,
+  "reason": null,
+  "message": null,
+  "maximumSeconds": 60,
+  "window": {
+   "oldest": 0,
+   "live": 36
+  },
+  "view": null
+ }
+}

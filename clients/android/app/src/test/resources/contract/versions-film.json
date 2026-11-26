@@ -1,0 +1,42 @@
+{
+  "titleId": "film",
+  "episodeId": null,
+  "itemId": "film",
+  "versions": [
+    {
+      "fileId": "film-a",
+      "sourceKind": "file",
+      "segmentId": null,
+      "versionKey": "file:film-a",
+      "allowedModes": ["auto", "direct", "remux"],
+      "range": null,
+      "ordinal": 1,
+      "label": null,
+      "edition": null,
+      "note": null,
+      "reviewed": false,
+      "displayName": "Version 1",
+      "isDefault": true,
+      "selected": true,
+      "duration": 20,
+      "resolution": "360p",
+      "container": "MP4",
+      "sizeBytes": 376364,
+      "containerSizeBytes": null,
+      "origin": "library",
+      "libraryName": null,
+      "subtitles": [],
+      "resume": {
+        "position": 0,
+        "duration": 0,
+        "completed": false,
+        "basis": "none"
+      }
+    }
+  ],
+  "defaultFileId": "film-a",
+  "selectedFileId": "film-a",
+  "defaultVersionKey": "file:film-a",
+  "selectedVersionKey": "file:film-a",
+  "selectionUnavailable": false
+}

@@ -40,6 +40,58 @@ function due(store: Store) {
 function job(store: Store) {
   return store.one("SELECT * FROM background_jobs WHERE kind='acquire' AND target='sintel'")!
 }
+test('job history pages by stable identity with scoped filters, bounded responses and manager checks', async (t) => {
+  const f = await setup(t)
+  for (let i = 1; i <= 205; i++)
+    f.store.run(
+      "INSERT INTO background_jobs (id,kind,target,signature,state,updated_at) VALUES (?,'library',?,'fixture',?,1000)",
+      i.toString(16).padStart(32, '0'),
+      'page-' + i,
+      i % 2 ? 'completed' : 'cancelled',
+    )
+  const first = automationStatus(f.store, f.pedro, { limit: '50' })
+  assert.equal(first.jobs.length, 50)
+  assert.ok(first.nextCursor)
+  f.store.run(
+    "INSERT INTO background_jobs (id,kind,target,signature,state,updated_at) VALUES (?,'library','new-job','fixture','completed',2000)",
+    'f'.repeat(32),
+  )
+  const all = first.jobs.map((job) => job.id)
+  let cursor: string | null = first.nextCursor
+  while (cursor) {
+    const page = automationStatus(f.store, f.pedro, { limit: '50', cursor })
+    all.push(...page.jobs.map((job) => job.id))
+    cursor = page.nextCursor
+  }
+  assert.equal(all.length, 205)
+  assert.equal(new Set(all).size, 205)
+  assert.equal(all.includes('f'.repeat(32)), false)
+  assert.throws(
+    () => automationStatus(f.store, f.pedro, { cursor: first.nextCursor!, state: 'completed' }),
+    /cursor/,
+  )
+  assert.throws(
+    () => automationStatus(f.store, f.sofia, { cursor: first.nextCursor! }),
+    /household owner/,
+  )
+  const invalid: Record<string, string>[] = [
+    { limit: '101' },
+    { limit: '0' },
+    { kind: 'unknown' },
+    { state: 'unknown' },
+    { cursor: '../bad' },
+  ]
+  for (const filters of invalid) assert.throws(() => automationStatus(f.store, f.pedro, filters))
+  const filtered = await handleRequest(
+    f.store,
+    f.req('manage/automation?kind=library&state=completed&limit=5'),
+  )
+  assert.equal(filtered.status, 200)
+  const response = await filtered.json()
+  assert.equal(response.jobs.length, 5)
+  assert.ok(response.jobs.every((job: { state: string }) => job.state === 'completed'))
+  assert.ok(response.nextCursor)
+})
 
 test('approved requests download, reconcile, validate and import without a browser poll', async (t) => {
   const { store, pedro, state, root, worker } = await setup(t)

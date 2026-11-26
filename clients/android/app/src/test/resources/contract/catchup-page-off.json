@@ -1,0 +1,14 @@
+{
+ "protocol": 1,
+ "channelId": "tv-042887dd2bf9cfee8f7a418c",
+ "status": {
+  "protocol": 1,
+  "available": false,
+  "reason": "off",
+  "message": "Catch-up is not turned on for this server.",
+  "windowHours": 0
+ },
+ "serverTime": "2026-11-10T05:28:42.072Z",
+ "programmes": [],
+ "next": null
+}

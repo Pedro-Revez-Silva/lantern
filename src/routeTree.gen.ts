@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as UserViewsRouteImport } from './routes/UserViews'
 import { Route as AccountsRouteImport } from './routes/accounts'
 import { Route as ActivityRouteImport } from './routes/activity'
 import { Route as BrowseRouteImport } from './routes/browse'
@@ -24,7 +25,24 @@ import { Route as RequestsRouteImport } from './routes/requests'
 import { Route as SigninRouteImport } from './routes/signin'
 import { Route as TvRouteImport } from './routes/tv'
 import { Route as TvSettingsRouteImport } from './routes/tv-settings'
+import { Route as AuthSplatRouteImport } from './routes/Auth.$'
+import { Route as BrandingSplatRouteImport } from './routes/Branding.$'
+import { Route as DisplayPreferencesSplatRouteImport } from './routes/DisplayPreferences.$'
+import { Route as ItemsSplatRouteImport } from './routes/Items.$'
+import { Route as MediaSegmentsSplatRouteImport } from './routes/MediaSegments.$'
+import { Route as PlaybackBitrateTestRouteImport } from './routes/Playback.BitrateTest'
+import { Route as PlaylistsSplatRouteImport } from './routes/Playlists.$'
+import { Route as QuickConnectSplatRouteImport } from './routes/QuickConnect.$'
+import { Route as SessionsSplatRouteImport } from './routes/Sessions.$'
+import { Route as ShowsSplatRouteImport } from './routes/Shows.$'
+import { Route as SystemSplatRouteImport } from './routes/System.$'
+import { Route as UserFavoriteItemsSplatRouteImport } from './routes/UserFavoriteItems.$'
+import { Route as UserItemsSplatRouteImport } from './routes/UserItems.$'
+import { Route as UserPlayedItemsSplatRouteImport } from './routes/UserPlayedItems.$'
+import { Route as UsersSplatRouteImport } from './routes/Users.$'
+import { Route as VideosSplatRouteImport } from './routes/Videos.$'
 import { Route as ApiSplatRouteImport } from './routes/api.$'
+import { Route as JellyfinSplatRouteImport } from './routes/jellyfin.$'
 import { Route as LiveIdRouteImport } from './routes/live.$id'
 import { Route as RecordingIdRouteImport } from './routes/recording.$id'
 import { Route as RequestIdRouteImport } from './routes/request.$id'
@@ -34,6 +52,11 @@ import { Route as WatchIdRouteImport } from './routes/watch.$id'
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const UserViewsRoute = UserViewsRouteImport.update({
+  id: '/UserViews',
+  path: '/UserViews',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AccountsRoute = AccountsRouteImport.update({
@@ -106,9 +129,94 @@ const TvSettingsRoute = TvSettingsRouteImport.update({
   path: '/tv-settings',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AuthSplatRoute = AuthSplatRouteImport.update({
+  id: '/Auth/$',
+  path: '/Auth/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BrandingSplatRoute = BrandingSplatRouteImport.update({
+  id: '/Branding/$',
+  path: '/Branding/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DisplayPreferencesSplatRoute = DisplayPreferencesSplatRouteImport.update({
+  id: '/DisplayPreferences/$',
+  path: '/DisplayPreferences/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ItemsSplatRoute = ItemsSplatRouteImport.update({
+  id: '/Items/$',
+  path: '/Items/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MediaSegmentsSplatRoute = MediaSegmentsSplatRouteImport.update({
+  id: '/MediaSegments/$',
+  path: '/MediaSegments/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PlaybackBitrateTestRoute = PlaybackBitrateTestRouteImport.update({
+  id: '/Playback/BitrateTest',
+  path: '/Playback/BitrateTest',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PlaylistsSplatRoute = PlaylistsSplatRouteImport.update({
+  id: '/Playlists/$',
+  path: '/Playlists/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const QuickConnectSplatRoute = QuickConnectSplatRouteImport.update({
+  id: '/QuickConnect/$',
+  path: '/QuickConnect/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SessionsSplatRoute = SessionsSplatRouteImport.update({
+  id: '/Sessions/$',
+  path: '/Sessions/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ShowsSplatRoute = ShowsSplatRouteImport.update({
+  id: '/Shows/$',
+  path: '/Shows/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SystemSplatRoute = SystemSplatRouteImport.update({
+  id: '/System/$',
+  path: '/System/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const UserFavoriteItemsSplatRoute = UserFavoriteItemsSplatRouteImport.update({
+  id: '/UserFavoriteItems/$',
+  path: '/UserFavoriteItems/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const UserItemsSplatRoute = UserItemsSplatRouteImport.update({
+  id: '/UserItems/$',
+  path: '/UserItems/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const UserPlayedItemsSplatRoute = UserPlayedItemsSplatRouteImport.update({
+  id: '/UserPlayedItems/$',
+  path: '/UserPlayedItems/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const UsersSplatRoute = UsersSplatRouteImport.update({
+  id: '/Users/$',
+  path: '/Users/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const VideosSplatRoute = VideosSplatRouteImport.update({
+  id: '/Videos/$',
+  path: '/Videos/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiSplatRoute = ApiSplatRouteImport.update({
   id: '/api/$',
   path: '/api/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const JellyfinSplatRoute = JellyfinSplatRouteImport.update({
+  id: '/jellyfin/$',
+  path: '/jellyfin/$',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LiveIdRoute = LiveIdRouteImport.update({
@@ -139,6 +247,7 @@ const WatchIdRoute = WatchIdRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/UserViews': typeof UserViewsRoute
   '/accounts': typeof AccountsRoute
   '/activity': typeof ActivityRoute
   '/browse': typeof BrowseRoute
@@ -153,7 +262,24 @@ export interface FileRoutesByFullPath {
   '/signin': typeof SigninRoute
   '/tv': typeof TvRoute
   '/tv-settings': typeof TvSettingsRoute
+  '/Auth/$': typeof AuthSplatRoute
+  '/Branding/$': typeof BrandingSplatRoute
+  '/DisplayPreferences/$': typeof DisplayPreferencesSplatRoute
+  '/Items/$': typeof ItemsSplatRoute
+  '/MediaSegments/$': typeof MediaSegmentsSplatRoute
+  '/Playback/BitrateTest': typeof PlaybackBitrateTestRoute
+  '/Playlists/$': typeof PlaylistsSplatRoute
+  '/QuickConnect/$': typeof QuickConnectSplatRoute
+  '/Sessions/$': typeof SessionsSplatRoute
+  '/Shows/$': typeof ShowsSplatRoute
+  '/System/$': typeof SystemSplatRoute
+  '/UserFavoriteItems/$': typeof UserFavoriteItemsSplatRoute
+  '/UserItems/$': typeof UserItemsSplatRoute
+  '/UserPlayedItems/$': typeof UserPlayedItemsSplatRoute
+  '/Users/$': typeof UsersSplatRoute
+  '/Videos/$': typeof VideosSplatRoute
   '/api/$': typeof ApiSplatRoute
+  '/jellyfin/$': typeof JellyfinSplatRoute
   '/live/$id': typeof LiveIdRoute
   '/recording/$id': typeof RecordingIdRoute
   '/request/$id': typeof RequestIdRoute
@@ -162,6 +288,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/UserViews': typeof UserViewsRoute
   '/accounts': typeof AccountsRoute
   '/activity': typeof ActivityRoute
   '/browse': typeof BrowseRoute
@@ -176,7 +303,24 @@ export interface FileRoutesByTo {
   '/signin': typeof SigninRoute
   '/tv': typeof TvRoute
   '/tv-settings': typeof TvSettingsRoute
+  '/Auth/$': typeof AuthSplatRoute
+  '/Branding/$': typeof BrandingSplatRoute
+  '/DisplayPreferences/$': typeof DisplayPreferencesSplatRoute
+  '/Items/$': typeof ItemsSplatRoute
+  '/MediaSegments/$': typeof MediaSegmentsSplatRoute
+  '/Playback/BitrateTest': typeof PlaybackBitrateTestRoute
+  '/Playlists/$': typeof PlaylistsSplatRoute
+  '/QuickConnect/$': typeof QuickConnectSplatRoute
+  '/Sessions/$': typeof SessionsSplatRoute
+  '/Shows/$': typeof ShowsSplatRoute
+  '/System/$': typeof SystemSplatRoute
+  '/UserFavoriteItems/$': typeof UserFavoriteItemsSplatRoute
+  '/UserItems/$': typeof UserItemsSplatRoute
+  '/UserPlayedItems/$': typeof UserPlayedItemsSplatRoute
+  '/Users/$': typeof UsersSplatRoute
+  '/Videos/$': typeof VideosSplatRoute
   '/api/$': typeof ApiSplatRoute
+  '/jellyfin/$': typeof JellyfinSplatRoute
   '/live/$id': typeof LiveIdRoute
   '/recording/$id': typeof RecordingIdRoute
   '/request/$id': typeof RequestIdRoute
@@ -186,6 +330,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/UserViews': typeof UserViewsRoute
   '/accounts': typeof AccountsRoute
   '/activity': typeof ActivityRoute
   '/browse': typeof BrowseRoute
@@ -200,7 +345,24 @@ export interface FileRoutesById {
   '/signin': typeof SigninRoute
   '/tv': typeof TvRoute
   '/tv-settings': typeof TvSettingsRoute
+  '/Auth/$': typeof AuthSplatRoute
+  '/Branding/$': typeof BrandingSplatRoute
+  '/DisplayPreferences/$': typeof DisplayPreferencesSplatRoute
+  '/Items/$': typeof ItemsSplatRoute
+  '/MediaSegments/$': typeof MediaSegmentsSplatRoute
+  '/Playback/BitrateTest': typeof PlaybackBitrateTestRoute
+  '/Playlists/$': typeof PlaylistsSplatRoute
+  '/QuickConnect/$': typeof QuickConnectSplatRoute
+  '/Sessions/$': typeof SessionsSplatRoute
+  '/Shows/$': typeof ShowsSplatRoute
+  '/System/$': typeof SystemSplatRoute
+  '/UserFavoriteItems/$': typeof UserFavoriteItemsSplatRoute
+  '/UserItems/$': typeof UserItemsSplatRoute
+  '/UserPlayedItems/$': typeof UserPlayedItemsSplatRoute
+  '/Users/$': typeof UsersSplatRoute
+  '/Videos/$': typeof VideosSplatRoute
   '/api/$': typeof ApiSplatRoute
+  '/jellyfin/$': typeof JellyfinSplatRoute
   '/live/$id': typeof LiveIdRoute
   '/recording/$id': typeof RecordingIdRoute
   '/request/$id': typeof RequestIdRoute
@@ -211,6 +373,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/UserViews'
     | '/accounts'
     | '/activity'
     | '/browse'
@@ -225,7 +388,24 @@ export interface FileRouteTypes {
     | '/signin'
     | '/tv'
     | '/tv-settings'
+    | '/Auth/$'
+    | '/Branding/$'
+    | '/DisplayPreferences/$'
+    | '/Items/$'
+    | '/MediaSegments/$'
+    | '/Playback/BitrateTest'
+    | '/Playlists/$'
+    | '/QuickConnect/$'
+    | '/Sessions/$'
+    | '/Shows/$'
+    | '/System/$'
+    | '/UserFavoriteItems/$'
+    | '/UserItems/$'
+    | '/UserPlayedItems/$'
+    | '/Users/$'
+    | '/Videos/$'
     | '/api/$'
+    | '/jellyfin/$'
     | '/live/$id'
     | '/recording/$id'
     | '/request/$id'
@@ -234,6 +414,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/UserViews'
     | '/accounts'
     | '/activity'
     | '/browse'
@@ -248,7 +429,24 @@ export interface FileRouteTypes {
     | '/signin'
     | '/tv'
     | '/tv-settings'
+    | '/Auth/$'
+    | '/Branding/$'
+    | '/DisplayPreferences/$'
+    | '/Items/$'
+    | '/MediaSegments/$'
+    | '/Playback/BitrateTest'
+    | '/Playlists/$'
+    | '/QuickConnect/$'
+    | '/Sessions/$'
+    | '/Shows/$'
+    | '/System/$'
+    | '/UserFavoriteItems/$'
+    | '/UserItems/$'
+    | '/UserPlayedItems/$'
+    | '/Users/$'
+    | '/Videos/$'
     | '/api/$'
+    | '/jellyfin/$'
     | '/live/$id'
     | '/recording/$id'
     | '/request/$id'
@@ -257,6 +455,7 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/UserViews'
     | '/accounts'
     | '/activity'
     | '/browse'
@@ -271,7 +470,24 @@ export interface FileRouteTypes {
     | '/signin'
     | '/tv'
     | '/tv-settings'
+    | '/Auth/$'
+    | '/Branding/$'
+    | '/DisplayPreferences/$'
+    | '/Items/$'
+    | '/MediaSegments/$'
+    | '/Playback/BitrateTest'
+    | '/Playlists/$'
+    | '/QuickConnect/$'
+    | '/Sessions/$'
+    | '/Shows/$'
+    | '/System/$'
+    | '/UserFavoriteItems/$'
+    | '/UserItems/$'
+    | '/UserPlayedItems/$'
+    | '/Users/$'
+    | '/Videos/$'
     | '/api/$'
+    | '/jellyfin/$'
     | '/live/$id'
     | '/recording/$id'
     | '/request/$id'
@@ -281,6 +497,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  UserViewsRoute: typeof UserViewsRoute
   AccountsRoute: typeof AccountsRoute
   ActivityRoute: typeof ActivityRoute
   BrowseRoute: typeof BrowseRoute
@@ -295,7 +512,24 @@ export interface RootRouteChildren {
   SigninRoute: typeof SigninRoute
   TvRoute: typeof TvRoute
   TvSettingsRoute: typeof TvSettingsRoute
+  AuthSplatRoute: typeof AuthSplatRoute
+  BrandingSplatRoute: typeof BrandingSplatRoute
+  DisplayPreferencesSplatRoute: typeof DisplayPreferencesSplatRoute
+  ItemsSplatRoute: typeof ItemsSplatRoute
+  MediaSegmentsSplatRoute: typeof MediaSegmentsSplatRoute
+  PlaybackBitrateTestRoute: typeof PlaybackBitrateTestRoute
+  PlaylistsSplatRoute: typeof PlaylistsSplatRoute
+  QuickConnectSplatRoute: typeof QuickConnectSplatRoute
+  SessionsSplatRoute: typeof SessionsSplatRoute
+  ShowsSplatRoute: typeof ShowsSplatRoute
+  SystemSplatRoute: typeof SystemSplatRoute
+  UserFavoriteItemsSplatRoute: typeof UserFavoriteItemsSplatRoute
+  UserItemsSplatRoute: typeof UserItemsSplatRoute
+  UserPlayedItemsSplatRoute: typeof UserPlayedItemsSplatRoute
+  UsersSplatRoute: typeof UsersSplatRoute
+  VideosSplatRoute: typeof VideosSplatRoute
   ApiSplatRoute: typeof ApiSplatRoute
+  JellyfinSplatRoute: typeof JellyfinSplatRoute
   LiveIdRoute: typeof LiveIdRoute
   RecordingIdRoute: typeof RecordingIdRoute
   RequestIdRoute: typeof RequestIdRoute
@@ -310,6 +544,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/UserViews': {
+      id: '/UserViews'
+      path: '/UserViews'
+      fullPath: '/UserViews'
+      preLoaderRoute: typeof UserViewsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/accounts': {
@@ -410,11 +651,130 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TvSettingsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/Auth/$': {
+      id: '/Auth/$'
+      path: '/Auth/$'
+      fullPath: '/Auth/$'
+      preLoaderRoute: typeof AuthSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/Branding/$': {
+      id: '/Branding/$'
+      path: '/Branding/$'
+      fullPath: '/Branding/$'
+      preLoaderRoute: typeof BrandingSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/DisplayPreferences/$': {
+      id: '/DisplayPreferences/$'
+      path: '/DisplayPreferences/$'
+      fullPath: '/DisplayPreferences/$'
+      preLoaderRoute: typeof DisplayPreferencesSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/Items/$': {
+      id: '/Items/$'
+      path: '/Items/$'
+      fullPath: '/Items/$'
+      preLoaderRoute: typeof ItemsSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/MediaSegments/$': {
+      id: '/MediaSegments/$'
+      path: '/MediaSegments/$'
+      fullPath: '/MediaSegments/$'
+      preLoaderRoute: typeof MediaSegmentsSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/Playback/BitrateTest': {
+      id: '/Playback/BitrateTest'
+      path: '/Playback/BitrateTest'
+      fullPath: '/Playback/BitrateTest'
+      preLoaderRoute: typeof PlaybackBitrateTestRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/Playlists/$': {
+      id: '/Playlists/$'
+      path: '/Playlists/$'
+      fullPath: '/Playlists/$'
+      preLoaderRoute: typeof PlaylistsSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/QuickConnect/$': {
+      id: '/QuickConnect/$'
+      path: '/QuickConnect/$'
+      fullPath: '/QuickConnect/$'
+      preLoaderRoute: typeof QuickConnectSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/Sessions/$': {
+      id: '/Sessions/$'
+      path: '/Sessions/$'
+      fullPath: '/Sessions/$'
+      preLoaderRoute: typeof SessionsSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/Shows/$': {
+      id: '/Shows/$'
+      path: '/Shows/$'
+      fullPath: '/Shows/$'
+      preLoaderRoute: typeof ShowsSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/System/$': {
+      id: '/System/$'
+      path: '/System/$'
+      fullPath: '/System/$'
+      preLoaderRoute: typeof SystemSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/UserFavoriteItems/$': {
+      id: '/UserFavoriteItems/$'
+      path: '/UserFavoriteItems/$'
+      fullPath: '/UserFavoriteItems/$'
+      preLoaderRoute: typeof UserFavoriteItemsSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/UserItems/$': {
+      id: '/UserItems/$'
+      path: '/UserItems/$'
+      fullPath: '/UserItems/$'
+      preLoaderRoute: typeof UserItemsSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/UserPlayedItems/$': {
+      id: '/UserPlayedItems/$'
+      path: '/UserPlayedItems/$'
+      fullPath: '/UserPlayedItems/$'
+      preLoaderRoute: typeof UserPlayedItemsSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/Users/$': {
+      id: '/Users/$'
+      path: '/Users/$'
+      fullPath: '/Users/$'
+      preLoaderRoute: typeof UsersSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/Videos/$': {
+      id: '/Videos/$'
+      path: '/Videos/$'
+      fullPath: '/Videos/$'
+      preLoaderRoute: typeof VideosSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/$': {
       id: '/api/$'
       path: '/api/$'
       fullPath: '/api/$'
       preLoaderRoute: typeof ApiSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/jellyfin/$': {
+      id: '/jellyfin/$'
+      path: '/jellyfin/$'
+      fullPath: '/jellyfin/$'
+      preLoaderRoute: typeof JellyfinSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/live/$id': {
@@ -457,6 +817,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  UserViewsRoute: UserViewsRoute,
   AccountsRoute: AccountsRoute,
   ActivityRoute: ActivityRoute,
   BrowseRoute: BrowseRoute,
@@ -471,7 +832,24 @@ const rootRouteChildren: RootRouteChildren = {
   SigninRoute: SigninRoute,
   TvRoute: TvRoute,
   TvSettingsRoute: TvSettingsRoute,
+  AuthSplatRoute: AuthSplatRoute,
+  BrandingSplatRoute: BrandingSplatRoute,
+  DisplayPreferencesSplatRoute: DisplayPreferencesSplatRoute,
+  ItemsSplatRoute: ItemsSplatRoute,
+  MediaSegmentsSplatRoute: MediaSegmentsSplatRoute,
+  PlaybackBitrateTestRoute: PlaybackBitrateTestRoute,
+  PlaylistsSplatRoute: PlaylistsSplatRoute,
+  QuickConnectSplatRoute: QuickConnectSplatRoute,
+  SessionsSplatRoute: SessionsSplatRoute,
+  ShowsSplatRoute: ShowsSplatRoute,
+  SystemSplatRoute: SystemSplatRoute,
+  UserFavoriteItemsSplatRoute: UserFavoriteItemsSplatRoute,
+  UserItemsSplatRoute: UserItemsSplatRoute,
+  UserPlayedItemsSplatRoute: UserPlayedItemsSplatRoute,
+  UsersSplatRoute: UsersSplatRoute,
+  VideosSplatRoute: VideosSplatRoute,
   ApiSplatRoute: ApiSplatRoute,
+  JellyfinSplatRoute: JellyfinSplatRoute,
   LiveIdRoute: LiveIdRoute,
   RecordingIdRoute: RecordingIdRoute,
   RequestIdRoute: RequestIdRoute,

@@ -1,0 +1,50 @@
+{
+  "id": "add89b89aaf4ae763f3f9f069388865f",
+  "startTime": 0,
+  "frameRate": 12,
+  "fileId": "film-a",
+  "mode": "direct",
+  "url": "/api/playback/add89b89aaf4ae763f3f9f069388865f/original?profile=d3d4fd1049fefb3523185df866944446",
+  "duration": 20,
+  "width": 640,
+  "height": 360,
+  "audio": [
+    {
+      "id": "embedded-1",
+      "index": 1,
+      "language": "en",
+      "label": "EN · aac · 1 channels",
+      "role": "main",
+      "codec": "aac",
+      "supported": true
+    },
+    {
+      "id": "embedded-2",
+      "index": 2,
+      "language": "pt",
+      "label": "PT · aac · 1 channels",
+      "role": "main",
+      "codec": "aac",
+      "supported": true
+    }
+  ],
+  "selectedAudio": 1,
+  "subtitles": [],
+  "burnInSubtitleTrack": null,
+  "burnInSubtitleMode": null,
+  "levels": [],
+  "sourceCodec": "h264",
+  "hdr": false,
+  "expiresAt": 1794256552764,
+  "mediaOwnership": {
+    "protocol": 1,
+    "state": "offered",
+    "heartbeatSeconds": 15
+  },
+  "capabilities": {
+    "contract": "lantern-vod-capabilities-1",
+    "output": "direct",
+    "state": "not-checked",
+    "reason": "codec-string-unknown"
+  }
+}

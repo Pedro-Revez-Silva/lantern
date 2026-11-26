@@ -1,0 +1,102 @@
+{
+  "id": "library-9e03f16aad1848ff727c9832",
+  "name": "Gamma",
+  "kind": "series",
+  "year": 0,
+  "overview": "Discovered in your media library. Metadata and age classification can be added by the administrator.",
+  "genres": [],
+  "ageRating": 12,
+  "duration": 3,
+  "poster": "",
+  "backdrop": "",
+  "available": true,
+  "fileId": "file-408928e9b601e0315519756d",
+  "playable": {
+    "kind": "file",
+    "fileId": "file-408928e9b601e0315519756d",
+    "segmentId": null,
+    "versionKey": "file:file-408928e9b601e0315519756d",
+    "duration": 3
+  },
+  "resolution": "90p",
+  "requested": false,
+  "playEpisodeId": "library-9e03f16aad1848ff727c9832-s1e1",
+  "playSeason": 1,
+  "playbackAction": "start",
+  "requestEpisodeId": null,
+  "requestCompleted": null,
+  "requestAvailability": null,
+  "inList": false,
+  "favorite": false,
+  "progress": 0,
+  "position": 0,
+  "completed": false,
+  "subtitles": [],
+  "sample": false,
+  "episodes": [
+    {
+      "id": "library-9e03f16aad1848ff727c9832-s1e1",
+      "name": "Episode 1",
+      "season": 1,
+      "number": 1,
+      "fileId": "file-408928e9b601e0315519756d",
+      "playable": {
+        "kind": "file",
+        "fileId": "file-408928e9b601e0315519756d",
+        "segmentId": null,
+        "versionKey": "file:file-408928e9b601e0315519756d",
+        "duration": 3
+      },
+      "duration": 3,
+      "position": 0,
+      "completed": false,
+      "subtitles": []
+    },
+    {
+      "id": "library-9e03f16aad1848ff727c9832-s1e2",
+      "name": "Episode 2",
+      "season": 1,
+      "number": 2,
+      "fileId": "file-bb7ae009844d8ca679d4a036",
+      "playable": {
+        "kind": "file",
+        "fileId": "file-bb7ae009844d8ca679d4a036",
+        "segmentId": null,
+        "versionKey": "file:file-bb7ae009844d8ca679d4a036",
+        "duration": 3
+      },
+      "duration": 3,
+      "position": 0,
+      "completed": false,
+      "subtitles": []
+    },
+    {
+      "id": "library-9e03f16aad1848ff727c9832-s1e3",
+      "name": "Episode 3",
+      "season": 1,
+      "number": 3,
+      "fileId": null,
+      "playable": {
+        "kind": "parts",
+        "fileId": "file-8ddb41a1a3b813b552f78ad3",
+        "segmentId": null,
+        "partsId": "66f57e006a6ee8584658e601e362d6b9",
+        "versionKey": "parts:66f57e006a6ee8584658e601e362d6b9",
+        "duration": 8
+      },
+      "duration": 8,
+      "position": 0,
+      "completed": false,
+      "subtitles": []
+    }
+  ],
+  "seasons": [
+    {
+      "number": 1,
+      "name": "Season 1",
+      "episodeCount": 3,
+      "loaded": true
+    }
+  ],
+  "metadata": null
+}

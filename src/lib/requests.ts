@@ -1,8 +1,9 @@
+import { isPlayable } from './combined-episodes.ts'
 import type { RequestEvent, RequestItem, RequestStatus } from './types'
 export function requestEpisode(request: RequestItem) {
   if (request.title.kind !== 'series') return undefined
   const available = request.title.episodes.filter(
-    (e) => e.fileId && (request.seasons == null || request.seasons.includes(e.season)),
+    (e) => isPlayable(e) && (request.seasons == null || request.seasons.includes(e.season)),
   )
   const selected = available.find((e) => e.id === request.title.requestEpisodeId)
   if (selected) return selected.id

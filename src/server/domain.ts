@@ -1,7 +1,17 @@
+import type { RecommendationSignal } from '../lib/collections.ts'
 import { readableMedia } from './media-paths.ts'
+import { ensureLibrarySchema, libraryTitleIds, resolveLibraries } from './library-sources.ts'
 import { acquisitionMissing } from './acquisition-config.ts'
 import { recordViewing } from './history.ts'
+import { metadataRecord } from './metadata-record.ts'
 import { completeSeriesScope, selectSeriesEpisode } from '../lib/series.ts'
+import { episodePlayables, wholeFileAllowed } from './episode-segments.ts'
+import {
+  effectiveUpgradedFile,
+  preferUpgraded,
+  promotionsFor,
+} from './acquisition-upgrade-defaults.ts'
+import { fileVersionKey, isPlayable, type Playable } from '../lib/combined-episodes.ts'
 import { attachGrant } from './sessions.ts'
 import type {
   Account,
@@ -15,10 +25,34 @@ import type {
   RequestStatus,
   Title,
   Season,
+  CatalogueCard,
+  CataloguePage,
   ManagedRequest,
   RequestHousehold,
+  LibraryState,
 } from '../lib/types.ts'
 import { Store, type Row, checkPassword, digest, fail, hashPassword, id } from './store.ts'
+import { claimPendingActivation } from './jellyfin-migration-users.ts'
+import { legacySourceIdentity } from './legacy-sign-in.ts'
+import { identityProviderBootstrap } from './identity-provider.ts'
+import { quickConnectAvailable } from './jellyfin-compat/auth.ts'
+import { migrationCaptions } from './jellyfin-migration-presentation.ts'
+import {
+  allowedLibraryIds,
+  fileLibraryAllowed,
+  libraryHidden,
+  libraryScopeSql,
+  playableLibraryAllowed,
+  titleLibraryHidden,
+  withLibraryScope,
+} from './library-access.ts'
+import {
+  importHoldFor,
+  recentRequestTitles,
+  releaseImportHoldOnApproval,
+} from './request-import-holds.ts'
+import { exactIdentities, oneCardPerIdentity } from './title-identity.ts'
+import { arrRequestStage } from './arr-fence.ts'
 
 export function profileDto(row: Row): Profile {
   const ageLimit =
@@ -35,6 +69,9 @@ export function profileDto(row: Row): Profile {
     avatar: row.avatar,
     ageLimit,
     canRequest: Boolean(row.can_request && row.account_can_request),
+    canRecord: Boolean(
+      row.can_record && row.account_can_record && row.account_id !== 'demo-household',
+    ),
     locked: Boolean(row.pin),
     isManager: Boolean(row.is_manager),
   }
@@ -42,14 +79,14 @@ export function profileDto(row: Row): Profile {
 export function profiles(store: Store, device: string) {
   return store
     .all(
-      `SELECT p.*, a.name account_name, a.age_limit account_age_limit, a.can_request account_can_request FROM profiles p
+      `SELECT p.*, a.name account_name, a.age_limit account_age_limit, a.can_request account_can_request,a.can_record account_can_record FROM profiles p
     JOIN accounts a ON a.id=p.account_id JOIN account_sessions da ON da.account_id=a.id JOIN devices d ON d.token=da.device_token WHERE da.device_token=? AND (?=1 OR a.id<>'demo-household') AND a.disabled=0 AND p.disabled=0 AND da.expires_at>? AND d.expires_at>? ORDER BY a.created_at,p.rowid`,
       device,
       store.options.demo ? 1 : 0,
       Date.now(),
       Date.now(),
     )
-    .map(profileDto)
+    .map((row) => withLibraryScope(store, profileDto(row)))
 }
 export function active(store: Store, device: string | null): Profile {
   if (!device) return fail(401, 'Sign in to continue.')
@@ -103,6 +140,7 @@ export function bootstrap(store: Store, device: string | null): Bootstrap {
               store.options.allowDemoAcquisition),
           ),
           canRequest: Boolean(a.can_request),
+          canRecord: Boolean(a.can_record && a.id !== 'demo-household'),
           ageLimit: a.age_limit,
         }))
     : []
@@ -119,6 +157,8 @@ export function bootstrap(store: Store, device: string | null): Bootstrap {
     recordingsConfigured: Boolean(store.options.recordingsRoot),
     acquisition: acquisitionMissing(store.options).length === 0,
     allowSignup: Boolean(store.options.allowSignup),
+    identityProvider: identityProviderBootstrap(store),
+    jellyfinQuickConnect: quickConnectAvailable(store),
   }
 }
 export function attachAccount(store: Store, device: string, accountId: string) {
@@ -136,12 +176,14 @@ export async function createAccount(
   password: string,
   name: string,
   externalId: string | null = null,
+  guard?: { check: () => void; bind: (ownerProfileId: string) => void },
 ) {
   const normalized = username.normalize('NFKC').trim().toLowerCase()
   if (store.one('SELECT id FROM accounts WHERE username=?', normalized))
     fail(409, 'That username already exists.')
   const hash = await hashPassword(password)
   return store.transaction(() => {
+    guard?.check()
     const accountId = id()
     const profileId = id()
     const firstAccount = !store.one(
@@ -163,6 +205,7 @@ export async function createAccount(
       name,
       'amber',
     )
+    guard?.bind(profileId)
     return accountId
   })
 }
@@ -177,6 +220,8 @@ export async function authenticate(
   if (existing) {
     if (existing.disabled || (existing.id === 'demo-household' && !store.options.demo))
       return fail(401, 'The username or password is incorrect.')
+    const claimed = await claimPendingActivation(store, existing, password)
+    if (claimed) return claimed
     if (!(await checkPassword(password, existing.password)))
       return fail(401, 'The username or password is incorrect.')
     const live = store.one('SELECT password,disabled FROM accounts WHERE id=?', existing.id)
@@ -223,12 +268,14 @@ export async function authenticate(
   const linked = store.one('SELECT id FROM accounts WHERE external_id=?', externalId)
   if (linked)
     return fail(409, 'This Jellyfin account was already migrated. Use its Lantern username.')
+  const identity = legacySourceIdentity(store, result, externalId)
   const accountId = await createAccount(
     store,
     normalized,
     password,
     result.User.Name || username,
     externalId,
+    identity,
   )
   const migrated = store.one('SELECT password FROM accounts WHERE id=?', accountId)!
   if (!(await checkPassword(password, migrated.password)))
@@ -258,11 +305,14 @@ export async function selectProfile(store: Store, device: string, profileId: str
 }
 
 export function visible(profile: Profile, row: Row) {
-  return profile.ageLimit == null || (row.age_rating != null && row.age_rating <= profile.ageLimit)
+  return (
+    (profile.ageLimit == null || (row.age_rating != null && row.age_rating <= profile.ageLimit)) &&
+    !libraryHidden(profile, row)
+  )
 }
 export function titleRow(store: Store, profile: Profile, titleId: string) {
   const row = store.one('SELECT * FROM titles WHERE id=?', titleId)
-  if (!row || !visible(profile, row))
+  if (!row || !visible(profile, row) || titleLibraryHidden(store, profile, row.id))
     return fail(404, 'This title is not available for this profile.')
   return row
 }
@@ -272,11 +322,52 @@ function captions(store: Store, fileId: string | null) {
     .all('SELECT id,language,label,path FROM subtitles WHERE file_id=?', fileId)
     .filter((s) => readableMedia(store, s.path))
     .map(({ id, language, label }) => ({ id, language, label }))
+    .concat(migrationCaptions(store, fileId))
 }
+const playableOf = (value: (Playable & { order?: number; ordinal?: number }) | undefined) =>
+  value
+    ? {
+        kind: value.kind,
+        fileId: value.fileId,
+        segmentId: value.segmentId,
+        ...(value.partsId ? { partsId: value.partsId } : {}),
+        versionKey: value.versionKey,
+        duration: value.duration,
+      }
+    : null
 export function titleDto(store: Store, profile: Profile, row: Row): Title {
-  const files = store
-    .all('SELECT * FROM files WHERE title_id=? AND present=1 ORDER BY rowid', row.id)
-    .filter((f) => readableMedia(store, f.path))
+  const readable = store
+    .all('SELECT rowid,* FROM files WHERE title_id=? AND present=1 ORDER BY rowid', row.id)
+    .filter((f) => readableMedia(store, f.path) && fileLibraryAllowed(store, profile, f))
+  // One shared resolver: whole files and valid reviewed ranges. A registered
+  // combined file is never itself a playable file (episode-segments.ts).
+  const playables = row.kind === 'series' ? episodePlayables(store, row.id, readable) : null
+  for (const [episodeId, list] of playables ?? [])
+    playables!.set(
+      episodeId,
+      list.filter((playable) => playableLibraryAllowed(store, profile, playable)),
+    )
+  let files = readable.filter((f) => wholeFileAllowed(store, f.id, f.path))
+  // A reviewed upgrade leads its own item for new starts; a profile part-way
+  // through the former source keeps it (acquisition-upgrade-defaults.ts).
+  // Titles without promotions keep catalogue order exactly.
+  const promotions = promotionsFor(store, row.id)
+  if (promotions.length) {
+    const items = [...new Set(promotions.map((p) => p.episode_id ?? null))]
+    for (const episodeId of items) {
+      const own = files.filter((f) => (f.episode_id ?? null) === episodeId)
+      const ordered = preferUpgraded(promotions, episodeId, own, (f) => f.id)
+      const chosen =
+        effectiveUpgradedFile(store, profile.id, row.id, episodeId ?? row.id, ordered) ?? ordered[0]
+      if (!chosen) continue
+      files = [chosen, ...files.filter((f) => f !== chosen)]
+      const list = episodeId ? playables?.get(episodeId) : undefined
+      if (list) {
+        const index = list.findIndex((p) => p.kind === 'file' && p.fileId === chosen.id)
+        if (index > 0) list.unshift(...list.splice(index, 1))
+      }
+    }
+  }
   const states = store.all(
     'SELECT * FROM progress WHERE profile_id=? AND title_id=? ORDER BY activity_order DESC,updated_at DESC,rowid DESC',
     profile.id,
@@ -287,13 +378,15 @@ export function titleDto(store: Store, profile: Profile, row: Row): Title {
     .map((ep) => {
       const file = files.find((f) => f.episode_id === ep.id)
       const state = states.find((s) => s.item_id === ep.id)
+      const playable = playableOf(playables?.get(ep.id)?.[0])
       return {
         id: ep.id,
         name: ep.name,
         season: ep.season,
         number: ep.number,
         fileId: file?.id ?? null,
-        duration: file?.duration ?? 0,
+        playable,
+        duration: playable?.duration ?? file?.duration ?? 0,
         position: state?.position ?? 0,
         completed: Boolean(state?.completed),
         subtitles: captions(store, file?.id ?? null),
@@ -317,7 +410,10 @@ export function titleDto(store: Store, profile: Profile, row: Row): Title {
         loaded: stored ? Boolean(stored.loaded) && known >= stored.episode_count : true,
       }
     })
-  const metadata = store.one('SELECT details FROM title_metadata WHERE title_id=?', row.id)
+  const metadata = store.one(
+    'SELECT provider_id,details FROM title_metadata WHERE title_id=?',
+    row.id,
+  )
   const interest = store.one(
     `SELECT i.id,d.seasons FROM interests i LEFT JOIN request_decisions d ON d.interest_id=i.id WHERE i.profile_id=? AND i.title_id=? AND i.withdrawn=0`,
     profile.id,
@@ -337,8 +433,21 @@ export function titleDto(store: Store, profile: Profile, row: Row): Title {
     row.kind === 'series'
       ? states.find((s) => s.item_id === nextEpisode?.id)
       : states.find((s) => s.item_id === row.id)
-  const duration = file?.duration || row.duration
-  const available = row.kind === 'series' ? episodes.some((e) => e.fileId) : Boolean(file)
+  const playable =
+    row.kind === 'series'
+      ? (episodes.find((e) => e.id === nextEpisode?.id)?.playable ?? null)
+      : file
+        ? {
+            kind: 'file' as const,
+            fileId: file.id as string,
+            segmentId: null,
+            versionKey: fileVersionKey(file.id),
+            duration: Number(file.duration) || 0,
+          }
+        : null
+  const duration =
+    (row.kind === 'series' ? playable?.duration : 0) || file?.duration || row.duration
+  const available = row.kind === 'series' ? episodes.some(isPlayable) : Boolean(file)
   return {
     id: row.id,
     name: row.name,
@@ -352,6 +461,7 @@ export function titleDto(store: Store, profile: Profile, row: Row): Title {
     backdrop: row.backdrop,
     available,
     fileId: file?.id ?? null,
+    playable,
     resolution: file?.resolution ?? null,
     requested: Boolean(interest),
     playEpisodeId: row.kind === 'series' ? (nextEpisode?.id ?? null) : null,
@@ -389,6 +499,7 @@ export function titleDto(store: Store, profile: Profile, row: Row): Title {
         row.id,
       ),
     ),
+    ...personalTaste(store, profile.id, row.id),
     progress: state && state.duration > 0 ? Math.min(1, state.position / state.duration) : 0,
     position: state?.position ?? 0,
     completed:
@@ -399,8 +510,50 @@ export function titleDto(store: Store, profile: Profile, row: Row): Title {
     sample: Boolean(row.sample),
     episodes,
     seasons,
-    metadata: metadata ? JSON.parse(metadata.details) : null,
+    metadata: metadataRecord(metadata as { provider_id: unknown; details: unknown } | undefined),
+    library: libraryState(store, row, profile),
   }
+}
+export function personalTaste(store: Store, profileId: string, titleId: string) {
+  const favorite = !!store.one(
+    'SELECT 1 FROM favorites WHERE profile_id=? AND title_id=?',
+    profileId,
+    titleId,
+  )
+  const signal = (store.one(
+    'SELECT signal FROM recommendation_feedback WHERE profile_id=? AND title_id=?',
+    profileId,
+    titleId,
+  )?.signal ?? null) as RecommendationSignal
+  return { liked: favorite || signal === 'like', recommendationSignal: signal }
+}
+export function libraryState(store: Store, row: Row, profile?: Profile): LibraryState {
+  const scope = profile ? libraryScopeSql(store, profile, 'files') : { sql: '1', params: [] }
+  const files = store.all(
+    `SELECT DISTINCT episode_id FROM files WHERE title_id=? AND ${scope.sql}`,
+    row.id,
+    ...scope.params,
+  )
+  if (!files.length) return 'none'
+  if (row.kind !== 'series') return 'complete'
+  const withFiles = new Set(files.map((file) => file.episode_id).filter(Boolean))
+  const catalogued = store.all(
+    'SELECT id,season FROM episodes WHERE title_id=? AND season>0',
+    row.id,
+  )
+  const present = catalogued.filter((episode) => withFiles.has(episode.id))
+  const seasonsShort = store
+    .all(
+      'SELECT number,episode_count FROM title_seasons WHERE title_id=? AND number>0 AND episode_count>0',
+      row.id,
+    )
+    .some(
+      (season) =>
+        present.filter((episode) => episode.season === season.number).length < season.episode_count,
+    )
+  return present.length > 0 && present.length === catalogued.length && !seasonsShort
+    ? 'complete'
+    : 'partial'
 }
 export function scopeAvailability(
   kind: string,
@@ -419,53 +572,252 @@ export function scopeAvailability(
     known.every((s) => s.loaded) &&
     (seasons == null || seasons.every((n) => known.some((s) => s.number === n))) &&
     relevant.length >= expected &&
-    relevant.every((e) => e.fileId)
+    relevant.every(isPlayable)
     ? 'ready'
-    : relevant.some((e) => e.fileId)
+    : relevant.some(isPlayable)
       ? 'partial'
       : 'unavailable'
 }
-export function catalogue(
+type CatalogueFilters = {
+  q?: string
+  kind?: string
+  available?: string
+  genre?: string
+  favorite?: string
+  liked?: string
+  watched?: string
+  sort?: string
+  year?: string
+  library?: string
+  sourceLibrary?: string
+}
+
+export function catalogue(store: Store, profile: Profile, filters: CatalogueFilters = {}) {
+  return catalogueCandidates(store, profile, filters).map((candidate) => candidate.details())
+}
+
+export function watchlistTitles(store: Store, profile: Profile) {
+  return catalogueCandidates(store, profile)
+    .filter((candidate) => candidate.inList)
+    .map((candidate) => candidate.details())
+}
+
+export function cataloguePage(
   store: Store,
   profile: Profile,
-  filters: {
-    q?: string
-    kind?: string
-    available?: string
-    genre?: string
-    favorite?: string
-    watched?: string
-    sort?: string
-    year?: string
-    library?: string
-  } = {},
-) {
-  return store
+  filters: CatalogueFilters,
+  offset: number,
+  limit: number,
+): CataloguePage {
+  const candidates = catalogueCandidates(store, profile, filters)
+  const items: CatalogueCard[] = candidates.slice(offset, offset + limit).map((candidate) => ({
+    id: candidate.id,
+    name: candidate.name,
+    kind: candidate.kind,
+    year: candidate.year,
+    genres: candidate.genres,
+    poster: candidate.row.poster,
+    backdrop: candidate.row.backdrop,
+    available: candidate.available,
+    requested: candidate.requested,
+    resumeProgress: candidate.playbackAction === 'resume' ? candidate.progress : null,
+    library: libraryState(store, candidate.row, profile),
+  }))
+  return { items, total: candidates.length, offset, limit }
+}
+
+export function catalogueFacets(store: Store, profile: Profile) {
+  const titles = store
+    .all('SELECT id,genres,year,age_rating FROM titles')
+    .filter((row) => visible(profile, row))
+  ensureLibrarySchema(store)
+  const visibleIds = new Set(titles.map((title) => title.id))
+  const memberships = new Set(
+    store
+      .all(
+        "SELECT DISTINCT title_id,library_id FROM files WHERE source='library' AND present=1 AND library_id IS NOT NULL",
+      )
+      .filter((file) => visibleIds.has(file.title_id))
+      .filter((file) => allowedLibraryIds(store, profile)?.has(file.library_id) ?? true)
+      .map((file) => file.library_id),
+  )
+  return {
+    genres: [...new Set<string>(titles.flatMap((title) => JSON.parse(title.genres)))].sort(),
+    years: [...new Set<number>(titles.map((title) => title.year).filter(Boolean))].sort(
+      (a, b) => b - a,
+    ),
+    libraries: resolveLibraries(store)
+      .libraries.filter((library) => memberships.has(library.id) && !library.problem)
+      .map((library) => ({
+        id: library.id,
+        name: library.name,
+        kind: library.kind,
+        available: library.online,
+      })),
+  }
+}
+
+type CatalogueCandidate = Pick<
+  Title,
+  | 'id'
+  | 'name'
+  | 'kind'
+  | 'year'
+  | 'ageRating'
+  | 'genres'
+  | 'requested'
+  | 'inList'
+  | 'favorite'
+  | 'liked'
+  | 'completed'
+  | 'progress'
+  | 'position'
+  | 'playbackAction'
+  | 'requestAvailability'
+  | 'requestCompleted'
+  | 'fileId'
+  | 'playable'
+  | 'available'
+> & { row: Row; details: () => Title }
+
+function feedAvailability(store: Store, row: Row, profile: Profile) {
+  const files = store.all(
+    `SELECT rowid,* FROM files WHERE title_id=? AND present=1 AND
+      ((?='movie' AND episode_id IS NULL) OR (?='series' AND EXISTS
+        (SELECT 1 FROM episodes e WHERE e.id=files.episode_id AND e.title_id=files.title_id)))
+      ORDER BY rowid`,
+    row.id,
+    row.kind,
+    row.kind,
+  )
+  if (
+    files.some(
+      (file) =>
+        readableMedia(store, file.path) &&
+        wholeFileAllowed(store, file.id, file.path) &&
+        fileLibraryAllowed(store, profile, file),
+    )
+  )
+    return true
+  if (row.kind !== 'series') return false
+  const episodes = new Set(
+    store.all('SELECT id FROM episodes WHERE title_id=?', row.id).map((e) => e.id),
+  )
+  return [...episodePlayables(store, row.id, []).entries()].some(
+    ([episodeId, playables]) =>
+      episodes.has(episodeId) &&
+      playables.some((playable) => playableLibraryAllowed(store, profile, playable)),
+  )
+}
+
+function catalogueCandidates(
+  store: Store,
+  profile: Profile,
+  filters: CatalogueFilters = {},
+): CatalogueCandidate[] {
+  const sourceTitles = filters.sourceLibrary
+    ? (allowedLibraryIds(store, profile)?.has(filters.sourceLibrary) ?? true)
+      ? libraryTitleIds(store, filters.sourceLibrary)
+      : new Set<string>()
+    : null
+  const discovering = filters.library === 'missing' || filters.library === 'any'
+  const libraryTitles =
+    filters.library === 'true' || discovering
+      ? new Set(store.all('SELECT DISTINCT title_id FROM files').map((row) => row.title_id))
+      : null
+  const titleIds = (sql: string) => new Set(store.all(sql, profile.id).map((row) => row.title_id))
+  const progressed = titleIds('SELECT DISTINCT title_id FROM progress WHERE profile_id=?')
+  const requested = titleIds('SELECT title_id FROM interests WHERE profile_id=? AND withdrawn=0')
+  const listed = titleIds('SELECT title_id FROM watchlist WHERE profile_id=?')
+  const favorites = titleIds('SELECT title_id FROM favorites WHERE profile_id=?')
+  const liked = new Set([
+    ...favorites,
+    ...titleIds(
+      "SELECT title_id FROM recommendation_feedback WHERE profile_id=? AND signal='like'",
+    ),
+  ])
+  const shown = store
     .all('SELECT * FROM titles ORDER BY year DESC,name')
     .filter((row) => visible(profile, row))
+  return (
+    discovering
+      ? oneCardPerIdentity(shown, exactIdentities(store), libraryTitles!, requested)
+      : shown
+  )
+    .filter((row) => !sourceTitles || sourceTitles.has(row.id))
+    .filter(
+      (row) =>
+        !libraryTitles ||
+        filters.library === 'any' ||
+        (filters.library === 'missing' ? !libraryTitles.has(row.id) : libraryTitles.has(row.id)),
+    )
     .filter(
       (row) =>
         !filters.q ||
         `${row.name} ${row.overview}`.toLocaleLowerCase().includes(filters.q.toLocaleLowerCase()),
     )
     .filter((row) => !filters.kind || filters.kind === 'all' || row.kind === filters.kind)
-    .map((row) => titleDto(store, profile, row))
-    .filter((t) => filters.available !== 'true' || t.available)
-    .filter((t) => !filters.genre || t.genres.includes(filters.genre))
-    .filter((t) => filters.favorite !== 'true' || t.favorite)
-    .filter(
-      (t) =>
-        filters.library !== 'true' ||
-        Boolean(store.one('SELECT id FROM files WHERE title_id=?', t.id)),
-    )
-    .filter((t) => !filters.year || t.year === Number(filters.year))
-    .filter((t) =>
+    .filter((row) => !filters.genre || JSON.parse(row.genres).includes(filters.genre))
+    .filter((row) => filters.favorite !== 'true' || favorites.has(row.id))
+    .filter((row) => filters.liked !== 'true' || liked.has(row.id))
+    .filter((row) => !filters.year || row.year === Number(filters.year))
+    .map((row) => {
+      let loaded: Title | undefined
+      let available: boolean | undefined
+      const details = () => (loaded ??= titleDto(store, profile, row))
+      const active = progressed.has(row.id) || requested.has(row.id)
+      return {
+        row,
+        id: row.id,
+        name: row.name,
+        kind: row.kind,
+        year: row.year,
+        ageRating: row.age_rating,
+        genres: JSON.parse(row.genres),
+        requested: requested.has(row.id),
+        inList: listed.has(row.id),
+        favorite: favorites.has(row.id),
+        liked: liked.has(row.id),
+        get completed() {
+          return active ? details().completed : false
+        },
+        get progress() {
+          return active ? details().progress : 0
+        },
+        get position() {
+          return active ? details().position : 0
+        },
+        get playbackAction() {
+          return active ? details().playbackAction : ('start' as const)
+        },
+        get requestAvailability() {
+          return requested.has(row.id) ? details().requestAvailability : null
+        },
+        get requestCompleted() {
+          return requested.has(row.id) ? details().requestCompleted : null
+        },
+        get fileId() {
+          return details().fileId
+        },
+        get playable() {
+          return details().playable
+        },
+        get available() {
+          return (available ??= active
+            ? details().available
+            : feedAvailability(store, row, profile))
+        },
+        details,
+      }
+    })
+    .filter((candidate) => filters.available !== 'true' || candidate.available)
+    .filter((candidate) =>
       filters.watched === 'watched'
-        ? t.completed
+        ? candidate.completed
         : filters.watched === 'unwatched'
-          ? !t.completed
+          ? !candidate.completed
           : filters.watched === 'progress'
-            ? t.position > 0 && !t.completed
+            ? candidate.position > 0 && !candidate.completed
             : true,
     )
     .sort((a, b) =>
@@ -476,8 +828,17 @@ export function catalogue(
           : b.year - a.year || a.name.localeCompare(b.name),
     )
 }
+
+const WATCH_LATER_BOOST = 8
+const LIKED_BOOST = 4
+const WATCH_LATER_RAIL = 12
+
+function tasteWeight(t: CatalogueCandidate) {
+  return t.liked ? 4 : t.requested ? 3 : t.inList ? 2 : 1
+}
+
 export function feed(store: Store, profile: Profile): Feed {
-  const all = catalogue(store, profile)
+  const all = catalogueCandidates(store, profile)
   const activity = new Map(
     store
       .all(
@@ -486,20 +847,31 @@ export function feed(store: Store, profile: Profile): Feed {
       )
       .map((r) => [r.title_id, r]),
   )
-  const recentActivity = (a: Title, b: Title) =>
+  const recentActivity = (a: CatalogueCandidate, b: CatalogueCandidate) =>
     (activity.get(b.id)?.activity_order ?? 0) - (activity.get(a.id)?.activity_order ?? 0) ||
     String(activity.get(b.id)?.updated_at ?? '').localeCompare(
       String(activity.get(a.id)?.updated_at ?? ''),
     )
+  const feedback = new Map(
+    store
+      .all('SELECT title_id,signal FROM recommendation_feedback WHERE profile_id=?', profile.id)
+      .map((row) => [row.title_id, row.signal]),
+  )
+  const rejected = (t: CatalogueCandidate) => ['dislike', 'hide'].includes(feedback.get(t.id))
   const interests = all.filter(
-    (t) => t.requested || t.inList || t.favorite || t.completed || t.progress > 0,
+    (t) => t.requested || t.inList || t.liked || t.completed || t.progress > 0,
   )
   const weights = new Map<string, number>()
   for (const t of interests)
-    for (const genre of t.genres)
-      weights.set(genre, (weights.get(genre) ?? 0) + (t.favorite ? 4 : t.requested ? 3 : 1))
+    if (!rejected(t))
+      for (const genre of t.genres) weights.set(genre, (weights.get(genre) ?? 0) + tasteWeight(t))
+  for (const title of all)
+    if (feedback.get(title.id) === 'dislike')
+      for (const genre of title.genres) weights.set(genre, (weights.get(genre) ?? 0) - 2)
   const recommended = all
-    .filter((t) => !t.completed && t.progress === 0 && !(t.available && t.requested))
+    .filter(
+      (t) => !t.completed && t.progress === 0 && !(t.available && t.requested) && !rejected(t),
+    )
     .map((t) => {
       const genre = t.genres
         .slice()
@@ -508,67 +880,118 @@ export function feed(store: Store, profile: Profile): Feed {
         (other) => other.id !== t.id && other.genres.includes(genre) && other.requested,
       )
       return {
-        ...t,
+        candidate: t,
         reason: t.requested
           ? 'On your request list'
-          : reference
-            ? `Because you requested ${reference.name}`
-            : weights.has(genre)
-              ? `More ${genre.toLowerCase()} for you`
-              : 'Something to discover',
-        score: t.genres.reduce((n, g) => n + (weights.get(g) ?? 0), 0) + (t.available ? 3 : 0),
+          : t.inList
+            ? 'Saved to watch later'
+            : t.liked
+              ? 'Because you liked this title'
+              : reference
+                ? `Because you requested ${reference.name}`
+                : (weights.get(genre) ?? 0) > 0
+                  ? `More ${genre.toLowerCase()} for you`
+                  : 'Something to discover',
+        score:
+          t.genres.reduce((n, g) => n + (weights.get(g) ?? 0), 0) +
+          (t.available ? 3 : 0) +
+          (t.inList ? WATCH_LATER_BOOST : 0) +
+          (t.liked ? LIKED_BOOST : 0),
       }
     })
-    .sort((a, b) => Number(b.available) - Number(a.available) || b.score - a.score)
+    .sort(
+      (a, b) => Number(b.candidate.available) - Number(a.candidate.available) || b.score - a.score,
+    )
     .slice(0, 10)
+    .map(({ candidate, reason, score }) => ({ ...candidate.details(), reason, score }))
   const continuing = all
-    .filter((t) => t.fileId && t.playbackAction === 'resume')
+    .filter((t) => t.playbackAction === 'resume' && isPlayable(t))
     .sort(recentActivity)
   const ready = all.filter((t) => t.requestAvailability === 'ready' && !t.requestCompleted)
   const nextUp = all
     .filter(
-      (t) => t.kind === 'series' && t.available && t.playbackAction === 'next' && Boolean(t.fileId),
+      (t) => t.kind === 'series' && t.playbackAction === 'next' && t.available && isPlayable(t),
     )
     .sort(recentActivity)
+  const featured = continuing[0] ?? nextUp[0] ?? ready[0] ?? all.find((t) => t.available) ?? all[0]
+  const saved = new Map(
+    store
+      .all('SELECT title_id FROM watchlist WHERE profile_id=? ORDER BY rowid DESC', profile.id)
+      .map((row, order) => [row.title_id as string, order]),
+  )
+  const watchLater = all
+    .filter((t) => saved.has(t.id) && !t.completed)
+    .sort((a, b) => saved.get(a.id)! - saved.get(b.id)!)
+    .slice(0, WATCH_LATER_RAIL)
+    .map((t) => t.details())
   return {
-    featured:
-      continuing[0] ?? nextUp[0] ?? ready[0] ?? all.find((t) => t.available) ?? all[0] ?? null,
-    continuing,
-    nextUp,
-    ready,
+    featured: featured?.details() ?? null,
+    continuing: continuing.map((t) => t.details()),
+    nextUp: nextUp.map((t) => t.details()),
+    ready: ready.map((t) => t.details()),
     recommended,
-    family: all.filter((t) => t.ageRating != null && t.ageRating < 12).slice(0, 8),
-    recent: all.filter((t) => t.available).slice(0, 10),
+    watchLater,
+    family: all
+      .filter((t) => t.ageRating != null && t.ageRating < 12)
+      .slice(0, 8)
+      .map((t) => t.details()),
+    recent: all
+      .filter((t) => t.available)
+      .slice(0, 10)
+      .map((t) => t.details()),
   }
 }
+/**
+ * Marks a film, one known episode, or every known episode of a series watched
+ * or unwatched for one profile, recording each meaningful change as manual
+ * history. `reviewedEpisodeIds` optionally binds a whole-series change to the
+ * exact episode set the caller reviewed: it is compared with the current
+ * episodes inside the write transaction, so episodes added after review are
+ * refused rather than silently included. Omitting it keeps the legacy
+ * behaviour. See docs/tizen-watched.md.
+ */
 export function setWatched(
   store: Store,
   profile: Profile,
   titleId: string,
   watched: boolean,
   episodeId?: string,
+  reviewedEpisodeIds?: string[],
 ) {
-  const title = titleDto(store, profile, titleRow(store, profile, titleId))
   if (
-    title.kind === 'series' &&
-    watched &&
-    !episodeId &&
-    title.seasons.some(
-      (s) =>
-        !s.loaded || title.episodes.filter((e) => e.season === s.number).length < s.episodeCount,
-    )
+    reviewedEpisodeIds &&
+    (episodeId || new Set(reviewedEpisodeIds).size !== reviewedEpisodeIds.length)
   )
-    fail(
-      409,
-      'Load all season episode details before marking the entire series watched. Individual episodes can still be updated.',
-    )
-  const episodes = episodeId ? title.episodes.filter((e) => e.id === episodeId) : title.episodes
-  if (episodeId && !episodes.length) fail(404, 'This episode is unavailable.')
-  const items =
-    title.kind === 'series'
-      ? episodes.map((e) => ({ id: e.id, duration: e.duration }))
-      : [{ id: title.id, duration: title.duration }]
+    fail(400, 'Choose the reviewed episodes of the whole series once each.')
   store.transaction(() => {
+    const title = titleDto(store, profile, titleRow(store, profile, titleId))
+    if (reviewedEpisodeIds && title.kind !== 'series')
+      fail(400, 'Reviewed episodes apply only to a whole series.')
+    if (
+      title.kind === 'series' &&
+      watched &&
+      !episodeId &&
+      title.seasons.some(
+        (s) =>
+          !s.loaded || title.episodes.filter((e) => e.season === s.number).length < s.episodeCount,
+      )
+    )
+      fail(
+        409,
+        'Load all season episode details before marking the entire series watched. Individual episodes can still be updated.',
+      )
+    if (
+      reviewedEpisodeIds &&
+      (reviewedEpisodeIds.length !== title.episodes.length ||
+        !title.episodes.every((e) => reviewedEpisodeIds.includes(e.id)))
+    )
+      fail(409, 'The episodes of this series changed. Review the latest list and try again.')
+    const episodes = episodeId ? title.episodes.filter((e) => e.id === episodeId) : title.episodes
+    if (episodeId && !episodes.length) fail(404, 'This episode is unavailable.')
+    const items =
+      title.kind === 'series'
+        ? episodes.map((e) => ({ id: e.id, duration: e.duration }))
+        : [{ id: title.id, duration: title.duration }]
     const updates = items.map((item) => ({
       ...item,
       prior: store.one(
@@ -652,17 +1075,9 @@ export function requestTitle(
     )
       return
     const account = store.one('SELECT request_limit FROM accounts WHERE id=?', profile.accountId)!
-    const count = store.one(
-      `SELECT COUNT(DISTINCT i.title_id) count FROM interests i JOIN profiles p ON p.id=i.profile_id
-      WHERE p.account_id=? AND i.requested_at>datetime('now','-1 day')`,
-      profile.accountId,
-    )!.count
-    const alreadyCounted = store.one(
-      `SELECT i.id FROM interests i JOIN profiles p ON p.id=i.profile_id WHERE p.account_id=? AND i.title_id=? AND i.requested_at>datetime('now','-1 day')`,
-      profile.accountId,
-      titleId,
-    )
-    if (!alreadyCounted && count >= account.request_limit)
+    const recent = recentRequestTitles(store, profile.accountId)
+    const alreadyCounted = recent.some((r) => r.titleId === titleId)
+    if (!alreadyCounted && recent.length >= account.request_limit)
       fail(429, 'Your household has reached its daily request allowance.')
     store.run(
       'INSERT INTO interests (id,profile_id,title_id) VALUES (?,?,?) ON CONFLICT(profile_id,title_id) DO UPDATE SET withdrawn=0,requested_at=CURRENT_TIMESTAMP',
@@ -710,11 +1125,7 @@ export function requestAllowance(store: Store, profile: Profile): RequestAllowan
     'SELECT request_limit FROM accounts WHERE id=?',
     profile.accountId,
   )!.request_limit
-  const recent = store.all(
-    `SELECT i.title_id,MAX(i.requested_at) latest FROM interests i JOIN profiles p ON p.id=i.profile_id
-     WHERE p.account_id=? AND i.requested_at>datetime('now','-1 day') GROUP BY i.title_id ORDER BY latest`,
-    profile.accountId,
-  )
+  const recent = recentRequestTitles(store, profile.accountId)
   return {
     limit,
     used: recent.length,
@@ -762,7 +1173,12 @@ export function requests(store: Store, profile: Profile, includeWithdrawn = fals
             scope.some((s) => seasons.includes(s))
           )
         })
-      const native = jobs.find((j) => j.state !== 'imported') ?? jobs[0]
+      const current = jobs.find((j) => j.state !== 'imported') ?? jobs[0]
+      const arr =
+        current && !['failed', 'imported'].includes(current.state)
+          ? null
+          : arrRequestStage(store, title.id)
+      const native = arr ? undefined : current
       const importedMissing =
         native?.state === 'imported' &&
         store
@@ -782,7 +1198,7 @@ export function requests(store: Store, profile: Profile, includeWithdrawn = fals
                 : null
               : native.state
         : null
-      const preview = !native
+      const preview = !current
         ? store.one('SELECT * FROM acquisition_previews WHERE title_id=?', title.id)
         : null
       const firstRequest =
@@ -791,6 +1207,7 @@ export function requests(store: Store, profile: Profile, includeWithdrawn = fals
           title.id,
           profile.id,
         )?.first_at ?? interest.requested_at
+      const importHold = importHoldFor(store, interest.id)
       return [
         {
           id: interest.id,
@@ -799,25 +1216,31 @@ export function requests(store: Store, profile: Profile, includeWithdrawn = fals
           seasons,
           availability,
           review,
+          ...(importHold ? { importHold } : {}),
           status: interest.withdrawn
             ? 'withdrawn'
-            : availability === 'ready'
+            : availability === 'ready' && !arr?.unfulfilled
               ? 'ready'
               : review.state === 'pending'
                 ? 'pending-approval'
                 : review.state === 'declined'
                   ? 'declined'
                   : ((nativeStage ??
+                      arr?.stage ??
                       preview?.status ??
                       (availability === 'partial' ? 'partial' : 'requested')) as RequestStatus),
           progress:
             !interest.withdrawn &&
             availability !== 'ready' &&
             review.state === 'approved' &&
-            (nativeStage === 'downloading' || preview?.status === 'downloading')
+            (nativeStage === 'downloading' ||
+              arr?.stage === 'downloading' ||
+              preview?.status === 'downloading')
               ? native
                 ? Math.round(native.progress * 100)
-                : (preview?.progress ?? null)
+                : arr
+                  ? arr.progress
+                  : (preview?.progress ?? null)
               : null,
           acquisition: native
             ? {
@@ -826,10 +1249,12 @@ export function requests(store: Store, profile: Profile, includeWithdrawn = fals
                   : native.message,
                 connected: true,
               }
-            : null,
+            : arr
+              ? { message: arr.message, connected: true }
+              : null,
           simulated: availability !== 'ready' && review.state === 'approved' && Boolean(preview),
           canSimulate: Boolean(
-            !native &&
+            !current &&
             store.options.demo &&
             profile.accountId === 'demo-household' &&
             profile.isManager &&
@@ -876,12 +1301,7 @@ export function requestDetails(store: Store, profile: Profile, titleId: string):
 export function requestContext(store: Store, profile: Profile, titleId: string): RequestContext {
   titleRow(store, profile, titleId)
   const allowance = requestAllowance(store, profile)
-  const counted = store.one(
-    `SELECT i.id FROM interests i JOIN profiles p ON p.id=i.profile_id
-     WHERE p.account_id=? AND i.title_id=? AND i.requested_at>datetime('now','-1 day')`,
-    profile.accountId,
-    titleId,
-  )
+  const counted = recentRequestTitles(store, profile.accountId).some((r) => r.titleId === titleId)
   const reason = !profile.canRequest
     ? 'Requests are disabled for this profile.'
     : !counted && allowance.remaining === 0
@@ -968,6 +1388,7 @@ export function reviewRequest(
       note.trim(),
       profile.id,
     )
+    if (state === 'approved') releaseImportHoldOnApproval(store, profile, interestId)
     store.run(
       'INSERT INTO request_events (id,title_id,profile_id,kind) VALUES (?,?,?,?)',
       id(),
@@ -1042,26 +1463,42 @@ export function saveProgress(
   )
     fail(400, 'Unknown episode.')
   if (row.kind === 'movie' && itemId !== titleId) fail(400, 'Unknown media item.')
-  store.transaction(() => {
-    recordViewing(
-      store,
-      profile.id,
-      titleId,
-      itemId,
-      Math.max(0, Math.min(position, duration)),
-      duration,
-      completed,
-      sessionKey,
-    )
-    store.run(
-      `INSERT INTO progress (profile_id,item_id,title_id,position,duration,completed,activity_order) VALUES (?,?,?,?,?,?,(SELECT COALESCE(MAX(activity_order),0)+1 FROM progress))
+  store.transaction(() =>
+    writeProgress(store, profile, titleId, itemId, position, duration, completed, sessionKey),
+  )
+}
+/**
+ * The writes of `saveProgress` without its checks or transaction, for callers
+ * that already validated the item and must commit more rows atomically.
+ */
+export function writeProgress(
+  store: Store,
+  profile: Profile,
+  titleId: string,
+  itemId: string,
+  position: number,
+  duration: number,
+  completed: boolean,
+  sessionKey?: string,
+) {
+  recordViewing(
+    store,
+    profile.id,
+    titleId,
+    itemId,
+    Math.max(0, Math.min(position, duration)),
+    duration,
+    completed,
+    sessionKey,
+  )
+  store.run(
+    `INSERT INTO progress (profile_id,item_id,title_id,position,duration,completed,activity_order) VALUES (?,?,?,?,?,?,(SELECT COALESCE(MAX(activity_order),0)+1 FROM progress))
     ON CONFLICT(profile_id,item_id) DO UPDATE SET position=excluded.position,duration=excluded.duration,completed=excluded.completed,activity_order=excluded.activity_order,updated_at=CURRENT_TIMESTAMP`,
-      profile.id,
-      itemId,
-      titleId,
-      Math.max(0, Math.min(position, duration)),
-      duration,
-      completed ? 1 : 0,
-    )
-  })
+    profile.id,
+    itemId,
+    titleId,
+    Math.max(0, Math.min(position, duration)),
+    duration,
+    completed ? 1 : 0,
+  )
 }

@@ -5,3 +5,11 @@ dist
 bun.lock
 src/routeTree.gen.ts
 public
+.opencode/plugins/entire.ts
+clients/android/**/build
+clients/android/.gradle
+clients/apple/.build
+clients/apple/.swiftpm
+clients/apple/DerivedData
+# Byte-exact copies of recorded contract replies and the pinned reference vectors.
+clients/apple/Core/Tests/LanternCoreTests/Fixtures

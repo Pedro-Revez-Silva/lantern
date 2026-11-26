@@ -9,10 +9,15 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 4317 --strictPort",
     "account:reset": "node --experimental-strip-types scripts/reset-password.mts",
+    "ops": "node --experimental-strip-types scripts/operations.mts",
+    "tv:build": "node --experimental-strip-types scripts/build-tv.mts",
+    "media-fs:build": "node --experimental-strip-types scripts/build-media-fs.mts",
     "build": "vite build",
     "start": "node scripts/serve.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "test:web": "bun test --timeout 60000 --preload ./tests/helpers/bun-vite-url.mjs ./tests/*-web.test.tsx",
+    "test:production-tv": "node --experimental-strip-types --test tests/production-tv.test.mts",
     "demo:media": "node scripts/demo-media.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
@@ -22,9 +27,12 @@
     "@tanstack/react-query": "^5.90.0",
     "@tanstack/react-router": "latest",
     "@tanstack/react-start": "latest",
+    "@ui-sdk/core": "0.1.0-beta.1",
+    "@ui-sdk/react": "0.1.0-beta.1",
     "fast-xml-parser": "^5.11.2",
     "hls.js": "^1.7.3",
     "lucide-react": "latest",
+    "oauth4webapi": "3.8.8",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "zod": "^4.1.0"
@@ -34,6 +42,7 @@
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "latest",
+    "happy-dom": "^21.0.4",
     "prettier": "^3.9.10",
     "typescript": "latest",
     "vite": "latest"

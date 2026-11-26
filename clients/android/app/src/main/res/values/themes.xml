@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Lantern" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/lantern_background</item>
+        <item name="android:colorBackground">@color/lantern_background</item>
+        <item name="android:colorAccent">@color/lantern_accent</item>
+        <item name="android:colorPrimary">@color/lantern_background</item>
+        <item name="android:textColorPrimary">@color/lantern_text</item>
+        <item name="android:statusBarColor">@color/lantern_background</item>
+        <item name="android:navigationBarColor">@color/lantern_background</item>
+    </style>
+</resources>

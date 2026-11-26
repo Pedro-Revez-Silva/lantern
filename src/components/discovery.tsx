@@ -1,9 +1,13 @@
-import { useState } from 'react'
-import { useNavigate } from '@tanstack/react-router'
+import { useEffect, useState, type MouseEvent } from 'react'
+import { useNavigate, useRouter } from '@tanstack/react-router'
+import { useQueryClient } from '@tanstack/react-query'
 import { LoaderCircle } from 'lucide-react'
 import { useApp, useData } from '../lib/client'
-import type { Discovery, DiscoveryItem, Title } from '../lib/types'
+import { historyEntry, pendingPlace, rememberPlace } from '../lib/browse'
+import type { CataloguePage, Discovery, DiscoveryItem, Title } from '../lib/types'
 import { ErrorState, Loading } from './ui'
+import { useRestorePlace } from './library-browse'
+import { MetadataAttachment } from './metadata-attachment'
 
 export function MetadataCredit() {
   return (
@@ -16,18 +20,74 @@ export function MetadataCredit() {
   )
 }
 
-export function ProviderDiscovery({ q, kind }: { q: string; kind: string }) {
-  const [page, setPage] = useState(1)
+export function ProviderDiscovery({
+  q,
+  kind,
+  missingOnly = false,
+  localPath,
+}: {
+  q: string
+  kind: string
+  missingOnly?: boolean
+  localPath?: string
+}) {
+  const app = useApp(),
+    router = useRouter()
+  const providerQuery = new URLSearchParams({
+    q,
+    kind,
+    ...(missingOnly ? { scope: 'missing' } : {}),
+  }).toString()
+  const [page, setPage] = useState(() => {
+    const place = app.profile
+      ? pendingPlace(
+          app.profile.id,
+          'discover',
+          router.state.location.href,
+          historyEntry(router.history.location.state).key,
+        )
+      : null
+    return place?.provider?.query === providerQuery ? place.provider.page : 1
+  })
   const data = useData<Discovery>(
     'discovery',
-    `discovery?${new URLSearchParams({ q, kind, page: String(page) })}`,
+    `discovery?${new URLSearchParams({
+      q,
+      kind,
+      page: String(page),
+      ...(missingOnly ? { scope: 'missing' } : {}),
+    })}`,
   )
+  const pages = data.data?.pages ?? 0
+  useEffect(() => {
+    if (pages > 0 && page > pages) setPage(pages)
+  }, [page, pages])
+  const local = useData<CataloguePage>('catalogue-page', localPath ?? 'catalogue/page')
+  const shown = new Set(localPath ? (local.data?.items ?? []).map((item) => item.id) : [])
+  const results = (data.data?.results ?? []).filter(
+    (item) => !item.titleId || !shown.has(item.titleId),
+  )
+  const absent = results.filter((item) => item.library !== null && item.library !== undefined)
+  const unmatched = results.filter((item) => item.library === null || item.library === undefined)
+  useRestorePlace('discover', !!data.data && !data.isFetching && !local.isFetching)
   return (
-    <section className="provider-discovery">
+    <section className="provider-discovery" aria-labelledby="provider-discovery-heading">
       <div className="section-heading">
         <div>
-          <h2>{q ? 'Beyond your catalogue' : 'Discover more stories'}</h2>
-          <p>Find films and series to add to your watchlist or request.</p>
+          <h2 id="provider-discovery-heading">
+            {missingOnly
+              ? 'Not in your library yet'
+              : q
+                ? 'More to request'
+                : 'Discover more stories'}
+          </h2>
+          <p>
+            {missingOnly
+              ? 'Trending films and series you can request.'
+              : q
+                ? 'Matches from TMDB that are not already shown above.'
+                : 'Find films and series to add to your watchlist or request.'}
+          </p>
         </div>
       </div>
       {data.isPending ? (
@@ -49,10 +109,62 @@ export function ProviderDiscovery({ q, kind }: { q: string; kind: string }) {
               profile can add and classify more titles.
             </p>
           )}
-          {data.data.results.length ? (
+          {!!data.data.unlinkedLibrary && (
+            <p className="discovery-note">
+              {data.data.unlinkedLibrary === 1
+                ? '1 library title is not matched to TMDB yet, so Discover cannot recognise it.'
+                : `${data.data.unlinkedLibrary} library titles are not matched to TMDB yet, so Discover cannot recognise them.`}{' '}
+              Results marked Unmatched may already be in your library. An administrator can match
+              them with a TMDB identity review in Metadata sources, or Link metadata on a title.
+            </p>
+          )}
+          {missingOnly ? (
+            <>
+              {absent.length ? (
+                <div className="media-grid">
+                  {absent.map((item) => (
+                    <DiscoveryCard
+                      key={`${item.kind}:${item.providerId}`}
+                      item={item}
+                      provider={{ query: providerQuery, page }}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <p className="discovery-note">
+                  No title on this page is confirmed missing from your library.
+                </p>
+              )}
+              {unmatched.length > 0 && (
+                <section
+                  className="discovery-unmatched"
+                  aria-labelledby="discovery-unmatched-heading"
+                >
+                  <h3 id="discovery-unmatched-heading">Not matched to your library yet</h3>
+                  <p className="discovery-note">
+                    These may already be in your library. Lantern cannot tell until their library
+                    titles are matched to TMDB.
+                  </p>
+                  <div className="media-grid">
+                    {unmatched.map((item) => (
+                      <DiscoveryCard
+                        key={`${item.kind}:${item.providerId}`}
+                        item={item}
+                        provider={{ query: providerQuery, page }}
+                      />
+                    ))}
+                  </div>
+                </section>
+              )}
+            </>
+          ) : results.length ? (
             <div className="media-grid">
-              {data.data.results.map((item) => (
-                <DiscoveryCard key={`${item.kind}:${item.providerId}`} item={item} />
+              {results.map((item) => (
+                <DiscoveryCard
+                  key={`${item.kind}:${item.providerId}`}
+                  item={item}
+                  provider={{ query: providerQuery, page }}
+                />
               ))}
             </div>
           ) : (
@@ -83,12 +195,31 @@ export function ProviderDiscovery({ q, kind }: { q: string; kind: string }) {
     </section>
   )
 }
-function DiscoveryCard({ item }: { item: DiscoveryItem }) {
+
+export function discoveryStatus(item: DiscoveryItem) {
+  if (item.library === 'complete') return { tone: 'library', label: 'In library' }
+  if (item.library === 'partial') return { tone: 'library', label: 'Partly in library' }
+  if (item.titleId && item.requested) return { tone: 'requested', label: 'Requested' }
+  if (item.library === 'none') return { tone: 'request', label: 'Not in library' }
+  return { tone: 'muted', label: 'Unmatched' }
+}
+
+function DiscoveryCard({
+  item,
+  provider,
+}: {
+  item: DiscoveryItem
+  provider: { query: string; page: number }
+}) {
   const app = useApp(),
-    navigate = useNavigate()
+    navigate = useNavigate(),
+    router = useRouter(),
+    queryClient = useQueryClient()
   const [busy, setBusy] = useState(false),
     [failedImage, setFailedImage] = useState(false)
-  const open = async () => {
+  const status = discoveryStatus(item)
+  const open = async (event: MouseEvent<HTMLButtonElement>) => {
+    const card = event.currentTarget
     setBusy(true)
     try {
       const titleId =
@@ -99,7 +230,29 @@ function DiscoveryCard({ item }: { item: DiscoveryItem }) {
             body: JSON.stringify({ kind: item.kind, providerId: item.providerId }),
           })
         ).id
-      await navigate({ to: '/title/$id', params: { id: titleId } })
+      if (!item.titleId)
+        await queryClient.invalidateQueries({
+          predicate: (query) => ['discovery', 'catalogue-page'].includes(String(query.queryKey[0])),
+          refetchType: 'none',
+        })
+      if (app.profile) {
+        const entry = historyEntry(router.history.location.state)
+        rememberPlace(app.profile.id, 'discover', {
+          href: router.state.location.href,
+          titleId,
+          occurrence: Math.max(
+            0,
+            Array.from(document.querySelectorAll<HTMLElement>('[data-title-id]'))
+              .filter((element) => element.dataset.titleId === titleId)
+              .indexOf(card),
+          ),
+          scrollY: window.scrollY,
+          historyIndex: entry.index,
+          historyKey: entry.key,
+          provider,
+        })
+      }
+      await navigate({ to: '/title/$id', params: { id: titleId }, search: { from: 'discover' } })
     } catch (error) {
       app.notify((error as Error).message)
     } finally {
@@ -111,7 +264,8 @@ function DiscoveryCard({ item }: { item: DiscoveryItem }) {
       className="title-card poster-card discovery-card"
       disabled={busy}
       onClick={open}
-      aria-label={`Open ${item.name}`}
+      data-title-id={item.titleId ?? undefined}
+      aria-label={`Open ${item.name}, ${item.kind === 'series' ? 'series' : 'film'}, ${status.label.toLowerCase()}`}
     >
       <div className="card-art">
         {item.poster && !failedImage ? (
@@ -127,14 +281,9 @@ function DiscoveryCard({ item }: { item: DiscoveryItem }) {
             <strong>{item.name}</strong>
           </div>
         )}
-        <span className="card-availability">
-          {busy ? (
-            <LoaderCircle size={14} className="spin" />
-          ) : item.titleId ? (
-            'In catalogue'
-          ) : (
-            'Explore'
-          )}
+        <span className={`card-availability status-${status.tone}`}>
+          {busy ? <LoaderCircle size={14} className="spin" /> : null}
+          {status.label}
         </span>
       </div>
       <div className="card-caption">
@@ -178,6 +327,20 @@ export function SeasonLoader({ title, number }: { title: Title; number: number }
 }
 
 export function MetadataManager({ title }: { title: Title }) {
+  // A local series keeps its numbering: provider episodes attach only through
+  // an explicit reviewed mapping, never through the ordinary link below.
+  // Same tree position before and after attaching, so its receipt survives.
+  const local = title.kind === 'series' && !title.metadata && title.episodes.length > 0
+  return (
+    <>
+      {local ? null : <MetadataForm title={title} />}
+      {title.kind === 'series' && (local || title.metadata) ? (
+        <MetadataAttachment title={title} />
+      ) : null}
+    </>
+  )
+}
+function MetadataForm({ title }: { title: Title }) {
   const app = useApp()
   const [providerId, setProviderId] = useState(String(title.metadata?.providerId ?? ''))
   const [busy, setBusy] = useState(false),
@@ -210,8 +373,8 @@ export function MetadataManager({ title }: { title: Title }) {
       <h2>{title.metadata ? 'Refresh metadata' : 'Match this title'}</h2>
       <p>
         {title.metadata
-          ? 'Refresh cast, artwork and season summaries. Your explicit age classification is preserved.'
-          : 'Enter the TMDB identifier for this exact title. Existing series numbering requires a separate scene/broadcast mapping before linking.'}
+          ? 'Refresh cast, artwork and title details. Your explicit age classification is preserved.'
+          : 'Enter the TMDB identifier for this exact title.'}
       </p>
       <label>
         TMDB {title.kind === 'series' ? 'series' : 'movie'} ID{' '}

@@ -1,38 +1,63 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import {
-  ArrowLeft,
-  ArrowRight,
   Bookmark,
-  Check,
   CheckCircle2,
   ChevronRight,
+  Clock3,
   CircleHelp,
   FolderOpen,
   Globe,
   HardDrive,
   Heart,
   Layers,
-  Play,
   Plus,
   RefreshCw,
-  Search,
   Settings2,
   ShieldCheck,
-  SlidersHorizontal,
   Users,
 } from 'lucide-react'
 import { useApp, useData, api } from '../lib/client'
-import type { Bootstrap, Feed, LibraryStatus, Title } from '../lib/types'
+import type { Bootstrap, Feed, LibraryStatus, Title, TitlePresentation } from '../lib/types'
 import { Shell } from './shell'
+import { BrowseContent, TitleBackLink, useRestorePlace, useTitleOrigin } from './library-browse'
 import { Artwork, Availability, Meta, Shelf, TitleActions, TitleCard } from './media'
-import { Empty, ErrorState, Loading, Modal, timeLabel } from './ui'
+import { Empty, ErrorState, Loading, Modal } from './ui'
 import { CreateProfile, ProtectProfile } from './auth'
-import { ProviderDiscovery, MetadataCredit, SeasonLoader, MetadataManager } from './discovery'
+import { MetadataManager } from './discovery'
+import {
+  DetailsPanel,
+  EpisodesPanel,
+  runtimeLabel,
+  SuggestedPanel,
+  TitleTabs,
+  usePresentation,
+  type TitleTab,
+} from './title-details'
 import { AcquisitionPanel } from './acquisition'
-import { ReportProblem } from './activity'
-import { EpisodeWatched, PersonalMediaActions } from './personal-media'
+import { AcquisitionUpgrades } from './acquisition-upgrades'
+import { TitleQuickActions } from './personal-media'
 import { RecordingsHome } from './recordings'
+import { PairTv } from './pair-tv'
+import { JellyfinQuickConnect } from './jellyfin-quick-connect'
+import { ServerStatus } from './server-status'
+import { CollectionsPanel } from './collections'
+import { PlaylistsPanel } from './playlists'
+import { MediaVersionLabels } from './media-versions'
+import { SubtitleOwnerSection } from './subtitle-owner'
+import { FileBindingCorrection } from './file-bindings'
+import { CombinedEpisodes } from './combined-episodes'
+import { MediaProtectionSection, transientProtectionError } from './media-keep'
+import { EpisodeRecordingRules } from './dvr-episode-identity'
+import { HistoryImportSection } from './history-import'
+import { NotificationDeliverySection } from './notification-delivery'
+import { LibrarySources } from './library-sources'
+import { MetadataSourcesSection } from './metadata-sources'
+import { JellyfinMigrationSection } from './jellyfin-migration'
+import { SeerrMigrationSection } from './seerr-migration'
+import { ArrSetupSection } from './arr-setup'
+import { JellyfinOrganisationSection } from './jellyfin-organisation'
+import type { LibraryScanResult } from '../lib/library-sources'
 
 export function HomePage() {
   return (
@@ -44,6 +69,7 @@ export function HomePage() {
 function HomeContent() {
   const app = useApp(),
     feed = useData<Feed>('feed')
+  useRestorePlace('home', !!feed.data)
   if (feed.isPending) return <Loading />
   if (feed.error) return <ErrorState error={feed.error} retry={() => feed.refetch()} />
   const featured = feed.data.featured
@@ -65,85 +91,79 @@ function HomeContent() {
         </Empty>
       </div>
     )
+  const resume = featured.playbackAction === 'resume' && featured.duration > 0
   return (
     <>
-      <section className="hero">
-        <div className="hero-art">
+      <section className="spotlight" aria-labelledby="spotlight-title">
+        <div className="spotlight-art">
           <Artwork title={featured} backdrop eager />
         </div>
-        <div className="hero-shade" />
-        <div className="hero-content">
-          <span className="eyebrow">
-            <span className="eyebrow-line" />
-            YOUR EVENING, SORTED
-          </span>
+        <div className="spotlight-content">
           <Availability title={featured} />
-          <h1 className={featured.id === 'sintel' ? 'sintel-title' : ''}>{featured.name}</h1>
+          <h1 id="spotlight-title">{featured.name}</h1>
           <Meta title={featured} />
-          <p className="hero-description">{featured.overview}</p>
-          <TitleActions title={featured} />
+          {featured.overview && <p className="spotlight-overview">{featured.overview}</p>}
+          <TitleActions title={featured} origin="home" />
+          {resume && (
+            <div className="spotlight-progress" aria-hidden="true">
+              <span
+                style={{ width: `${Math.min(1, featured.position / featured.duration) * 100}%` }}
+              />
+            </div>
+          )}
           {featured.sample && (
             <p className="hero-footnote">
-              Discover open cinema · Demo playback uses official trailers
+              Preview catalogue · Demo playback uses official trailers
             </p>
           )}
         </div>
-        <span className="hero-side-note">FIND YOUR NEXT GOOD WATCH</span>
       </section>
       <div className="home-shelves">
         {feed.data.continuing.length > 0 && (
-          <Shelf title="Pick up where you left off" subtitle="The good part is still ahead.">
+          <Shelf title="Continue watching">
             {feed.data.continuing.map((t) => (
-              <TitleCard key={t.id} title={t} landscape />
+              <TitleCard key={t.id} title={t} landscape origin="home" />
             ))}
           </Shelf>
         )}
         {feed.data.nextUp.length > 0 && (
-          <Shelf
-            title="The next episode is waiting."
-            subtitle="Carry on with the series you’ve started."
-          >
+          <Shelf title="Next episodes">
             {feed.data.nextUp.map((t) => (
-              <TitleCard key={t.id} title={t} landscape />
+              <TitleCard key={t.id} title={t} landscape origin="home" />
             ))}
           </Shelf>
         )}
         <RecordingsHome />
         {ready.length > 0 && (
-          <Shelf
-            title="You asked. It’s here."
-            subtitle="Your requests, ready for a good night in."
-            link="requests"
-          >
+          <Shelf title="Ready from your requests" link="requests">
             {ready.map((t) => (
-              <TitleCard key={t.id} title={t} landscape />
+              <TitleCard key={t.id} title={t} landscape origin="home" />
             ))}
           </Shelf>
         )}
-        <Shelf
-          title={`A little more ${app.profile?.name}`}
-          subtitle="Picked from the stories you watch, save and ask for."
-          link="discover"
-        >
+        {feed.data.watchLater?.length ? (
+          <Shelf title="Watch later" subtitle="Saved to come back to" link="list">
+            {feed.data.watchLater.map((t) => (
+              <TitleCard key={t.id} title={t} origin="home" />
+            ))}
+          </Shelf>
+        ) : null}
+        <Shelf title={`Picked for ${app.profile?.name}`} link="discover">
           {feed.data.recommended.map((t) => (
-            <TitleCard key={t.id} title={t} />
+            <TitleCard key={t.id} title={t} origin="home" />
           ))}
         </Shelf>
         {feed.data.family.length > 0 && (
-          <Shelf
-            title="Better together"
-            subtitle="A few favourites for a family night."
-            link="discover"
-          >
+          <Shelf title="For the family" link="discover">
             {feed.data.family.map((t) => (
-              <TitleCard key={t.id} title={t} />
+              <TitleCard key={t.id} title={t} origin="home" />
             ))}
           </Shelf>
         )}
         {!feed.data.continuing.length && !feed.data.ready.length && feed.data.recent.length > 0 && (
-          <Shelf title="Ready when you are" subtitle="Already in your library. Just press play.">
+          <Shelf title="Recently added" link="browse">
             {feed.data.recent.map((t) => (
-              <TitleCard key={t.id} title={t} landscape />
+              <TitleCard key={t.id} title={t} landscape origin="home" />
             ))}
           </Shelf>
         )}
@@ -152,195 +172,18 @@ function HomeContent() {
   )
 }
 
-export function DiscoverPage({ initialQuery = '' }: { initialQuery?: string }) {
+export function DiscoverPage() {
   return (
     <Shell>
-      <BrowseContent initialQuery={initialQuery} />
+      <BrowseContent />
     </Shell>
   )
 }
 export function LibraryBrowsePage() {
   return (
     <Shell>
-      <BrowseContent initialQuery="" libraryOnly />
+      <BrowseContent libraryOnly />
     </Shell>
-  )
-}
-function BrowseContent({
-  initialQuery,
-  libraryOnly = false,
-}: {
-  initialQuery: string
-  libraryOnly?: boolean
-}) {
-  const [q, setQ] = useState(initialQuery),
-    [debounced, setDebounced] = useState(initialQuery),
-    [kind, setKind] = useState('all'),
-    [available, setAvailable] = useState(false),
-    [genre, setGenre] = useState(''),
-    [favorite, setFavorite] = useState(false),
-    [watched, setWatched] = useState('all'),
-    [sort, setSort] = useState('newest'),
-    [year, setYear] = useState('')
-  const facets = useData<{ genres: string[]; years: number[] }>(
-    'catalogue-facets',
-    'catalogue/facets',
-  )
-  useEffect(() => {
-    setQ(initialQuery)
-    setDebounced(initialQuery)
-  }, [initialQuery])
-  useEffect(() => {
-    const timer = setTimeout(() => setDebounced(q), 200)
-    return () => clearTimeout(timer)
-  }, [q])
-  const params = new URLSearchParams({
-    q: debounced,
-    kind,
-    available: String(available),
-    genre,
-    favorite: String(favorite),
-    watched,
-    sort,
-    year,
-    library: String(libraryOnly),
-  })
-  const titles = useData<Title[]>('catalogue', `catalogue?${params}`)
-  return (
-    <div className="page-content">
-      <div className="page-heading">
-        <span className="eyebrow">
-          {libraryOnly ? 'YOUR STORIES, TOGETHER' : 'FOLLOW YOUR CURIOSITY'}
-        </span>
-        <h1>{libraryOnly ? 'A library for your kind of evening.' : 'Find your next favourite.'}</h1>
-        <p>
-          {libraryOnly
-            ? 'Films and series from your library, with your own favourites and viewing progress.'
-            : 'Already here or still on your wish list. It all starts with a story.'}
-        </p>
-        {libraryOnly && (
-          <div className="library-shortcuts">
-            <Link to="/discover" className="text-button">
-              Discover and request
-              <ArrowRight size={16} />
-            </Link>
-            <Link to="/list" className="text-button">
-              My watchlist
-              <Bookmark size={16} />
-            </Link>
-          </div>
-        )}
-      </div>
-      <div className="catalogue-tools">
-        <label className="search-field">
-          <Search size={20} />
-          <input
-            aria-label="Search films and shows"
-            placeholder="Search films and shows…"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-          />
-          {q && (
-            <button className="inline-button" onClick={() => setQ('')} aria-label="Clear search">
-              Clear
-            </button>
-          )}
-        </label>
-        <div className="filter-controls">
-          <div className="segmented" aria-label="Content type">
-            {[
-              ['all', 'All stories'],
-              ['movie', 'Films'],
-              ['series', 'Series'],
-            ].map(([value, label]) => (
-              <button
-                key={value}
-                className={kind === value ? 'selected' : ''}
-                aria-pressed={kind === value}
-                onClick={() => setKind(value)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <label className="genre-select">
-            <SlidersHorizontal size={15} />
-            <select aria-label="Genre" value={genre} onChange={(e) => setGenre(e.target.value)}>
-              <option value="">All genres</option>
-              {(facets.data?.genres ?? []).map((g) => (
-                <option key={g}>{g}</option>
-              ))}
-            </select>
-          </label>
-          <button
-            className={`filter-pill ${available ? 'selected' : ''}`}
-            aria-pressed={available}
-            onClick={() => setAvailable(!available)}
-          >
-            <span className="status-dot" />
-            Ready to watch{available && <Check size={14} />}
-          </button>
-          <button
-            className={`filter-pill ${favorite ? 'selected' : ''}`}
-            aria-pressed={favorite}
-            onClick={() => setFavorite(!favorite)}
-          >
-            <Heart size={14} />
-            Favourites
-          </button>
-          <select
-            aria-label="Viewing status"
-            value={watched}
-            onChange={(e) => setWatched(e.target.value)}
-          >
-            <option value="all">All viewing states</option>
-            <option value="unwatched">Unwatched</option>
-            <option value="progress">In progress</option>
-            <option value="watched">Watched</option>
-          </select>
-          <select aria-label="Release year" value={year} onChange={(e) => setYear(e.target.value)}>
-            <option value="">All years</option>
-            {facets.data?.years.map((y) => (
-              <option key={y} value={y}>
-                {y}
-              </option>
-            ))}
-          </select>
-          <select aria-label="Sort library" value={sort} onChange={(e) => setSort(e.target.value)}>
-            <option value="newest">Newest first</option>
-            <option value="oldest">Oldest first</option>
-            <option value="name">Title A–Z</option>
-          </select>
-        </div>
-      </div>
-      {titles.isPending ? (
-        <Loading />
-      ) : titles.error ? (
-        <ErrorState error={titles.error} />
-      ) : titles.data.length ? (
-        <>
-          <div className="results-heading">
-            <span>
-              {titles.data.length} {titles.data.length === 1 ? 'story' : 'stories'} to explore
-            </span>
-            <span>{available ? 'In your library' : 'Watch or request, all in one place'}</span>
-          </div>
-          <div className="media-grid">
-            {titles.data.map((t) => (
-              <TitleCard key={t.id} title={t} />
-            ))}
-          </div>
-        </>
-      ) : (
-        <Empty
-          title="A new plot twist."
-          description="No stories match those filters. Try another title or a different genre."
-        />
-      )}
-      {!libraryOnly && !available && !favorite && watched === 'all' && !genre && !year && (
-        <ProviderDiscovery key={`${debounced}:${kind}`} q={debounced} kind={kind} />
-      )}
-    </div>
   )
 }
 
@@ -353,12 +196,20 @@ export function ListPage() {
 }
 function ListContent() {
   const titles = useData<Title[]>('list')
+  useRestorePlace('list', !!titles.data)
   return (
     <div className="page-content">
       <div className="page-heading">
         <span className="eyebrow">FOR ANOTHER GOOD EVENING</span>
-        <h1>A little list of possibilities.</h1>
-        <p>Stories you’ve saved, waiting for the right moment.</p>
+        <h1>Watch later</h1>
+        <p>
+          Titles you saved with the bookmark. They come first in your recommendations until you
+          watch them.
+        </p>
+        <Link to="/browse" search={{ favorite: true }} className="text-button list-liked-link">
+          <Heart size={16} aria-hidden="true" />
+          Titles you liked
+        </Link>
       </div>
       {titles.isPending ? (
         <Loading />
@@ -367,13 +218,13 @@ function ListContent() {
       ) : titles.data.length ? (
         <div className="media-grid">
           {titles.data.map((t) => (
-            <TitleCard key={t.id} title={t} />
+            <TitleCard key={t.id} title={t} origin="list" />
           ))}
         </div>
       ) : (
         <Empty
           title="Keep a good story close."
-          description="Add films and shows to your list from any title page."
+          description="Use the bookmark on any title to save it for later."
         >
           <Link to="/discover" className="button primary">
             Find something to save
@@ -381,6 +232,8 @@ function ListContent() {
           </Link>
         </Empty>
       )}
+      <CollectionsPanel />
+      <PlaylistsPanel />
     </div>
   )
 }
@@ -398,9 +251,18 @@ function TitleContent({ id }: { id: string }) {
     title = useData<Title>('title', `titles/${id}`),
     [rating, setRating] = useState<string | null>(null),
     [busy, setBusy] = useState(false),
-    [season, setSeason] = useState<number | null>(null)
-  if (title.isPending) return <Loading />
-  if (title.error) return <ErrorState error={title.error} />
+    [season, setSeason] = useState<number | null>(null),
+    [tab, setTab] = useState<TitleTab | null>(null),
+    presentation = usePresentation(id),
+    origin = useTitleOrigin()
+  if (title.error && (!title.data || !transientProtectionError(title.error)))
+    return (
+      <div className="page-content title-unavailable">
+        <TitleBackLink titleId={id} />
+        <ErrorState error={title.error} />
+      </div>
+    )
+  if (!title.data) return <Loading />
   const t = title.data,
     selectedSeason =
       season ??
@@ -428,197 +290,223 @@ function TitleContent({ id }: { id: string }) {
       setBusy(false)
     }
   }
+  const nativeTools = isAdmin && app.profile?.accountId !== 'demo-household'
+  const presented = presentation.data?.state === 'ready' ? presentation.data : undefined
+  const synopsis = isScanPlaceholder(t.overview) ? (presented?.facts?.overview ?? '') : t.overview
+  const heroArt = { ...t, backdrop: t.backdrop || presented?.facts?.backdrop || '' }
+  const tabs: TitleTab[] =
+    t.kind === 'series' ? ['episodes', 'suggested', 'details'] : ['suggested', 'details']
+  const suggestionsSettled =
+    presentation.isError || (!!presentation.data && !presented?.related.length)
+  const activeTab: TitleTab =
+    tab ?? (t.kind === 'series' ? 'episodes' : suggestionsSettled ? 'details' : 'suggested')
+  const recordingRules =
+    t.kind === 'series' && !t.sample && app.profile?.accountId !== 'demo-household'
   return (
     <>
-      <section className="detail-hero">
-        <div className="detail-backdrop">
-          <Artwork title={t} backdrop eager />
+      <section
+        className={`title-hero ${heroArt.backdrop || t.id === 'sintel' ? 'has-backdrop' : ''}`}
+        aria-labelledby="title-heading"
+      >
+        <div className="title-backdrop" aria-hidden="true">
+          <Artwork key={heroArt.backdrop} title={heroArt} backdrop eager />
         </div>
-        <div className="detail-shade" />
-        <div className="detail-content">
-          <Link to="/discover" className="back-link">
-            <ArrowLeft size={16} />
-            Back to discover
-          </Link>
-          <Availability title={t} />
-          <h1>{t.name}</h1>
-          <Meta title={t} />
-          <p className="detail-overview">{t.overview}</p>
-          <TitleActions title={t} detail />
-          <PersonalMediaActions title={t} />
-          <ReportProblem key={`${app.profile?.id}:${t.id}`} title={t} />
-          {t.sample && (
-            <p className="hero-footnote">
-              Preview catalogue · Playable samples are official trailers, with sample captions.
-            </p>
-          )}
-        </div>
-        <div className="detail-poster">
-          <Artwork title={t} />
-        </div>
-      </section>
-      <div className="detail-body">
-        {t.kind === 'series' && (
-          <section id="episodes" className="episodes-section">
-            <div className="section-heading">
-              <div>
-                <h2>Settle in for the next one.</h2>
-                <p>
-                  {t.seasons.reduce((n, s) => n + s.episodeCount, 0)} episodes across{' '}
-                  {t.seasons.length} {t.seasons.length === 1 ? 'season' : 'seasons'}
-                </p>
-              </div>
-              <select
-                aria-label="Season"
-                value={selectedSeason}
-                onChange={(e) => setSeason(Number(e.target.value))}
-              >
-                {t.seasons.map((s) => (
-                  <option key={s.number} value={s.number}>
-                    {s.name} ({s.episodeCount})
-                  </option>
-                ))}
-              </select>
+        <div className="title-hero-inner">
+          <div className="title-main">
+            {title.error ? (
+              <p role="alert">Title details could not be refreshed. {title.error.message}</p>
+            ) : null}
+            <TitleBackLink titleId={t.id} />
+            <TitleStatus title={t} />
+            <h1 id="title-heading">{t.name}</h1>
+            <HeroFacts title={t} presentation={presented} />
+            {synopsis ? <p className="title-synopsis">{synopsis}</p> : null}
+            <div className="title-action-bar">
+              <TitleActions title={t} detail origin={origin} />
+              <TitleQuickActions key={`${app.profile?.id}:${t.id}`} title={t} />
             </div>
-            <SeasonLoader key={`${t.id}:${selectedSeason}`} title={t} number={selectedSeason} />
-            {t.episodes
-              .filter((e) => e.season === selectedSeason)
-              .map((ep) => (
-                <div className="episode-row" key={ep.id}>
-                  <span className="episode-number">{String(ep.number).padStart(2, '0')}</span>
-                  <div>
-                    <h3>{ep.name}</h3>
-                    <span>
-                      {ep.duration ? timeLabel(ep.duration) : 'Not available yet'}
-                      {ep.completed ? ' · Watched' : ep.position > 0 ? ' · In progress' : ''}
-                    </span>
-                  </div>
-                  {ep.fileId ? (
-                    <Link
-                      to="/watch/$id"
-                      params={{ id: t.id }}
-                      search={{ episode: ep.id }}
-                      className="icon-button"
-                      aria-label={`Play ${ep.name}`}
-                    >
-                      <Play size={21} />
-                    </Link>
-                  ) : (
-                    <span className="muted">Unavailable</span>
-                  )}
-                  <EpisodeWatched titleId={t.id} episode={ep} />
-                </div>
-              ))}
-          </section>
-        )}
-        <section className="title-information">
-          <div>
-            <h2>The details</h2>
-            <dl>
-              <div>
-                <dt>Genres</dt>
-                <dd>{t.genres.join(', ') || 'Not classified'}</dd>
-              </div>
-              <div>
-                <dt>Availability</dt>
-                <dd>{t.available ? 'In your library' : 'Request to add to your library'}</dd>
-              </div>
-              <div>
-                <dt>Subtitles</dt>
-                <dd>
-                  {t.subtitles
-                    .map((s) => (s.language === 'pt-PT' ? 'Português (Portugal)' : s.label))
-                    .join(' · ') || 'No supported sidecar subtitles available'}
-                </dd>
-              </div>
-              <div>
-                <dt>Playback</dt>
-                <dd>Adaptive Auto and Original · personal quality and track preferences</dd>
-              </div>
-            </dl>
-          </div>
-          <div className="detail-note">
-            <ShieldCheck size={23} />
-            <h3>Your space stays yours.</h3>
-            <p>
-              Watch progress, requests and recommendations are saved to {app.profile?.name}’s
-              profile.
-            </p>
-            {!t.available && (
-              <p>
-                {app.data?.acquisition
-                  ? 'Approved requests follow the configured acquisition policy. Tracking shows progress and any review still needed.'
-                  : 'Requesting records your interest. Acquisition services are not connected in this preview.'}
+            {t.sample && (
+              <p className="hero-footnote">
+                Preview catalogue · Playable samples are official trailers, with sample captions.
               </p>
             )}
           </div>
-        </section>
-        {t.metadata && (
-          <section className="metadata-details">
-            {t.metadata.tagline && <p className="metadata-tagline">{t.metadata.tagline}</p>}
-            <h2>Cast and production</h2>
-            {t.metadata.directors.length > 0 && (
-              <p>Directed by {t.metadata.directors.join(', ')}</p>
-            )}
-            <p>
-              {t.metadata.originalName} · Original language:{' '}
-              {t.metadata.originalLanguage.toUpperCase()} · {t.metadata.status}
-            </p>
-            <p>
-              {t.metadata.certification
-                ? `${t.metadata.certificationCountry} certification: ${t.metadata.certification}`
-                : `No ${t.metadata.certificationCountry} certification available. An administrator can classify this title.`}
-            </p>
-            <div className="cast-grid">
-              {t.metadata.cast.map((person, i) => (
-                <div key={`${person.name}:${i}`}>
-                  <strong>{person.name}</strong>
-                  <span>{person.character}</span>
-                </div>
-              ))}
+        </div>
+      </section>
+      <div className="detail-body title-body">
+        <TitleTabs
+          tabs={tabs}
+          active={activeTab}
+          onChange={setTab}
+          panels={{
+            episodes:
+              t.kind === 'series' ? (
+                <EpisodesPanel title={t} season={selectedSeason} onSeason={setSeason} />
+              ) : null,
+            suggested: (
+              <SuggestedPanel
+                title={t}
+                presentation={presentation.data}
+                failed={presentation.isError}
+                origin={origin}
+              />
+            ),
+            details: (
+              <DetailsPanel
+                title={t}
+                synopsis={synopsis}
+                presentation={presentation.data}
+                failed={presentation.isError}
+                availability={libraryLabel(t)}
+              />
+            ),
+          }}
+        />
+        {(isAdmin || recordingRules) && (
+          <details className="manage-title">
+            <summary>
+              <span>
+                <strong>{isAdmin ? 'Manage title' : 'Recording rules'}</strong>
+                <span>
+                  {isAdmin
+                    ? `${recordingRules ? 'Recording rules, files' : 'Files'}, versions, captions, protection, acquisition, metadata and classification`
+                    : 'Record new airings of this series'}
+                </span>
+              </span>
+            </summary>
+            <div className="manage-title-body">
+              {recordingRules ? (
+                <EpisodeRecordingRules
+                  key={`episode-rules:${app.profile?.id}:${t.id}`}
+                  titleId={t.id}
+                  titleName={t.name}
+                />
+              ) : null}
+              {isAdmin && (
+                <>
+                  {nativeTools && <MediaVersionLabels titleId={t.id} sample={t.sample} />}
+                  {nativeTools && (
+                    <FileBindingCorrection key={`file-bindings:${t.id}`} titleId={t.id} />
+                  )}
+                  {nativeTools && !t.sample && (t.kind !== 'series' || t.playEpisodeId) ? (
+                    <SubtitleOwnerSection
+                      titleId={t.id}
+                      episodeId={t.kind === 'series' ? t.playEpisodeId : null}
+                    />
+                  ) : null}
+                  {nativeTools && t.kind === 'series' ? (
+                    <CombinedEpisodes
+                      key={`combined-episodes:${app.profile?.id}:${t.id}`}
+                      title={t}
+                    />
+                  ) : null}
+                  <MediaProtectionSection
+                    key={`media-keep:${app.profile?.id}:${t.id}`}
+                    title={t}
+                    season={selectedSeason}
+                  />
+                  {nativeTools && !t.sample ? (
+                    <AcquisitionUpgrades key={`acquisition-upgrades:${t.id}`} title={t} />
+                  ) : null}
+                  <AcquisitionPanel key={`acquisition:${t.id}`} title={t} />
+                  <MetadataManager key={t.id} title={t} />
+                  <form onSubmit={classify} className="classification-form">
+                    <label>
+                      Content age classification
+                      <select
+                        value={rating ?? String(t.ageRating ?? '')}
+                        onChange={(e) => setRating(e.target.value)}
+                      >
+                        <option value="">Unclassified</option>
+                        {[0, 6, 8, 10, 12, 14, 16, 18].map((a) => (
+                          <option key={a} value={a}>
+                            {a}+
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <button className="button secondary compact" disabled={busy}>
+                      Save classification
+                    </button>
+                    <p>
+                      Unclassified titles stay hidden from age-restricted profiles. Preview ratings
+                      are illustrative.
+                    </p>
+                  </form>
+                </>
+              )}
             </div>
-            {t.metadata.trailer && (
-              <a
-                className="button secondary compact"
-                href={t.metadata.trailer}
-                target="_blank"
-                rel="noreferrer"
-              >
-                Watch official trailer
-              </a>
-            )}
-            <MetadataCredit />
-          </section>
-        )}
-        {isAdmin && <AcquisitionPanel key={`acquisition:${t.id}`} title={t} />}
-        {isAdmin && <MetadataManager key={t.id} title={t} />}
-        {isAdmin && (
-          <form onSubmit={classify} className="classification-form">
-            <label>
-              Content age classification
-              <select
-                value={rating ?? String(t.ageRating ?? '')}
-                onChange={(e) => setRating(e.target.value)}
-              >
-                <option value="">Unclassified</option>
-                {[0, 6, 8, 10, 12, 14, 16, 18].map((a) => (
-                  <option key={a} value={a}>
-                    {a}+
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button className="button secondary compact" disabled={busy}>
-              Save classification
-            </button>
-            <p>
-              Unclassified titles stay hidden from age-restricted profiles. Preview ratings are
-              illustrative.
-            </p>
-          </form>
+          </details>
         )}
       </div>
     </>
+  )
+}
+
+function HeroFacts({
+  title,
+  presentation,
+}: {
+  title: Title
+  presentation: TitlePresentation | undefined
+}) {
+  const facts = presentation?.facts
+  const seasons = title.seasons.filter((s) => s.number > 0).length
+  const length =
+    title.kind === 'series'
+      ? seasons
+        ? `${seasons} ${seasons === 1 ? 'season' : 'seasons'}`
+        : ''
+      : title.duration > 0
+        ? runtimeLabel(title.duration / 60)
+        : facts?.runtime
+          ? runtimeLabel(facts.runtime)
+          : ''
+  const genres = (title.genres.length ? title.genres : (facts?.genres ?? [])).slice(0, 2)
+  return (
+    <div className="title-meta hero-facts">
+      <span className="age-badge">
+        {title.ageRating == null ? 'Unrated' : `${title.ageRating}+`}
+      </span>
+      {title.resolution && <span className="quality-badge">{title.resolution}</span>}
+      <span className="hero-fact-line">
+        {[title.year || null, length || null, genres.join(', ') || null]
+          .filter(Boolean)
+          .join(' • ')}
+      </span>
+    </div>
+  )
+}
+
+const SCAN_PLACEHOLDER =
+  'Discovered in your media library. Metadata and age classification can be added by the administrator.'
+
+function isScanPlaceholder(text: string) {
+  return text.trim() === SCAN_PLACEHOLDER
+}
+
+function libraryLabel(t: Title) {
+  if (t.library === 'complete')
+    return t.available ? 'In your library' : 'In your library, not playable right now'
+  if (t.library === 'partial')
+    return t.available ? 'Partly in your library' : 'Partly in your library, not playable right now'
+  if (t.library === 'none')
+    return t.requested ? 'Requested, not in your library yet' : 'Not in your library'
+  return t.available ? 'In your library' : 'Request to add to your library'
+}
+
+function TitleStatus({ title }: { title: Title }) {
+  if (!title.library) return <Availability title={title} />
+  const inLibrary = title.library !== 'none'
+  return (
+    <span className={`availability title-status ${inLibrary && title.available ? 'ready' : ''}`}>
+      {inLibrary ? <CheckCircle2 size={15} /> : <Clock3 size={15} />}
+      {title.library === 'none' && title.requested
+        ? title.requestAvailability === 'partial'
+          ? 'Requested · some episodes are ready'
+          : 'Requested · not in your library yet'
+        : libraryLabel(title)}
+    </span>
   )
 }
 
@@ -639,18 +527,18 @@ function LibraryContent() {
     [protect, setProtect] = useState(false)
   const account = app.data?.accounts.find((a) => a.id === app.profile?.accountId),
     admin = account?.isAdmin && app.profile?.isManager
-  const scan = async () => {
+  const scan = async (library?: string) => {
     setBusy(true)
     try {
-      const result = await app.request<{ files: number; titles: number }>('library/scan', {
+      const result = await app.request<LibraryScanResult>('library/scan', {
         method: 'POST',
-        body: '{}',
+        body: JSON.stringify(library ? { library } : {}),
       })
-      await app.refresh()
       app.notify(`Scan complete. Found ${result.files} files across ${result.titles} titles.`)
     } catch (e) {
       app.notify((e as Error).message)
     } finally {
+      await app.refresh().catch(() => {})
       setBusy(false)
     }
   }
@@ -686,6 +574,8 @@ function LibraryContent() {
         <h1>Your library, your way.</h1>
         <p>A few simple settings. More time for the stories.</p>
       </div>
+      <PairTv />
+      <JellyfinQuickConnect />
       <section className="settings-section">
         <div className="settings-section-title">
           <Users size={21} />
@@ -763,6 +653,8 @@ function LibraryContent() {
           </div>
         </div>
       </section>
+      {app.profile?.accountId !== 'demo-household' && <HistoryImportSection />}
+      {app.profile?.accountId !== 'demo-household' && <NotificationDeliverySection />}
       {admin && (
         <section className="settings-section">
           <div className="settings-section-title">
@@ -800,7 +692,7 @@ function LibraryContent() {
               </h3>
               <p>
                 {status.data?.mediaRootConfigured
-                  ? 'Your media folder is configured. Scanning only reads files.'
+                  ? 'Your media libraries are configured. Scanning only reads files.'
                   : 'No media folder connected. The demo uses official Blender trailers.'}
               </p>
             </div>
@@ -808,7 +700,7 @@ function LibraryContent() {
               <button
                 className="button secondary compact"
                 disabled={busy || !status.data?.mediaRootConfigured}
-                onClick={scan}
+                onClick={() => scan()}
               >
                 <RefreshCw size={15} className={busy ? 'spin' : ''} />
                 {busy ? 'Scanning…' : 'Scan library'}
@@ -825,14 +717,32 @@ function LibraryContent() {
               Native to Lantern
             </span>
           </div>
+          {admin && status.data && (
+            <LibrarySources
+              status={status.data}
+              admin={true}
+              busy={busy}
+              onScan={(id) => {
+                void scan(id)
+              }}
+            />
+          )}
           {admin && !status.data?.mediaRootConfigured && (
             <p className="settings-note">
-              To try your own files, set <code>LANTERN_MEDIA_ROOT</code> in the project’s
-              environment and restart Lantern. No production library is connected automatically.
+              Configure named libraries with <code>LANTERN_LIBRARIES</code> or a single folder with{' '}
+              <code>LANTERN_MEDIA_ROOT</code> in the server environment. Restart Lantern after
+              changing the configuration.
             </p>
           )}
         </div>
       </section>
+      {/* Unrestricted native administrators only (docs/metadata-sources.md). */}
+      <MetadataSourcesSection />
+      <JellyfinMigrationSection />
+      <JellyfinOrganisationSection />
+      <SeerrMigrationSection />
+      <ArrSetupSection />
+      {admin && app.profile?.accountId !== 'demo-household' && <ServerStatus />}
       <section className="settings-section">
         <div className="settings-section-title">
           <Layers size={21} />

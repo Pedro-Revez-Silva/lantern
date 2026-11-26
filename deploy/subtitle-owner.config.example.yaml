@@ -1,0 +1,37 @@
+# Copy into the operator-owned config directory as config.yaml. Both request
+# gates remain off until explicitly configured. Never replace an existing
+# owner's configuration/catalogue with this example.
+dry_run: false
+state_path: /subtitler-state/legacy-state.json
+temp_dir: /data/tmp
+telemetry:
+  enabled: false
+tools:
+  ffmpeg: ffmpeg
+  ffprobe: ffprobe
+management:
+  enabled: false
+  python: /usr/local/bin/python3
+  script: /opt/subtitler/manager.py
+  state_dir: /subtitler-state
+  providers_file: /subtitler-config/providers.json
+  quarantine_dir: /subtitler-state/archive
+  verify_words: true
+  verification_model: base
+  verification_fallback_model: none
+  local_transcription: true
+  prune_embedded: false
+  paid_fallback: false
+  paid_daily_usd: 0
+  requests:
+    enabled: false
+    max_paid_usd_per_request: 0
+subtitles:
+  required_languages: [en]
+  source_audio_languages: [en, auto]
+  source_subtitle_language: en
+  strategy: missing_only
+  cleanup:
+    external_subtitles: keep
+  embedded:
+    action: ignore

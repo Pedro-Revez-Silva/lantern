@@ -1,0 +1,6 @@
+{
+  "status": 404,
+  "body": {
+    "error": "This playback session is no longer available. Reopen the player."
+  }
+}

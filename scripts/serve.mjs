@@ -22,6 +22,18 @@ const mime = {
   '.woff2': 'font/woff2',
   '.webmanifest': 'application/manifest+json',
 }
+const jellyfinLibraryRequest = (request, url) => {
+  if (!/^\/Library\/[^/]/.test(url.pathname)) return request
+  const target = new URL(url)
+  target.pathname = `/jellyfin${url.pathname}`
+  return new Request(target, {
+    method: request.method,
+    headers: request.headers,
+    body: request.body,
+    duplex: 'half',
+    signal: request.signal,
+  })
+}
 const server = serve(
   {
     hostname: process.env.HOST || '127.0.0.1',
@@ -57,7 +69,7 @@ const server = serve(
           },
         )
       }
-      return handler.fetch(request)
+      return handler.fetch(jellyfinLibraryRequest(request, url))
     },
   },
   (info) => console.log(`Lantern is running at http://127.0.0.1:${info.port}`),

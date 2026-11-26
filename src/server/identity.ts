@@ -8,6 +8,7 @@ import {
   rotateDevice,
 } from './sessions.ts'
 import { Store, type Row, checkPassword, hashPassword, id, fail } from './store.ts'
+import { SCOPED_ADMINISTRATOR, accountLibraryScoped } from './library-access.ts'
 
 function accountDto(a: Row) {
   return {
@@ -16,6 +17,7 @@ function accountDto(a: Row) {
     username: a.username,
     isAdmin: !!a.is_admin,
     canRequest: !!a.can_request,
+    canRecord: !!a.can_record,
     ageLimit: a.age_limit,
   }
 }
@@ -76,13 +78,14 @@ export function householdAccess(store: Store, device: string, profile: Profile):
     account: accountDto(account),
     profiles: store
       .all(
-        'SELECT p.*,a.name account_name,a.age_limit account_age_limit,a.can_request account_can_request FROM profiles p JOIN accounts a ON a.id=p.account_id WHERE a.id=? ORDER BY p.rowid',
+        'SELECT p.*,a.name account_name,a.age_limit account_age_limit,a.can_request account_can_request,a.can_record account_can_record FROM profiles p JOIN accounts a ON a.id=p.account_id WHERE a.id=? ORDER BY p.rowid',
         account.id,
       )
       .map((p) => ({
         ...profileDto(p),
         configuredAgeLimit: p.age_limit,
         configuredCanRequest: !!p.can_request,
+        configuredCanRecord: !!p.can_record,
         disabled: !!p.disabled,
       })),
     devices: store
@@ -123,6 +126,7 @@ export async function editProfile(
     avatar: string
     ageLimit: number | null
     canRequest: boolean
+    canRecord?: boolean
     disabled: boolean
     pin?: string | null
   },
@@ -139,6 +143,8 @@ export async function editProfile(
     if (target.is_manager && input.disabled)
       fail(409, 'The household owner profile must remain enabled.')
     profileCeiling(account, input.ageLimit, input.canRequest)
+    if (input.canRecord === true && !account.can_record)
+      fail(403, 'Recording is disabled for this household.')
     if (
       target.disabled &&
       !input.disabled &&
@@ -149,11 +155,12 @@ export async function editProfile(
     )
       fail(409, 'This household already has 12 enabled profiles.')
     store.run(
-      'UPDATE profiles SET name=?,avatar=?,age_limit=?,can_request=?,disabled=?,pin=? WHERE id=?',
+      'UPDATE profiles SET name=?,avatar=?,age_limit=?,can_request=?,can_record=?,disabled=?,pin=? WHERE id=?',
       input.name,
       input.avatar,
       input.ageLimit,
       input.canRequest ? 1 : 0,
+      input.canRecord === undefined ? target.can_record : input.canRecord ? 1 : 0,
       input.disabled ? 1 : 0,
       pin === undefined ? target.pin : pin,
       target.id,
@@ -162,7 +169,8 @@ export async function editProfile(
       input.disabled ||
       pin !== undefined ||
       target.age_limit !== input.ageLimit ||
-      !!target.can_request !== input.canRequest
+      !!target.can_request !== input.canRequest ||
+      (input.canRecord !== undefined && !!target.can_record !== input.canRecord)
     )
       clearProfile(store, target.id)
     identityEvent(store, account.id, actorId, 'profile-updated', target.id, {
@@ -170,6 +178,7 @@ export async function editProfile(
       disabled: input.disabled,
       ageLimit: input.ageLimit,
       canRequest: input.canRequest,
+      canRecord: input.canRecord ?? !!target.can_record,
       pinChanged: pin !== undefined,
     })
   })
@@ -255,6 +264,7 @@ export function managedAccounts(store: Store, profile: Profile): ManagedAccount[
 export type AccountPolicy = {
   name: string
   canRequest: boolean
+  canRecord?: boolean
   ageLimit: number | null
   isAdmin: boolean
   disabled: boolean
@@ -270,11 +280,13 @@ function savePolicy(store: Store, accountId: string, input: AccountPolicy) {
     )
   )
     fail(409, 'Keep at least one enabled native administrator.')
+  if (input.isAdmin && accountLibraryScoped(store, accountId)) fail(409, SCOPED_ADMINISTRATOR)
   const prior = store.one('SELECT * FROM accounts WHERE id=?', accountId)!
   store.run(
-    'UPDATE accounts SET name=?,can_request=?,age_limit=?,is_admin=?,disabled=?,request_limit=? WHERE id=?',
+    'UPDATE accounts SET name=?,can_request=?,can_record=?,age_limit=?,is_admin=?,disabled=?,request_limit=? WHERE id=?',
     input.name,
     input.canRequest ? 1 : 0,
+    input.canRecord === undefined ? prior.can_record : input.canRecord ? 1 : 0,
     input.ageLimit,
     input.isAdmin ? 1 : 0,
     input.disabled ? 1 : 0,
@@ -290,6 +302,7 @@ function savePolicy(store: Store, accountId: string, input: AccountPolicy) {
   else if (
     prior.age_limit !== input.ageLimit ||
     !!prior.can_request !== input.canRequest ||
+    (input.canRecord !== undefined && !!prior.can_record !== input.canRecord) ||
     !!prior.is_admin !== input.isAdmin
   )
     clearHousehold(store, accountId)
@@ -323,7 +336,7 @@ export async function createManagedAccount(
       accountId,
       input.name,
     )
-    savePolicy(store, accountId, input)
+    savePolicy(store, accountId, { ...input, canRecord: input.canRecord ?? input.canRequest })
     identityEvent(store, accountId, profile.id, 'account-created', accountId, { name: input.name })
     return accountId
   })
@@ -348,6 +361,9 @@ export async function editAccount(
     identityEvent(store, accountId, profile.id, 'account-updated', accountId, {
       name: input.name,
       canRequest: input.canRequest,
+      canRecord:
+        input.canRecord ??
+        !!store.one('SELECT can_record FROM accounts WHERE id=?', accountId)!.can_record,
       ageLimit: input.ageLimit,
       isAdmin: input.isAdmin,
       disabled: input.disabled,

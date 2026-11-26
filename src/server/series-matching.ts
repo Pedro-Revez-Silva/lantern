@@ -1,6 +1,18 @@
 import { basename, extname } from 'node:path'
 import { Store, digest, fail, id, type Row } from './store.ts'
 import type { SeriesSource, SeriesMatch } from '../lib/types.ts'
+import {
+  coordinateLabel,
+  recognizeCoordinate,
+  type SourceCoordinate,
+} from '../lib/source-coordinates.ts'
+import {
+  coordinateAliases,
+  coordinateHistory,
+  coordinateTargetConflict,
+  coordinateTargets,
+  mapSourceCoordinate,
+} from './source-coordinates.ts'
 
 export const SERIES_WARNING =
   'Confirm the requested season scope. Scene/broadcast numbers require explicit file-to-episode mapping after download.'
@@ -8,19 +20,56 @@ type Numbering =
   | { kind: 'episode'; season: number; number: number }
   | { kind: 'seasons'; seasons: number[] }
   | { kind: 'unknown'; reason: string }
+/**
+ * Every numbering a source name can carry. `coordinate` is ONE absolute or
+ * date coordinate (docs/source-coordinate-aliases.md) that only an explicit
+ * reviewed alias can map. `unknown` with `coordinate: true` saw absolute/date
+ * evidence that is ambiguous, so the name must not be treated as a film.
+ */
+export type SourceNumbering =
+  | { kind: 'episode'; season: number; number: number }
+  | { kind: 'seasons'; seasons: number[] }
+  | { kind: 'coordinate'; coordinate: SourceCoordinate; index: number }
+  | { kind: 'unknown'; reason: string; coordinate?: true }
+const MIXED = 'Absolute or date numbering mixed with season/episode markers needs review.'
+const ANOTHER_EPISODE =
+  /^(?:[^\p{L}\p{N}]*E[^\p{L}\p{N}]*\p{N}|[^\p{L}\p{N}]*[\-\u2010-\u2015\u2212][^\p{L}\p{N}]*\p{N})/iu
+const SEASON_MARKER = /(?:^|[^a-z0-9])(?:S\d{1,3}|Season[ ._-]+\d{1,3})(?=$|[^a-z0-9])/i
+/**
+ * Legacy season/episode/pack interpretation. Absolute and date coordinates are
+ * `unknown` here: they never imply a season or episode number.
+ */
 export function sourceNumbers(name: string): Numbering {
+  const numbers = classifySourceNumbering(name)
+  if (numbers.kind === 'coordinate')
+    return {
+      kind: 'unknown',
+      reason: 'Absolute and date numbering needs a reviewed source alias.',
+    }
+  if (numbers.kind === 'unknown') return { kind: 'unknown', reason: numbers.reason }
+  return numbers
+}
+export function classifySourceNumbering(name: string): SourceNumbering {
+  const coordinate = recognizeCoordinate(name)
+  const mixed = coordinate.kind !== 'none'
   const episodes = [
     ...name.matchAll(
       /(?:^|[^a-z0-9])(?:S(\d{1,3})[ ._-]*E(\d{1,4})|(\d{1,3})x(\d{1,4}))(?=$|[^0-9])/gi,
     ),
   ]
   if (episodes.length) {
+    if (mixed) return { kind: 'unknown', reason: MIXED, coordinate: true }
     const match = episodes[0],
       tail = name.slice(match.index! + match[0].length)
-    if (episodes.length !== 1 || /^(?:[ ._-]*E\d+|[ ._]*-[ ._]*(?:E|\d))/i.test(tail))
+    if (episodes.length !== 1 || ANOTHER_EPISODE.test(tail))
       return {
         kind: 'unknown',
         reason: 'Combined or ambiguous episode numbers need an explicit media/segment review.',
+      }
+    if (SEASON_MARKER.test(`${name.slice(0, match.index)} ${tail}`))
+      return {
+        kind: 'unknown',
+        reason: 'An episode named with additional season markers needs review.',
       }
     return {
       kind: 'episode',
@@ -30,6 +79,7 @@ export function sourceNumbers(name: string): Numbering {
   }
   const ranges = [...name.matchAll(/(?:^|[^a-z0-9])S(\d{1,3})\s*-\s*S?(\d{1,3})(?=$|[^a-z0-9])/gi)]
   if (ranges.length) {
+    if (mixed) return { kind: 'unknown', reason: MIXED, coordinate: true }
     if (ranges.length !== 1)
       return { kind: 'unknown', reason: 'Multiple season ranges need review.' }
     const from = Number(ranges[0][1]),
@@ -48,13 +98,18 @@ export function sourceNumbers(name: string): Numbering {
   const seasons = [
     ...name.matchAll(/(?:^|[^a-z0-9])(?:S(\d{1,3})|Season[ ._-]+(\d{1,3}))(?=$|[^a-z0-9])/gi),
   ].map((m) => Number(m[1] ?? m[2]))
-  return seasons.length
-    ? { kind: 'seasons', seasons: [...new Set(seasons)].sort((a, b) => a - b) }
-    : {
-        kind: 'unknown',
-        reason:
-          'An explicit source season/episode marker is required; dates and absolute numbering need review.',
-      }
+  if (seasons.length && mixed) return { kind: 'unknown', reason: MIXED, coordinate: true }
+  if (seasons.length)
+    return { kind: 'seasons', seasons: [...new Set(seasons)].sort((a, b) => a - b) }
+  if (coordinate.kind === 'coordinate')
+    return { kind: 'coordinate', coordinate: coordinate.coordinate, index: coordinate.index }
+  if (coordinate.kind === 'ambiguous')
+    return { kind: 'unknown', reason: coordinate.reason, coordinate: true }
+  return {
+    kind: 'unknown',
+    reason:
+      'An explicit source season/episode marker is required; dates and absolute numbering need review.',
+  }
 }
 export function matchingSignature(store: Store, titleId: string) {
   return digest(
@@ -86,6 +141,7 @@ export function seriesSources(store: Store, titleId: string): SeriesSource[] {
         'SELECT season,episode_count episodeCount,evidence FROM series_source_seasons WHERE source_id=? ORDER BY season',
         s.id,
       ) as SeriesSource['seasons'],
+      coordinates: coordinateAliases(store, s.id),
     }))
 }
 export function matchingContext(store: Store, titleId: string) {
@@ -95,6 +151,7 @@ export function matchingContext(store: Store, titleId: string) {
       'SELECT action,details,created_at createdAt FROM series_matching_audit WHERE title_id=? ORDER BY rowid DESC LIMIT 30',
       titleId,
     ),
+    coordinateHistory: coordinateHistory(store, titleId),
   }
 }
 function sourceRow(store: Store, titleId: string, sourceId: string) {
@@ -203,6 +260,14 @@ export function saveEpisodeAlias(
       409,
       'Another source coordinate already maps to this native episode. Combined or split episodes need segment review.',
     )
+  const coordinate = input.episodeId
+    ? coordinateTargetConflict(store, input.sourceId, input.episodeId)
+    : null
+  if (coordinate)
+    fail(
+      409,
+      `${coordinate} of this source already maps to this native episode. Combined or split episodes need segment review.`,
+    )
   store.transaction(() => {
     const previous = store.one(
       'SELECT * FROM episode_aliases WHERE source_id=? AND season=? AND number=?',
@@ -285,6 +350,47 @@ export function findSeriesSource(
     )
     .find((source) => !source.release_group || label.endsWith(`-${source.release_group}`))
 }
+/**
+ * A NEW library file named by one absolute/date coordinate binds only to an
+ * existing episode of exactly one existing series whose library source has an
+ * explicit reviewed alias for it. The series is found by its exact name (and
+ * year, when the text before the coordinate has one); a coordinate's own date
+ * is never a title year. Never creates titles or episodes.
+ */
+export function matchLibraryCoordinate(
+  store: Store,
+  filename: string,
+  numbers: Extract<SourceNumbering, { kind: 'coordinate' }>,
+) {
+  let prefix = filename
+    .slice(0, numbers.index)
+    .replace(/^(?:\s*\[[^\]]*\])+/, '')
+    .replace(/[._]/g, ' ')
+  const yearMatch = /(?:^|[ (-])((?:19|20)\d{2})\)?\s*$/.exec(prefix)
+  const year = yearMatch ? Number(yearMatch[1]) : 0
+  if (yearMatch) prefix = prefix.slice(0, yearMatch.index)
+  const name = prefix
+    .replace(/[\s(-]+$/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLocaleLowerCase()
+  if (!name) return null
+  const titles = store
+    .all("SELECT id,name,year FROM titles WHERE kind='series'")
+    .filter((t) => String(t.name).toLocaleLowerCase() === name && (!year || t.year === year))
+  if (titles.length !== 1) return null
+  const source = findSeriesSource(store, titles[0].id, 'library', 0, filename)
+  if (!source || source.mode === 'review') return null
+  const alias = mapSourceCoordinate(store, source, numbers.coordinate)
+  if (!alias) return null
+  return {
+    title: titles[0],
+    source,
+    episode: alias.episode,
+    coordinate: numbers.coordinate,
+    evidence: alias.evidence,
+  }
+}
 export function mapSourceEpisode(
   store: Store,
   source: Row,
@@ -346,7 +452,7 @@ export function seriesReleaseMatch(
       release.indexerId,
       String(release.title),
     ),
-    numbers = sourceNumbers(label)
+    numbers = classifySourceNumbering(label)
   const result: SeriesMatch = {
     sourceId: source?.id ?? null,
     revision: source?.revision ?? null,
@@ -360,7 +466,17 @@ export function seriesReleaseMatch(
   if (!source || source.mode === 'review') return result
   if (numbers.kind === 'unknown') return { ...result, message: numbers.reason }
   const mapped: Row[] = []
-  if (numbers.kind === 'episode') {
+  if (numbers.kind === 'coordinate') {
+    // Only an explicit reviewed alias maps an absolute/date coordinate, in any mode.
+    result.sourceCoordinate = numbers.coordinate
+    const alias = mapSourceCoordinate(store, source, numbers.coordinate)
+    if (!alias)
+      return {
+        ...result,
+        message: `${coordinateLabel(numbers.coordinate)} has no reviewed native mapping for this source.`,
+      }
+    mapped.push(alias.episode)
+  } else if (numbers.kind === 'episode') {
     result.sourceSeasons = [numbers.season]
     const episode = mapSourceEpisode(store, source, numbers.season, numbers.number)
     if (!episode)
@@ -429,9 +545,27 @@ export function matchDownloadedEpisode(store: Store, titleId: string, release: R
       String(release.title),
     ),
     filename = basename(name.replaceAll('\\', '/'), extname(name)),
-    numbers = sourceNumbers(filename)
+    numbers = classifySourceNumbering(filename)
   if (!source || source.mode === 'review')
     return { episodeId: null, message: 'This source needs a reviewed numbering rule.' }
+  if (numbers.kind === 'coordinate') {
+    const alias = mapSourceCoordinate(store, source, numbers.coordinate),
+      episode = alias?.episode
+    return {
+      episodeId: episode?.id ?? null,
+      sourceId: source.id,
+      sourceRevision: source.revision,
+      // An absolute/date coordinate has no source season/episode; none is invented.
+      sourceSeason: null,
+      sourceEpisode: null,
+      sourceCoordinate: numbers.coordinate,
+      nativeSeason: episode?.season ?? null,
+      nativeEpisode: episode?.number ?? null,
+      message: episode
+        ? `${source.name}: ${coordinateLabel(numbers.coordinate)} → native S${episode.season}E${episode.number}.`
+        : `${coordinateLabel(numbers.coordinate)} has no reviewed native mapping for this source.`,
+    }
+  }
   if (numbers.kind !== 'episode')
     return {
       episodeId: null,
@@ -445,8 +579,9 @@ export function matchDownloadedEpisode(store: Store, titleId: string, release: R
     episodeId: episode?.id ?? null,
     sourceId: source.id,
     sourceRevision: source.revision,
-    sourceSeason: numbers.season,
-    sourceEpisode: numbers.number,
+    sourceSeason: numbers.season as number | null,
+    sourceEpisode: numbers.number as number | null,
+    sourceCoordinate: null as SourceCoordinate | null,
     nativeSeason: episode?.season ?? null,
     nativeEpisode: episode?.number ?? null,
     message: episode
@@ -470,6 +605,24 @@ export function sourceQueries(
     const season = source.aliases.find((a) => a.episodeId === episode.id)?.season ?? episode.season
     const query =
       `${title.original_name || title.name} ${title.year || ''} S${String(season).padStart(2, '0')}`.trim()
+    if (!queries.some((q) => q.query === query && q.indexerId === source.indexerId))
+      queries.push({ query, indexerId: source.indexerId })
+  }
+  // Explicit absolute/date aliases search their own source coordinate, never a native season.
+  for (const source of seriesSources(store, title.id).filter(
+    (s) => s.kind === 'prowlarr' && s.mode !== 'review',
+  )) {
+    const targets = coordinateTargets(store, source.id)
+    const episode = missing.find((e) => targets.some((t) => t.episode_id === e.id))
+    if (!episode) continue
+    const target = targets.find((t) => t.episode_id === episode.id)!
+    const coordinate =
+      target.scheme === 'absolute'
+        ? target.coordinate.padStart(2, '0')
+        : target.coordinate.replaceAll('-', ' ')
+    const query = `${title.original_name || title.name} ${title.year || ''} ${coordinate}`
+      .replace(/\s+/g, ' ')
+      .trim()
     if (!queries.some((q) => q.query === query && q.indexerId === source.indexerId))
       queries.push({ query, indexerId: source.indexerId })
   }

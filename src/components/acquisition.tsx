@@ -9,6 +9,12 @@ import type {
 } from '../lib/types'
 import { ErrorState, Loading } from './ui'
 import { SeriesMatchingPanel } from './series-matching'
+import { DownloaderSummary, JobDownloaderNotice } from './downloader-status'
+import {
+  CombinedDownloadSection,
+  CombinedDownloadStart,
+  useCombinedDownloadLock,
+} from './combined-downloads'
 
 const bytes = (n: number) =>
   n >= 1073741824
@@ -62,6 +68,7 @@ export function AcquisitionPanel({ title }: { title: Title }) {
           Not connected. Server configuration still needs: {data.missing.join(', ')}.
         </p>
       )}
+      <DownloaderSummary status={data.downloader} />
       <ul className="policy-reasons">
         {data.policy.reasons.map((reason) => (
           <li key={reason}>{reason}</li>
@@ -113,6 +120,8 @@ export function AcquisitionPanel({ title }: { title: Title }) {
           ))}
         </div>
       )}
+      {/* Outside the polled job list: an open review or confirmation survives refreshes. */}
+      <CombinedDownloadSection title={title} />
     </section>
   )
 }
@@ -336,6 +345,15 @@ function Job({
         {job.state} · {job.progress}% · {job.indexer}
       </p>
       <p>{job.message}</p>
+      {job.torrent && (
+        <p className="field-hint">
+          BitTorrent {job.torrent.version} ·{' '}
+          {job.torrent.confirmed
+            ? 'Full torrent identity verified'
+            : 'Waiting for full torrent identity verification'}
+        </p>
+      )}
+      <JobDownloaderNotice downloader={job.downloader} />
       <button
         className="button secondary compact"
         disabled={busy}
@@ -401,7 +419,9 @@ function ImportFile({
     [episode, setEpisode] = useState(file.suggestedEpisodeId ?? ''),
     [evidence, setEvidence] = useState(''),
     [busy, setBusy] = useState(false),
-    [error, setError] = useState('')
+    [error, setError] = useState(''),
+    // A reviewed multi-episode confirmation of this exact file is in flight or unresolved.
+    locked = useCombinedDownloadLock(job.id, file.index)
   return (
     <div className="download-file">
       <strong>{file.name}</strong>
@@ -437,7 +457,7 @@ function ImportFile({
           </label>
           <button
             className="button primary compact"
-            disabled={busy || !file.complete || (title.kind === 'series' && !episode)}
+            disabled={busy || locked || !file.complete || (title.kind === 'series' && !episode)}
             onClick={async () => {
               setBusy(true)
               setError('')
@@ -465,6 +485,7 @@ function ImportFile({
           >
             {busy ? 'Inspecting…' : 'Inspect and import file'}
           </button>
+          <CombinedDownloadStart title={title} job={job} file={file} />
         </>
       )}
       {error && <p role="alert">{error}</p>}

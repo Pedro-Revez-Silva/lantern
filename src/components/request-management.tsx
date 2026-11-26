@@ -7,6 +7,7 @@ import { requestDate, statusLabel } from '../lib/requests'
 import { Shell } from './shell'
 import { Empty, ErrorState, Loading, Modal } from './ui'
 import { AutomationPanel } from './automation'
+import { importHoldText } from '../lib/seerr-migration'
 
 export function RequestManagementPage() {
   return (
@@ -122,6 +123,7 @@ function Management() {
                   · {statusLabel(r.status)}
                 </small>
                 {r.review.note && <p className="review-note">{r.review.note}</p>}
+                {r.importHold && <p className="review-note">{importHoldText(r.importHold)}</p>}
               </div>
               <div className="management-actions">
                 {r.review.state !== 'approved' && (

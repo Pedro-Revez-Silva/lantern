@@ -1,0 +1,45 @@
+{
+  "titleId": "show",
+  "episodeId": "show-e1",
+  "itemId": "show-e1",
+  "versions": [
+    {
+      "fileId": "file-3c8062c2bb3c75a7e2dab65e",
+      "sourceKind": "segment",
+      "segmentId": "d0554fc802e6168c7d632cd94ff45c73",
+      "versionKey": "segment:d0554fc802e6168c7d632cd94ff45c73",
+      "allowedModes": ["auto"],
+      "range": {
+        "start": 2,
+        "end": 15.25
+      },
+      "ordinal": 1,
+      "label": null,
+      "edition": null,
+      "note": null,
+      "reviewed": false,
+      "displayName": "Version 1",
+      "isDefault": true,
+      "selected": true,
+      "duration": 13.25,
+      "resolution": "180p",
+      "container": "Matroska",
+      "sizeBytes": null,
+      "containerSizeBytes": 6000631,
+      "origin": "library",
+      "libraryName": "Shows",
+      "subtitles": [],
+      "resume": {
+        "position": 0,
+        "duration": 0,
+        "completed": false,
+        "basis": "none"
+      }
+    }
+  ],
+  "defaultFileId": null,
+  "selectedFileId": null,
+  "defaultVersionKey": "segment:d0554fc802e6168c7d632cd94ff45c73",
+  "selectedVersionKey": "segment:d0554fc802e6168c7d632cd94ff45c73",
+  "selectionUnavailable": false
+}

@@ -5,8 +5,132 @@ import { useApp, useData } from '../lib/client'
 import type { TvManagement, TvGuide } from '../lib/types'
 import { Shell } from './shell'
 import { ErrorState, Loading, Modal } from './ui'
+import { EpisodeLinksPanel } from './dvr-episode-identity'
+import { TunerPolicySection } from './dvr-tuner-policy'
+import { CatchupSettings } from './tv-catchup-settings'
 
 type Channel = TvManagement['channels'][number]
+type Tuners = TvManagement['tuners']
+const minutes = (seconds: number) =>
+  `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, '0')}`
+function groupName(tuners: Tuners, group: string | null | undefined) {
+  if (tuners.tunerGroups?.state !== 'configured') return ''
+  const found = group && tuners.tunerGroups.groups.find((g) => g.id === group)
+  return found ? `${found.name} · ` : 'Other providers · '
+}
+/**
+ * Read-only provider tuner-group budgets from the server setting. Shows names,
+ * ids and logical channel counts only; never origins, addresses or source keys.
+ */
+export function TunerGroupStatus({ tuners }: { tuners: Tuners }) {
+  const status = tuners.tunerGroups
+  if (!status || status.state === 'not-configured') return null
+  if (status.state === 'invalid')
+    return (
+      <p className="form-error" role="alert">
+        {status.error}
+      </p>
+    )
+  return (
+    <div className="settings-card" aria-label="Provider tuner groups">
+      {status.groups.map((g) => (
+        <div className="setting-row" key={g.id}>
+          <div>
+            <h3>{g.name}</h3>
+            <p>
+              Provider group {g.id} · {g.used} of {g.limit} channels in use
+              {g.used > g.limit ? ' · over its budget until existing channels stop' : ''}
+            </p>
+          </div>
+        </div>
+      ))}
+      <div className="setting-row">
+        <div>
+          <h3>Other providers</h3>
+          <p>
+            {status.fallbackUsed} channels in use · limited only by the {tuners.limit}-channel total
+          </p>
+        </div>
+      </div>
+      <p className="field-hint">
+        Budgets count distinct channels, not network connections, and apply alongside the total.
+        Groups are set in server configuration.
+      </p>
+    </div>
+  )
+}
+/**
+ * Read-only MPEG-TS programme selection status and the operator workflow.
+ * Shows counts and safe errors only; selections are server configuration.
+ */
+export function ProgrammeSelectionStatus({ details }: { details: TvManagement }) {
+  const status = details.programmeSelection
+  if (!status) return null
+  return (
+    <div aria-label="MPEG-TS programme selection">
+      {status.state === 'invalid' ? (
+        <p className="form-error" role="alert">
+          Programme selections are misconfigured, so live TV and recordings are paused until
+          LANTERN_IPTV_PROGRAM_SELECTIONS is corrected. {status.error}
+        </p>
+      ) : status.state === 'configured' ? (
+        <p className="field-hint">
+          Programme selections: {status.selections} configured
+          {status.staleChannels ? ` · ${status.staleChannels} stale` : ''}
+          {status.unknownChannels
+            ? ` · ${status.unknownChannels} for channels not in this playlist`
+            : ''}
+          .
+        </p>
+      ) : null}
+      <p className="field-hint">
+        A raw TV source carrying several programmes plays only after a programme is selected. Set
+        LANTERN_IPTV_PROGRAM_SELECTIONS on the server to a JSON list of channelId, sourceRevision
+        and programmeId (the MPEG programme number), using the channel ID and source revision shown
+        below, then restart Lantern. A selection changes what the channel shows: review its age
+        classification and guide match afterwards. A stale revision means the channel’s source
+        changed; check the programme again before updating it.
+      </p>
+    </div>
+  )
+}
+function programmeLine(c: Channel) {
+  const source = c.programmeSource
+  if (!source) return null
+  const state =
+    source.state === 'active'
+      ? ` · Programme ${source.programme} selected`
+      : source.state === 'stale'
+        ? ` · Programme ${source.programme} selection is stale: review the source revision`
+        : source.state === 'invalid'
+          ? ' · Programme selection setting needs attention'
+          : ''
+  return (
+    <p>
+      Channel ID {c.id} · Source revision {source.revision ?? 'not loaded'}
+      {state}
+    </p>
+  )
+}
+const megabytes = (bytes: number) => Math.round(bytes / 104857.6) / 10
+/**
+ * Read-only aggregate of in-flight provider read sharing in this server
+ * process: counts and limits only, never channels, viewers or addresses.
+ */
+export function ProviderHlsStatus({ tuners }: { tuners: Tuners }) {
+  const pool = tuners.providerHls
+  if (!pool) return null
+  return (
+    <p className="field-hint" aria-label="Shared provider reads">
+      Shared provider reads: {pool.inFlight} in progress · {pool.waiting + pool.readers} requests
+      attached · {megabytes(pool.reservedBytes)} of {megabytes(pool.limits.bytes)} MB reserved ·{' '}
+      {pool.shared} requests served from an overlapping read since the server started
+      {pool.bypassed ? ` · ${pool.bypassed} sent directly while sharing was full` : ''}. Only
+      identical playlist and segment requests made at the same time share one provider read; later
+      requests always fetch fresh data. This does not limit provider connections.
+    </p>
+  )
+}
 type Rating = TvManagement['ratings'][number]
 function useSearch(value: string) {
   const [result, setResult] = useState(value)
@@ -85,24 +209,73 @@ function TvSettingsContent() {
       <section className="settings-section">
         <h2>Live TV tuners</h2>
         <p className="field-hint">
+          Raw TV processing:{' '}
+          {details.tuners.videoMode === 'copy'
+            ? 'Source quality (copy)'
+            : details.tuners.videoMode === 'invalid'
+              ? 'Configuration needs attention'
+              : 'Adaptive'}
+          .
+          {details.tuners.videoMode === 'copy' &&
+            ' Source quality has no smaller renditions; a lower quality cap may be unavailable.'}
+        </p>
+        {details.tuners.videoModeError && (
+          <p className="form-error" role="alert">
+            {details.tuners.videoModeError}
+          </p>
+        )}
+        {details.tuners.timeshift && (
+          <p className="field-hint" aria-label="Live pause and rewind">
+            Live pause and rewind:{' '}
+            {details.tuners.timeshift.maximumSeconds
+              ? `up to ${details.tuners.timeshift.maximumSeconds / 60} minutes on raw TV channels, for profiles without content limits. Each newly tuned channel reserves this window in the live cache.`
+              : details.tuners.timeshift.error
+                ? 'off until its setting is corrected.'
+                : 'off.'}
+          </p>
+        )}
+        {details.tuners.timeshift?.error && (
+          <p className="form-error" role="alert">
+            {details.tuners.timeshift.error}
+          </p>
+        )}
+        <p className="field-hint">
           {details.tuners.used} of {details.tuners.limit} channels in use · {details.tuners.viewers}{' '}
           viewers. Viewers of the same channel share a tuner. Stop a channel to release it;
           abandoned sessions expire after 45 seconds.
         </p>
+        <TunerGroupStatus tuners={details.tuners} />
+        <ProviderHlsStatus tuners={details.tuners} />
+        <ProgrammeSelectionStatus details={details} />
         <div className="settings-card">
           {details.tuners.channels.map((c) => (
             <div className="setting-row" key={c.id}>
               <div>
                 <h3>{c.name}</h3>
                 <p>
+                  {groupName(details.tuners, c.tunerGroup)}
                   {c.viewers} viewers ·{' '}
-                  {c.mode === 'native' ? 'Lantern live stream' : 'Provider stream'} · {c.state}
+                  {c.mode === 'native'
+                    ? c.videoMode === 'copy'
+                      ? 'Source quality (copy)'
+                      : 'Adaptive live stream'
+                    : 'Provider stream'}{' '}
+                  {c.programme != null && ` · Programme ${c.programme}`} · {c.state}
+                  {c.timeshift?.state === 'recording' &&
+                    ` · Pause buffer ${minutes(c.timeshift.retainedSeconds)} of ${minutes(c.timeshift.reservedSeconds)}, ${Math.round(c.timeshift.retainedBytes / 1048576)} MB`}
+                  {c.timeshift?.state === 'capacity' && ' · No pause buffer: live cache full'}
+                  {c.timeshift?.state === 'interrupted' && ' · Pause buffer interrupted'}
                 </p>
               </div>
             </div>
           ))}
         </div>
       </section>
+      {app.profile?.isManager &&
+        app.profile.accountId !== 'demo-household' &&
+        app.data?.accounts.find((a) => a.id === app.profile?.accountId)?.isAdmin && (
+          <TunerPolicySection key={`tuner-policy:${app.profile.id}`} />
+        )}
       {!details.configured ? (
         <p className="tv-source-note">
           Connect an IPTV playlist in server setup to manage its guide.
@@ -135,13 +308,16 @@ function TvSettingsContent() {
               <div>
                 <h3>{c.name}</h3>
                 <p>Playlist guide ID: {c.providerGuideId}</p>
+                {programmeLine(c)}
                 <p>
-                  {c.mode === 'none'
-                    ? 'Guide disabled'
-                    : c.guideName
-                      ? `${c.guideName} · ${c.programmes} programmes`
-                      : 'No matching guide channel'}
-                  {c.mode === 'manual' ? ' · Manual mapping' : ''}
+                  {c.guideReviewRequired
+                    ? 'Guide not matched for the selected programme · Review the match'
+                    : c.mode === 'none'
+                      ? 'Guide disabled'
+                      : c.guideName
+                        ? `${c.guideName} · ${c.programmes} programmes`
+                        : 'No matching guide channel'}
+                  {c.mode === 'manual' && !c.guideReviewRequired ? ' · Manual mapping' : ''}
                 </p>
                 <p>
                   {c.ageRating == null
@@ -216,6 +392,17 @@ function TvSettingsContent() {
           another system. Empty provider labels need correcting in the guide.
         </p>
       </section>
+      {app.profile?.isManager &&
+        app.profile.accountId !== 'demo-household' &&
+        app.data?.accounts.find((a) => a.id === app.profile?.accountId)?.isAdmin && (
+          <EpisodeLinksPanel key={`episode-links:${app.profile.id}`} />
+        )}
+      {app.profile?.isManager &&
+        app.profile.ageLimit == null &&
+        app.profile.accountId !== 'demo-household' &&
+        app.data?.accounts.find((a) => a.id === app.profile?.accountId)?.isAdmin && (
+          <CatchupSettings key={`catchup:${app.profile.id}`} />
+        )}
       <section className="settings-section">
         <h2>Recent guide changes</h2>
         <div className="settings-card">

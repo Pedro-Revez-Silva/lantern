@@ -4,6 +4,7 @@ import { ArrowRight, CheckCircle2, LoaderCircle, Plus, Ticket } from 'lucide-rea
 import { useApp, useData } from '../lib/client'
 import type { RequestContext, RequestItem, Title } from '../lib/types'
 import { requestDate } from '../lib/requests'
+import { isPlayable } from '../lib/combined-episodes'
 import { Avatar, ErrorState, Modal } from './ui'
 
 export function RequestButton({
@@ -188,7 +189,7 @@ function RequestDialog({
               {chosen !== null &&
                 knownSeasons.map((s) => {
                   const episodes = title.episodes.filter((e) => e.season === s),
-                    available = episodes.filter((e) => e.fileId).length
+                    available = episodes.filter(isPlayable).length
                   return (
                     <label className="checkbox-label" key={s}>
                       <input

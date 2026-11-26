@@ -12,12 +12,14 @@ import type {
 import { Shell } from './shell'
 import { Avatar, ErrorState, Loading, Modal } from './ui'
 import { CreateProfile } from './auth'
+import { IdentityProviderAccounts, IdentityProviderHousehold } from './identity-provider'
 
 const date = (value: number | null) =>
   value == null ? 'Not recorded' : new Date(value).toLocaleString()
 const ageLabel = (value: number | null) =>
   value == null ? 'Household permissions' : `Up to age ${value}`
 const events: Record<string, string> = {
+  'tv-paired': 'TV connected',
   'profile-created': 'Profile created',
   'signed-in': 'Household signed in',
   'signed-out': 'Household signed out',
@@ -31,6 +33,20 @@ const events: Record<string, string> = {
   'other-devices-revoked': 'Other devices signed out',
   'account-created': 'Household created',
   'account-updated': 'Household permissions updated',
+  'identity-provider-signed-in': 'Signed in with single sign-on',
+  'identity-provider-linked': 'Single sign-on linked',
+  'identity-provider-unlinked': 'Single sign-on unlinked',
+  'identity-provider-invitation-created': 'Single sign-on invitation created',
+  'identity-provider-invitation-cancelled': 'Single sign-on invitation cancelled',
+  'identity-provider-invitation-claimed': 'Single sign-on invitation accepted',
+  'identity-provider-account-created': 'Household created by single sign-on',
+  'identity-provider-reauthenticated': 'Identity confirmed with single sign-on',
+  'identity-provider-password-set': 'Household password set',
+  'identity-provider-sign-in-refused': 'Single sign-on refused',
+  'jellyfin-quick-connect-approved': 'Jellyfin app approved',
+  'account-setup-invitation-created': 'Setup link created',
+  'account-setup-invitation-cancelled': 'Setup link cancelled',
+  'account-setup-completed': 'Password chosen with a setup link',
 }
 export function HouseholdPage() {
   const app = useApp()
@@ -90,7 +106,7 @@ function HouseholdContent() {
                   <p>
                     {p.disabled
                       ? 'Disabled · history kept'
-                      : `${ageLabel(p.ageLimit)} · ${p.canRequest ? 'Can request' : 'Watching only'}${p.locked ? ' · PIN protected' : ''}`}
+                      : `${ageLabel(p.ageLimit)} · ${p.canRequest ? 'Can request' : 'Requests off'} · ${p.canRecord ? 'Can record' : 'Recordings off'}${p.locked ? ' · PIN protected' : ''}`}
                   </p>
                 </div>
               </div>
@@ -179,6 +195,7 @@ function HouseholdContent() {
           </div>
         </div>
       </section>
+      <IdentityProviderHousehold />
       <section className="settings-section">
         <h2>Recent access changes</h2>
         <div className="settings-card">
@@ -322,6 +339,7 @@ function ProfileEditor({
               : Math.min(profile.configuredAgeLimit, account.ageLimit),
           ),
     canRequest: profile.canRequest,
+    canRecord: profile.canRecord,
     disabled: profile.disabled,
     pinMode: 'keep',
     pin: '',
@@ -342,6 +360,7 @@ function ProfileEditor({
             avatar: form.avatar,
             ageLimit: form.ageLimit === '' ? null : Number(form.ageLimit),
             canRequest: form.canRequest,
+            canRecord: form.canRecord,
             disabled: form.disabled,
             ...(form.pinMode === 'keep'
               ? {}
@@ -400,6 +419,15 @@ function ProfileEditor({
           onChange={(e) => setForm({ ...form, canRequest: e.target.checked })}
         />
         Allow media requests
+      </label>
+      <label className="checkbox-label">
+        <input
+          type="checkbox"
+          checked={form.canRecord}
+          disabled={!account.canRecord}
+          onChange={(e) => setForm({ ...form, canRecord: e.target.checked })}
+        />
+        Allow TV recordings
       </label>
       <label className="checkbox-label">
         <input
@@ -645,6 +673,7 @@ function AccountsContent() {
           </div>
         ))}
       </div>
+      <IdentityProviderAccounts />
       {dialog?.kind === 'edit' && (
         <AccountEditor
           key={dialog.account?.id ?? 'new'}
@@ -674,6 +703,7 @@ function AccountEditor({
       username: account?.username ?? '',
       ageLimit: account?.ageLimit == null ? '' : String(account.ageLimit),
       canRequest: account?.canRequest ?? true,
+      canRecord: account?.canRecord ?? true,
       requestLimit: account?.requestLimit ?? 20,
       requiresApproval: account?.requiresApproval ?? false,
       isAdmin: account?.isAdmin ?? false,
@@ -691,6 +721,7 @@ function AccountEditor({
           name: form.name,
           ageLimit: form.ageLimit === '' ? null : Number(form.ageLimit),
           canRequest: form.canRequest,
+          canRecord: form.canRecord,
           requestLimit: form.requestLimit,
           requiresApproval: form.requiresApproval,
           isAdmin: form.isAdmin,
@@ -769,6 +800,14 @@ function AccountEditor({
           onChange={(e) => setForm({ ...form, canRequest: e.target.checked })}
         />
         Allow requests
+      </label>
+      <label className="checkbox-label">
+        <input
+          type="checkbox"
+          checked={form.canRecord}
+          onChange={(e) => setForm({ ...form, canRecord: e.target.checked })}
+        />
+        Allow TV recordings
       </label>
       <label className="checkbox-label">
         <input

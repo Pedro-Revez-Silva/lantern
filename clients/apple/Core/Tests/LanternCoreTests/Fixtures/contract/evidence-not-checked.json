@@ -1,0 +1,22 @@
+{
+  "contract": "lantern-vod-capabilities-1",
+  "source": "not-checked",
+  "reason": "no-api",
+  "levels": [
+    {
+      "id": "144",
+      "decode": "unknown",
+      "smooth": null
+    },
+    {
+      "id": "240",
+      "decode": "unknown",
+      "smooth": null
+    },
+    {
+      "id": "360",
+      "decode": "unknown",
+      "smooth": null
+    }
+  ]
+}

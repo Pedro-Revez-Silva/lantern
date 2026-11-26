@@ -1,3 +1,4 @@
+import { isPlayable } from '../lib/combined-episodes.ts'
 import type { Profile, ReleaseCandidate } from '../lib/types.ts'
 import { Store, type Row } from './store.ts'
 import { titleDto, titleRow, scopeAvailability } from './domain.ts'
@@ -11,11 +12,16 @@ import {
   downloadDetails,
   importDownload,
   retainReleaseCandidate,
+  TRUNCATED_IDENTITY,
 } from './acquisition.ts'
 import { checkpoint, linkDownload } from './execution.ts'
 import { sourceQueries, seriesReleaseMatch } from './series-matching.ts'
 import { loadSeason } from './metadata.ts'
+import { attachedSeries } from './metadata-attachment.ts'
 import { readableMedia } from './media-paths.ts'
+import { upgradeDestination } from './acquisition-upgrade-defaults.ts'
+import { arrRouteFor } from './arr-fence.ts'
+import { arrAcquisition } from './arr-submissions.ts'
 
 export type JobOutcome = {
   state: 'waiting' | 'review' | 'completed' | 'cancelled'
@@ -37,7 +43,13 @@ export async function automaticAcquisition(
     }
   const row = titleRow(store, actor, titleId)
   let title = titleDto(store, actor, row)
-  if (title.kind === 'series' && store.options.metadataToken && title.metadata) {
+  // A reviewed attachment never loads provider seasons: native episodes are the scope.
+  if (
+    title.kind === 'series' &&
+    store.options.metadataToken &&
+    title.metadata &&
+    !attachedSeries(store, titleId)
+  ) {
     const unloaded = title.seasons.filter(
       (s) =>
         (scope.seasons == null || scope.seasons.includes(s.number)) &&
@@ -55,6 +67,7 @@ export async function automaticAcquisition(
         delay: 15000,
       }
   }
+  if (arrRouteFor(store, titleId)) return arrAcquisition(store, actor, titleId)
   if (
     scopeAvailability(title.kind, title.episodes, title.available, scope.seasons, title.seasons) ===
     'ready'
@@ -66,17 +79,25 @@ export async function automaticAcquisition(
   const missing = acquisitionConfiguration(store)
   if (missing.length)
     return { state: 'review', message: `Acquisition configuration needs: ${missing.join(', ')}.` }
+  // Reviewed upgrade downloads are owned by their upgrade policy, never by
+  // ordinary request automation (acquisition-upgrades.ts).
+  const ordinaryJob = () =>
+    store
+      .all(
+        "SELECT * FROM download_jobs WHERE title_id=? AND state NOT IN ('failed','imported') ORDER BY created_at,rowid LIMIT 20",
+        titleId,
+      )
+      .find((j) => !upgradeDestination(store, j.id))
   let existing =
     (data.downloadId &&
-      store.one(
-        'SELECT * FROM download_jobs WHERE id=? AND title_id=?',
-        data.downloadId,
-        titleId,
+      ((job) => (job && !upgradeDestination(store, job.id) ? job : undefined))(
+        store.one(
+          'SELECT * FROM download_jobs WHERE id=? AND title_id=?',
+          data.downloadId,
+          titleId,
+        ),
       )) ||
-    store.one(
-      "SELECT * FROM download_jobs WHERE title_id=? AND state NOT IN ('failed','imported') ORDER BY created_at,rowid LIMIT 1",
-      titleId,
-    )
+    ordinaryJob()
   if (existing?.state === 'imported') {
     const mapped = store.all(
       'SELECT f.path,f.present FROM download_files d JOIN files f ON f.id=d.file_id WHERE d.job_id=?',
@@ -89,19 +110,26 @@ export async function automaticAcquisition(
           'A previously imported payload is missing. Restore or review it before replacement.',
       }
     delete data.downloadId
-    existing = store.one(
-      "SELECT * FROM download_jobs WHERE title_id=? AND state NOT IN ('failed','imported') ORDER BY created_at,rowid LIMIT 1",
-      titleId,
-    )
+    existing = ordinaryJob()
   }
   if (existing) {
     linkDownload(existing.id)
     const job = await refreshJob(store, actor, existing.id)
     checkpoint(store)
+    // Never reconcile, import or resubmit a payload tracked by another downloader.
+    if (job.downloader && job.downloader.binding !== 'current')
+      return { state: 'review', message: job.message }
     if (job.state === 'failed')
       return {
         state: 'review',
         message: 'The tracked payload failed. Review the downloader before retrying.',
+      }
+    // Only a full v1/v2 hash proves identity; a 40-character match needs a person.
+    if (job.state === 'unknown' && job.message.startsWith(TRUNCATED_IDENTITY))
+      return {
+        state: 'review',
+        message:
+          'The downloader reports only a truncated identifier for this payload. Confirm its full BitTorrent v2 hash before import; nothing was resubmitted.',
       }
     if (job.state === 'unknown' || job.state === 'submitting')
       return {
@@ -184,7 +212,7 @@ export async function automaticAcquisition(
   const policy = acquisitionPolicy(store, row)
   if (policy.audio === 'blocked') return { state: 'review', message: policy.reasons.join(' ') }
   const missingEpisodes = title.episodes.filter(
-    (e) => !e.fileId && (scope.seasons == null || scope.seasons.includes(e.season)),
+    (e) => !isPlayable(e) && (scope.seasons == null || scope.seasons.includes(e.season)),
   )
   const queries =
     title.kind === 'series'

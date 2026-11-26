@@ -1,0 +1,12 @@
+{
+ "id": "43d069ce0986ae495f62121dfae08ac4",
+ "streamUrl": "/api/tv/stream/tv-13a92c81900884eb20d974d2?profile=aa16f2c42ed9a7cf57d91e01a9204d0d&session=c9b1a330016a6ebeb8a7a04fa340c1e7&view=43d069ce0986ae495f62121dfae08ac4",
+ "start": 0,
+ "end": 21,
+ "position": 13,
+ "clamped": false,
+ "oldest": 0,
+ "live": 21,
+ "leaseSeconds": 45,
+ "presentationDelay": 0.08
+}

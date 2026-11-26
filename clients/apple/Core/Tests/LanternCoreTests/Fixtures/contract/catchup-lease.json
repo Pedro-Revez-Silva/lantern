@@ -1,0 +1,15 @@
+{
+ "protocol": 1,
+ "id": "9a1a3ce6621a15597c21c9c26171f7ee",
+ "channelId": "tv-042887dd2bf9cfee8f7a418c",
+ "programmeId": "tv-042887dd2bf9cfee8f7a418c-2f0ef4e92b861bab816df5928012dd7f",
+ "profileId": "e9b1352d153bb1a4ca8c15e1651a4892",
+ "start": "2026-11-10T05:18:41.000Z",
+ "end": "2026-11-10T05:23:41.000Z",
+ "duration": 4,
+ "streamUrl": "/api/tv/catchup/stream/9a1a3ce6621a15597c21c9c26171f7ee?profile=e9b1352d153bb1a4ca8c15e1651a4892",
+ "leaseSeconds": 45,
+ "heartbeatSeconds": 15,
+ "alignment": "verified",
+ "qualityCap": null
+}

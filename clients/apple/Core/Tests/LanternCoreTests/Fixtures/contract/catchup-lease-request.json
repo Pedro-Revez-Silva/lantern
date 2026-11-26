@@ -1,0 +1,22 @@
+{
+ "channelId": "tv-042887dd2bf9cfee8f7a418c",
+ "programme": {
+  "id": "tv-042887dd2bf9cfee8f7a418c-2f0ef4e92b861bab816df5928012dd7f",
+  "title": "Family past",
+  "description": "Programme description",
+  "start": "2026-11-10T05:18:41.000Z",
+  "end": "2026-11-10T05:23:41.000Z",
+  "category": "Fixture",
+  "ratings": [
+   {
+    "system": "age",
+    "value": "6+"
+   }
+  ],
+  "ageRating": 6,
+  "restricted": false,
+  "playable": true,
+  "message": null
+ },
+ "profileId": "e9b1352d153bb1a4ca8c15e1651a4892"
+}

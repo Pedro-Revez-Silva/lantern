@@ -1,3 +1,4 @@
+import { isPlayable } from './combined-episodes.ts'
 import type { Episode, Season } from './types.ts'
 
 export type EpisodeActivity = { itemId: string }
@@ -48,7 +49,7 @@ export function selectSeriesEpisode(
   const selected = (episode: Episode, action: SeriesSelection['action']): SeriesSelection => ({
     episode,
     season: episode.season,
-    action: episode.fileId ? action : 'choose',
+    action: isPlayable(episode) ? action : 'choose',
   })
   if (latest && !latest.completed) return selected(latest, latest.position > 0 ? 'resume' : 'start')
   if (latest) {
@@ -61,12 +62,12 @@ export function selectSeriesEpisode(
       cursor = next.episode
     }
     const replay =
-      relevant.find((e) => e.fileId && e.season === latest.season) ??
-      relevant.find((e) => e.fileId) ??
+      relevant.find((e) => isPlayable(e) && e.season === latest.season) ??
+      relevant.find(isPlayable) ??
       latest
     return selected(replay, 'replay')
   }
-  const first = relevant.find((e) => !e.completed) ?? relevant.find((e) => e.fileId)
+  const first = relevant.find((e) => !e.completed) ?? relevant.find(isPlayable)
   if (!first)
     return {
       episode: null,

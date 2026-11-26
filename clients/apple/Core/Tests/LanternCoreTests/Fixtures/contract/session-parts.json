@@ -1,0 +1,92 @@
+{
+  "id": "2b75656441f5a38bc56f77fccc617fa8",
+  "startTime": 0,
+  "frameRate": 12,
+  "fileId": "file-8ddb41a1a3b813b552f78ad3",
+  "mode": "adaptive",
+  "url": "/api/playback/2b75656441f5a38bc56f77fccc617fa8/master.m3u8?profile=a07cd7f3d260bdcfb5d3fd2e2745eb0b",
+  "duration": 8,
+  "width": 160,
+  "height": 120,
+  "audio": [
+    {
+      "id": "parts-audio-0",
+      "index": 0,
+      "language": "en",
+      "label": "EN · aac · 1 channels",
+      "role": "main",
+      "codec": "aac",
+      "supported": true
+    }
+  ],
+  "selectedAudio": 0,
+  "subtitles": [],
+  "burnInSubtitleTrack": null,
+  "burnInSubtitleMode": null,
+  "levels": [
+    {
+      "id": "120",
+      "height": 120,
+      "width": 160,
+      "videoHeight": 120,
+      "bitrate": 150000
+    }
+  ],
+  "sourceCodec": "parts",
+  "hdr": false,
+  "expiresAt": 1794309576721,
+  "mediaOwnership": {
+    "protocol": 1,
+    "state": "tracked",
+    "heartbeatSeconds": 15
+  },
+  "capabilities": {
+    "contract": "lantern-vod-capabilities-1",
+    "output": "adaptive",
+    "state": "offered",
+    "container": "mpegts",
+    "binding": "a6e8b572911cb519a921a3890c2e2db5",
+    "audio": {
+      "codec": "mp4a.40.2",
+      "sampleRate": 48000,
+      "channels": 2,
+      "bitrate": 128000
+    },
+    "levels": [
+      {
+        "id": "120",
+        "height": 120,
+        "width": 160,
+        "videoHeight": 120,
+        "frameRate": 12,
+        "bitrate": 150000,
+        "bandwidth": 319700,
+        "videoCodec": "avc1.64001f"
+      }
+    ],
+    "decision": null
+  },
+  "sourceKind": "parts",
+  "partsId": "66f57e006a6ee8584658e601e362d6b9",
+  "versionKey": "parts:66f57e006a6ee8584658e601e362d6b9",
+  "timeline": "episode-parts",
+  "allowedModes": ["auto"],
+  "parts": {
+    "contract": 1,
+    "count": 2,
+    "digest": "b23814f5512f9dd673d50459ff93e62f",
+    "members": [
+      {
+        "ordinal": 1,
+        "start": 0,
+        "duration": 3
+      },
+      {
+        "ordinal": 2,
+        "start": 3,
+        "duration": 5
+      }
+    ]
+  },
+  "progressGrant": "102d7084f345a8954e7533a90ea63ec74d15e3b53e1c5216"
+}

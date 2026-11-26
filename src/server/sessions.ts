@@ -94,11 +94,37 @@ export function identityEvent(
 
 export function touchGrant(store: Store, device: string, accountId: string) {
   const now = Date.now()
-  store.run(
-    'UPDATE account_sessions SET last_seen_at=? WHERE device_token=? AND account_id=? AND (last_seen_at IS NULL OR last_seen_at<?)',
-    now,
+  const grant = store.one(
+    'SELECT last_seen_at FROM account_sessions WHERE device_token=? AND account_id=?',
     device,
     accountId,
-    now - 60000,
   )
+  if (!grant || (grant.last_seen_at != null && grant.last_seen_at >= now - 60000)) return
+
+  // This is activity metadata, not authorization or a session extension. Even
+  // an UPDATE that matches no rows takes SQLite's writer lock; never wait for
+  // another writer on the read path. The next request can record activity.
+  const timeout = store.one<{ timeout: number }>('PRAGMA busy_timeout')!.timeout
+  try {
+    store.db.exec('PRAGMA busy_timeout=0')
+    store.run(
+      'UPDATE account_sessions SET last_seen_at=? WHERE device_token=? AND account_id=? AND (last_seen_at IS NULL OR last_seen_at<?)',
+      now,
+      device,
+      accountId,
+      now - 60000,
+    )
+  } catch (error) {
+    if (
+      !(error instanceof Error) ||
+      !('code' in error) ||
+      error.code !== 'ERR_SQLITE_ERROR' ||
+      !('errcode' in error) ||
+      typeof error.errcode !== 'number' ||
+      ![5, 6].includes(error.errcode & 0xff)
+    )
+      throw error
+  } finally {
+    store.db.exec('PRAGMA busy_timeout=' + timeout)
+  }
 }

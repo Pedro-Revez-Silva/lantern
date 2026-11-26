@@ -1,0 +1,183 @@
+{
+  "id": "2462d56f82dd1266ef09b701c3118440",
+  "startTime": 0,
+  "frameRate": 24,
+  "fileId": "film-dvd",
+  "mode": "adaptive",
+  "url": "/api/playback/2462d56f82dd1266ef09b701c3118440/master.m3u8?profile=5255e7aec2d190bd0faa085747eb05af",
+  "duration": 17.521,
+  "width": 853,
+  "height": 480,
+  "audio": [
+    {
+      "id": "embedded-1",
+      "index": 1,
+      "language": "en",
+      "label": "EN · aac · 1 channels",
+      "role": "main",
+      "codec": "aac",
+      "supported": true
+    },
+    {
+      "id": "embedded-2",
+      "index": 2,
+      "language": "pt",
+      "label": "PT · aac · 1 channels",
+      "role": "main",
+      "codec": "aac",
+      "supported": true
+    }
+  ],
+  "selectedAudio": 1,
+  "subtitles": [
+    {
+      "id": "embedded-3",
+      "index": 3,
+      "language": "en",
+      "label": "English",
+      "role": "main",
+      "codec": "dvd_subtitle",
+      "supported": false,
+      "url": null,
+      "burnIn": {
+        "available": true,
+        "reason": null
+      }
+    },
+    {
+      "id": "embedded-4",
+      "index": 4,
+      "language": "pt",
+      "label": "PT · dvd_subtitle",
+      "role": "main",
+      "codec": "dvd_subtitle",
+      "supported": false,
+      "url": null,
+      "burnIn": {
+        "available": true,
+        "reason": null
+      }
+    },
+    {
+      "id": "embedded-5",
+      "index": 5,
+      "language": "und",
+      "label": "UND · hdmv_pgs_subtitle",
+      "role": "main",
+      "codec": "hdmv_pgs_subtitle",
+      "supported": false,
+      "url": null,
+      "burnIn": {
+        "available": false,
+        "reason": "Burned-in captions are not available for non-square pixels yet."
+      }
+    },
+    {
+      "id": "embedded-6",
+      "index": 6,
+      "language": "en",
+      "label": "EN · subrip",
+      "role": "main",
+      "codec": "subrip",
+      "supported": true,
+      "url": "/api/playback/2462d56f82dd1266ef09b701c3118440/subtitle/6.vtt?profile=5255e7aec2d190bd0faa085747eb05af",
+      "burnIn": null
+    }
+  ],
+  "burnInSubtitleTrack": 3,
+  "burnInSubtitleMode": "all",
+  "levels": [
+    {
+      "id": "144",
+      "height": 144,
+      "width": 254,
+      "videoHeight": 144,
+      "bitrate": 150000
+    },
+    {
+      "id": "240",
+      "height": 240,
+      "width": 426,
+      "videoHeight": 240,
+      "bitrate": 350000
+    },
+    {
+      "id": "360",
+      "height": 360,
+      "width": 638,
+      "videoHeight": 360,
+      "bitrate": 800000
+    },
+    {
+      "id": "480",
+      "height": 480,
+      "width": 852,
+      "videoHeight": 480,
+      "bitrate": 1400000
+    }
+  ],
+  "sourceCodec": "h264",
+  "hdr": false,
+  "expiresAt": 1794276853210,
+  "mediaOwnership": {
+    "protocol": 1,
+    "state": "tracked",
+    "heartbeatSeconds": 15
+  },
+  "capabilities": {
+    "contract": "lantern-vod-capabilities-1",
+    "output": "adaptive",
+    "state": "offered",
+    "container": "mpegts",
+    "binding": "f048f44a518f1b814dabb7b65755b7f0",
+    "audio": {
+      "codec": "mp4a.40.2",
+      "sampleRate": 48000,
+      "channels": 2,
+      "bitrate": 128000
+    },
+    "levels": [
+      {
+        "id": "144",
+        "height": 144,
+        "width": 254,
+        "videoHeight": 144,
+        "frameRate": 24,
+        "bitrate": 150000,
+        "bandwidth": 319700,
+        "videoCodec": "avc1.64001f"
+      },
+      {
+        "id": "240",
+        "height": 240,
+        "width": 426,
+        "videoHeight": 240,
+        "frameRate": 24,
+        "bitrate": 350000,
+        "bandwidth": 549700,
+        "videoCodec": "avc1.64001f"
+      },
+      {
+        "id": "360",
+        "height": 360,
+        "width": 638,
+        "videoHeight": 360,
+        "frameRate": 24,
+        "bitrate": 800000,
+        "bandwidth": 1067200,
+        "videoCodec": "avc1.64001f"
+      },
+      {
+        "id": "480",
+        "height": 480,
+        "width": 852,
+        "videoHeight": 480,
+        "frameRate": 24,
+        "bitrate": 1400000,
+        "bandwidth": 1757200,
+        "videoCodec": "avc1.64001f"
+      }
+    ],
+    "decision": null
+  }
+}

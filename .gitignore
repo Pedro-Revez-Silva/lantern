@@ -8,3 +8,4 @@ dist/
 !.env.example
 *.tsbuildinfo
 artifacts/
+__pycache__/

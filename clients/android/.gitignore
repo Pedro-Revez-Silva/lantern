@@ -1,0 +1,7 @@
+# Local Gradle/Android outputs (never committed).
+.gradle/
+.kotlin/
+build/
+local.properties
+*.apk
+*.aab
