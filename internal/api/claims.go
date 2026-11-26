@@ -1,0 +1,225 @@
+package api
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"regexp"
+	"sync"
+	"time"
+
+	"lantern/internal/store"
+)
+
+const (
+	ClaimLeaseMs          = 30000
+	ArchiveScopeID        = "archive:recordings"
+	messageClaimConflict  = "This media has a conflicting operation or unresolved protection. Try again after it finishes."
+	messageClaimLost      = "Media operation protection was lost. Nothing further may be committed."
+	messageClaimScope     = "Invalid media operation protection scope."
+	messageClaimDuplicate = "Duplicate media operation protection scope."
+	messageStopping       = "The server is stopping."
+)
+
+var claimID = regexp.MustCompile(`^[a-zA-Z0-9._:-]{1,200}$`)
+
+var ClaimTables = []store.Table{
+	{Name: "media_claims", Columns: []string{"id", "owner", "kind", "lease_until", "created_at"}},
+	{Name: "media_claim_resources", Columns: []string{"claim_id", "ordinal", "scope", "target_id", "library_id", "device", "inode"}},
+}
+
+type ClaimResource struct {
+	Scope     string
+	ID        string
+	LibraryID string
+}
+
+func ArchiveScope() ClaimResource {
+	return ClaimResource{Scope: "library", ID: ArchiveScopeID, LibraryID: ArchiveScopeID}
+}
+
+func RecordingScope(recording string) ClaimResource {
+	return ClaimResource{Scope: "recording", ID: recording, LibraryID: ArchiveScopeID}
+}
+
+func AssetScope(asset string) ClaimResource {
+	return ClaimResource{Scope: "asset", ID: asset, LibraryID: ArchiveScopeID}
+}
+
+type Claim struct {
+	kernel   *Kernel
+	id       string
+	owner    string
+	leaseMs  int64
+	ctx      context.Context
+	cancel   context.CancelFunc
+	mu       sync.Mutex
+	released bool
+}
+
+func randomHex() string {
+	raw := make([]byte, 16)
+	_, _ = rand.Read(raw)
+	return hex.EncodeToString(raw)
+}
+
+func nullable(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
+}
+
+func claimConflict(ctx context.Context, q store.Querier, kind string, r ClaimResource) (bool, error) {
+	var found any
+	err := q.QueryRow(ctx, `SELECT 1 FROM media_claims c JOIN media_claim_resources r ON r.claim_id=c.id
+     WHERE (?='lifecycle' OR c.kind='lifecycle') AND (
+       (r.scope=? AND r.target_id=?)
+       OR (? IS NOT NULL AND r.device=? AND r.inode=?)
+       OR (? IS NOT NULL AND r.scope='library' AND r.target_id=?)
+       OR (?='library' AND (r.library_id=? OR (
+         ?=? AND r.library_id IS NULL AND r.scope IN ('recording','asset')
+       )))
+     ) LIMIT 1`, kind, r.Scope, r.ID, nil, nil, nil, nullable(r.LibraryID), nullable(r.LibraryID), r.Scope, r.ID, r.ID, ArchiveScopeID).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func checkedResources(resources []ClaimResource) error {
+	if len(resources) < 1 || len(resources) > 64 {
+		return Fail(500, messageClaimScope)
+	}
+	seen := map[ClaimResource]bool{}
+	for _, r := range resources {
+		if !claimID.MatchString(r.ID) || (r.LibraryID != "" && !claimID.MatchString(r.LibraryID)) || (r.Scope == "library" && r.LibraryID != r.ID) {
+			return Fail(500, messageClaimScope)
+		}
+		if seen[r] {
+			return Fail(500, messageClaimDuplicate)
+		}
+		seen[r] = true
+	}
+	return nil
+}
+
+func (k *Kernel) AcquireClaim(ctx context.Context, kind string, resources []ClaimResource) (*Claim, error) {
+	if err := checkedResources(resources); err != nil {
+		return nil, err
+	}
+	c := &Claim{kernel: k, id: randomHex(), owner: randomHex(), leaseMs: ClaimLeaseMs}
+	err := k.store.Write(ctx, func(tx *store.Tx) error {
+		for _, r := range resources {
+			conflict, err := claimConflict(ctx, tx, kind, r)
+			if err != nil {
+				return err
+			}
+			if conflict {
+				return Fail(409, messageClaimConflict)
+			}
+		}
+		now := k.now()
+		if _, err := tx.Exec(ctx, "INSERT INTO media_claims VALUES (?,?,?,?,?)", c.id, c.owner, kind, now+c.leaseMs, now); err != nil {
+			return err
+		}
+		for i, r := range resources {
+			if _, err := tx.Exec(ctx, "INSERT INTO media_claim_resources VALUES (?,?,?,?,?,?,?)", c.id, i, r.Scope, r.ID, nullable(r.LibraryID), nil, nil); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if errors.Is(err, store.ErrOverloaded) || errors.Is(err, store.ErrLocked) {
+		return nil, busy()
+	}
+	if err != nil {
+		return nil, err
+	}
+	c.ctx, c.cancel = context.WithCancel(context.Background())
+	go c.renewLoop()
+	return c, nil
+}
+
+func (c *Claim) Done() <-chan struct{} {
+	return c.ctx.Done()
+}
+
+func (c *Claim) live(ctx context.Context, q store.Querier) error {
+	c.mu.Lock()
+	released := c.released
+	c.mu.Unlock()
+	if released || c.ctx.Err() != nil {
+		return Fail(409, messageClaimLost)
+	}
+	var found any
+	err := q.QueryRow(ctx, "SELECT 1 FROM media_claims WHERE id=? AND owner=? AND lease_until>?", c.id, c.owner, c.kernel.now()).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Fail(409, messageClaimLost)
+	}
+	return err
+}
+
+func (c *Claim) Check(s *Scope) error {
+	return c.live(s.ctx, s.q)
+}
+
+func (c *Claim) Renew(ctx context.Context) error {
+	err := c.kernel.store.Write(ctx, func(tx *store.Tx) error {
+		if err := c.live(ctx, tx); err != nil {
+			return err
+		}
+		now := c.kernel.now()
+		result, err := tx.Exec(ctx, "UPDATE media_claims SET lease_until=? WHERE id=? AND owner=? AND lease_until>?", now+c.leaseMs, c.id, c.owner, now)
+		if err != nil {
+			return err
+		}
+		if n, _ := result.RowsAffected(); n == 0 {
+			return Fail(409, messageClaimLost)
+		}
+		return nil
+	})
+	if errors.Is(err, store.ErrOverloaded) || errors.Is(err, store.ErrLocked) {
+		return busy()
+	}
+	return err
+}
+
+func (c *Claim) renewLoop() {
+	ticker := time.NewTicker(time.Duration(c.leaseMs/3) * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-c.ctx.Done():
+			return
+		case <-ticker.C:
+			if err := c.Renew(context.Background()); err != nil {
+				c.cancel()
+				return
+			}
+		}
+	}
+}
+
+func (c *Claim) Release() bool {
+	c.mu.Lock()
+	if c.released {
+		c.mu.Unlock()
+		return true
+	}
+	c.mu.Unlock()
+	c.cancel()
+	err := c.kernel.store.Write(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.Exec(context.Background(), "DELETE FROM media_claims WHERE id=? AND owner=?", c.id, c.owner)
+		return err
+	})
+	if err != nil {
+		return false
+	}
+	c.mu.Lock()
+	c.released = true
+	c.mu.Unlock()
+	return true
+}

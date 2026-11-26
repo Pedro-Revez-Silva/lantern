@@ -1,0 +1,131 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"lantern/internal/store/storetest"
+)
+
+const nodeClaimSchema = `CREATE TABLE IF NOT EXISTS media_claims (
+      id TEXT PRIMARY KEY, owner TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK(kind IN ('scan','playback','cache','import','conversion','capture','trim','lifecycle')),
+      lease_until INTEGER NOT NULL, created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS media_claim_resources (
+      claim_id TEXT NOT NULL REFERENCES media_claims(id) ON DELETE CASCADE,
+      ordinal INTEGER NOT NULL, scope TEXT NOT NULL CHECK(scope IN ('file','library','recording','asset')),
+      target_id TEXT NOT NULL, library_id TEXT, device TEXT, inode TEXT,
+      CHECK((device IS NULL)=(inode IS NULL)), PRIMARY KEY(claim_id,ordinal)
+    );`
+
+func claimFixture(t *testing.T) *fixture {
+	f := newFixture(t)
+	storetest.Exec(t, f.raw, nodeClaimSchema)
+	return f
+}
+
+func refusedWith(t *testing.T, err error, status int, message string) {
+	t.Helper()
+	var known *Error
+	if !errors.As(err, &known) || known.Status != status || known.Message != message {
+		t.Fatalf("got %v, want %d %q", err, status, message)
+	}
+}
+
+func TestAPlaybackClaimIsStoredAsNodeStoresIt(t *testing.T) {
+	f := claimFixture(t)
+	claim, err := f.kernel.AcquireClaim(context.Background(), "playback", []ClaimResource{ArchiveScope(), RecordingScope("r1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer claim.Release()
+	var kind string
+	var lease, created int64
+	if err := f.raw.QueryRow("SELECT kind,lease_until,created_at FROM media_claims").Scan(&kind, &lease, &created); err != nil || kind != "playback" || lease != created+ClaimLeaseMs || created != f.now.Load() {
+		t.Fatalf("%s %d %d %v", kind, lease, created, err)
+	}
+	rows, err := f.raw.Query("SELECT ordinal,scope,target_id,COALESCE(library_id,'NULL') FROM media_claim_resources ORDER BY ordinal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var ordinal int
+		var scope, target, library string
+		if err := rows.Scan(&ordinal, &scope, &target, &library); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, scope+":"+target+":"+library)
+	}
+	want := []string{"library:archive:recordings:archive:recordings", "recording:r1:archive:recordings"}
+	if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("resources %v, Node stores %v", got, want)
+	}
+}
+
+func TestALifecycleClaimRefusesPlaybackAndPlaybackDoesNotRefusePlayback(t *testing.T) {
+	f := claimFixture(t)
+	first, err := f.kernel.AcquireClaim(context.Background(), "playback", []ClaimResource{RecordingScope("r1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := f.kernel.AcquireClaim(context.Background(), "playback", []ClaimResource{RecordingScope("r1")})
+	if err != nil {
+		t.Fatalf("two playback claims conflict: %v", err)
+	}
+	second.Release()
+	_, err = f.kernel.AcquireClaim(context.Background(), "lifecycle", []ClaimResource{ArchiveScope()})
+	refusedWith(t, err, 409, messageClaimConflict)
+	if !first.Release() {
+		t.Fatal("release failed")
+	}
+	storetest.Exec(t, f.raw, "INSERT INTO media_claims VALUES ('old','o','lifecycle',1,1)")
+	storetest.Exec(t, f.raw, "INSERT INTO media_claim_resources VALUES ('old',0,'asset','"+hexAsset+"',NULL,NULL,NULL)")
+	_, err = f.kernel.AcquireClaim(context.Background(), "playback", []ClaimResource{AssetScope(hexAsset)})
+	refusedWith(t, err, 409, messageClaimConflict)
+	_, err = f.kernel.AcquireClaim(context.Background(), "playback", []ClaimResource{ArchiveScope()})
+	refusedWith(t, err, 409, messageClaimConflict)
+	_, err = f.kernel.AcquireClaim(context.Background(), "playback", []ClaimResource{RecordingScope("r2")})
+	if err != nil {
+		t.Fatalf("an asset claim without a parent tag fences only its asset and the archive parent: %v", err)
+	}
+}
+
+const hexAsset = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+func TestAClaimIsLostWhenItsLeaseExpiresOrItsRowIsGone(t *testing.T) {
+	f := claimFixture(t)
+	claim, err := f.kernel.AcquireClaim(context.Background(), "playback", []ClaimResource{RecordingScope("r1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.now.Add(ClaimLeaseMs - 1)
+	if err := claim.Renew(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	f.now.Add(ClaimLeaseMs - 1)
+	if err := claim.Renew(context.Background()); err != nil {
+		t.Fatalf("a renewed claim lapsed: %v", err)
+	}
+	f.now.Add(ClaimLeaseMs)
+	refusedWith(t, claim.Renew(context.Background()), 409, messageClaimLost)
+	other, err := f.kernel.AcquireClaim(context.Background(), "playback", []ClaimResource{RecordingScope("r1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	storetest.Exec(t, f.raw, "DELETE FROM media_claims")
+	refusedWith(t, other.Renew(context.Background()), 409, messageClaimLost)
+}
+
+func TestClaimScopesAreValidatedAsNodeValidatesThem(t *testing.T) {
+	f := claimFixture(t)
+	for _, resources := range [][]ClaimResource{nil, {RecordingScope("bad id")}, {RecordingScope("")}} {
+		_, err := f.kernel.AcquireClaim(context.Background(), "playback", resources)
+		refusedWith(t, err, 500, messageClaimScope)
+	}
+	_, err := f.kernel.AcquireClaim(context.Background(), "playback", []ClaimResource{RecordingScope("r"), RecordingScope("r")})
+	refusedWith(t, err, 500, messageClaimDuplicate)
+}
