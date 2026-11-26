@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"unicode/utf8"
+
+	"lantern/internal/jsstring"
 )
 
 var (
@@ -44,7 +47,11 @@ func (system) stat(path string) (syscall.Stat_t, error) {
 }
 
 func (system) readlink(path string) (string, error) {
-	return os.Readlink(path)
+	target, err := os.Readlink(path)
+	if err != nil || utf8.ValidString(target) {
+		return target, err
+	}
+	return jsstring.Decode([]byte(target)), nil
 }
 
 func Realpath(path string) (string, error) {
