@@ -475,7 +475,7 @@ func (m *Model) Title(row media.Row) (*Title, error) {
 		}
 		if list, ok := parsed.([]any); ok {
 			scope, scoped = list, true
-		} else if parsed != nil {
+		} else if parsed != nil && (len(episodes) > 0 || len(seasons) > 0) {
 			return nil, errors.New("catalogue: a request's season scope is not a list")
 		}
 	}

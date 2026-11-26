@@ -90,3 +90,34 @@ func TestConcurrentInboxReadsMaterializeEachEventOnce(t *testing.T) {
 		t.Fatalf("%d request notifications after concurrent reads (%v); want one per event", count, err)
 	}
 }
+
+func TestARequestScopeThatIsNotAListFailsWhereNodeThrows(t *testing.T) {
+	for _, c := range []struct {
+		name, kind, seasons string
+		episode, season     bool
+		status              int
+	}{
+		{"series with an episode, object scope", "series", `{"a":1}`, true, false, http.StatusInternalServerError},
+		{"series with a season summary, number scope", "series", `5`, false, true, http.StatusInternalServerError},
+		{"series with an episode, string scope", "series", `"1"`, true, false, http.StatusInternalServerError},
+		{"series with neither, object scope", "series", `{"a":1}`, false, false, http.StatusOK},
+		{"movie, object scope", "movie", `{"a":1}`, false, false, http.StatusOK},
+		{"movie, number scope", "movie", `5`, false, false, http.StatusOK},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			storetest.Exec(t, f.raw, "INSERT INTO titles (id, kind, name, genres, age_rating) VALUES ('t', ?, 'T', '[]', 10)", c.kind)
+			if c.episode {
+				storetest.Exec(t, f.raw, "INSERT INTO episodes (id, title_id, season, number, name) VALUES ('e', 't', 1, 1, 'E')")
+			}
+			if c.season {
+				storetest.Exec(t, f.raw, "INSERT INTO title_seasons (title_id, number, name, episode_count, loaded) VALUES ('t', 1, 'S', 2, 1)")
+			}
+			storetest.Exec(t, f.raw, "INSERT INTO interests (id, profile_id, title_id) VALUES ('i', 'owner', 't')")
+			storetest.Exec(t, f.raw, "INSERT INTO request_decisions (interest_id, state, seasons) VALUES ('i', 'approved', ?)", c.seasons)
+			if status, body := f.send(http.MethodGet, "/api/notifications", ownerToken, ""); status != c.status {
+				t.Fatalf("answered %d %s; Node's inbox gives %d for this case", status, body, c.status)
+			}
+		})
+	}
+}
