@@ -10,8 +10,6 @@ import (
 
 var pairingTables = []store.Table{{Name: "tv_pairing", Columns: []string{"code", "label", "expires_at", "approved_account_id"}}}
 
-const pairingCodeLookups = 30
-
 type pendingPairing struct {
 	Label     any `json:"label"`
 	ExpiresAt any `json:"expiresAt"`
@@ -23,7 +21,7 @@ func pairingCode(r *api.Request) (api.Response, error) {
 		if _, err := s.RequireManager(); err != nil {
 			return err
 		}
-		if err := r.RateLimit("tv-code:"+s.Profile.AccountID, pairingCodeLookups); err != nil {
+		if err := codeLookupFamily.hit(r, s.Profile.AccountID); err != nil {
 			return err
 		}
 		if _, err := s.RequireManager(); err != nil {

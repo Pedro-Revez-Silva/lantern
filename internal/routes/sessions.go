@@ -16,7 +16,6 @@ const (
 	messageProfilePIN    = "Enter the correct profile PIN."
 	messageProfileMoved  = "This profile changed. Choose it again."
 	messageAccessChanged = "Household access changed. Sign in again."
-	profileAttempts      = 10
 )
 
 var profileSelectFields = []api.Field{
@@ -55,7 +54,7 @@ func (h sessions) selectProfile(r *api.Request) (api.Response, error) {
 	profileID := value.(string)
 	pinValue, _ := input.Get("pin")
 	pin, _ := pinValue.(string)
-	if err := r.RateLimit("profile:"+r.Device+":"+profileID, profileAttempts); err != nil {
+	if err := profileFamily.hit(r, r.Device+":"+profileID); err != nil {
 		return api.Response{}, err
 	}
 	var stored store.Value

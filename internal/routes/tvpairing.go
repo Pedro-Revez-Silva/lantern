@@ -12,11 +12,9 @@ import (
 )
 
 const (
-	pairingAlphabet  = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-	pairingLifetime  = 5 * 60000
-	pairingCreations = 10
-	pairingApprovals = 10
-	pendingPairings  = 100
+	pairingAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+	pairingLifetime = 5 * 60000
+	pendingPairings = 100
 )
 
 var (
@@ -70,7 +68,7 @@ func pairingCodeText() string {
 }
 
 func startPairing(r *api.Request) (api.Response, error) {
-	if err := r.RateLimit("tv-pairing", pairingCreations); err != nil {
+	if err := pairingFamily.hit(r, ""); err != nil {
 		return api.Response{}, err
 	}
 	body, err := r.ReadJSON()
@@ -195,7 +193,7 @@ func approvePairing(r *api.Request) (api.Response, error) {
 	if err != nil {
 		return api.Response{}, err
 	}
-	if err := r.RateLimit("tv-approve:"+r.Profile.AccountID, pairingApprovals); err != nil {
+	if err := approvalFamily.hit(r, r.Profile.AccountID); err != nil {
 		return api.Response{}, err
 	}
 	body, err := r.ReadJSON()
