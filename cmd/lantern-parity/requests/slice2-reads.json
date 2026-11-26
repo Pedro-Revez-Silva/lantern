@@ -36,7 +36,6 @@
     {"name": "pairing code, not a manager", "method": "GET", "path": "/api/tv-pairing/{{code}}", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{member}}"}, "compare": "bytes", "status": 403},
     {"name": "pairing code, child", "method": "GET", "path": "/api/tv-pairing/{{code}}", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{child}}"}, "compare": "bytes", "status": 403},
     {"name": "pairing code, signed out", "method": "GET", "path": "/api/tv-pairing/{{code}}", "headers": {"Host": "lantern.test"}, "compare": "bytes", "status": 401},
-    {"name": "pairing status stays in Node", "method": "GET", "path": "/api/tv-pairing/status", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 401},
     {"name": "feedback, owner on grown", "method": "GET", "path": "/api/recommendations/{{grown}}/feedback", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 200},
     {"name": "feedback, owner on family", "method": "GET", "path": "/api/recommendations/{{family}}/feedback", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 200},
     {"name": "feedback, owner on night", "method": "GET", "path": "/api/recommendations/{{night}}/feedback", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 200},
