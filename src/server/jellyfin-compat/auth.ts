@@ -221,11 +221,13 @@ export function issueToken(
   client: ClientInfo,
   kind: 'session' | 'api-key',
   credential?: string,
+  chooseAgain?: () => string,
 ) {
   if (!client.deviceId) fail(400, 'The client did not identify its device.')
   const raw = id()
   const device = digest(raw)
   store.transaction(() => {
+    profileId = chooseAgain ? chooseAgain() : profileId
     const live = store.one('SELECT password,disabled FROM accounts WHERE id=?', accountId)
     if (!live || live.disabled || (credential && live.password !== credential))
       fail(401, 'Household access changed. Sign in again.')
@@ -311,6 +313,7 @@ export async function authenticateByName(
     client,
     'session',
     authenticated.credential,
+    () => chooseProfile(store, authenticated.accountId, handle.profileName).id,
   )
 }
 
