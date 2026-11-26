@@ -73,6 +73,9 @@ type Response struct {
 	CacheControl string
 	RetryAfter   int
 	SetCookie    string
+	Payload      []byte
+	ContentType  string
+	Disposition  string
 }
 
 func JSON(body any) Response {
@@ -235,7 +238,10 @@ func (k *Kernel) failure(r *http.Request, err error) Response {
 }
 
 func (k *Kernel) write(w http.ResponseWriter, response Response, cors bool) {
-	payload, err := jsjson.Marshal(response.Body)
+	payload, err := response.Payload, error(nil)
+	if payload == nil {
+		payload, err = jsjson.Marshal(response.Body)
+	}
 	if err != nil {
 		k.logger.Error("Lantern could not encode a response", "error", err)
 		response = Response{Status: http.StatusInternalServerError}
@@ -247,7 +253,14 @@ func (k *Kernel) write(w http.ResponseWriter, response Response, cors bool) {
 	}
 	h := w.Header()
 	h.Set("Cache-Control", cacheControl)
-	h.Set("Content-Type", "application/json")
+	contentType := response.ContentType
+	if contentType == "" {
+		contentType = "application/json"
+	}
+	h.Set("Content-Type", contentType)
+	if response.Disposition != "" {
+		h.Set("Content-Disposition", response.Disposition)
+	}
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Length", strconv.Itoa(len(payload)))
 	if response.RetryAfter > 0 {
