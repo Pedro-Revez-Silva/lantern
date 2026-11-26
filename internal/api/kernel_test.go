@@ -602,3 +602,32 @@ func TestAFullWriteQueueAnswers503WithoutTouchingSQLite(t *testing.T) {
 		t.Fatalf("holder %d, refused at once %d, after waiting %d", status, quick, waited)
 	}
 }
+
+func TestABusyTimeoutAfterTheSlotAnswers503(t *testing.T) {
+	route := Route{Group: "locked", Method: http.MethodPost, Path: "locked", Handle: func(r *Request) (Response, error) {
+		if err := r.Write(func(*Writing) error { return nil }); err != nil {
+			return Response{}, err
+		}
+		return JSON(true), nil
+	}}
+	f := newFixture(t, route)
+	holder, err := f.raw.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Close()
+	storetest.ExecConn(t, holder, "BEGIN IMMEDIATE")
+	started := time.Now()
+	got := f.do(call{method: "POST", path: "/api/locked", cookie: signedIn(cookieToken), headers: mutation(nil)})
+	waited := time.Since(started)
+	storetest.ExecConn(t, holder, "ROLLBACK")
+	got.expect(t, 503, errorJSON(MessageBusy))
+	if got.header.Get("Retry-After") != "1" || got.header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("headers %v", got.header)
+	}
+	if waited < time.Duration(store.BusyTimeoutMillis)*time.Millisecond {
+		t.Fatalf("answered after %s, before SQLite's busy timeout", waited)
+	}
+	time.Sleep(store.ReleaseGap)
+	f.do(call{method: "POST", path: "/api/locked", cookie: signedIn(cookieToken), headers: mutation(nil)}).expect(t, 200, "true")
+}

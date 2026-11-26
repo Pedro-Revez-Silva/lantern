@@ -32,6 +32,7 @@ var DefaultLimits = Limits{WriteWait: BusyTimeoutMillis * time.Millisecond, Writ
 var (
 	ErrBusy       = errors.New("store: the database is locked by another writer")
 	ErrOverloaded = errors.New("store: too many native writes are waiting for the database")
+	ErrLocked     = errors.New("store: another process held the database's write lock for the whole busy timeout")
 )
 
 type Store struct {
@@ -270,6 +271,9 @@ func (s *Store) Write(ctx context.Context, work func(*Tx) error) error {
 	}
 	defer conn.Close()
 	if err := s.control(ctx, conn, "BEGIN IMMEDIATE"); err != nil {
+		if IsBusy(err) {
+			return errors.Join(ErrLocked, err)
+		}
 		return err
 	}
 	open := true
