@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -43,11 +44,48 @@ func onlyLoopback(_, address string, _ syscall.RawConn) error {
 	return nil
 }
 
-func newTransport(timeouts UpstreamTimeouts) *http.Transport {
+type progressConn struct {
+	net.Conn
+	timeout time.Duration
+	stalled atomic.Bool
+}
+
+func (c *progressConn) Write(p []byte) (int, error) {
+	written := 0
+	for written < len(p) {
+		end := min(written+writeSlice, len(p))
+		_ = c.Conn.SetWriteDeadline(time.Now().Add(c.timeout))
+		n, err := c.Conn.Write(p[written:end])
+		written += n
+		if err != nil {
+			if isTimeout(err) {
+				c.stalled.Store(true)
+			}
+			return written, err
+		}
+	}
+	return written, nil
+}
+
+func (c *progressConn) Close() error {
+	if tcp, ok := c.Conn.(*net.TCPConn); ok && c.stalled.Load() {
+		_ = tcp.SetLinger(0)
+	}
+	return c.Conn.Close()
+}
+
+func newTransport(timeouts UpstreamTimeouts, writeProgress time.Duration) *http.Transport {
 	dialer := &net.Dialer{Timeout: timeouts.Dial, KeepAlive: 30 * time.Second, Control: onlyLoopback}
+	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
+		conn, err := dialer.DialContext(ctx, network, address)
+		if err != nil {
+			return nil, err
+		}
+		return &progressConn{Conn: conn, timeout: writeProgress}, nil
+	}
 	return &http.Transport{
 		Proxy:                 nil,
-		DialContext:           dialer.DialContext,
+		DialContext:           dial,
 		ResponseHeaderTimeout: timeouts.ResponseHeader,
 		IdleConnTimeout:       timeouts.IdleConnection,
 		MaxIdleConns:          128,

@@ -1,7 +1,6 @@
 package config
 
 import (
-	"net"
 	"net/netip"
 	"reflect"
 	"strings"
@@ -32,7 +31,7 @@ func loopbackResolver(host string) ([]string, error) {
 func TestFullConfiguration(t *testing.T) {
 	cfg, err := LoadWith(lookup(map[string]string{
 		"LANTERN_LISTEN":            ":8080",
-		"LANTERN_UPSTREAM":          "http://localhost:4400/",
+		"LANTERN_UPSTREAM":          "http://127.0.0.1:4400/",
 		"LANTERN_PUBLIC_URL":        "https://Lantern.Example.org:443/",
 		"LANTERN_TRUSTED_PROXIES":   "127.0.0.1/32, 172.16.0.0/12,::1/128",
 		"LANTERN_MAX_BODY_BYTES":    "2097152",
@@ -55,10 +54,13 @@ func TestFullConfiguration(t *testing.T) {
 		},
 		MaxBodyBytes:   2 << 20,
 		MaxConnections: 2048,
-		NativeRoutes:   NativeRoutes{Groups: []string{"preferences", "household"}},
-		Database:       "/srv/lantern/lantern.sqlite",
+
+		MaxRequestsPerClient: 96,
+		SingleSignOnOrigin:   origin.Origin{Scheme: "https", Host: "lantern.example.org"},
+		NativeRoutes:         NativeRoutes{Groups: []string{"preferences", "household"}},
+		Database:             "/srv/lantern/lantern.sqlite",
 	}
-	if cfg.Upstream.String() != "http://localhost:4400" {
+	if cfg.Upstream.String() != "http://127.0.0.1:4400" {
 		t.Fatalf("upstream %s", cfg.Upstream)
 	}
 	cfg.Upstream = nil
@@ -73,8 +75,8 @@ func TestInvalidValuesAreRefusedWithTheirName(t *testing.T) {
 		"LANTERN_LISTEN: \"127.0.0.1:99999\": the port must be":                                   {"LANTERN_LISTEN": "127.0.0.1:99999"},
 		"LANTERN_LISTEN: \"lantern.lan:4317\": the host must be":                                  {"LANTERN_LISTEN": "lantern.lan:4317"},
 		"LANTERN_UPSTREAM: \"https://127.0.0.1:4318\" must be an http://":                         {"LANTERN_UPSTREAM": "https://127.0.0.1:4318"},
-		"LANTERN_UPSTREAM: \"http://192.168.1.5:4318\" must point at a loopback address":          {"LANTERN_UPSTREAM": "http://192.168.1.5:4318"},
-		"LANTERN_UPSTREAM: \"http://lantern.lan:4318\" must point at a loopback address":          {"LANTERN_UPSTREAM": "http://lantern.lan:4318"},
+		"LANTERN_UPSTREAM: \"http://192.168.1.5:4318\" must name a numeric loopback address":      {"LANTERN_UPSTREAM": "http://192.168.1.5:4318"},
+		"LANTERN_UPSTREAM: \"http://lantern.lan:4318\" must name a numeric loopback address":      {"LANTERN_UPSTREAM": "http://lantern.lan:4318"},
 		"LANTERN_UPSTREAM: \"http://127.0.0.1:4318/api\": must not contain a path":                {"LANTERN_UPSTREAM": "http://127.0.0.1:4318/api"},
 		"LANTERN_UPSTREAM: \"http://***@127.0.0.1:4318\": must not contain credentials":           {"LANTERN_UPSTREAM": "http://user:pw@127.0.0.1:4318"},
 		"LANTERN_PUBLIC_URL: \"lantern.example.org\" must be an http:// or https:// origin":       {"LANTERN_PUBLIC_URL": "lantern.example.org"},
@@ -103,16 +105,17 @@ func TestInvalidValuesAreRefusedWithTheirName(t *testing.T) {
 }
 
 func TestSecurityLimitsOnConfiguration(t *testing.T) {
-	offLoopback := func(host string) ([]string, error) { return []string{"127.0.0.1", "192.0.2.10"}, nil }
-	unresolvable := func(host string) ([]string, error) { return nil, &net.DNSError{Err: "no such host", Name: host} }
 	cases := []struct {
 		values  map[string]string
 		resolve Resolver
 		want    string
 	}{
-		{map[string]string{"LANTERN_UPSTREAM": "http://localhost:4318"}, offLoopback, `LANTERN_UPSTREAM: "http://localhost:4318": localhost resolves to 192.0.2.10, which is not a loopback address`},
-		{map[string]string{"LANTERN_UPSTREAM": "http://localhost:4318"}, unresolvable, `LANTERN_UPSTREAM: "http://localhost:4318": localhost does not resolve`},
-		{map[string]string{"LANTERN_UPSTREAM": "http://[fe80::1%25lo]:4318"}, loopbackResolver, "must point at a loopback address"},
+		{map[string]string{"LANTERN_UPSTREAM": "http://localhost:4318"}, loopbackResolver, `LANTERN_UPSTREAM: "http://localhost:4318" must name a numeric loopback address, such as 127.0.0.1 or [::1]; host names, localhost included, are refused`},
+		{map[string]string{"LANTERN_UPSTREAM": "http://[fe80::1%25lo]:4318"}, loopbackResolver, "must name a numeric loopback address"},
+		{map[string]string{"LANTERN_UPSTREAM": "http://[::1%25lo]:4318"}, loopbackResolver, "must name a numeric loopback address"},
+		{map[string]string{"LANTERN_MAX_REQUESTS_PER_CLIENT": "0"}, loopbackResolver, `LANTERN_MAX_REQUESTS_PER_CLIENT: "0" must be from 1 to LANTERN_MAX_CONNECTIONS (512)`},
+		{map[string]string{"LANTERN_MAX_REQUESTS_PER_CLIENT": "513"}, loopbackResolver, `LANTERN_MAX_REQUESTS_PER_CLIENT: "513" must be from 1 to LANTERN_MAX_CONNECTIONS (512)`},
+		{map[string]string{"LANTERN_MAX_REQUESTS_PER_CLIENT": "lots"}, loopbackResolver, `LANTERN_MAX_REQUESTS_PER_CLIENT: "lots" must be a whole number of requests`},
 		{map[string]string{"LANTERN_LISTEN": "127.0.0.1:4318"}, loopbackResolver, "LANTERN_UPSTREAM: http://127.0.0.1:4318 is lanternd's own address (LANTERN_LISTEN 127.0.0.1:4318)"},
 		{map[string]string{"LANTERN_LISTEN": ":4318"}, loopbackResolver, "is lanternd's own address"},
 		{map[string]string{"LANTERN_LISTEN": "0.0.0.0:4318"}, loopbackResolver, "is lanternd's own address"},
@@ -155,8 +158,16 @@ func TestAcceptedTrustAndSingleSignOnShapes(t *testing.T) {
 	if !reflect.DeepEqual(cfg.TrustedProxies, want) {
 		t.Fatalf("trusted %v, want %v", cfg.TrustedProxies, want)
 	}
-	if _, err := LoadWith(lookup(map[string]string{"LANTERN_OIDC_REDIRECT_URI": "https://sso.example.org/cb"}), loopbackResolver); err != nil {
-		t.Fatalf("without a public URL the callback is Node's business: %v", err)
+	if cfg.SingleSignOnOrigin != cfg.PublicOrigin {
+		t.Fatalf("verified single sign-on origin %v", cfg.SingleSignOnOrigin)
+	}
+	plain, err := LoadWith(lookup(map[string]string{"LANTERN_OIDC_REDIRECT_URI": "https://sso.example.org/cb"}), loopbackResolver)
+	if err != nil || !plain.SingleSignOnOrigin.IsZero() {
+		t.Fatalf("without a public URL the callback is Node's business: %v %v", plain.SingleSignOnOrigin, err)
+	}
+	unset, err := LoadWith(lookup(map[string]string{"LANTERN_PUBLIC_URL": "https://lantern.example.org"}), loopbackResolver)
+	if err != nil || !unset.SingleSignOnOrigin.IsZero() {
+		t.Fatalf("an unset callback must leave single sign-on unverified: %v %v", unset.SingleSignOnOrigin, err)
 	}
 }
 

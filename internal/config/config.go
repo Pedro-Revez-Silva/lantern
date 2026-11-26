@@ -20,6 +20,8 @@ const (
 	DefaultMaxBodyBytes = 1 << 20
 	DefaultDatabase     = ".data/lantern.sqlite"
 	DefaultMaxConns     = 512
+
+	DefaultMaxRequestsPerClient = 96
 )
 
 type Config struct {
@@ -29,9 +31,13 @@ type Config struct {
 	TrustedProxies []netip.Prefix
 	MaxBodyBytes   int64
 	MaxConnections int
-	NativeRoutes   NativeRoutes
-	Database       string
-	Demo           bool
+
+	MaxRequestsPerClient int
+	SingleSignOnOrigin   origin.Origin
+
+	NativeRoutes NativeRoutes
+	Database     string
+	Demo         bool
 }
 
 type NativeRoutes struct {
@@ -72,7 +78,7 @@ func LoadWith(lookup func(string) string, resolve Resolver) (Config, error) {
 		return err
 	})
 	read("LANTERN_UPSTREAM", DefaultUpstream, func(v string) (err error) {
-		cfg.Upstream, err = upstreamURL(v, resolve)
+		cfg.Upstream, err = upstreamURL(v)
 		return err
 	})
 	read("LANTERN_PUBLIC_URL", "", func(v string) (err error) {
@@ -91,6 +97,10 @@ func LoadWith(lookup func(string) string, resolve Resolver) (Config, error) {
 		cfg.MaxConnections, err = connectionCount(v)
 		return err
 	})
+	read("LANTERN_MAX_REQUESTS_PER_CLIENT", strconv.Itoa(DefaultMaxRequestsPerClient), func(v string) (err error) {
+		cfg.MaxRequestsPerClient, err = requestsPerClient(v, cfg.MaxConnections)
+		return err
+	})
 	read("LANTERN_NATIVE_ROUTES", "all", func(v string) (err error) {
 		cfg.NativeRoutes, err = nativeRoutes(v)
 		return err
@@ -104,9 +114,11 @@ func LoadWith(lookup func(string) string, resolve Resolver) (Config, error) {
 		problems = append(problems, fmt.Errorf("LANTERN_UPSTREAM: %s is lanternd's own address (LANTERN_LISTEN %s); point it at the Node server", cfg.Upstream, cfg.Listen))
 	}
 	if !cfg.PublicOrigin.IsZero() {
-		if err := singleSignOnOrigin(strings.TrimSpace(lookup("LANTERN_OIDC_REDIRECT_URI")), cfg.PublicOrigin); err != nil {
+		signOn, err := singleSignOnOrigin(strings.TrimSpace(lookup("LANTERN_OIDC_REDIRECT_URI")), cfg.PublicOrigin)
+		if err != nil {
 			problems = append(problems, fmt.Errorf("LANTERN_OIDC_REDIRECT_URI: %w", err))
 		}
+		cfg.SingleSignOnOrigin = signOn
 	}
 	if len(problems) > 0 {
 		return Config{}, errors.Join(problems...)
@@ -161,7 +173,7 @@ func portNumber(port string) (int, error) {
 	return number, nil
 }
 
-func upstreamURL(value string, resolve Resolver) (*url.URL, error) {
+func upstreamURL(value string) (*url.URL, error) {
 	shown := redacted(value)
 	parsed, err := url.Parse(value)
 	if err != nil || parsed.Scheme != "http" || parsed.Host == "" {
@@ -175,13 +187,8 @@ func upstreamURL(value string, resolve Resolver) (*url.URL, error) {
 			return nil, fmt.Errorf("%q: %w", shown, err)
 		}
 	}
-	host := parsed.Hostname()
-	if host == "localhost" {
-		if err := resolvesToLoopback(host, resolve); err != nil {
-			return nil, fmt.Errorf("%q: %w", shown, err)
-		}
-	} else if !loopbackLiteral(host) {
-		return nil, fmt.Errorf("%q must point at a loopback address (an IP literal in 127.0.0.0/8 or ::1, or localhost when it resolves only to those)", shown)
+	if !loopbackLiteral(parsed.Hostname()) {
+		return nil, fmt.Errorf("%q must name a numeric loopback address, such as 127.0.0.1 or [::1]; host names, localhost included, are refused", shown)
 	}
 	return &url.URL{Scheme: parsed.Scheme, Host: parsed.Host}, nil
 }
@@ -189,19 +196,6 @@ func upstreamURL(value string, resolve Resolver) (*url.URL, error) {
 func loopbackLiteral(host string) bool {
 	address, err := netip.ParseAddr(host)
 	return err == nil && address.Zone() == "" && address.Unmap().IsLoopback()
-}
-
-func resolvesToLoopback(host string, resolve Resolver) error {
-	addresses, err := resolve(host)
-	if err != nil || len(addresses) == 0 {
-		return fmt.Errorf("%s does not resolve; use 127.0.0.1 or ::1", host)
-	}
-	for _, address := range addresses {
-		if !loopbackLiteral(address) {
-			return fmt.Errorf("%s resolves to %s, which is not a loopback address; use 127.0.0.1 or ::1", host, address)
-		}
-	}
-	return nil
 }
 
 func loops(listen string, upstream *url.URL, resolve Resolver) bool {
@@ -293,20 +287,20 @@ func publicOrigin(value string) (origin.Origin, error) {
 	return canonical, nil
 }
 
-func singleSignOnOrigin(redirect string, public origin.Origin) error {
+func singleSignOnOrigin(redirect string, public origin.Origin) (origin.Origin, error) {
 	if redirect == "" {
-		return nil
+		return origin.Origin{}, nil
 	}
 	shown := redacted(redirect)
 	parsed, err := url.Parse(redirect)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return fmt.Errorf("%q is not an absolute http(s) URL, so single sign-on cannot be checked against LANTERN_PUBLIC_URL %s", shown, public)
+		return origin.Origin{}, fmt.Errorf("%q is not an absolute http(s) URL, so single sign-on cannot be checked against LANTERN_PUBLIC_URL %s", shown, public)
 	}
 	callback, err := origin.Canonical(parsed.Scheme, parsed.Host)
 	if err != nil || callback != public {
-		return fmt.Errorf("%q is on %s, but LANTERN_PUBLIC_URL is %s; single sign-on must start and return on the public origin", shown, callback, public)
+		return origin.Origin{}, fmt.Errorf("%q is on %s, but LANTERN_PUBLIC_URL is %s; single sign-on must start and return on the public origin", shown, callback, public)
 	}
-	return nil
+	return callback, nil
 }
 
 func trustedProxies(value string) ([]netip.Prefix, error) {
@@ -354,6 +348,17 @@ func connectionCount(value string) (int, error) {
 	count, err := strconv.Atoi(value)
 	if err != nil || count < 1 || count > 100000 {
 		return 0, fmt.Errorf("%q must be from 1 to 100000", value)
+	}
+	return count, nil
+}
+
+func requestsPerClient(value string, connections int) (int, error) {
+	if !digits.MatchString(value) {
+		return 0, fmt.Errorf("%q must be a whole number of requests", value)
+	}
+	count, err := strconv.Atoi(value)
+	if err != nil || count < 1 || (connections > 0 && count > connections) {
+		return 0, fmt.Errorf("%q must be from 1 to LANTERN_MAX_CONNECTIONS (%d)", value, connections)
 	}
 	return count, nil
 }

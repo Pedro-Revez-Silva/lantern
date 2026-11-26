@@ -49,6 +49,7 @@ func (w *progressWriter) replace(outcome bodyOutcome) {
 	for name := range header {
 		delete(header, name)
 	}
+	header.Set("Connection", "close")
 	w.extend()
 	writeError(w.ResponseWriter, outcome.status(), outcome.message())
 	_ = w.control.Flush()
@@ -83,7 +84,9 @@ func (w *progressWriter) FlushError() error {
 		return nil
 	}
 	w.extend()
-	return w.control.Flush()
+	err := w.control.Flush()
+	w.stalled = w.stalled || isTimeout(err)
+	return err
 }
 
 func (w *progressWriter) Flush() {

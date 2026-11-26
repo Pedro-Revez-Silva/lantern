@@ -22,6 +22,8 @@ func TestCanonicalMatchesBrowserSerialisation(t *testing.T) {
 		{"http", "[0:0:0:0:0:0:0:0]", "http://[::]"},
 		{"http", "lantern.example.org.", "http://lantern.example.org."},
 		{"http", "media_box.lan", "http://media_box.lan"},
+		{"https", "lantern.0xg", "https://lantern.0xg"},
+		{"https", "media.0x1z", "https://media.0x1z"},
 	}
 	for _, c := range cases {
 		got, err := Canonical(c.scheme, c.host)
@@ -32,7 +34,7 @@ func TestCanonicalMatchesBrowserSerialisation(t *testing.T) {
 }
 
 func TestCanonicalRefusesWhatIsNotAHost(t *testing.T) {
-	for _, host := range []string{"", "user@lantern", "lantern/path", "lantern?q", "lantern#f", "lantern:99999", "lantern:0", ":4317", "lantern:port", "[lantern]", "[fe80::1%25eth0]", "127.1", "0x7f.0.0.1", "127.0.0.1.", "lantern.0x10", "lantern\\x", "lantérn"} {
+	for _, host := range []string{"", "user@lantern", "lantern/path", "lantern?q", "lantern#f", "lantern:99999", "lantern:0", ":4317", "lantern:port", "[lantern]", "[fe80::1%25eth0]", "127.1", "0x7f.0.0.1", "127.0.0.1.", "lantern.0x10", "lantern.0x", "lantern.0X1F", "lantern\\x", "lantérn"} {
 		if got, err := Canonical("http", host); err == nil {
 			t.Errorf("Canonical(http, %q) = %q, want an error", host, got)
 		}

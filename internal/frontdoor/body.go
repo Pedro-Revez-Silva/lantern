@@ -149,12 +149,12 @@ func bodyFrom(ctx context.Context) *guardedBody {
 }
 
 const (
-	drainBytes = 4 << 20
+	drainBytes = 8 << 20
 	drainTime  = 5 * time.Second
 )
 
-func drainRefusedBody(r *http.Request, source io.Reader, control *http.ResponseController, budget int64) {
-	if strings.EqualFold(r.Header.Get("Expect"), "100-continue") || source == nil || source == http.NoBody {
+func drainRefusedBody(r *http.Request, source io.Reader, control *http.ResponseController, budget int64, continued bool) {
+	if (!continued && strings.EqualFold(r.Header.Get("Expect"), "100-continue")) || source == nil || source == http.NoBody {
 		return
 	}
 	_ = control.SetReadDeadline(time.Now().Add(drainTime))

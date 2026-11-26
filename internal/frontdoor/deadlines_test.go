@@ -34,7 +34,7 @@ func frontWith(t *testing.T, upstream http.Handler, deadlines Deadlines, adjust 
 	for _, change := range adjust {
 		change(&cfg)
 	}
-	front := httptest.NewServer(New(Options{Config: cfg, Logger: quietLogger(), Deadlines: deadlines}))
+	front := cappedServer(New(Options{Config: cfg, Logger: quietLogger(), Deadlines: deadlines}))
 	t.Cleanup(front.Close)
 	return front
 }
@@ -370,19 +370,53 @@ func TestStaleDeadlinesDoNotLeakIntoTheNextRequestOnAConnection(t *testing.T) {
 	}
 }
 
-func TestTheConnectionCapRefusesOnlyTheExtraConnection(t *testing.T) {
+func exchangeOn(t *testing.T, connection net.Conn, request string) (*http.Response, string) {
+	t.Helper()
+	_ = connection.SetDeadline(time.Now().Add(5 * time.Second))
+	if request != "" {
+		fmt.Fprint(connection, request)
+	}
+	response, err := http.ReadResponse(bufio.NewReader(connection), nil)
+	if err != nil {
+		t.Fatalf("no response: %v", err)
+	}
+	body, _ := io.ReadAll(response.Body)
+	return response, string(body)
+}
+
+func cappedFront(t *testing.T, upstream http.Handler, limit int, adjust ...func(*config.Config)) (string, func()) {
+	t.Helper()
+	back := httptest.NewServer(upstream)
+	cfg := testConfig(t, back.URL)
+	for _, change := range adjust {
+		change(&cfg)
+	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "served") })
 	ctx, stop := context.WithCancel(context.Background())
-	defer stop()
 	done := make(chan error, 1)
 	go func() {
-		done <- Serve(ctx, NewServer(handler, quietLogger()), LimitConnections(listener, 2), time.Second)
+		done <- Serve(ctx, NewServer(New(Options{Config: cfg, Logger: quietLogger()}), quietLogger()), LimitConnections(listener, limit), time.Second)
 	}()
-	address := listener.Addr().String()
+	return listener.Addr().String(), func() {
+		stop()
+		<-done
+		back.Close()
+	}
+}
+
+func healthyUpstream() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"ok":true}`)
+	})
+}
+
+func TestTheConnectionCapRefusesOnlyTheExtraConnectionAndKeepsHealthAnswerable(t *testing.T) {
+	address, stop := cappedFront(t, healthyUpstream(), 2)
+	defer stop()
 	var held []net.Conn
 	for range 2 {
 		connection, err := net.Dial("tcp", address)
@@ -393,47 +427,51 @@ func TestTheConnectionCapRefusesOnlyTheExtraConnection(t *testing.T) {
 		held = append(held, connection)
 	}
 	time.Sleep(100 * time.Millisecond)
-	extra, err := net.Dial("tcp", address)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = extra.SetDeadline(time.Now().Add(5 * time.Second))
-	refused, err := http.ReadResponse(bufio.NewReader(extra), nil)
-	if err != nil {
-		t.Fatalf("the extra connection got no well-formed refusal: %v", err)
-	}
-	body, _ := io.ReadAll(refused.Body)
-	expectErrorBody(t, refused, body, http.StatusServiceUnavailable, "Lantern is busy. Try again in a moment.")
-	extra.Close()
-	for i, connection := range held {
-		fmt.Fprint(connection, "GET / HTTP/1.1\r\nHost: lantern.test\r\n\r\n")
-		response, err := http.ReadResponse(bufio.NewReader(connection), nil)
-		if err != nil {
-			t.Fatalf("held connection %d was disturbed: %v", i+1, err)
-		}
-		body, _ := io.ReadAll(response.Body)
-		if string(body) != "served" {
-			t.Fatalf("held connection %d: %q", i+1, body)
-		}
-	}
-	held[0].Close()
-	var replacement net.Conn
-	for range 50 {
-		replacement, err = net.Dial("tcp", address)
+	for range reservedForHealth / 2 {
+		extra, err := net.Dial("tcp", address)
 		if err != nil {
 			t.Fatal(err)
 		}
-		fmt.Fprint(replacement, "GET / HTTP/1.1\r\nHost: lantern.test\r\n\r\n")
-		response, err := http.ReadResponse(bufio.NewReader(replacement), nil)
-		replacement.Close()
-		if err == nil && response.StatusCode == http.StatusOK {
-			stop()
-			<-done
-			return
+		response, body := exchangeOn(t, extra, "GET /api/bootstrap HTTP/1.1\r\nHost: lantern.test\r\n\r\n")
+		if response.StatusCode != http.StatusServiceUnavailable || body != `{"error":"Lantern is busy. Try again in a moment."}` || !response.Close {
+			t.Fatalf("an ordinary request over the cap: %d %s close=%v", response.StatusCode, body, response.Close)
 		}
-		time.Sleep(20 * time.Millisecond)
+		extra.Close()
+		probe, err := net.Dial("tcp", address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, body = exchangeOn(t, probe, "GET /lanternd/health HTTP/1.1\r\nHost: lantern.test\r\n\r\n")
+		if response.StatusCode != http.StatusOK || !strings.HasPrefix(body, `{"ok":true`) || !response.Close {
+			t.Fatalf("health over the cap: %d %s close=%v", response.StatusCode, body, response.Close)
+		}
+		probe.Close()
 	}
-	t.Fatal("a freed slot was never reused")
+	var reserved []net.Conn
+	for range reservedForHealth {
+		connection, err := net.Dial("tcp", address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer connection.Close()
+		reserved = append(reserved, connection)
+	}
+	time.Sleep(100 * time.Millisecond)
+	beyond, err := net.Dial("tcp", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, body := exchangeOn(t, beyond, "")
+	if response.StatusCode != http.StatusServiceUnavailable || body != `{"error":"Lantern is busy. Try again in a moment."}` {
+		t.Fatalf("beyond the reserve: %d %s", response.StatusCode, body)
+	}
+	beyond.Close()
+	for i, connection := range held {
+		response, body := exchangeOn(t, connection, "GET /lanternd/health HTTP/1.1\r\nHost: lantern.test\r\n\r\n")
+		if response.StatusCode != http.StatusOK || response.Close {
+			t.Fatalf("held connection %d was disturbed: %d %s", i+1, response.StatusCode, body)
+		}
+	}
 }
 
 func TestTheUpstreamDialerOnlyReachesLoopback(t *testing.T) {

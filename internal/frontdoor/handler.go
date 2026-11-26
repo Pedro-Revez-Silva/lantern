@@ -17,6 +17,7 @@ type Deadlines struct {
 	BodyProgress  time.Duration
 	WriteProgress time.Duration
 	UpstreamStall time.Duration
+	UpstreamWrite time.Duration
 }
 
 func DefaultDeadlines() Deadlines {
@@ -24,7 +25,23 @@ func DefaultDeadlines() Deadlines {
 		BodyProgress:  30 * time.Second,
 		WriteProgress: 120 * time.Second,
 		UpstreamStall: 10 * time.Minute,
+		UpstreamWrite: 30 * time.Second,
 	}
+}
+
+func (d Deadlines) withDefaults() Deadlines {
+	defaults := DefaultDeadlines()
+	for _, pair := range []struct{ value, fallback *time.Duration }{
+		{&d.BodyProgress, &defaults.BodyProgress},
+		{&d.WriteProgress, &defaults.WriteProgress},
+		{&d.UpstreamStall, &defaults.UpstreamStall},
+		{&d.UpstreamWrite, &defaults.UpstreamWrite},
+	} {
+		if *pair.value <= 0 {
+			*pair.value = *pair.fallback
+		}
+	}
+	return d
 }
 
 type Options struct {
@@ -37,6 +54,8 @@ type Options struct {
 
 type Handler struct {
 	logger    *slog.Logger
+	clients   *clientLimiter
+	signOn    bool
 	limits    bodyLimits
 	deadlines Deadlines
 	health    http.Handler
@@ -54,14 +73,17 @@ func New(options Options) *Handler {
 	if timeouts == (UpstreamTimeouts{}) {
 		timeouts = DefaultUpstreamTimeouts()
 	}
-	deadlines := options.Deadlines
-	if deadlines == (Deadlines{}) {
-		deadlines = DefaultDeadlines()
+	deadlines := options.Deadlines.withDefaults()
+	transport := newTransport(timeouts, deadlines.UpstreamWrite)
+	perClient := options.Config.MaxRequestsPerClient
+	if perClient <= 0 {
+		perClient = config.DefaultMaxRequestsPerClient
 	}
-	transport := newTransport(timeouts)
 	policy := originPolicy{public: options.Config.PublicOrigin, trust: options.Config.TrustedProxies}
 	return &Handler{
 		logger:    logger,
+		clients:   newClientLimiter(perClient),
+		signOn:    !options.Config.SingleSignOnOrigin.IsZero(),
 		limits:    bodyLimits{fallback: options.Config.MaxBodyBytes, larger: largerBodies},
 		deadlines: deadlines,
 		health:    newHealth(options.Config.Upstream, transport),
@@ -79,7 +101,30 @@ func (h *Handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		h.refuse(w, r, control, http.StatusBadRequest, "The Connection header lists "+name+", which must reach Lantern.")
 		return
 	}
-	limit := h.limits.forRequest(r.Method, nodePathname(r))
+	isHealth := r.URL.EscapedPath() == HealthPath
+	if healthOnly(r.Context()) && !isHealth {
+		w.Header().Set("Retry-After", "1")
+		h.refuse(w, r, control, http.StatusServiceUnavailable, "Lantern is busy. Try again in a moment.")
+		return
+	}
+	plan := h.policy.plan(r)
+	if !isHealth {
+		client := clientOf(r, plan)
+		if !h.clients.acquire(client) {
+			w.Header().Set("Retry-After", "1")
+			h.refuse(w, r, control, http.StatusTooManyRequests, "Too many requests at once from your address. Try again in a moment.")
+			return
+		}
+		defer h.clients.release(client)
+	}
+	pathname := nodePathname(r)
+	if plan.authoritative() && r.Method == http.MethodPost && !h.signOn {
+		if path, ok := nodeAPIPath(pathname); ok && path == "auth/oidc/start" {
+			h.refuse(w, r, control, http.StatusServiceUnavailable, "Single sign-on cannot start on this address: lanternd was not given LANTERN_OIDC_REDIRECT_URI.")
+			return
+		}
+	}
+	limit := h.limits.forRequest(r.Method, pathname)
 	if r.ContentLength > limit {
 		h.refuse(w, r, control, http.StatusRequestEntityTooLarge, bodyTooLarge.message())
 		return
@@ -90,7 +135,6 @@ func (h *Handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		r.Body = w.body
 		defer h.settle(w, r, control, source)
 	}
-	plan := h.policy.plan(r)
 	if refused, ok := plan.checkOrigin(r); ok {
 		h.refuse(w, r, control, refused.status, refused.message)
 		return
@@ -101,13 +145,13 @@ func (h *Handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) refuse(w *progressWriter, r *http.Request, control *http.ResponseController, status int, message string) {
-	if r.ContentLength != 0 {
+	if r.ContentLength != 0 || healthOnly(r.Context()) {
 		w.Header().Set("Connection", "close")
 	}
 	writeError(w, status, message)
 	_ = w.FlushError()
 	if status == http.StatusRequestEntityTooLarge {
-		drainRefusedBody(r, r.Body, control, r.ContentLength)
+		drainRefusedBody(r, r.Body, control, r.ContentLength, false)
 	}
 }
 
@@ -118,7 +162,7 @@ func (h *Handler) settle(w *progressWriter, r *http.Request, control *http.Respo
 		w.WriteHeader(outcome.status())
 	}
 	if w.replaced == bodyTooLarge {
-		drainRefusedBody(r, source, control, drainBytes)
+		drainRefusedBody(r, source, control, drainBytes, true)
 	}
 }
 
@@ -133,6 +177,9 @@ func (h *Handler) reportStall(w *progressWriter, r *http.Request) {
 
 func (h *Handler) route(r *http.Request, plan requestPlan) http.Handler {
 	if r.URL.EscapedPath() == HealthPath {
+		if healthOnly(r.Context()) {
+			return closing{h.health}
+		}
 		return h.health
 	}
 	if h.native != nil && !plan.node.IsZero() {

@@ -99,15 +99,10 @@ func endsInNumber(name string) bool {
 	if last == "" {
 		return false
 	}
-	if strings.HasPrefix(last, "0x") {
-		return true
+	if hex, ok := strings.CutPrefix(last, "0x"); ok {
+		return strings.Trim(hex, "0123456789abcdef") == ""
 	}
-	for i := 0; i < len(last); i++ {
-		if last[i] < '0' || last[i] > '9' {
-			return false
-		}
-	}
-	return true
+	return strings.Trim(last, "0123456789") == ""
 }
 
 func serializeIPv6(address netip.Addr) string {

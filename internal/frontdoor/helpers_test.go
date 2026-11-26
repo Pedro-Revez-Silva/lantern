@@ -85,9 +85,17 @@ func frontFor(t *testing.T, upstream http.Handler, adjust ...func(*config.Config
 	for _, change := range adjust {
 		change(&cfg)
 	}
-	front := httptest.NewServer(New(Options{Config: cfg, Logger: quietLogger()}))
+	front := cappedServer(New(Options{Config: cfg, Logger: quietLogger()}))
 	t.Cleanup(front.Close)
 	return front, back
+}
+
+func cappedServer(handler http.Handler) *httptest.Server {
+	front := httptest.NewUnstartedServer(handler)
+	front.Listener = LimitConnections(front.Listener, 256)
+	front.Config.ConnContext = connectionContext
+	front.Start()
+	return front
 }
 
 func mustRequest(t *testing.T, method, target string, body io.Reader) *http.Request {

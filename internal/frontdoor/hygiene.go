@@ -58,16 +58,16 @@ func cleanRequest(r *http.Request, plan requestPlan) {
 		header.Del(name)
 	}
 	prior := header.Values("X-Forwarded-For")
+	for name := range header {
+		if strings.HasPrefix(name, "X-Forwarded-") && (!plan.trustedPeer || !keptFromTrustedPeer[name]) {
+			delete(header, name)
+		}
+	}
+	for _, name := range forwardingAliases {
+		header.Del(name)
+	}
 	if !plan.trustedPeer {
 		prior = nil
-		for name := range header {
-			if strings.HasPrefix(name, "X-Forwarded-") {
-				delete(header, name)
-			}
-		}
-		for _, name := range forwardingAliases {
-			header.Del(name)
-		}
 		header.Set("X-Forwarded-Host", r.Host)
 		header.Set("X-Forwarded-Proto", "http")
 	}
@@ -87,4 +87,6 @@ func cleanRequest(r *http.Request, plan requestPlan) {
 	}
 }
 
-var forwardingHeaders = []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto"}
+var forwardingHeaders = []string{"X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto"}
+
+var keptFromTrustedPeer = map[string]bool{"X-Forwarded-For": true, "X-Forwarded-Host": true, "X-Forwarded-Proto": true}

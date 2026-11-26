@@ -240,12 +240,12 @@ func TestForwardedHeadersFromTrustedPeersAreKeptAndExtended(t *testing.T) {
 	throughFrontDoor(t, upstream, publicHTTPS, proxiedCall{peer: trustedPeer, host: publicHost, header: spoofedForwarding})
 	seen := upstream.last(t).header
 	for name, values := range spoofedForwarding {
-		want := values
+		var want []string
 		switch name {
 		case "X-Forwarded-For":
 			want = []string{"198.51.100.1, 127.0.0.1"}
-		case "Idempotency-Key", "X-Idempotency-Key":
-			want = nil
+		case "X-Forwarded-Host", "X-Forwarded-Proto":
+			want = values
 		}
 		if got := seen.Values(name); !reflect.DeepEqual(got, want) {
 			t.Fatalf("%s = %q, want %q", name, got, want)
