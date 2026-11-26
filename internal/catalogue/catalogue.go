@@ -66,6 +66,14 @@ func (m *Model) visibility() error {
 	return nil
 }
 
+func (m *Model) VisibleRow(row media.Row, otherID any) (bool, error) {
+	visible, err := m.Visible(row)
+	if err != nil || !visible || otherID == nil {
+		return visible, err
+	}
+	return !m.hidden[api.JSString(otherID)], nil
+}
+
 func (m *Model) Visible(row media.Row) (bool, error) {
 	if m.profile.AgeLimit != nil {
 		rating := js(row, "age_rating")

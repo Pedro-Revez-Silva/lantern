@@ -428,7 +428,7 @@ func (d *DeliveryWorker) enqueueProfile(ctx context.Context, profile api.Profile
 			if n["read_at"].Truthy() {
 				continue
 			}
-			visible, err := w.Visible(n["title_id"].JS(), n["age_rating"])
+			visible, err := w.VisibleRow(n["title_id"].JS(), n["id"].JS(), n["age_rating"])
 			if err != nil {
 				return err
 			}

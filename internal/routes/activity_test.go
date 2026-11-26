@@ -121,3 +121,19 @@ func TestARequestScopeThatIsNotAListFailsWhereNodeThrows(t *testing.T) {
 		})
 	}
 }
+
+func TestARowWhoseOwnIDNamesAHiddenTitleIsHiddenLikeNodesLibraryHidden(t *testing.T) {
+	f := scopedCatalogue(t)
+	storetest.Exec(t, f.raw, "INSERT INTO issues (id, profile_id, title_id, category, description) VALUES ('alpha', 'member', 'bravo', 'other', 'Collides with a hidden title')")
+	storetest.Exec(t, f.raw, "INSERT INTO issues (id, profile_id, title_id, category, description) VALUES ('plain', 'member', 'bravo', 'other', 'An ordinary report')")
+	storetest.Exec(t, f.raw, "INSERT INTO request_events (id, title_id, profile_id, kind) VALUES ('alpha', 'bravo', 'member', 'approved'), ('plain-event', 'bravo', 'member', 'approved')")
+	if status, _ := f.send(http.MethodGet, "/api/activity/issues/alpha", memberToken, ""); status != http.StatusNotFound {
+		t.Errorf("issue detail answered %d; Node hides a row whose id is a hidden title", status)
+	}
+	if status, _ := f.send(http.MethodGet, "/api/activity/issues", memberToken, ""); status != http.StatusNotFound {
+		t.Errorf("issue page answered %d; Node's page loads each report through issueRow, which refuses the whole page", status)
+	}
+	if status, body := f.send(http.MethodGet, "/api/notifications", memberToken, ""); status != http.StatusOK || strings.Count(body, `"kind":"request"`) != 1 {
+		t.Errorf("inbox: %d %s", status, body)
+	}
+}

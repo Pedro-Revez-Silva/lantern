@@ -204,3 +204,42 @@ func (s *Scope) LibraryAccess() (bool, []string, error) {
 	}
 	return scope.restricted, append([]string{}, scope.allowed...), nil
 }
+
+func (s *Scope) HiddenTitles(ids []any) (map[string]bool, error) {
+	hidden := map[string]bool{}
+	scope, err := s.libraryScope()
+	if err != nil || !scope.restricted || len(ids) == 0 {
+		return hidden, err
+	}
+	allowed, err := jsjson.Marshal(scope.allowed)
+	if err != nil {
+		return nil, err
+	}
+	wanted, err := jsjson.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.Query(`SELECT DISTINCT f.title_id FROM files f WHERE f.title_id IN (SELECT value FROM json_each(?)) AND NOT EXISTS (
+           SELECT 1 FROM files g WHERE g.title_id=f.title_id AND g.library_id IN (SELECT value FROM json_each(?)))`, string(wanted), string(allowed))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id store.Value
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		hidden[JSString(id.JS())] = true
+	}
+	return hidden, rows.Err()
+}
+
+func (s *Scope) VisibleRow(titleID, rowID any, ageRating store.Value) (bool, error) {
+	visible, err := s.Visible(titleID, ageRating)
+	if err != nil || !visible || rowID == nil {
+		return visible, err
+	}
+	hidden, err := s.HiddenTitles([]any{rowID})
+	return !hidden[JSString(rowID)], err
+}

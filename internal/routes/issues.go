@@ -94,7 +94,7 @@ func issueRow(s *api.Scope, issueID string) (issueRecord, error) {
 	if err != nil {
 		return issueRecord{}, err
 	}
-	visible, err := s.Visible(row.titleID.JS(), row.ageRating)
+	visible, err := s.VisibleRow(row.titleID.JS(), row.id.JS(), row.ageRating)
 	if err != nil {
 		return issueRecord{}, err
 	}
@@ -395,6 +395,17 @@ func loadIssues(s *api.Scope, ids []string) ([]mediaIssue, error) {
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, err
+	}
+	issueIDs := make([]any, 0, len(ids))
+	for _, id := range ids {
+		issueIDs = append(issueIDs, id)
+	}
+	hiddenIssues, err := s.HiddenTitles(issueIDs)
+	if err != nil {
+		return nil, err
+	}
+	for id := range hiddenIssues {
+		shown[id] = false
 	}
 	var admin *bool
 	byIssue := map[string]int{}

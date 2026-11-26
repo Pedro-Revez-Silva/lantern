@@ -362,7 +362,7 @@ func materialize(w *api.Writing, options media.Options) error {
 		return err
 	}
 	for _, event := range events {
-		shown, err := m.Visible(media.Row{"id": event["title_id"], "age_rating": event["age_rating"]})
+		shown, err := m.VisibleRow(media.Row{"id": event["title_id"], "age_rating": event["age_rating"]}, event["id"].JS())
 		if err != nil {
 			return err
 		}
