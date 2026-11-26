@@ -1,9 +1,12 @@
 package catalogue
 
 import (
+	"fmt"
+
+	"lantern/internal/api"
+	"lantern/internal/jsdate"
 	"math"
 	"regexp"
-	"time"
 
 	"lantern/internal/jsjson"
 	"lantern/internal/jsstring"
@@ -43,13 +46,13 @@ func sliceUnits(value any, max int) string {
 	return jsstring.FromUnits(units[:max])
 }
 
-func metadataRecord(row media.Row) any {
+func metadataRecord(row media.Row) (any, error) {
 	if row == nil {
-		return nil
+		return nil, nil
 	}
 	id, ok := js(row, "provider_id").(float64)
 	if !ok || id != math.Trunc(id) || math.Abs(id) > 1<<53-1 || id < 1 {
-		return nil
+		return nil, nil
 	}
 	var value any
 	if details, ok := js(row, "details").(string); ok {
@@ -108,33 +111,15 @@ func metadataRecord(row media.Row) any {
 	}
 	if text, ok := field("refreshedAt").(string); ok && dateParses(text) {
 		record.RefreshedAt = text
+	} else if ok && !jsdate.Known(text) {
+		return nil, ErrUnprovenDate
 	}
-	return record
+	return record, nil
 }
 
-var isoDate = regexp.MustCompile(`^([+-]\d{6}|\d{4})(?:-(\d{2})(?:-(\d{2}))?)?(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$`)
+var ErrUnprovenDate = fmt.Errorf("catalogue: a stored metadata refreshedAt date: %w", api.ErrUnproven)
 
 func dateParses(text string) bool {
-	match := isoDate.FindStringSubmatch(text)
-	if match == nil || match[1] == "-000000" {
-		return false
-	}
-	number := func(i int, fallback int) int {
-		if match[i] == "" {
-			return fallback
-		}
-		value := 0
-		for _, c := range match[i] {
-			value = value*10 + int(c-'0')
-		}
-		return value
-	}
-	month, day, hour, minute, second := number(2, 1), number(3, 1), number(4, 0), number(5, 0), number(6, 0)
-	if month < 1 || month > 12 || day < 1 || day > time.Date(2000, time.Month(month)+1, 0, 0, 0, 0, 0, time.UTC).Day() && !(month == 2 && day == 29) {
-		return false
-	}
-	if hour > 24 || minute > 59 || second > 59 || (hour == 24 && (minute != 0 || second != 0)) {
-		return false
-	}
-	return true
+	_, finite := jsdate.Parse(text)
+	return finite
 }

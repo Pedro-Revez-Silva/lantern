@@ -43,7 +43,7 @@ func All(env nodeenv.Options) []api.Route {
 	}
 	signIn := signInReady(env)
 	catalogue := catalogueRoutes{media: env.Media, acquisition: env.AcquisitionReady}
-	return append([]api.Route{
+	return handBackUnprovenDates(append([]api.Route{
 		{Group: "preferences", Method: http.MethodGet, Path: "preferences", Tables: preferenceTables, Handle: readPreferences},
 		{Group: "preferences", Method: http.MethodPost, Path: "preferences", Tables: preferenceTables, Handle: savePreferences},
 		{Group: "household", Method: http.MethodGet, Path: "household", Tables: householdTables, Handle: household},
@@ -79,7 +79,7 @@ func All(env nodeenv.Options) []api.Route {
 		{Group: "tv-pairing", Method: http.MethodGet, Path: "tv-pairing/status", Access: api.OpenAccess, Tables: tvPairingTables, Handle: pairingStatus},
 		{Group: "tv-pairing", Method: http.MethodPost, Path: "tv-pairing/approve", Tables: tvPairingTables, Handle: approvePairing},
 		{Group: "tv-pairing", Method: http.MethodPost, Path: "tv-devices/disconnect", Access: api.DeviceAccess, Tables: tvPairingTables, Handle: disconnectTV},
-	}, personalRoutes(env, catalogue.routes(env))...)
+	}, personalRoutes(env, catalogue.routes(env))...))
 }
 
 func personalRoutes(env nodeenv.Options, routes []api.Route) []api.Route {

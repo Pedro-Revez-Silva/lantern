@@ -12,19 +12,96 @@ import (
 const (
 	msPerDay    = 86400000
 	maxInstant  = 8.64e15
-	familyShape = `^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?(Z|[+-]\d{2}:\d{2})$`
+	familyShape = `^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,6}))?)?(Z|[+-]\d{2}:\d{2})$`
+	dateShape   = `^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$`
+	utcShape    = `^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$`
 )
 
 var (
 	family       = regexp.MustCompile(familyShape)
+	dateOnly     = regexp.MustCompile(dateShape)
+	utcString    = regexp.MustCompile(utcShape)
+	monthNames   = []string{"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}
 	ErrTimeRange = errors.New("jsdate: the time value is outside the range a JavaScript Date holds")
 )
 
 func Known(text string) bool {
+	if match := dateOnly.FindStringSubmatch(text); match != nil {
+		month, day := atoi(match[2], 1), atoi(match[3], 1)
+		return match[1][0] != '0' && month >= 1 && month <= 12 && day >= 1 && day <= 31
+	}
+	if match := utcString.FindStringSubmatch(text); match != nil {
+		day, hour, minute, second := atoi(match[1], 0), atoi(match[4], 0), atoi(match[5], 0), atoi(match[6], 0)
+		return match[3][0] != '0' && day >= 1 && day <= 31 && hour <= 23 && minute <= 59 && second <= 59
+	}
 	return family.MatchString(text)
 }
 
+func atoi(text string, fallback int) int {
+	if text == "" {
+		return fallback
+	}
+	n, _ := strconv.Atoi(text)
+	return n
+}
+
+func clip(instant float64) (float64, bool) {
+	if math.Abs(instant) > maxInstant {
+		return 0, false
+	}
+	return instant, true
+}
+
+func parseDate(match []string) (float64, bool) {
+	number := func(i, fallback int) int {
+		if match[i] == "" {
+			return fallback
+		}
+		n, _ := strconv.Atoi(match[i])
+		return n
+	}
+	year, month, day := number(1, 0), number(2, 1), number(3, 1)
+	if month < 1 || month > 12 || day < 1 || day > 31 {
+		return 0, false
+	}
+	return clip(float64((daysFromCivil(int64(year), int64(month), 1) + int64(day-1)) * msPerDay))
+}
+
+func parseUTCString(match []string) (float64, bool) {
+	day, _ := strconv.Atoi(match[1])
+	month := 0
+	for i, name := range monthNames {
+		if name == match[2] {
+			month = i + 1
+		}
+	}
+	year, _ := strconv.Atoi(match[3])
+	switch {
+	case year < 50:
+		year += 2000
+	case year < 100:
+		year += 1900
+	}
+	hour, _ := strconv.Atoi(match[4])
+	minute, _ := strconv.Atoi(match[5])
+	second, _ := strconv.Atoi(match[6])
+	if day < 1 || day > 31 || hour > 24 || minute > 59 || second > 59 || hour == 24 && (minute != 0 || second != 0) {
+		return 0, false
+	}
+	days := daysFromCivil(int64(year), int64(month), 1) + int64(day-1)
+	return clip(float64(days*msPerDay + int64(hour)*3600000 + int64(minute)*60000 + int64(second)*1000))
+}
+
 func Parse(text string) (float64, bool) {
+	if !Known(text) {
+		return 0, false
+	}
+	if match := dateOnly.FindStringSubmatch(text); match != nil {
+		return parseDate(match)
+	}
+	if match := utcString.FindStringSubmatch(text); match != nil {
+		return parseUTCString(match)
+	}
 	match := family.FindStringSubmatch(text)
 	if match == nil {
 		return 0, false

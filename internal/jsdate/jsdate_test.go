@@ -7,13 +7,17 @@ import (
 )
 
 func TestParseMatchesNodeOnTheTimestampFamily(t *testing.T) {
-	raw, err := os.ReadFile("testdata/parse.json")
-	if err != nil {
-		t.Fatal(err)
-	}
 	var cases [][2]any
-	if err := json.Unmarshal(raw, &cases); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"testdata/parse.json", "testdata/parse-extra.json"} {
+		raw, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var more [][2]any
+		if err := json.Unmarshal(raw, &more); err != nil {
+			t.Fatal(err)
+		}
+		cases = append(cases, more...)
 	}
 	failures, known := 0, 0
 	for _, c := range cases {
@@ -34,7 +38,7 @@ func TestParseMatchesNodeOnTheTimestampFamily(t *testing.T) {
 			}
 		}
 	}
-	if known < 18000 {
+	if known < 33000 {
 		t.Fatalf("only %d Node cases fall in the family", known)
 	}
 	if failures > 0 {

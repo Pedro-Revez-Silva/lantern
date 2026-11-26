@@ -225,6 +225,9 @@ type errorBody struct {
 }
 
 func (k *Kernel) failure(r *http.Request, err error) Response {
+	if errors.Is(err, ErrUnproven) {
+		err = busy()
+	}
 	var known *Error
 	if errors.As(err, &known) {
 		body := errorBody{Error: known.Message}

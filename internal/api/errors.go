@@ -1,6 +1,9 @@
 package api
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
 
 type Error struct {
 	Status     int
@@ -39,6 +42,8 @@ const (
 func invalidFields() error {
 	return Fail(400, MessageInvalidFields)
 }
+
+var ErrUnproven = errors.New("api: stored data is in a form Go has not proven it reads as Node does")
 
 func Busy() error {
 	return busy()

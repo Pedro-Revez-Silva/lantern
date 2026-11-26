@@ -598,7 +598,9 @@ func (m *Model) Title(row media.Row) (*Title, error) {
 		return nil, err
 	}
 	title.Sample = truthy(js(row, "sample"))
-	title.Metadata = metadataRecord(metadata)
+	if title.Metadata, err = metadataRecord(metadata); err != nil {
+		return nil, err
+	}
 	if title.Library, err = m.libraryState(row); err != nil {
 		return nil, err
 	}

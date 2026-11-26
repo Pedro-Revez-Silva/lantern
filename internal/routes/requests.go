@@ -3,8 +3,8 @@ package routes
 import (
 	"database/sql"
 	"errors"
+	"lantern/internal/jsdate"
 	"math"
-	"time"
 
 	"lantern/internal/api"
 	"lantern/internal/jsstring"
@@ -39,7 +39,7 @@ var (
 
 func requestRoutes() []api.Route {
 	return []api.Route{
-		{Group: "request-review", Method: "GET", Path: "requests/allowance", Tables: requestTables, Handle: requestAllowance},
+		{Group: "request-review", Method: "GET", Path: "requests/allowance", Tables: requestTables, Inspect: inspectAllowance, Handle: requestAllowance},
 		{Group: "request-review", Method: "GET", Path: "manage/households", Tables: requestTables, Handle: requestHouseholds},
 		{Group: "request-review", Method: "POST", Path: "manage/policy/:account", Tables: requestTables, Handle: setRequestPolicy},
 		{Group: "request-review", Method: "POST", Path: "manage/review/:interest", Tables: requestTables, Inspect: reviewHeld, Handle: reviewRequest},
@@ -102,6 +102,18 @@ func recentRequestTitles(s *api.Scope, accountID string) ([]recentTitle, error) 
 	return out, rows.Err()
 }
 
+func inspectAllowance(r *api.Request) (bool, error) {
+	toNode := false
+	err := r.Read(func(s *api.Scope) error {
+		recent, err := recentRequestTitles(s, s.Profile.AccountID)
+		if err == nil && len(recent) > 0 {
+			toNode = !jsdate.Known(replaceFirstSpace(recent[0].latest) + "Z")
+		}
+		return err
+	})
+	return toNode, err
+}
+
 func requestAllowance(r *api.Request) (api.Response, error) {
 	var out allowance
 	err := r.Read(func(s *api.Scope) error {
@@ -130,18 +142,14 @@ func requestAllowance(r *api.Request) (api.Response, error) {
 }
 
 func resetTime(latest string) (string, error) {
-	text := latest
-	for i := 0; i < len(text); i++ {
-		if text[i] == ' ' {
-			text = text[:i] + "T" + text[i+1:]
-			break
+	instant, ok := jsdate.Parse(replaceFirstSpace(latest) + "Z")
+	if !ok {
+		if !jsdate.Known(replaceFirstSpace(latest) + "Z") {
+			return "", api.ErrUnproven
 		}
+		return "", jsdate.ErrTimeRange
 	}
-	parsed, err := time.Parse("2006-01-02T15:04:05.999999999Z", text+"Z")
-	if err != nil {
-		return "", err
-	}
-	return parsed.Add(24 * time.Hour).UTC().Format("2006-01-02T15:04:05.000Z"), nil
+	return jsdate.ISOString(instant + 86400000)
 }
 
 type requestHousehold struct {
