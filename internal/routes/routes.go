@@ -50,5 +50,7 @@ func All(env nodeenv.Options) []api.Route {
 		{Group: "bootstrap", Method: http.MethodGet, Path: "bootstrap", Access: api.SessionAccess, Tables: identityTables, Ready: ready, Withheld: withheld, Handle: h.bootstrap},
 		{Group: "profile-selection", Method: http.MethodPost, Path: "profiles/select", Access: api.DeviceAccess, Tables: identityTables, Ready: ready, Withheld: withheld, Handle: h.selectProfile},
 		{Group: "profile-selection", Method: http.MethodPost, Path: "profiles/clear", Access: api.DeviceAccess, Tables: identityTables, Ready: ready, Withheld: withheld, Handle: h.clearProfile},
+		{Group: "session", Method: http.MethodPost, Path: "auth/demo", Access: api.SessionAccess, Tables: identityTables, Ready: ready, Withheld: withheld, Handle: h.demo},
+		{Group: "session", Method: http.MethodPost, Path: "auth/logout", Access: api.SessionAccess, Tables: identityTables, Ready: ready, Withheld: withheld, Handle: h.logout},
 	}
 }

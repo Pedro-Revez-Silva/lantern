@@ -1,19 +1,107 @@
 package routes
 
 import (
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 
 	"lantern/internal/api"
+	"lantern/internal/jsjson"
 	"lantern/internal/nodeenv"
 	"lantern/internal/store"
 )
+
+const sessionDuration = 30 * 86400000
 
 var identityTables = []store.Table{
 	{Name: "devices", Columns: []string{"token", "active_profile_id", "expires_at"}},
 	{Name: "device_accounts", Columns: []string{"device_token", "account_id"}},
 	{Name: "account_sessions", Columns: []string{"id", "device_token", "account_id", "label", "created_at", "last_seen_at", "expires_at"}},
 	{Name: "identity_events", Columns: []string{"id", "account_id", "actor_id", "kind", "subject_id", "detail", "at"}},
+}
+
+type executor interface {
+	QueryRow(query string, args ...any) store.Row
+	Exec(query string, args ...any) (sql.Result, error)
+	Now() int64
+}
+
+func randomHex(bytes int) string {
+	raw := make([]byte, bytes)
+	if _, err := rand.Read(raw); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(raw)
+}
+
+func identityEvent(x executor, accountID string, actorID any, kind string, subjectID any, detail any) error {
+	encoded, err := jsjson.Marshal(detail)
+	if err != nil {
+		return err
+	}
+	_, err = x.Exec("INSERT INTO identity_events VALUES (?,?,?,?,?,?,?)", randomHex(16), accountID, actorID, kind, subjectID, string(encoded), x.Now())
+	return err
+}
+
+type emptyDetail struct{}
+
+func attachGrant(x executor, device, accountID string) error {
+	now := x.Now()
+	var expiry store.Value
+	err := x.QueryRow("SELECT expires_at FROM devices WHERE token=? AND expires_at>?", device, now).Scan(&expiry)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	var account any
+	accountErr := x.QueryRow("SELECT id FROM accounts WHERE id=? AND disabled=0", accountID).Scan(&account)
+	if accountErr != nil && !errors.Is(accountErr, sql.ErrNoRows) {
+		return accountErr
+	}
+	if !expiry.Truthy() || errors.Is(accountErr, sql.ErrNoRows) {
+		return api.Fail(401, api.MessageSignIn)
+	}
+	if _, err := x.Exec("INSERT OR IGNORE INTO device_accounts (device_token,account_id) VALUES (?,?)", device, accountID); err != nil {
+		return err
+	}
+	_, err = x.Exec(`INSERT INTO account_sessions (id,device_token,account_id,created_at,last_seen_at,expires_at) VALUES (?,?,?,?,?,?)
+    ON CONFLICT(device_token,account_id) DO UPDATE SET last_seen_at=excluded.last_seen_at,expires_at=excluded.expires_at`,
+		randomHex(16), device, accountID, now, now, min(api.Number(expiry.JS()), float64(now+sessionDuration)))
+	return err
+}
+
+type profileLister interface {
+	Profiles(device string) ([]api.Profile, error)
+}
+
+func attachAccount(x executor, lister profileLister, device, accountID string) error {
+	if err := attachGrant(x, device, accountID); err != nil {
+		return err
+	}
+	available, err := lister.Profiles(device)
+	if err != nil {
+		return err
+	}
+	var selected any
+	if len(available) == 1 && !available[0].Locked {
+		selected = available[0].ID
+	}
+	_, err = x.Exec("UPDATE devices SET active_profile_id=? WHERE token=?", selected, device)
+	return err
+}
+
+func rotateDevice(x executor, previous, next string) error {
+	if _, err := x.Exec("INSERT INTO devices (token,expires_at) VALUES (?,?)", next, x.Now()+sessionDuration); err != nil {
+		return err
+	}
+	if previous == "" {
+		return nil
+	}
+	if _, err := x.Exec("UPDATE device_accounts SET device_token=? WHERE device_token=?", next, previous); err != nil {
+		return err
+	}
+	_, err := x.Exec("DELETE FROM devices WHERE token=?", previous)
+	return err
 }
 
 type bootstrapAccount struct {
