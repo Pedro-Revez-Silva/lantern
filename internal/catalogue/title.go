@@ -41,6 +41,7 @@ type Model struct {
 	hidden       map[string]bool
 	consolidated map[string]bool
 	tables       map[string]bool
+	load         *preload
 }
 
 func NewModel(s *api.Scope, options media.Options) (*Model, error) {
@@ -49,7 +50,7 @@ func NewModel(s *api.Scope, options media.Options) (*Model, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &Model{db: counter, media: media.NewResolver(options, counter), profile: s.Profile, restricted: restricted, allowed: map[string]bool{}, tables: map[string]bool{}}
+	m := &Model{db: counter, media: media.NewResolver(options, counter), profile: s.Profile, restricted: restricted, allowed: map[string]bool{}, tables: map[string]bool{}, load: newPreload()}
 	for _, library := range allowed {
 		m.allowed[library] = true
 	}
@@ -86,7 +87,7 @@ func scan(rows *sql.Rows) ([]media.Row, error) {
 		if err := rows.Scan(targets...); err != nil {
 			return nil, err
 		}
-		row := media.Row{}
+		row := make(media.Row, len(columns))
 		for i, column := range columns {
 			row[column] = values[i]
 		}
@@ -159,45 +160,36 @@ func (m *Model) fileAllowed(row media.Row) bool {
 	return ok && m.allowed[library]
 }
 
-func (m *Model) fileIDAllowed(fileID any) (bool, error) {
+func (m *Model) fileIDAllowed(titleID, fileID any) (bool, error) {
 	if !m.restricted {
 		return true, nil
 	}
 	if !truthy(fileID) {
 		return false, nil
 	}
-	row, err := m.one("SELECT library_id FROM files WHERE id=?", fileID)
+	row, err := m.fileLibrary(titleID, fileID)
 	if err != nil || row == nil {
 		return false, err
 	}
 	return m.fileAllowed(row), nil
 }
 
-func (m *Model) playableAllowed(p media.Playable) (bool, error) {
+func (m *Model) playableAllowed(titleID any, p media.Playable) (bool, error) {
 	if !m.restricted {
 		return true, nil
 	}
-	if ok, err := m.fileIDAllowed(p.FileID); err != nil || !ok {
+	if ok, err := m.fileIDAllowed(titleID, p.FileID); err != nil || !ok {
 		return false, err
 	}
 	if p.PartsID == "" {
 		return true, nil
 	}
-	present, err := m.table("episode_part_members")
-	if err != nil {
+	members, err := m.media.PartMemberFiles(p.PartsID)
+	if err != nil || len(members) == 0 {
 		return false, err
 	}
-	var members []media.Row
-	if present {
-		if members, err = m.all("SELECT file_id FROM episode_part_members WHERE set_id=?", p.PartsID); err != nil {
-			return false, err
-		}
-	}
-	if len(members) == 0 {
-		return false, nil
-	}
 	for _, member := range members {
-		if ok, err := m.fileIDAllowed(js(member, "file_id")); err != nil || !ok {
+		if ok, err := m.fileIDAllowed(titleID, member); err != nil || !ok {
 			return false, err
 		}
 	}
@@ -288,12 +280,12 @@ type Title struct {
 	Library              string       `json:"library"`
 }
 
-func (m *Model) captions(fileID any) ([]Subtitle, error) {
+func (m *Model) captions(titleID, fileID any) ([]Subtitle, error) {
 	out := []Subtitle{}
 	if !truthy(fileID) {
 		return out, nil
 	}
-	rows, err := m.all("SELECT id,language,label,path FROM subtitles WHERE file_id=?", fileID)
+	rows, err := m.fileSubtitles(titleID, fileID)
 	if err != nil {
 		return nil, err
 	}
@@ -302,29 +294,29 @@ func (m *Model) captions(fileID any) ([]Subtitle, error) {
 			out = append(out, Subtitle{ID: js(row, "id"), Language: js(row, "language"), Label: js(row, "label")})
 		}
 	}
-	migrated, err := m.migrationCaptions(fileID)
+	migrated, err := m.migrationCaptions(titleID, fileID)
 	if err != nil {
 		return nil, err
 	}
 	return append(out, migrated...), nil
 }
 
-func (m *Model) migrationCaptions(fileID any) ([]Subtitle, error) {
+func (m *Model) migrationCaptions(titleID, fileID any) ([]Subtitle, error) {
 	present, err := m.table("jellyfin_migrations")
 	if err != nil || !present {
 		return nil, err
 	}
-	file, err := m.one("SELECT episode_id FROM files WHERE id=?", fileID)
+	file, err := m.fileRow(titleID, fileID)
 	if err != nil || file == nil {
 		return nil, err
 	}
 	if episode := js(file, "episode_id"); truthy(episode) {
-		split, err := m.splitEpisode(episode)
+		split, err := m.splitEpisode(titleID, episode)
 		if err != nil || split {
 			return nil, err
 		}
 	}
-	rows, err := m.all("SELECT id,origin,path,language,label FROM jellyfin_migration_subtitles WHERE file_id=? ORDER BY language,label", fileID)
+	rows, err := m.migrationSubtitles(titleID, fileID)
 	if err != nil {
 		return nil, err
 	}
@@ -341,11 +333,11 @@ func (m *Model) migrationCaptions(fileID any) ([]Subtitle, error) {
 	return out, nil
 }
 
-func (m *Model) splitEpisode(episodeID any) (bool, error) {
+func (m *Model) splitEpisode(titleID, episodeID any) (bool, error) {
 	if present, err := m.table("episode_file_segments"); err != nil {
 		return false, err
 	} else if present {
-		if found, err := m.exists("SELECT 1 one FROM episode_file_segments WHERE episode_id=? LIMIT 1", episodeID); err != nil || found {
+		if found, err := m.episodeListed(m.load.split, titleID, episodeID, "episode_file_segments"); err != nil || found {
 			return found, err
 		}
 	}
@@ -353,7 +345,7 @@ func (m *Model) splitEpisode(episodeID any) (bool, error) {
 	if err != nil || !present {
 		return false, err
 	}
-	return m.exists("SELECT 1 one FROM episode_part_sets WHERE episode_id=? LIMIT 1", episodeID)
+	return m.episodeListed(m.load.parted, titleID, episodeID, "episode_part_sets")
 }
 
 func episodeOf(rows []media.Row, id any) media.Row {
@@ -384,7 +376,7 @@ func positionOf(state media.Row) any {
 func (m *Model) Title(row media.Row) (*Title, error) {
 	titleID := js(row, "id")
 	series := text(row, "kind") == "series"
-	files, err := m.all("SELECT rowid,* FROM files WHERE title_id=? AND present=1 ORDER BY rowid", titleID)
+	files, err := m.presentFiles(titleID)
 	if err != nil {
 		return nil, err
 	}
@@ -402,7 +394,7 @@ func (m *Model) Title(row media.Row) (*Title, error) {
 		for episode, list := range playables {
 			var kept []media.Playable
 			for _, p := range list {
-				ok, err := m.playableAllowed(p)
+				ok, err := m.playableAllowed(titleID, p)
 				if err != nil {
 					return nil, err
 				}
@@ -426,11 +418,11 @@ func (m *Model) Title(row media.Row) (*Title, error) {
 	if whole, err = m.promote(titleID, whole, playables); err != nil {
 		return nil, err
 	}
-	states, err := m.all("SELECT * FROM progress WHERE profile_id=? AND title_id=? ORDER BY activity_order DESC,updated_at DESC,rowid DESC", m.profile.ID, titleID)
+	states, err := m.progressStates(titleID)
 	if err != nil {
 		return nil, err
 	}
-	episodeRows, err := m.all("SELECT * FROM episodes WHERE title_id=? ORDER BY season,number", titleID)
+	episodeRows, err := m.titleEpisodes(titleID)
 	if err != nil {
 		return nil, err
 	}
@@ -452,7 +444,7 @@ func (m *Model) Title(row media.Row) (*Title, error) {
 		if file != nil {
 			fileID = js(file, "id")
 		}
-		subtitles, err := m.captions(fileID)
+		subtitles, err := m.captions(titleID, fileID)
 		if err != nil {
 			return nil, err
 		}
@@ -465,11 +457,11 @@ func (m *Model) Title(row media.Row) (*Title, error) {
 	if err != nil {
 		return nil, err
 	}
-	metadata, err := m.one("SELECT provider_id,details FROM title_metadata WHERE title_id=?", titleID)
+	metadata, err := m.titleMetadata(titleID)
 	if err != nil {
 		return nil, err
 	}
-	interest, err := m.one("SELECT i.id,d.seasons FROM interests i LEFT JOIN request_decisions d ON d.interest_id=i.id WHERE i.profile_id=? AND i.title_id=? AND i.withdrawn=0", m.profile.ID, titleID)
+	interest, err := m.titleInterest(titleID)
 	if err != nil {
 		return nil, err
 	}
@@ -585,15 +577,10 @@ func (m *Model) Title(row media.Row) (*Title, error) {
 		}
 		title.RequestAvailability = scopeAvailability(text(row, "kind"), episodes, available, scope, scoped, seasons)
 	}
-	if title.InList, err = m.exists("SELECT title_id FROM watchlist WHERE profile_id=? AND title_id=?", m.profile.ID, titleID); err != nil {
+	if title.InList, title.Favorite, title.RecommendationSignal, err = m.tasteOf(titleID); err != nil {
 		return nil, err
 	}
-	if title.Favorite, err = m.exists("SELECT title_id FROM favorites WHERE profile_id=? AND title_id=?", m.profile.ID, titleID); err != nil {
-		return nil, err
-	}
-	if title.Liked, title.RecommendationSignal, err = m.taste(titleID); err != nil {
-		return nil, err
-	}
+	title.Liked = title.Favorite || title.RecommendationSignal == "like"
 	if state != nil {
 		position, total := api.Number(js(state, "position")), api.Number(js(state, "duration"))
 		if total > 0 {
@@ -606,7 +593,7 @@ func (m *Model) Title(row media.Row) (*Title, error) {
 	} else {
 		title.Completed = state != nil && truthy(js(state, "completed"))
 	}
-	if title.Subtitles, err = m.captions(title.FileID); err != nil {
+	if title.Subtitles, err = m.captions(titleID, title.FileID); err != nil {
 		return nil, err
 	}
 	title.Sample = truthy(js(row, "sample"))
@@ -617,21 +604,8 @@ func (m *Model) Title(row media.Row) (*Title, error) {
 	return title, nil
 }
 
-func (m *Model) taste(titleID any) (bool, any, error) {
-	favourite, err := m.exists("SELECT 1 one FROM favorites WHERE profile_id=? AND title_id=?", m.profile.ID, titleID)
-	if err != nil {
-		return false, nil, err
-	}
-	row, err := m.one("SELECT signal FROM recommendation_feedback WHERE profile_id=? AND title_id=?", m.profile.ID, titleID)
-	if err != nil {
-		return false, nil, err
-	}
-	signal := js(row, "signal")
-	return favourite || signal == "like", signal, nil
-}
-
 func (m *Model) seasons(titleID any, episodes []Episode) ([]Season, error) {
-	stored, err := m.all("SELECT * FROM title_seasons WHERE title_id=? ORDER BY number", titleID)
+	stored, err := m.storedSeasons(titleID)
 	if err != nil {
 		return nil, err
 	}
@@ -701,17 +675,7 @@ func (m *Model) seasons(titleID any, episodes []Episode) ([]Season, error) {
 }
 
 func (m *Model) libraryState(row media.Row) (string, error) {
-	query := "SELECT DISTINCT episode_id FROM files WHERE title_id=? AND 1"
-	args := []any{js(row, "id")}
-	if m.restricted {
-		encoded, err := jsjson.Marshal(m.allowedList())
-		if err != nil {
-			return "", err
-		}
-		query = "SELECT DISTINCT episode_id FROM files WHERE title_id=? AND files.library_id IN (SELECT value FROM json_each(?))"
-		args = append(args, string(encoded))
-	}
-	files, err := m.all(query, args...)
+	files, err := m.heldEpisodes(js(row, "id"))
 	if err != nil {
 		return "", err
 	}
@@ -727,7 +691,7 @@ func (m *Model) libraryState(row media.Row) (string, error) {
 			withFiles[value] = true
 		}
 	}
-	catalogued, err := m.all("SELECT id,season FROM episodes WHERE title_id=? AND season>0", js(row, "id"))
+	catalogued, err := m.numberedEpisodes(js(row, "id"))
 	if err != nil {
 		return "", err
 	}
@@ -737,7 +701,7 @@ func (m *Model) libraryState(row media.Row) (string, error) {
 			present = append(present, e)
 		}
 	}
-	short, err := m.all("SELECT number,episode_count FROM title_seasons WHERE title_id=? AND number>0 AND episode_count>0", js(row, "id"))
+	short, err := m.countedSeasons(js(row, "id"))
 	if err != nil {
 		return "", err
 	}

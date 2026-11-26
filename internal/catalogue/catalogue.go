@@ -96,7 +96,10 @@ type candidate struct {
 
 func (c *candidate) details() (*Title, error) {
 	if c.title == nil && c.titleError == nil {
-		c.title, c.titleError = c.m.Title(c.row)
+		var full media.Row
+		if full, c.titleError = c.m.fullRow(c.row); c.titleError == nil {
+			c.title, c.titleError = c.m.Title(full)
+		}
 	}
 	return c.title, c.titleError
 }
@@ -153,14 +156,26 @@ func (c *candidate) isAvailable() (bool, error) {
 }
 
 func (m *Model) feedAvailability(row media.Row) (bool, error) {
-	files, err := m.all(`SELECT rowid,* FROM files WHERE title_id=? AND present=1 AND
-      ((?='movie' AND episode_id IS NULL) OR (?='series' AND EXISTS
-        (SELECT 1 FROM episodes e WHERE e.id=files.episode_id AND e.title_id=files.title_id)))
-      ORDER BY rowid`, js(row, "id"), js(row, "kind"), js(row, "kind"))
+	present, err := m.presentFiles(js(row, "id"))
 	if err != nil {
 		return false, err
 	}
-	for _, f := range files {
+	episodes, err := m.titleEpisodes(js(row, "id"))
+	if err != nil {
+		return false, err
+	}
+	known := map[string]bool{}
+	for _, e := range episodes {
+		if id, ok := e["id"].Text(); ok {
+			known[id] = true
+		}
+	}
+	kind := js(row, "kind")
+	for _, f := range present {
+		episode, linked := f["episode_id"].Text()
+		if !(kind == any("movie") && f["episode_id"].IsNull()) && !(kind == any("series") && linked && known[episode]) {
+			continue
+		}
 		if !m.media.Readable(text(f, "path")) {
 			continue
 		}
@@ -175,14 +190,6 @@ func (m *Model) feedAvailability(row media.Row) (bool, error) {
 	if text(row, "kind") != "series" {
 		return false, nil
 	}
-	episodes, err := m.all("SELECT id FROM episodes WHERE title_id=?", js(row, "id"))
-	if err != nil {
-		return false, err
-	}
-	known := map[any]bool{}
-	for _, e := range episodes {
-		known[js(e, "id")] = true
-	}
 	playables, err := m.media.EpisodePlayables(api.JSString(js(row, "id")), nil)
 	if err != nil {
 		return false, err
@@ -192,7 +199,7 @@ func (m *Model) feedAvailability(row media.Row) (bool, error) {
 			continue
 		}
 		for _, p := range list {
-			ok, err := m.playableAllowed(p)
+			ok, err := m.playableAllowed(js(row, "id"), p)
 			if err != nil {
 				return false, err
 			}
@@ -314,7 +321,11 @@ func (m *Model) candidates(filters Filters) ([]*candidate, error) {
 	for id := range likes {
 		liked[id] = true
 	}
-	titles, err := m.all("SELECT * FROM titles ORDER BY year DESC,name")
+	columns := "id,name,kind,year,genres,age_rating"
+	if filters["q"] != "" {
+		columns += ",overview"
+	}
+	titles, err := m.all("SELECT " + columns + " FROM titles ORDER BY year DESC,name,rowid")
 	if err != nil {
 		return nil, err
 	}
@@ -384,6 +395,7 @@ func (m *Model) candidates(filters Filters) ([]*candidate, error) {
 		out = append(out, &candidate{m: m, row: row, requested: requested[key], inList: listed[key], favourite: favourites[key], liked: liked[key], active: progressed[key] || requested[key], genres: genres})
 	}
 	if filters["available"] == "true" {
+		m.prepareCandidates(out)
 		var kept []*candidate
 		for _, c := range out {
 			ok, err := c.isAvailable()
@@ -397,6 +409,13 @@ func (m *Model) candidates(filters Filters) ([]*candidate, error) {
 		out = kept
 	}
 	if watched := filters["watched"]; watched == "watched" || watched == "unwatched" || watched == "progress" {
+		var active []*candidate
+		for _, c := range out {
+			if c.active {
+				active = append(active, c)
+			}
+		}
+		m.prepareCandidates(active)
 		var kept []*candidate
 		for _, c := range out {
 			completed, err := c.completed()
@@ -570,6 +589,7 @@ func (m *Model) Catalogue(filters Filters) ([]*Title, error) {
 	if err != nil {
 		return nil, err
 	}
+	m.prepareCandidates(list)
 	out := []*Title{}
 	for _, c := range list {
 		t, err := c.details()
@@ -586,11 +606,15 @@ func (m *Model) Watchlist() ([]*Title, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := []*Title{}
+	var listed []*candidate
 	for _, c := range list {
-		if !c.inList {
-			continue
+		if c.inList {
+			listed = append(listed, c)
 		}
+	}
+	m.prepareCandidates(listed)
+	out := []*Title{}
+	for _, c := range listed {
 		t, err := c.details()
 		if err != nil {
 			return nil, err
@@ -628,6 +652,9 @@ func (m *Model) Page(filters Filters, offset, limit int) (*Page, error) {
 	}
 	page := &Page{Items: []Card{}, Total: len(list), Offset: float64(offset), Limit: float64(limit)}
 	end := min(len(list), offset+limit)
+	if offset < end {
+		m.prepareCandidates(list[offset:end])
+	}
 	for i := offset; i < end; i++ {
 		c := list[i]
 		available, err := c.isAvailable()
@@ -642,8 +669,12 @@ func (m *Model) Page(filters Filters, offset, limit int) (*Page, error) {
 		if err != nil {
 			return nil, err
 		}
+		full, err := m.fullRow(c.row)
+		if err != nil {
+			return nil, err
+		}
 		card := Card{ID: js(c.row, "id"), Name: js(c.row, "name"), Kind: js(c.row, "kind"), Year: js(c.row, "year"), Genres: c.genres,
-			Poster: js(c.row, "poster"), Backdrop: js(c.row, "backdrop"), Available: available, Requested: c.requested, Library: library}
+			Poster: js(full, "poster"), Backdrop: js(full, "backdrop"), Available: available, Requested: c.requested, Library: library}
 		if action == "resume" {
 			card.ResumeProgress = progress
 		}

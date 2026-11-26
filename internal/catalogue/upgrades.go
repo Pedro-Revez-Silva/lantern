@@ -14,7 +14,7 @@ func (m *Model) promote(titleID any, files []media.Row, playables map[string][]m
 	if err != nil || !present {
 		return files, err
 	}
-	promotions, err := m.all("SELECT * FROM media_default_promotions WHERE title_id=? ORDER BY at DESC,rowid DESC", titleID)
+	promotions, err := m.titlePromotions(titleID)
 	if err != nil || len(promotions) == 0 {
 		return files, err
 	}
