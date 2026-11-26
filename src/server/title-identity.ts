@@ -70,10 +70,13 @@ export function oneCardPerIdentity(
   return rows.filter((row) => kept.has(row.id))
 }
 
-const unchangedSince = new WeakMap<Store, Map<string, { version: number; value: unknown }>>()
+const unchangedSince = new WeakMap<Store, Map<string, { version: string; value: unknown }>>()
 
 export function untilNextWrite<T>(store: Store, name: string, compute: () => T): T {
-  const version = Number(store.one('SELECT total_changes() version')!.version)
+  const version = String(
+    store.one("SELECT total_changes() || ':' || data_version version FROM pragma_data_version")!
+      .version,
+  )
   let entries = unchangedSince.get(store)
   if (!entries) unchangedSince.set(store, (entries = new Map()))
   const cached = entries.get(name)
