@@ -3,11 +3,13 @@ package main
 import (
 	"context"
 	"log/slog"
+	"os"
 	"strings"
 
 	"lantern/internal/api"
 	"lantern/internal/config"
 	"lantern/internal/frontdoor"
+	"lantern/internal/nodeenv"
 	"lantern/internal/routes"
 	"lantern/internal/store"
 )
@@ -17,6 +19,7 @@ func selection(cfg config.Config) api.Selection {
 }
 
 func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (frontdoor.Native, func(), error) {
+	env := nodeenv.Load(os.LookupEnv)
 	all := routes.All()
 	chosen := selection(cfg)
 	if err := chosen.Validate(all); err != nil {
@@ -37,11 +40,12 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 		return nil, func() {}, nil
 	}
 	kernel := api.NewKernel(api.Options{
-		Store:  db,
-		Demo:   cfg.Demo,
-		Logger: logger,
-		Origin: frontdoor.ExternalOrigin,
-		Hashes: api.HashLimits{Concurrent: cfg.Hashes, Queue: api.DefaultHashLimits.Queue, Wait: api.DefaultHashLimits.Wait},
+		Store:         db,
+		Demo:          cfg.Demo,
+		Logger:        logger,
+		Origin:        frontdoor.ExternalOrigin,
+		SecureCookies: env.SecureCookies,
+		Hashes:        api.HashLimits{Concurrent: cfg.Hashes, Queue: api.DefaultHashLimits.Queue, Wait: api.DefaultHashLimits.Wait},
 	})
 	router, disabled, err := api.NewRouter(ctx, kernel, all, chosen)
 	if err != nil {
@@ -52,6 +56,10 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 	for _, group := range disabled {
 		if group.Waiting {
 			logger.Info("route group proxied to Node until Node creates what it needs; it goes native without a restart", "group", group.Group, "missing", strings.Join(group.Missing, ", "))
+			continue
+		}
+		if group.Reason != "" {
+			logger.Warn("route group proxied to Node", "group", group.Group, "reason", group.Reason)
 			continue
 		}
 		logger.Warn("route group proxied to Node: the kernel's own tables are missing", "group", group.Group, "missing", strings.Join(group.Missing, ", "))

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"lantern/internal/jsjson"
+	"lantern/internal/nodepath"
 	"lantern/internal/origin"
 	"lantern/internal/store"
 )
@@ -23,6 +24,7 @@ type Options struct {
 	Clock                   func() time.Time
 	Origin                  func(*http.Request) origin.Origin
 	Hashes                  HashLimits
+	SecureCookies           bool
 }
 
 type Kernel struct {
@@ -35,6 +37,7 @@ type Kernel struct {
 	origin                  func(*http.Request) origin.Origin
 	limits                  *RateLimiter
 	hasher                  *hasher
+	secureCookies           bool
 }
 
 func NewKernel(options Options) *Kernel {
@@ -56,6 +59,7 @@ func NewKernel(options Options) *Kernel {
 		origin:                  options.Origin,
 		limits:                  NewRateLimiter(clock),
 		hasher:                  newHasher(options.Hashes),
+		secureCookies:           options.SecureCookies,
 	}
 }
 
@@ -68,6 +72,7 @@ type Response struct {
 	Body         any
 	CacheControl string
 	RetryAfter   int
+	SetCookie    string
 }
 
 func JSON(body any) Response {
@@ -78,23 +83,46 @@ type Handler func(*Request) (Response, error)
 
 var lanternAuthorization = regexp.MustCompile(`^Lantern(?:Device|Pair) `)
 
-func (k *Kernel) serve(handle Handler, params map[string]string) http.Handler {
+func (k *Kernel) serve(handle Handler, access Access, params map[string]string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		authorization, _ := header(r, "Authorization")
-		response, err := k.run(r, handle, params)
+		response, err := k.run(r, handle, access, params)
 		if err != nil {
 			response = k.failure(r, err)
 		}
-		k.write(w, response, lanternAuthorization.MatchString(authorization))
+		pathname := nodepath.Pathname(r)
+		pairing := pathname == "/api/tv-pairing" || pathname == "/api/tv-pairing/status"
+		k.write(w, response, pairing || lanternAuthorization.MatchString(authorization))
 	})
 }
 
-func (k *Kernel) run(r *http.Request, handle Handler, params map[string]string) (Response, error) {
+func (k *Kernel) run(r *http.Request, handle Handler, access Access, params map[string]string) (Response, error) {
 	ctx := r.Context()
+	request := &Request{HTTP: r, params: params, kernel: k}
+	switch access {
+	case OpenAccess:
+		return handle(request)
+	case PairingAccess:
+		if marker, _ := header(r, "X-Lantern-Request"); marker != "1" {
+			return Response{}, Fail(403, MessageNotFromLantern)
+		}
+		return handle(request)
+	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		if err := k.checkMutation(ctx, r); err != nil {
 			return Response{}, err
 		}
+	}
+	if access == SessionAccess || access == DeviceAccess {
+		device, err := k.session(ctx, k.store, r)
+		if err != nil {
+			return Response{}, err
+		}
+		if device == "" && access == DeviceAccess {
+			return Response{}, Fail(401, MessageSignIn)
+		}
+		request.Device = device
+		return handle(request)
 	}
 	device, current, err := k.resolve(ctx, k.store, r)
 	if err != nil {
@@ -170,6 +198,9 @@ func (k *Kernel) write(w http.ResponseWriter, response Response, cors bool) {
 	h.Set("Content-Length", strconv.Itoa(len(payload)))
 	if response.RetryAfter > 0 {
 		h.Set("Retry-After", strconv.Itoa(response.RetryAfter))
+	}
+	if response.SetCookie != "" {
+		h.Set("Set-Cookie", response.SetCookie)
 	}
 	if cors {
 		h.Set("Access-Control-Allow-Origin", "*")

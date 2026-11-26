@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 
 	"lantern/internal/jsjson"
 	"lantern/internal/jsstring"
@@ -36,6 +37,23 @@ func (r *Request) Context() context.Context {
 
 func (r *Request) Now() int64 {
 	return r.kernel.now()
+}
+
+func (r *Request) SessionCookie(raw string) string {
+	cookie := deviceCookie + "=" + raw + "; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000"
+	if r.kernel.secureCookies || (r.kernel.origin != nil && r.kernel.origin(r.HTTP).Secure()) {
+		cookie += "; Secure"
+	}
+	return cookie
+}
+
+func (r *Request) LanternDeviceHeader() bool {
+	authorization, _ := header(r.HTTP, "Authorization")
+	return strings.HasPrefix(authorization, "LanternDevice ")
+}
+
+func (r *Request) Header(name string) (string, bool) {
+	return header(r.HTTP, name)
 }
 
 func (r *Request) RateLimit(key string, maximum int) error {
@@ -101,6 +119,77 @@ func (r *Request) Write(work func(*Writing) error) error {
 			return Fail(409, MessageProfileSwitched)
 		}
 		return work(&Writing{Scope: Scope{Device: r.Device, Profile: fresh, ctx: ctx, q: tx, kernel: r.kernel}, tx: tx})
+	})
+	if errors.Is(err, store.ErrOverloaded) || errors.Is(err, store.ErrLocked) {
+		return busy()
+	}
+	return err
+}
+
+func (s *Scope) Profiles(device string) ([]Profile, error) {
+	return s.kernel.profiles(s.ctx, s.q, device)
+}
+
+type Session struct {
+	Device string
+	ctx    context.Context
+	q      store.Querier
+	tx     *store.Tx
+	kernel *Kernel
+}
+
+var errReadOnly = errors.New("api: this session reads only; use Request.WriteSession")
+
+func (s *Session) Now() int64 {
+	return s.kernel.now()
+}
+
+func (s *Session) Demo() bool {
+	return s.kernel.demo
+}
+
+func (s *Session) AllowDemoAdministration() bool {
+	return s.kernel.allowDemoAdministration || s.kernel.allowDemoAcquisition
+}
+
+func (s *Session) QueryRow(query string, args ...any) store.Row {
+	return s.q.QueryRow(s.ctx, query, args...)
+}
+
+func (s *Session) Query(query string, args ...any) (*sql.Rows, error) {
+	return s.q.Query(s.ctx, query, args...)
+}
+
+func (s *Session) Exec(query string, args ...any) (sql.Result, error) {
+	if s.tx == nil {
+		return nil, errReadOnly
+	}
+	return s.tx.Exec(s.ctx, query, args...)
+}
+
+func (s *Session) Profiles(device string) ([]Profile, error) {
+	return s.kernel.profiles(s.ctx, s.q, device)
+}
+
+func (r *Request) ReadSession(work func(*Session) error) error {
+	ctx := r.Context()
+	return r.kernel.store.Read(ctx, func(tx *store.ReadTx) error {
+		device, err := r.kernel.session(ctx, tx, r.HTTP)
+		if err != nil {
+			return err
+		}
+		return work(&Session{Device: device, ctx: ctx, q: tx, kernel: r.kernel})
+	})
+}
+
+func (r *Request) WriteSession(work func(*Session) error) error {
+	ctx := r.Context()
+	err := r.kernel.store.Write(ctx, func(tx *store.Tx) error {
+		device, err := r.kernel.session(ctx, tx, r.HTTP)
+		if err != nil {
+			return err
+		}
+		return work(&Session{Device: device, ctx: ctx, q: tx, tx: tx, kernel: r.kernel})
 	})
 	if errors.Is(err, store.ErrOverloaded) || errors.Is(err, store.ErrLocked) {
 		return busy()

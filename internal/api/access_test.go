@@ -1,0 +1,103 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"lantern/internal/origin"
+	"lantern/internal/store"
+)
+
+func accessRoutes() []Route {
+	device := func(r *Request) (Response, error) {
+		return JSON(probeAnswer{Device: r.Device}), nil
+	}
+	return []Route{
+		{Group: "device", Method: http.MethodPost, Path: "device", Access: DeviceAccess, Handle: device},
+		{Group: "session", Method: http.MethodGet, Path: "session", Access: SessionAccess, Handle: device},
+		{Group: "pairing", Method: http.MethodPost, Path: "tv-pairing", Access: PairingAccess, Handle: device},
+		{Group: "open", Method: http.MethodGet, Path: "open", Access: OpenAccess, Handle: device},
+	}
+}
+
+func TestAccessKindsDecideWhatARouteNeeds(t *testing.T) {
+	f := newFixture(t, accessRoutes()...)
+	f.do(call{method: "POST", path: "/api/device", headers: mutation(nil)}).expect(t, 401, errorJSON(MessageSignIn))
+	f.do(call{method: "POST", path: "/api/device", cookie: signedIn(choosyToken)}).expect(t, 403, errorJSON(MessageNotFromLantern))
+	f.do(call{method: "POST", path: "/api/device", headers: mutation(nil), cookie: signedIn(choosyToken)}).expect(t, 200, `{"profile":"","device":"`+Digest(choosyToken)+`"}`)
+	f.do(call{path: "/api/session"}).expect(t, 200, `{"profile":"","device":""}`)
+	f.do(call{path: "/api/session", cookie: signedIn(expiredToken)}).expect(t, 200, `{"profile":"","device":""}`)
+	f.do(call{path: "/api/session", cookie: signedIn(memberToken)}).expect(t, 200, `{"profile":"","device":"`+Digest(memberToken)+`"}`)
+	f.do(call{method: "POST", path: "/api/tv-pairing"}).expect(t, 403, errorJSON(MessageNotFromLantern))
+	paired := f.do(call{method: "POST", path: "/api/tv-pairing", headers: mutation(map[string][]string{"Origin": {"https://elsewhere.example"}})})
+	paired.expect(t, 200, `{"profile":"","device":""}`)
+	if paired.header.Get("Access-Control-Allow-Origin") != "*" {
+		t.Fatalf("pairing answers without CORS: %v", paired.header)
+	}
+	f.do(call{path: "/api/open", cookie: signedIn("not a token")}).expect(t, 200, `{"profile":"","device":""}`)
+}
+
+func TestSessionCookiesFollowNodeAttributes(t *testing.T) {
+	plain := "lantern_device=abc; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000"
+	for _, c := range []struct {
+		secure bool
+		scheme string
+		want   string
+	}{
+		{false, "http", plain},
+		{true, "http", plain + "; Secure"},
+		{false, "https", plain + "; Secure"},
+		{true, "https", plain + "; Secure"},
+	} {
+		scheme := c.scheme
+		kernel := NewKernel(Options{SecureCookies: c.secure, Origin: func(*http.Request) origin.Origin { return origin.Origin{Scheme: scheme, Host: "lantern.test"} }})
+		request := &Request{HTTP: httptest.NewRequest(http.MethodPost, "http://lantern.test/api/auth/demo", nil), kernel: kernel}
+		if got := request.SessionCookie("abc"); got != c.want {
+			t.Errorf("secure=%v %s: %q", c.secure, c.scheme, got)
+		}
+	}
+}
+
+func TestWithheldAndUnreadyGroupsAreProxied(t *testing.T) {
+	f := newFixture(t)
+	ready := false
+	routes := append(probeRoutes(),
+		Route{Group: "withheld", Method: http.MethodGet, Path: "withheld", Withheld: "not ported here", Handle: func(*Request) (Response, error) { return JSON("native"), nil }},
+		Route{Group: "gated", Method: http.MethodGet, Path: "gated", Access: OpenAccess, Ready: func(context.Context, store.Querier) (bool, error) { return ready, nil }, Handle: func(*Request) (Response, error) { return JSON("native"), nil }},
+		Route{Group: "failing", Method: http.MethodGet, Path: "failing", Access: OpenAccess, Ready: func(context.Context, store.Querier) (bool, error) { return true, errors.New("broken") }, Handle: func(*Request) (Response, error) { return JSON("native"), nil }},
+	)
+	router, disabled, err := NewRouter(t.Context(), f.kernel, routes, Selection{All: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(disabled) != 1 || disabled[0].Group != "withheld" || disabled[0].Reason != "not ported here" || disabled[0].Waiting || len(disabled[0].Missing) != 0 {
+		t.Fatalf("disabled %+v", disabled)
+	}
+	claims := func(path string) bool {
+		request, _ := http.NewRequest(http.MethodGet, "http://lantern.test"+path, nil)
+		_, ok := router.Claim(request)
+		return ok
+	}
+	if claims("/api/withheld") || claims("/api/gated") || claims("/api/failing") {
+		t.Fatal("a withheld, unready or failing group was claimed")
+	}
+	ready = true
+	if !claims("/api/gated") {
+		t.Fatal("the group was not claimed once ready")
+	}
+}
+
+func TestReadSessionsCannotWrite(t *testing.T) {
+	f := newFixture(t)
+	request := &Request{HTTP: httptest.NewRequest(http.MethodGet, "http://lantern.test/api/bootstrap", nil), kernel: f.kernel}
+	err := request.ReadSession(func(s *Session) error {
+		_, err := s.Exec("DELETE FROM devices")
+		return err
+	})
+	if !errors.Is(err, errReadOnly) {
+		t.Fatalf("a read session wrote: %v", err)
+	}
+}

@@ -14,13 +14,26 @@ import (
 	"lantern/internal/store"
 )
 
+type Access int
+
+const (
+	ProfileAccess Access = iota
+	DeviceAccess
+	SessionAccess
+	PairingAccess
+	OpenAccess
+)
+
 type Route struct {
-	Group  string
-	Method string
-	Path   string
-	Except []string
-	Tables []store.Table
-	Handle Handler
+	Group    string
+	Method   string
+	Path     string
+	Except   []string
+	Access   Access
+	Tables   []store.Table
+	Ready    func(context.Context, store.Querier) (bool, error)
+	Withheld string
+	Handle   Handler
 }
 
 var KernelTables = []store.Table{
@@ -75,6 +88,8 @@ type claimed struct {
 	method   string
 	segments []string
 	except   []string
+	access   Access
+	ready    func(context.Context, store.Querier) (bool, error)
 	gate     *gate
 	handle   Handler
 }
@@ -110,6 +125,7 @@ type Disabled struct {
 	Group   string
 	Missing []string
 	Waiting bool
+	Reason  string
 }
 
 func NewRouter(ctx context.Context, kernel *Kernel, routes []Route, selection Selection) (*Router, []Disabled, error) {
@@ -128,6 +144,10 @@ func NewRouter(ctx context.Context, kernel *Kernel, routes []Route, selection Se
 		}
 		if len(kernelMissing) > 0 {
 			disabled = append(disabled, Disabled{Group: group, Missing: kernelMissing})
+			continue
+		}
+		if reason := withheld(routes, group); reason != "" {
+			disabled = append(disabled, Disabled{Group: group, Reason: reason})
 			continue
 		}
 		g := &gate{store: kernel.store}
@@ -151,11 +171,20 @@ func NewRouter(ctx context.Context, kernel *Kernel, routes []Route, selection Se
 		}
 		for _, route := range routes {
 			if route.Group == group {
-				router.routes = append(router.routes, claimed{method: route.Method, segments: strings.Split(route.Path, "/"), except: route.Except, gate: g, handle: route.Handle})
+				router.routes = append(router.routes, claimed{method: route.Method, segments: strings.Split(route.Path, "/"), except: route.Except, access: route.Access, ready: route.Ready, gate: g, handle: route.Handle})
 			}
 		}
 	}
 	return router, disabled, nil
+}
+
+func withheld(routes []Route, group string) string {
+	for _, route := range routes {
+		if route.Group == group && route.Withheld != "" {
+			return route.Withheld
+		}
+	}
+	return ""
 }
 
 func (rt *Router) Enabled() []string {
@@ -182,7 +211,12 @@ func (rt *Router) Claim(r *http.Request) (http.Handler, bool) {
 		if !route.gate.open(r.Context()) {
 			return nil, false
 		}
-		return rt.kernel.serve(route.handle, params), true
+		if route.ready != nil {
+			if ready, err := route.ready(r.Context(), rt.kernel.store); err != nil || !ready {
+				return nil, false
+			}
+		}
+		return rt.kernel.serve(route.handle, route.access, params), true
 	}
 	return nil, false
 }
