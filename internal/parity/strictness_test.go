@@ -154,6 +154,8 @@ func TestWriteComparisonsNeedTwoServersAndTwoDatabases(t *testing.T) {
 		`{"requests":[{"path":"/jellyfin/QuickConnect/Initiate?x=1"}]}`,
 		`{"requests":[{"path":"/QuickConnect/Initiate"}]}`,
 		`{"requests":[{"path":"/api/auth/oidc/callback?code=1"}]}`,
+		`{"requests":[{"path":"/api/notifications"}]}`,
+		`{"requests":[{"path":"/api/activity/notifications?limit=5"}]}`,
 		`{"requests":[{"path":"/api/profiles","changesState":true}]}`,
 	} {
 		spec, err := Load(strings.NewReader(file), nil)
