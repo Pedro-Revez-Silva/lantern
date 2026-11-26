@@ -755,8 +755,7 @@ function catalogueCandidates(
     )
     .filter(
       (row) =>
-        !filters.q ||
-        `${row.name} ${row.overview}`.toLowerCase().includes(filters.q.toLowerCase()),
+        !filters.q || `${row.name} ${row.overview}`.toLowerCase().includes(filters.q.toLowerCase()),
     )
     .filter((row) => !filters.kind || filters.kind === 'all' || row.kind === filters.kind)
     .filter((row) => !filters.genre || JSON.parse(row.genres).includes(filters.genre))

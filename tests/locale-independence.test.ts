@@ -32,7 +32,11 @@ function run(lang: string) {
   delete env.LC_CTYPE
   delete env.LC_COLLATE
   return JSON.parse(
-    execFileSync(process.execPath, ['--experimental-strip-types', '--no-warnings', '--input-type=module', '-e', probe], { env, encoding: 'utf8' }),
+    execFileSync(
+      process.execPath,
+      ['--experimental-strip-types', '--no-warnings', '--input-type=module', '-e', probe],
+      { env, encoding: 'utf8' },
+    ),
   )
 }
 

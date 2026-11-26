@@ -17,6 +17,12 @@ test('a stored media or caption path that is not absolute is unavailable, whatev
   t.after(() => store.close())
   assert.equal(mediaPath(store, join(root, 'films', 'film.mp4')), join(root, 'films', 'film.mp4'))
   const fromWorkingDirectory = relative(process.cwd(), join(root, 'films', 'film.mp4'))
-  assert.throws(() => mediaPath(store, fromWorkingDirectory), (e) => e instanceof HttpError && e.status === 404)
-  assert.equal(readableMedia(store, relative(process.cwd(), join(root, 'films', 'film.srt'))), false)
+  assert.throws(
+    () => mediaPath(store, fromWorkingDirectory),
+    (e) => e instanceof HttpError && e.status === 404,
+  )
+  assert.equal(
+    readableMedia(store, relative(process.cwd(), join(root, 'films', 'film.srt'))),
+    false,
+  )
 })
