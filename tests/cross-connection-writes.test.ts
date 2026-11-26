@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { Store, hashPassword } from '../src/server/store.ts'
+import { Store, digest, hashPassword } from '../src/server/store.ts'
 import { untilNextWrite } from '../src/server/title-identity.ts'
 import { compatFixture, passwords } from './helpers/jellyfin-compat-fixture.ts'
 
@@ -60,4 +60,46 @@ test('a PIN committed by another connection before the session is issued refuses
   assert.equal(refused.status, 401)
   assert.match(refused.body.title, /Quick Connect/)
   assert.equal(f.store.one('SELECT COUNT(*) n FROM jellyfin_compat_devices')!.n, 0)
+})
+
+test('an API-key revocation committed by another connection is not undone by the renewal', async (t) => {
+  const f = await compatFixture(t)
+  const alice = await f.login('alice', passwords.alice, 'seerr-device')
+  await f.request('POST', '/Auth/Keys?App=Seerr', { token: alice.AccessToken })
+  const keys = await f.json('GET', '/Auth/Keys', { token: alice.AccessToken })
+  const key = keys.body.Items.find((item: { AppName: string }) => item.AppName === 'Seerr')
+  const device = digest(key.AccessToken)
+  const soon = Date.now() + 60000
+  f.store.run('UPDATE account_sessions SET expires_at=? WHERE device_token=?', soon, device)
+  f.store.run('UPDATE devices SET expires_at=? WHERE token=?', soon, device)
+  beforeNextTransaction(f.store, (other) =>
+    other.prepare('DELETE FROM device_accounts WHERE device_token=?').run(device),
+  )
+  await f.request('GET', '/System/Info', { token: key.AccessToken })
+  assert.equal(
+    f.store.one('SELECT COUNT(*) n FROM device_accounts WHERE device_token=?', device)!.n,
+    0,
+  )
+  assert.equal(
+    f.store.one('SELECT expires_at FROM devices WHERE token=?', device)!.expires_at,
+    soon,
+  )
+})
+
+test('an API key that is due and still granted is renewed', async (t) => {
+  const f = await compatFixture(t)
+  const alice = await f.login('alice', passwords.alice, 'seerr-device')
+  await f.request('POST', '/Auth/Keys?App=Seerr', { token: alice.AccessToken })
+  const keys = await f.json('GET', '/Auth/Keys', { token: alice.AccessToken })
+  const key = keys.body.Items.find((item: { AppName: string }) => item.AppName === 'Seerr')
+  const device = digest(key.AccessToken)
+  const soon = Date.now() + 60000
+  f.store.run('UPDATE account_sessions SET expires_at=? WHERE device_token=?', soon, device)
+  f.store.run('UPDATE devices SET expires_at=? WHERE token=?', soon, device)
+  assert.equal((await f.request('GET', '/System/Info', { token: key.AccessToken })).status, 200)
+  assert.ok(f.store.one('SELECT expires_at FROM devices WHERE token=?', device)!.expires_at > soon)
+  assert.ok(
+    f.store.one('SELECT expires_at FROM account_sessions WHERE device_token=?', device)!
+      .expires_at > soon,
+  )
 })

@@ -170,15 +170,20 @@ export function authenticateRequest(
   return context
 }
 
-function renewApiKey(store: Store, context: CompatContext) {
+function apiKeyRenewalDue(store: Store, context: CompatContext) {
   const grant = store.one<{ expires_at: number }>(
     'SELECT MIN(s.expires_at,d.expires_at) expires_at FROM account_sessions s JOIN devices d ON d.token=s.device_token WHERE s.device_token=? AND s.account_id=?',
     context.device,
     context.profile.accountId,
   )
-  if (!grant || grant.expires_at > Date.now() + SESSION_DURATION - API_KEY_RENEW_MS) return
+  return !!grant && grant.expires_at <= Date.now() + SESSION_DURATION - API_KEY_RENEW_MS
+}
+
+function renewApiKey(store: Store, context: CompatContext) {
+  if (!apiKeyRenewalDue(store, context)) return
   withoutWaiting(store, () =>
     store.transaction(() => {
+      if (!apiKeyRenewalDue(store, context)) return
       store.run(
         'UPDATE devices SET expires_at=? WHERE token=?',
         Date.now() + SESSION_DURATION,
