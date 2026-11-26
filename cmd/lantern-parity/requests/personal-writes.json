@@ -348,9 +348,22 @@
       "compare": "bytes"
     },
     {
-      "name": "include into a profile of the administrator household (not scoped)",
+      "name": "include a title hidden from the narrowed profile",
       "method": "POST",
       "path": "/api/collections/{{cScoped}}/titles/{{cartoon}}",
+      "headers": {
+        "Host": "lantern.test",
+        "Cookie": "lantern_device={{scoped}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": { "included": true },
+      "status": 404,
+      "compare": "bytes"
+    },
+    {
+      "name": "include a title the narrowed profile sees",
+      "method": "POST",
+      "path": "/api/collections/{{cScoped}}/titles/{{family}}",
       "headers": {
         "Host": "lantern.test",
         "Cookie": "lantern_device={{scoped}}",
@@ -639,7 +652,7 @@
       "compare": "bytes"
     },
     {
-      "name": "append into a profile of the administrator household",
+      "name": "append a title hidden from the narrowed profile",
       "method": "POST",
       "path": "/api/playlists/{{pScoped}}/entries",
       "headers": {
@@ -648,6 +661,19 @@
         "X-Lantern-Request": "1"
       },
       "json": { "titleId": "{{cartoon}}", "revision": 2 },
+      "status": 404,
+      "compare": "bytes"
+    },
+    {
+      "name": "append a title the narrowed profile sees",
+      "method": "POST",
+      "path": "/api/playlists/{{pScoped}}/entries",
+      "headers": {
+        "Host": "lantern.test",
+        "Cookie": "lantern_device={{scoped}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": { "titleId": "{{family}}", "revision": 2 },
       "status": 200,
       "fields": [{ "path": "updatedAt" }, { "path": "entries.*.id", "match": "^[0-9a-f]{32}$" }]
     },
