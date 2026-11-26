@@ -65,6 +65,8 @@ const store = new Store(database, { demo: false })
 ;(await load('title-consolidation.ts')).ensureTitleConsolidationSchema(store)
 ;(await load('watch-later-ledger.ts')).ensureWatchLaterLedger(store)
 ;(await load('seerr-watchlist.ts')).ensureSeerrWatchlistSchema(store)
+;(await load('playlists.ts')).ensurePlaylistsSchema(store)
+;(await load('request-import-holds.ts')).ensureRequestImportHoldsSchema(store)
 try {
   ;(await load('taste-choices.ts')).recordNativeTasteChoice(store, 'schemadump', 'schemadump')
 } catch {}

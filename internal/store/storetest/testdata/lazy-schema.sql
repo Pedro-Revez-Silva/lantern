@@ -137,6 +137,35 @@ CREATE TABLE seerr_watchlist_creation_events (
       created_at INTEGER NOT NULL,
       UNIQUE(move_id,kind,tmdb_id)
     );
+CREATE TABLE playlists (
+    id TEXT PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profiles(id),
+    name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', revision INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+  );
+CREATE INDEX playlists_profile ON playlists(profile_id,updated_at);
+CREATE TABLE playlist_entries (
+    id TEXT PRIMARY KEY, playlist_id TEXT NOT NULL REFERENCES playlists(id),
+    position INTEGER NOT NULL, title_id TEXT NOT NULL REFERENCES titles(id),
+    episode_id TEXT REFERENCES episodes(id), added_at INTEGER NOT NULL
+  );
+CREATE INDEX playlist_entries_order ON playlist_entries(playlist_id,position);
+CREATE TABLE request_import_holds (
+      interest_id TEXT PRIMARY KEY REFERENCES interests(id),
+      source TEXT NOT NULL CHECK(source IN ('seerr')),
+      instance_id TEXT NOT NULL,
+      migration_id TEXT NOT NULL,
+      requested_at TEXT NOT NULL,
+      decision_state TEXT NOT NULL CHECK(decision_state IN ('pending','approved','declined')),
+      decision_seasons TEXT NOT NULL,
+      decision_reviewed_by TEXT,
+      decision_updated_at TEXT NOT NULL,
+      quality TEXT NOT NULL CHECK(quality IN ('standard','4k','both')),
+      source_statuses TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      allowed_at INTEGER,
+      allowed_by TEXT REFERENCES profiles(id)
+    );
+CREATE INDEX request_import_holds_allowed ON request_import_holds(allowed_at);
 CREATE TABLE taste_choice_events (
         profile_id TEXT NOT NULL REFERENCES profiles(id), title_id TEXT NOT NULL,
         first_at INTEGER NOT NULL, PRIMARY KEY(profile_id,title_id)
