@@ -39,3 +39,7 @@ const (
 func invalidFields() error {
 	return Fail(400, MessageInvalidFields)
 }
+
+func Busy() error {
+	return busy()
+}

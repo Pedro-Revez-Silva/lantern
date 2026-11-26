@@ -72,3 +72,7 @@ func (s *Scope) RequireAttached(accountID string) error {
 	}
 	return err
 }
+
+func (s *Scope) DemoFlag() int {
+	return s.kernel.demoFlag()
+}
