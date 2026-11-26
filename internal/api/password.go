@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/subtle"
+	"encoding/hex"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -65,21 +67,56 @@ func (h *hasher) acquire(ctx context.Context) error {
 	}
 }
 
-func (h *hasher) verify(ctx context.Context, secret, encoded string) (bool, error) {
+const dummySalt = "00000000000000000000000000000000"
+
+func scryptParts(encoded string) (salt, key string, ok bool) {
 	parts := strings.Split(encoded, ":")
 	if parts[0] != "scrypt" || len(parts) < 3 || parts[1] == "" || parts[2] == "" {
-		return false, nil
+		return "", "", false
 	}
+	return parts[1], parts[2], true
+}
+
+func (h *hasher) key(ctx context.Context, secret, salt string) ([]byte, error) {
 	if err := h.acquire(ctx); err != nil {
-		return false, err
+		return nil, err
 	}
 	defer func() { <-h.slots }()
-	actual, err := h.derive([]byte(jsstring.WellFormed(secret)), []byte(parts[1]))
+	return h.derive([]byte(jsstring.WellFormed(secret)), []byte(salt))
+}
+
+func (h *hasher) verify(ctx context.Context, secret, encoded string) (bool, error) {
+	salt, stored, ok := scryptParts(encoded)
+	if !ok {
+		return false, nil
+	}
+	actual, err := h.key(ctx, secret, salt)
 	if err != nil {
 		return false, err
 	}
-	expected := nodeHex(parts[2])
+	expected := nodeHex(stored)
 	return len(expected) == len(actual) && subtle.ConstantTimeCompare(expected, actual) == 1, nil
+}
+
+func (h *hasher) verifyAlways(ctx context.Context, secret, encoded string) (bool, error) {
+	if _, _, ok := scryptParts(encoded); ok {
+		return h.verify(ctx, secret, encoded)
+	}
+	_, err := h.key(ctx, secret, dummySalt)
+	return false, err
+}
+
+func (h *hasher) hash(ctx context.Context, secret string) (string, error) {
+	raw := make([]byte, 16)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	salt := hex.EncodeToString(raw)
+	key, err := h.key(ctx, secret, salt)
+	if err != nil {
+		return "", err
+	}
+	return "scrypt:" + salt + ":" + hex.EncodeToString(key), nil
 }
 
 func nodeHex(text string) []byte {
@@ -95,4 +132,12 @@ func nodeHex(text string) []byte {
 
 func (r *Request) VerifySecret(secret, encoded string) (bool, error) {
 	return r.kernel.hasher.verify(r.Context(), secret, encoded)
+}
+
+func (r *Request) VerifySecretInConstantTime(secret, encoded string) (bool, error) {
+	return r.kernel.hasher.verifyAlways(r.Context(), secret, encoded)
+}
+
+func (r *Request) HashSecret(secret string) (string, error) {
+	return r.kernel.hasher.hash(r.Context(), secret)
 }

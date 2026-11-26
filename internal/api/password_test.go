@@ -110,3 +110,48 @@ func TestConcurrentVerificationsAreBounded(t *testing.T) {
 		t.Fatalf("%d refused at once and %d after waiting; want 1 and 1", immediate, afterWait)
 	}
 }
+
+func TestUnusableRecordsStillCostOneDerivationInsideTheBound(t *testing.T) {
+	h := newHasher(HashLimits{Concurrent: 1, Queue: 1, Wait: 200 * time.Millisecond})
+	var derived atomic.Int64
+	h.derive = func(password, salt []byte) ([]byte, error) {
+		derived.Add(1)
+		return deriveScrypt(password, salt)
+	}
+	for _, encoded := range []string{"", "identity-provider:no-local-password:abc", "jellyfin-migration-pending:abc", "scrypt::", "bcrypt:salt:key"} {
+		if matched, err := h.verifyAlways(context.Background(), "secret", encoded); err != nil || matched {
+			t.Fatalf("%q: %v %v", encoded, matched, err)
+		}
+	}
+	if derived.Load() != 5 {
+		t.Fatalf("%d derivations for 5 unusable records", derived.Load())
+	}
+	h.slots <- struct{}{}
+	h.waiting.Store(1)
+	_, err := h.verifyAlways(context.Background(), "secret", "identity-provider:no-local-password:abc")
+	var refused *Error
+	if !errors.As(err, &refused) || refused.Status != 503 {
+		t.Fatalf("a dummy verification skipped the bound: %v", err)
+	}
+}
+
+func TestNewHashesUseNodeFormatAndVerify(t *testing.T) {
+	h := newHasher(HashLimits{Concurrent: 2, Queue: 2, Wait: time.Second})
+	encoded, err := h.hash(context.Background(), "pässwörd \U0001F600")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := strings.Split(encoded, ":")
+	if len(parts) != 3 || parts[0] != "scrypt" || len(parts[1]) != 32 || len(parts[2]) != 128 || strings.Trim(parts[1]+parts[2], "0123456789abcdef") != "" {
+		t.Fatalf("hash %q is not in Node's format", encoded)
+	}
+	other, _ := h.hash(context.Background(), "pässwörd \U0001F600")
+	if other == encoded {
+		t.Fatal("two hashes share a salt")
+	}
+	for secret, want := range map[string]bool{"pässwörd \U0001F600": true, "pässwörd": false} {
+		if got, err := h.verify(context.Background(), secret, encoded); err != nil || got != want {
+			t.Fatalf("verify %q: %v %v", secret, got, err)
+		}
+	}
+}
