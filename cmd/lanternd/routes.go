@@ -26,7 +26,7 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 		logger.Info("native routes are off; every request is proxied to Node", "LANTERN_NATIVE_ROUTES", cfg.NativeRoutes.String())
 		return nil, func() {}, nil
 	}
-	db, err := store.Open(cfg.Database)
+	db, err := store.OpenWith(cfg.Database, store.Limits{WriteWait: cfg.WriteWait, WriteQueue: cfg.WriteQueue})
 	if err != nil {
 		logger.Warn("native routes are off: the database cannot be opened, so every request is proxied to Node", "database", cfg.Database, "error", err)
 		return nil, func() {}, nil
@@ -47,7 +47,7 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 		logger.Warn("route group proxied to Node: Node has not created what it needs yet", "group", group.Group, "missing", strings.Join(group.Missing, ", "))
 	}
 	version, _ := db.SQLiteVersion(ctx)
-	logger.Info("native routes", "groups", strings.Join(router.Enabled(), ","), "available", strings.Join(api.Groups(all), ","), "LANTERN_NATIVE_ROUTES", cfg.NativeRoutes.String(), "database", db.Path(), "sqlite", version, "demo", cfg.Demo)
+	logger.Info("native routes", "groups", strings.Join(router.Enabled(), ","), "available", strings.Join(api.Groups(all), ","), "LANTERN_NATIVE_ROUTES", cfg.NativeRoutes.String(), "database", db.Path(), "sqlite", version, "demo", cfg.Demo, "write_wait", cfg.WriteWait, "write_queue", cfg.WriteQueue)
 	return router, func() { db.Close() }, nil
 }
 

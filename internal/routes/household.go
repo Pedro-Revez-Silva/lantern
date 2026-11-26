@@ -53,15 +53,27 @@ type householdEvent struct {
 }
 
 func household(r *api.Request) (api.Response, error) {
-	account, err := r.RequireManager(r.Profile)
+	var access householdAccess
+	err := r.Read(func(s *api.Scope) (err error) {
+		access, err = householdOf(s)
+		return err
+	})
 	if err != nil {
 		return api.Response{}, err
 	}
-	if err := r.RequireAttached(account.Key()); err != nil {
-		return api.Response{}, err
+	return api.JSON(access), nil
+}
+
+func householdOf(s *api.Scope) (householdAccess, error) {
+	account, err := s.RequireManager()
+	if err != nil {
+		return householdAccess{}, err
+	}
+	if err := s.RequireAttached(account.Key()); err != nil {
+		return householdAccess{}, err
 	}
 	if account.Key() == api.DemoHousehold {
-		return api.Response{}, api.Fail(403, "Access management is unavailable for the public demo household.")
+		return householdAccess{}, api.Fail(403, "Access management is unavailable for the public demo household.")
 	}
 	access := householdAccess{Account: householdAccount{
 		ID:         account.ID.JS(),
@@ -72,20 +84,20 @@ func household(r *api.Request) (api.Response, error) {
 		CanRecord:  account.CanRecord.Truthy(),
 		AgeLimit:   account.AgeLimit.JS(),
 	}}
-	if access.Profiles, err = managedProfiles(r, account.Key()); err != nil {
-		return api.Response{}, err
+	if access.Profiles, err = managedProfiles(s, account.Key()); err != nil {
+		return householdAccess{}, err
 	}
-	if access.Devices, err = deviceSignIns(r, account.Key()); err != nil {
-		return api.Response{}, err
+	if access.Devices, err = deviceSignIns(s, account.Key()); err != nil {
+		return householdAccess{}, err
 	}
-	if access.Events, err = householdEvents(r, account.Key()); err != nil {
-		return api.Response{}, err
+	if access.Events, err = householdEvents(s, account.Key()); err != nil {
+		return householdAccess{}, err
 	}
-	return api.JSON(access), nil
+	return access, nil
 }
 
-func managedProfiles(r *api.Request, accountID string) ([]managedProfile, error) {
-	rows, err := r.Store().Query(r.Context(), "SELECT "+api.ProfileColumns+" FROM profiles p JOIN accounts a ON a.id=p.account_id WHERE a.id=? ORDER BY p.rowid", accountID)
+func managedProfiles(s *api.Scope, accountID string) ([]managedProfile, error) {
+	rows, err := s.Query("SELECT "+api.ProfileColumns+" FROM profiles p JOIN accounts a ON a.id=p.account_id WHERE a.id=? ORDER BY p.rowid", accountID)
 	if err != nil {
 		return nil, err
 	}
@@ -107,8 +119,8 @@ func managedProfiles(r *api.Request, accountID string) ([]managedProfile, error)
 	return profiles, rows.Err()
 }
 
-func deviceSignIns(r *api.Request, accountID string) ([]deviceSignIn, error) {
-	rows, err := r.Store().Query(r.Context(), "SELECT s.id,s.label,s.device_token,s.created_at,s.last_seen_at,MIN(s.expires_at,d.expires_at) expires_at FROM account_sessions s JOIN devices d ON d.token=s.device_token WHERE s.account_id=? ORDER BY s.last_seen_at DESC,s.rowid DESC", accountID)
+func deviceSignIns(s *api.Scope, accountID string) ([]deviceSignIn, error) {
+	rows, err := s.Query("SELECT s.id,s.label,s.device_token,s.created_at,s.last_seen_at,MIN(s.expires_at,d.expires_at) expires_at FROM account_sessions s JOIN devices d ON d.token=s.device_token WHERE s.account_id=? ORDER BY s.last_seen_at DESC,s.rowid DESC", accountID)
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +135,7 @@ func deviceSignIns(r *api.Request, accountID string) ([]deviceSignIn, error) {
 		devices = append(devices, deviceSignIn{
 			ID:         id.JS(),
 			Label:      label.JS(),
-			Current:    isText && current == r.Device,
+			Current:    isText && current == s.Device,
 			CreatedAt:  createdAt.JS(),
 			LastSeenAt: lastSeenAt.JS(),
 			ExpiresAt:  expiresAt.JS(),
@@ -132,8 +144,8 @@ func deviceSignIns(r *api.Request, accountID string) ([]deviceSignIn, error) {
 	return devices, rows.Err()
 }
 
-func householdEvents(r *api.Request, accountID string) ([]householdEvent, error) {
-	rows, err := r.Store().Query(r.Context(), "SELECT id,kind,subject_id,detail,at FROM identity_events WHERE account_id=? ORDER BY at DESC,rowid DESC LIMIT 100", accountID)
+func householdEvents(s *api.Scope, accountID string) ([]householdEvent, error) {
+	rows, err := s.Query("SELECT id,kind,subject_id,detail,at FROM identity_events WHERE account_id=? ORDER BY at DESC,rowid DESC LIMIT 100", accountID)
 	if err != nil {
 		return nil, err
 	}

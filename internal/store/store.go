@@ -6,9 +6,11 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"path/filepath"
-	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"modernc.org/sqlite"
@@ -20,31 +22,52 @@ const (
 	ReleaseGap        = 25 * time.Millisecond
 )
 
-var ErrBusy = errors.New("store: the database is locked by another writer")
+type Limits struct {
+	WriteWait  time.Duration
+	WriteQueue int
+}
+
+var DefaultLimits = Limits{WriteWait: BusyTimeoutMillis * time.Millisecond, WriteQueue: 64}
+
+var (
+	ErrBusy       = errors.New("store: the database is locked by another writer")
+	ErrOverloaded = errors.New("store: too many native writes are waiting for the database")
+)
 
 type Store struct {
-	path     string
-	read     *sql.DB
-	write    *sql.DB
-	slot     chan struct{}
-	released time.Time
+	path        string
+	limits      Limits
+	read        *sql.DB
+	write       *sql.DB
+	connections sync.Map
+	observed    atomic.Pointer[observer]
+	slot        chan struct{}
+	waiting     atomic.Int64
+	released    time.Time
 }
 
 func Open(path string) (*Store, error) {
+	return OpenWith(path, DefaultLimits)
+}
+
+func OpenWith(path string, limits Limits) (*Store, error) {
+	if limits.WriteWait <= 0 || limits.WriteQueue < 1 {
+		return nil, fmt.Errorf("store: the write wait must be positive and the write queue at least 1 (got %s, %d)", limits.WriteWait, limits.WriteQueue)
+	}
 	absolute, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
 	}
-	dsn := (&url.URL{Scheme: "file", Path: absolute, RawQuery: "mode=rw&_txlock=immediate"}).String()
-	read := sql.OpenDB(connector{driver: newDriver(true), dsn: dsn})
-	read.SetMaxOpenConns(readConnections)
-	read.SetMaxIdleConns(readConnections)
-	write := sql.OpenDB(connector{driver: newDriver(false), dsn: dsn})
-	write.SetMaxOpenConns(1)
-	write.SetMaxIdleConns(1)
-	write.SetConnMaxLifetime(0)
-	write.SetConnMaxIdleTime(0)
-	s := &Store{path: absolute, read: read, write: write, slot: make(chan struct{}, 1)}
+	dsn := (&url.URL{Scheme: "file", Path: absolute, RawQuery: "mode=rw"}).String()
+	s := &Store{path: absolute, limits: limits, slot: make(chan struct{}, 1)}
+	s.read = sql.OpenDB(connector{driver: s.newDriver(true), dsn: dsn})
+	s.read.SetMaxOpenConns(readConnections)
+	s.read.SetMaxIdleConns(readConnections)
+	s.write = sql.OpenDB(connector{driver: s.newDriver(false), dsn: dsn})
+	s.write.SetMaxOpenConns(1)
+	s.write.SetMaxIdleConns(1)
+	s.write.SetConnMaxLifetime(0)
+	s.write.SetConnMaxIdleTime(0)
 	if err := s.ping(); err != nil {
 		s.Close()
 		return nil, err
@@ -84,7 +107,7 @@ func (c connector) Driver() driver.Driver {
 	return c.driver
 }
 
-func newDriver(readOnly bool) *sqlite.Driver {
+func (s *Store) newDriver(readOnly bool) *sqlite.Driver {
 	d := &sqlite.Driver{}
 	d.RegisterConnectionHook(func(conn sqlite.ExecQuerierContext, _ string) error {
 		pragmas := []string{"PRAGMA foreign_keys = ON", fmt.Sprintf("PRAGMA busy_timeout = %d", BusyTimeoutMillis)}
@@ -100,9 +123,69 @@ func newDriver(readOnly bool) *sqlite.Driver {
 		if !ok {
 			return errors.New("the SQLite driver cannot install an authorizer")
 		}
-		return registerer.RegisterAuthorizer(authorize)
+		state := &connection{observed: &s.observed}
+		s.connections.Store(conn, state)
+		return registerer.RegisterAuthorizer(state.authorize)
 	})
 	return d
+}
+
+func (s *Store) control(ctx context.Context, conn *sql.Conn, statement string) error {
+	return s.controlled(conn, func(dc any) error {
+		execer, ok := dc.(driver.ExecerContext)
+		if !ok {
+			return errors.New("store: the driver connection cannot execute statements")
+		}
+		_, err := execer.ExecContext(ctx, statement, nil)
+		return err
+	})
+}
+
+func (s *Store) controlRows(ctx context.Context, conn *sql.Conn, statement string) ([][]driver.Value, error) {
+	var result [][]driver.Value
+	err := s.controlled(conn, func(dc any) error {
+		queryer, ok := dc.(driver.QueryerContext)
+		if !ok {
+			return errors.New("store: the driver connection cannot run queries")
+		}
+		rows, err := queryer.QueryContext(ctx, statement, nil)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for {
+			values := make([]driver.Value, len(rows.Columns()))
+			if err := rows.Next(values); errors.Is(err, io.EOF) {
+				return nil
+			} else if err != nil {
+				return err
+			}
+			result = append(result, values)
+		}
+	})
+	return result, err
+}
+
+func (s *Store) controlled(conn *sql.Conn, run func(driverConn any) error) error {
+	return conn.Raw(func(dc any) error {
+		value, ok := s.connections.Load(dc)
+		if !ok {
+			return errors.New("store: an unregistered connection reached the control path")
+		}
+		state := value.(*connection)
+		state.control.Store(true)
+		defer state.control.Store(false)
+		return run(dc)
+	})
+}
+
+func (s *Store) discard(conn *sql.Conn) {
+	_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+}
+
+type Querier interface {
+	QueryRow(ctx context.Context, query string, args ...any) Row
+	Query(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
 type Row struct {
@@ -131,49 +214,107 @@ func (s *Store) Query(ctx context.Context, query string, args ...any) (*sql.Rows
 	return s.read.QueryContext(ctx, query, args...)
 }
 
+type ReadTx struct {
+	conn *sql.Conn
+}
+
+func (t *ReadTx) QueryRow(ctx context.Context, query string, args ...any) Row {
+	if err := checkStatement(query); err != nil {
+		return Row{err: err}
+	}
+	return Row{row: t.conn.QueryRowContext(ctx, query, args...)}
+}
+
+func (t *ReadTx) Query(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	if err := checkStatement(query); err != nil {
+		return nil, err
+	}
+	return t.conn.QueryContext(ctx, query, args...)
+}
+
 type Tx struct {
-	tx *sql.Tx
+	ReadTx
 }
 
 func (t *Tx) Exec(ctx context.Context, query string, args ...any) (sql.Result, error) {
 	if err := checkStatement(query); err != nil {
 		return nil, err
 	}
-	return t.tx.ExecContext(ctx, query, args...)
+	return t.conn.ExecContext(ctx, query, args...)
 }
 
-func (t *Tx) QueryRow(ctx context.Context, query string, args ...any) Row {
-	if err := checkStatement(query); err != nil {
-		return Row{err: err}
+func (s *Store) Read(ctx context.Context, work func(*ReadTx) error) error {
+	conn, err := s.read.Conn(ctx)
+	if err != nil {
+		return err
 	}
-	return Row{row: t.tx.QueryRowContext(ctx, query, args...)}
-}
-
-func (t *Tx) Query(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	if err := checkStatement(query); err != nil {
-		return nil, err
+	defer conn.Close()
+	if err := s.control(ctx, conn, "BEGIN DEFERRED"); err != nil {
+		return err
 	}
-	return t.tx.QueryContext(ctx, query, args...)
+	defer s.end(conn)
+	return work(&ReadTx{conn: conn})
 }
 
 func (s *Store) Write(ctx context.Context, work func(*Tx) error) error {
-	select {
-	case s.slot <- struct{}{}:
-	case <-ctx.Done():
-		return ctx.Err()
+	if err := s.acquire(ctx); err != nil {
+		return err
 	}
 	defer s.release(true)
 	if err := s.letOthersIn(ctx); err != nil {
 		return err
 	}
-	tx, err := s.write.BeginTx(ctx, nil)
+	conn, err := s.write.Conn(ctx)
 	if err != nil {
 		return err
 	}
-	if err := work(&Tx{tx: tx}); err != nil {
-		return errors.Join(err, ignoreDone(tx.Rollback()))
+	defer conn.Close()
+	if err := s.control(ctx, conn, "BEGIN IMMEDIATE"); err != nil {
+		return err
 	}
-	return tx.Commit()
+	open := true
+	defer func() {
+		if open {
+			s.end(conn)
+		}
+	}()
+	if err := work(&Tx{ReadTx{conn: conn}}); err != nil {
+		return err
+	}
+	if err := s.control(context.Background(), conn, "COMMIT"); err != nil {
+		return err
+	}
+	open = false
+	return nil
+}
+
+func (s *Store) end(conn *sql.Conn) {
+	if err := s.control(context.Background(), conn, "ROLLBACK"); err != nil {
+		s.discard(conn)
+	}
+}
+
+func (s *Store) acquire(ctx context.Context) error {
+	select {
+	case s.slot <- struct{}{}:
+		return nil
+	default:
+	}
+	if s.waiting.Add(1) > int64(s.limits.WriteQueue) {
+		s.waiting.Add(-1)
+		return ErrOverloaded
+	}
+	defer s.waiting.Add(-1)
+	timer := time.NewTimer(s.limits.WriteWait)
+	defer timer.Stop()
+	select {
+	case s.slot <- struct{}{}:
+		return nil
+	case <-timer.C:
+		return ErrOverloaded
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (s *Store) release(wrote bool) {
@@ -198,13 +339,6 @@ func (s *Store) letOthersIn(ctx context.Context) error {
 	}
 }
 
-func ignoreDone(err error) error {
-	if errors.Is(err, sql.ErrTxDone) {
-		return nil
-	}
-	return err
-}
-
 func (s *Store) ExecWithoutWaiting(ctx context.Context, query string, args ...any) error {
 	if err := checkStatement(query); err != nil {
 		return err
@@ -224,19 +358,27 @@ func (s *Store) ExecWithoutWaiting(ctx context.Context, query string, args ...an
 		return err
 	}
 	defer conn.Close()
-	if _, err := conn.ExecContext(ctx, "PRAGMA busy_timeout = 0"); err != nil {
+	defer s.restoreBusyTimeout(conn)
+	if err := s.control(ctx, conn, "PRAGMA busy_timeout = 0"); err != nil {
 		return err
 	}
-	_, execErr := conn.ExecContext(ctx, query, args...)
-	_, restoreErr := conn.ExecContext(context.Background(), fmt.Sprintf("PRAGMA busy_timeout = %d", BusyTimeoutMillis))
-	if restoreErr != nil {
-		return errors.Join(execErr, restoreErr, conn.Raw(func(any) error { return driver.ErrBadConn }))
+	_, err = conn.ExecContext(ctx, query, args...)
+	if IsBusy(err) {
+		return errors.Join(ErrBusy, err)
 	}
-	if IsBusy(execErr) {
-		return errors.Join(ErrBusy, execErr)
+	wrote = err == nil
+	return err
+}
+
+func (s *Store) restoreBusyTimeout(conn *sql.Conn) {
+	background := context.Background()
+	if s.control(background, conn, fmt.Sprintf("PRAGMA busy_timeout = %d", BusyTimeoutMillis)) == nil {
+		rows, err := s.controlRows(background, conn, "PRAGMA busy_timeout")
+		if err == nil && len(rows) == 1 && rows[0][0] == int64(BusyTimeoutMillis) {
+			return
+		}
 	}
-	wrote = execErr == nil
-	return execErr
+	s.discard(conn)
 }
 
 func IsBusy(err error) bool {
@@ -248,9 +390,11 @@ func IsBusy(err error) bool {
 	return primary == 5 || primary == 6
 }
 
-func (s *Store) pragma(ctx context.Context, statement string) (*sql.Rows, error) {
-	if !strings.HasPrefix(statement, "PRAGMA ") {
-		return nil, fmt.Errorf("store: %q is not a pragma", statement)
+func (s *Store) inspect(ctx context.Context, statement string) ([][]driver.Value, error) {
+	conn, err := s.read.Conn(ctx)
+	if err != nil {
+		return nil, err
 	}
-	return s.read.QueryContext(ctx, statement)
+	defer conn.Close()
+	return s.controlRows(ctx, conn, statement)
 }

@@ -64,16 +64,16 @@ func effectiveAgeLimit(profile, account store.Value) any {
 	return MathMin(profile.JS(), account.JS())
 }
 
-func (k *Kernel) active(ctx context.Context, device string) (Profile, error) {
+func (k *Kernel) active(ctx context.Context, q store.Querier, device string) (Profile, error) {
 	var activeID store.Value
-	err := k.store.QueryRow(ctx, "SELECT active_profile_id FROM devices WHERE token=? AND expires_at>?", device, k.now()).Scan(&activeID)
+	err := q.QueryRow(ctx, "SELECT active_profile_id FROM devices WHERE token=? AND expires_at>?", device, k.now()).Scan(&activeID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return Profile{}, err
 	}
 	if !activeID.Truthy() {
 		return Profile{}, Fail(401, MessageChooseProfile)
 	}
-	profiles, err := k.profiles(ctx, device)
+	profiles, err := k.profiles(ctx, q, device)
 	if err != nil {
 		return Profile{}, err
 	}
@@ -85,9 +85,9 @@ func (k *Kernel) active(ctx context.Context, device string) (Profile, error) {
 	return Profile{}, Fail(403, MessageProfileGone)
 }
 
-func (k *Kernel) profiles(ctx context.Context, device string) ([]Profile, error) {
+func (k *Kernel) profiles(ctx context.Context, q store.Querier, device string) ([]Profile, error) {
 	now := k.now()
-	rows, err := k.store.Query(ctx, `SELECT `+ProfileColumns+` FROM profiles p
+	rows, err := q.Query(ctx, `SELECT `+ProfileColumns+` FROM profiles p
     JOIN accounts a ON a.id=p.account_id JOIN account_sessions da ON da.account_id=a.id JOIN devices d ON d.token=da.device_token WHERE da.device_token=? AND (?=1 OR a.id<>'demo-household') AND a.disabled=0 AND p.disabled=0 AND da.expires_at>? AND d.expires_at>? ORDER BY a.created_at,p.rowid`,
 		device, k.demoFlag(), now, now)
 	if err != nil {

@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"lantern/internal/origin"
 )
@@ -19,7 +20,7 @@ func TestDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cfg.Listen != "127.0.0.1:4317" || cfg.Upstream.String() != "http://127.0.0.1:4318" || !cfg.PublicOrigin.IsZero() || cfg.TrustedProxies != nil || cfg.MaxBodyBytes != 1<<20 ||
-		!cfg.NativeRoutes.All || cfg.Database != ".data/lantern.sqlite" || !cfg.Demo {
+		!cfg.NativeRoutes.All || cfg.Database != ".data/lantern.sqlite" || !cfg.Demo || cfg.WriteWait != 5*time.Second || cfg.WriteQueue != 64 {
 		t.Fatalf("defaults: %+v", cfg)
 	}
 }
@@ -30,16 +31,18 @@ func loopbackResolver(host string) ([]string, error) {
 
 func TestFullConfiguration(t *testing.T) {
 	cfg, err := LoadWith(lookup(map[string]string{
-		"LANTERN_LISTEN":            ":8080",
-		"LANTERN_UPSTREAM":          "http://127.0.0.1:4400/",
-		"LANTERN_PUBLIC_URL":        "https://Lantern.Example.org:443/",
-		"LANTERN_TRUSTED_PROXIES":   "127.0.0.1/32, 172.16.0.0/12,::1/128",
-		"LANTERN_MAX_BODY_BYTES":    "2097152",
-		"LANTERN_NATIVE_ROUTES":     " preferences, household ",
-		"LANTERN_DB":                "/srv/lantern/lantern.sqlite",
-		"LANTERN_DEMO":              "false",
-		"LANTERN_MAX_CONNECTIONS":   "2048",
-		"LANTERN_OIDC_REDIRECT_URI": "https://lantern.example.org/api/auth/oidc/callback",
+		"LANTERN_LISTEN":               ":8080",
+		"LANTERN_UPSTREAM":             "http://127.0.0.1:4400/",
+		"LANTERN_PUBLIC_URL":           "https://Lantern.Example.org:443/",
+		"LANTERN_TRUSTED_PROXIES":      "127.0.0.1/32, 172.16.0.0/12,::1/128",
+		"LANTERN_MAX_BODY_BYTES":       "2097152",
+		"LANTERN_NATIVE_ROUTES":        " preferences, household ",
+		"LANTERN_DB":                   "/srv/lantern/lantern.sqlite",
+		"LANTERN_DEMO":                 "false",
+		"LANTERN_MAX_CONNECTIONS":      "2048",
+		"LANTERN_NATIVE_WRITE_WAIT_MS": "1500",
+		"LANTERN_NATIVE_WRITE_QUEUE":   "8",
+		"LANTERN_OIDC_REDIRECT_URI":    "https://lantern.example.org/api/auth/oidc/callback",
 	}), loopbackResolver)
 	if err != nil {
 		t.Fatal(err)
@@ -57,6 +60,8 @@ func TestFullConfiguration(t *testing.T) {
 
 		MaxRequestsPerClient: 96,
 		SingleSignOnOrigin:   origin.Origin{Scheme: "https", Host: "lantern.example.org"},
+		WriteWait:            1500 * time.Millisecond,
+		WriteQueue:           8,
 		NativeRoutes:         NativeRoutes{Groups: []string{"preferences", "household"}},
 		Database:             "/srv/lantern/lantern.sqlite",
 	}
@@ -128,6 +133,10 @@ func TestSecurityLimitsOnConfiguration(t *testing.T) {
 		{map[string]string{"LANTERN_TRUSTED_PROXIES": "::ffff:0.0.0.0/96"}, loopbackResolver, `"::ffff:0.0.0.0/96" trusts every address`},
 		{map[string]string{"LANTERN_MAX_CONNECTIONS": "0"}, loopbackResolver, `LANTERN_MAX_CONNECTIONS: "0" must be from 1 to 100000`},
 		{map[string]string{"LANTERN_MAX_CONNECTIONS": "lots"}, loopbackResolver, `LANTERN_MAX_CONNECTIONS: "lots" must be a whole number of connections`},
+		{map[string]string{"LANTERN_NATIVE_WRITE_WAIT_MS": "0"}, loopbackResolver, `LANTERN_NATIVE_WRITE_WAIT_MS: "0" must be from 1 to 60000`},
+		{map[string]string{"LANTERN_NATIVE_WRITE_WAIT_MS": "5s"}, loopbackResolver, `LANTERN_NATIVE_WRITE_WAIT_MS: "5s" must be a whole number of milliseconds`},
+		{map[string]string{"LANTERN_NATIVE_WRITE_QUEUE": "4097"}, loopbackResolver, `LANTERN_NATIVE_WRITE_QUEUE: "4097" must be from 1 to 4096`},
+		{map[string]string{"LANTERN_NATIVE_WRITE_QUEUE": "-1"}, loopbackResolver, `LANTERN_NATIVE_WRITE_QUEUE: "-1" must be a whole number of waiting writes`},
 		{map[string]string{"LANTERN_PUBLIC_URL": "https://lantern.example.org", "LANTERN_OIDC_REDIRECT_URI": "https://sso.example.org/api/auth/oidc/callback"}, loopbackResolver, `LANTERN_OIDC_REDIRECT_URI: "https://sso.example.org/api/auth/oidc/callback" is on https://sso.example.org, but LANTERN_PUBLIC_URL is https://lantern.example.org`},
 		{map[string]string{"LANTERN_PUBLIC_URL": "https://lantern.example.org", "LANTERN_OIDC_REDIRECT_URI": "http://lantern.example.org/api/auth/oidc/callback"}, loopbackResolver, "is on http://lantern.example.org, but LANTERN_PUBLIC_URL is https://lantern.example.org"},
 		{map[string]string{"LANTERN_PUBLIC_URL": "https://lantern.example.org", "LANTERN_OIDC_REDIRECT_URI": "/api/auth/oidc/callback"}, loopbackResolver, "is not an absolute http(s) URL"},

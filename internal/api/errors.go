@@ -3,9 +3,10 @@ package api
 import "fmt"
 
 type Error struct {
-	Status  int
-	Message string
-	Code    string
+	Status     int
+	Message    string
+	Code       string
+	RetryAfter int
 }
 
 func (e *Error) Error() string {
@@ -31,6 +32,8 @@ const (
 	MessageSignInHousehold = "Sign in to that household first."
 	MessageTooManyAttempts = "Too many attempts. Please try again in a minute."
 	MessageInternal        = "Lantern could not complete this request."
+	MessageBusy            = "Lantern is busy right now. Try again in a moment."
+	MessageNativeAdmin     = "Use a native administrator account to manage households."
 )
 
 func invalidFields() error {

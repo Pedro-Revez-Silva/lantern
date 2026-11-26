@@ -30,6 +30,15 @@ type nodeCases struct {
 		Text string `json:"text"`
 		JS   string `json:"js"`
 	} `json:"spread"`
+	Uint8 []struct {
+		Bytes    []int  `json:"bytes"`
+		JS       string `json:"js"`
+		InObject string `json:"inObject"`
+	} `json:"uint8"`
+	Undefined []struct {
+		Name string `json:"name"`
+		JS   string `json:"js"`
+	} `json:"undefined"`
 }
 
 func loadCases(t *testing.T) nodeCases {
@@ -197,5 +206,69 @@ func TestEmbeddedStructsSpreadTheirFieldsFirst(t *testing.T) {
 	}
 	if string(got) != `{"id":"p","name":"n","disabled":true}` {
 		t.Fatalf("got %s", got)
+	}
+}
+
+type labelled struct {
+	Label any `json:"label"`
+	After int `json:"after"`
+}
+
+func TestUint8ArraysMatchJSONStringify(t *testing.T) {
+	cases := loadCases(t).Uint8
+	if len(cases) == 0 {
+		t.Fatal("no Uint8Array cases")
+	}
+	for _, c := range cases {
+		bytes := make(Uint8Array, len(c.Bytes))
+		for i, b := range c.Bytes {
+			bytes[i] = byte(b)
+		}
+		alone, _ := Marshal(bytes)
+		inside, _ := Marshal(labelled{Label: bytes, After: 1})
+		if string(alone) != c.JS || string(inside) != c.InObject {
+			t.Errorf("%v: got %s and %s, Node wrote %s and %s", c.Bytes, alone, inside, c.JS, c.InObject)
+		}
+	}
+}
+
+func TestUndefinedMatchesJSONStringify(t *testing.T) {
+	unset := Optional[int]{}
+	build := map[string]func() any{
+		"object property": func() any {
+			object := NewObject()
+			object.Set("a", unset)
+			object.Set("b", 1.0)
+			object.Set("c", unset)
+			return object
+		},
+		"only property": func() any {
+			object := NewObject()
+			object.Set("a", unset)
+			return object
+		},
+		"array element": func() any { return []any{unset, 1.0, unset} },
+		"nested": func() any {
+			inner := NewObject()
+			inner.Set("x", unset)
+			inner.Set("y", 2.0)
+			outer := NewObject()
+			outer.Set("list", []any{unset, inner})
+			outer.Set("z", unset)
+			return outer
+		},
+	}
+	cases := loadCases(t).Undefined
+	if len(cases) != len(build) {
+		t.Fatalf("%d Node cases for %d Go builders", len(cases), len(build))
+	}
+	for _, c := range cases {
+		got, err := Marshal(build[c.Name]())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != c.JS {
+			t.Errorf("%s: got %s, Node wrote %s", c.Name, got, c.JS)
+		}
 	}
 }

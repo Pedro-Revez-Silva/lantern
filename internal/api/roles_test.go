@@ -1,10 +1,14 @@
 package api
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"math"
 	"net/http"
+	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -22,15 +26,13 @@ func roleRoutes() []Route {
 	}
 	return []Route{
 		{Group: "roles", Method: http.MethodGet, Path: "manager", Handle: func(r *Request) (Response, error) {
-			_, err := r.RequireManager(r.Profile)
-			return respond(err)
+			return respond(r.Read(func(s *Scope) error { _, err := s.RequireManager(); return err }))
 		}},
 		{Group: "roles", Method: http.MethodGet, Path: "admin", Handle: func(r *Request) (Response, error) {
-			_, err := r.RequireAdmin(r.Profile)
-			return respond(err)
+			return respond(r.Read(func(s *Scope) error { _, err := s.RequireAdministrator(); return err }))
 		}},
 		{Group: "roles", Method: http.MethodGet, Path: "attached", Handle: func(r *Request) (Response, error) {
-			return respond(r.RequireAttached(r.HTTP.URL.Query().Get("account")))
+			return respond(r.Read(func(s *Scope) error { return s.RequireAttached(r.HTTP.URL.Query().Get("account")) }))
 		}},
 	}
 }
@@ -155,12 +157,12 @@ func TestJavaScriptNumberCoercion(t *testing.T) {
 			t.Errorf("Number(%#v) = %v, want %v", value, got, want)
 		}
 	}
-	for _, value := range []any{"abc", "1,2", "0x", "--1", []byte{1, 2}} {
+	for _, value := range []any{"abc", "1,2", "0x", "--1", jsjson.Uint8Array{1, 2}} {
 		if got := Number(value); !math.IsNaN(got) {
 			t.Errorf("Number(%#v) = %v, want NaN", value, got)
 		}
 	}
-	if got := Number([]byte{49}); got != 49 {
+	if got := Number(jsjson.Uint8Array{49}); got != 49 {
 		t.Errorf("a one-byte blob is the text 49: %v", got)
 	}
 	if got := MathMin(12.0, 7.0); got != 7 {
@@ -168,5 +170,63 @@ func TestJavaScriptNumberCoercion(t *testing.T) {
 	}
 	if got := MathMin(0.0, math.Copysign(0, -1)); !math.Signbit(got) {
 		t.Errorf("Math.min(0, -0) is -0")
+	}
+}
+
+type nodeRoleCase struct {
+	Account                 string `json:"account"`
+	IsManager               int    `json:"isManager"`
+	IsAdmin                 int    `json:"isAdmin"`
+	AccountDisabled         int    `json:"accountDisabled"`
+	ProfileDisabled         int    `json:"profileDisabled"`
+	AllowDemoAdministration bool   `json:"allowDemoAdministration"`
+	AllowDemoAcquisition    bool   `json:"allowDemoAcquisition"`
+	Manager                 string `json:"manager"`
+	Administrator           string `json:"administrator"`
+	NonDemoAdministrator    string `json:"nonDemoAdministrator"`
+}
+
+func outcome(err error) string {
+	if err == nil {
+		return "ok"
+	}
+	var refused *Error
+	if errors.As(err, &refused) {
+		return strconv.Itoa(refused.Status) + " " + refused.Message
+	}
+	return err.Error()
+}
+
+func TestRolePredicatesMatchNodesTruthTable(t *testing.T) {
+	raw, err := os.ReadFile("testdata/node-roles.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []nodeRoleCase
+	if err := json.Unmarshal(raw, &cases); err != nil || len(cases) != 128 {
+		t.Fatalf("%d cases, %v", len(cases), err)
+	}
+	f := newFixture(t)
+	ctx := context.Background()
+	for _, c := range cases {
+		id := "home"
+		if c.Account == DemoHousehold {
+			id = DemoHousehold
+		}
+		f.exec("DELETE FROM devices")
+		f.exec("DELETE FROM profiles")
+		f.exec("DELETE FROM accounts")
+		f.exec("INSERT INTO accounts (id, username, name, password, is_admin, disabled) VALUES (?, ?, 'n', 'p', ?, ?)", id, id, c.IsAdmin, c.AccountDisabled)
+		f.exec("INSERT INTO profiles (id, account_id, name, avatar, is_manager, disabled) VALUES ('p', ?, 'n', 'amber', ?, ?)", id, c.IsManager, c.ProfileDisabled)
+		kernel := NewKernel(Options{Store: f.store, Demo: true, AllowDemoAdministration: c.AllowDemoAdministration, AllowDemoAcquisition: c.AllowDemoAcquisition})
+		scope := &Scope{Profile: Profile{ID: "p", AccountID: id}, ctx: ctx, q: f.store, kernel: kernel}
+		_, manager := scope.RequireManager()
+		_, administrator := scope.RequireAdministrator()
+		_, nonDemo := scope.RequireNonDemoAdministrator()
+		got := [3]string{outcome(manager), outcome(administrator), outcome(nonDemo)}
+		want := [3]string{c.Manager, c.Administrator, c.NonDemoAdministrator}
+		if got != want {
+			t.Errorf("%+v: got %q, Node answered %q", c, got, want)
+		}
 	}
 }

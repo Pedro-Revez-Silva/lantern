@@ -4,25 +4,23 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 
 	"modernc.org/sqlite"
 )
 
-var ErrSchemaChange = errors.New("store: Go never changes the database schema; Node owns it")
+var ErrRefusedStatement = errors.New("store: only one SELECT, INSERT, UPDATE or DELETE statement may be passed; the store alone controls connections, transactions and the schema, which Node owns")
 
-var refusedKeywords = map[string]bool{
-	"CREATE": true, "ALTER": true, "DROP": true, "VACUUM": true, "REINDEX": true,
-	"ANALYZE": true, "ATTACH": true, "DETACH": true, "PRAGMA": true,
-}
+var callerKeywords = map[string]bool{"SELECT": true, "INSERT": true, "UPDATE": true, "DELETE": true, "WITH": true}
 
 func checkStatement(query string) error {
 	statements := splitStatements(query)
 	if len(statements) != 1 {
-		return fmt.Errorf("%w: pass exactly one statement (got %d)", ErrSchemaChange, len(statements))
+		return fmt.Errorf("%w (got %d statements)", ErrRefusedStatement, len(statements))
 	}
 	word := strings.ToUpper(leadingWord(statements[0]))
-	if refusedKeywords[word] {
-		return fmt.Errorf("%w: %s statements are refused", ErrSchemaChange, word)
+	if !callerKeywords[word] {
+		return fmt.Errorf("%w (got %q)", ErrRefusedStatement, word)
 	}
 	return nil
 }
@@ -99,29 +97,37 @@ func quotedEnd(query string, from int, closing byte) int {
 	return len(query)
 }
 
-var permittedPragmas = map[string]func(argument string) bool{
+var controlPragmas = map[string]func(argument string) bool{
 	"busy_timeout": func(string) bool { return true },
-	"foreign_keys": func(string) bool { return true },
-	"query_only":   func(string) bool { return true },
+	"foreign_keys": func(argument string) bool { return argument == "" },
+	"query_only":   func(argument string) bool { return argument == "" },
 	"journal_mode": func(argument string) bool { return argument == "" },
 	"table_info":   func(string) bool { return true },
-	"data_version": func(argument string) bool { return argument == "" },
 }
 
-func authorize(action sqlite.AuthorizerActionCode, first, second, _, _ string) sqlite.AuthorizerReturnCode {
+type observer func(action sqlite.AuthorizerActionCode, first, second string)
+
+type connection struct {
+	control  atomic.Bool
+	observed *atomic.Pointer[observer]
+}
+
+func (c *connection) authorize(action sqlite.AuthorizerActionCode, first, second, _, _ string) sqlite.AuthorizerReturnCode {
+	if watch := c.observed.Load(); watch != nil {
+		(*watch)(action, first, second)
+	}
 	switch action {
-	case sqlite.AuthCreateIndex, sqlite.AuthCreateTable, sqlite.AuthCreateTempIndex, sqlite.AuthCreateTempTable,
-		sqlite.AuthCreateTempTrigger, sqlite.AuthCreateTempView, sqlite.AuthCreateTrigger, sqlite.AuthCreateView,
-		sqlite.AuthDropIndex, sqlite.AuthDropTable, sqlite.AuthDropTempIndex, sqlite.AuthDropTempTable,
-		sqlite.AuthDropTempTrigger, sqlite.AuthDropTempView, sqlite.AuthDropTrigger, sqlite.AuthDropView,
-		sqlite.AuthAlterTable, sqlite.AuthReindex, sqlite.AuthAnalyze, sqlite.AuthAttach, sqlite.AuthDetach,
-		sqlite.AuthCreateVTable, sqlite.AuthDropVTable:
-		return sqlite.AuthorizerDeny
-	case sqlite.AuthPragma:
-		if allowed, known := permittedPragmas[strings.ToLower(first)]; known && allowed(second) {
+	case sqlite.AuthRead, sqlite.AuthSelect, sqlite.AuthInsert, sqlite.AuthUpdate, sqlite.AuthDelete,
+		sqlite.AuthFunction, sqlite.AuthRecursive:
+		return sqlite.AuthorizerOK
+	case sqlite.AuthTransaction, sqlite.AuthSavepoint:
+		if c.control.Load() {
 			return sqlite.AuthorizerOK
 		}
-		return sqlite.AuthorizerDeny
+	case sqlite.AuthPragma:
+		if allowed, known := controlPragmas[strings.ToLower(first)]; known && allowed(second) && c.control.Load() {
+			return sqlite.AuthorizerOK
+		}
 	}
-	return sqlite.AuthorizerOK
+	return sqlite.AuthorizerDeny
 }

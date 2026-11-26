@@ -3,6 +3,7 @@ package jsjson
 import (
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 
 	"lantern/internal/jsstring"
@@ -38,11 +39,19 @@ func Marshal(value any) ([]byte, error) {
 	return appendValue(nil, reflect.ValueOf(value))
 }
 
-var objectType = reflect.TypeFor[*Object]()
+type Uint8Array []byte
+
+var (
+	objectType     = reflect.TypeFor[*Object]()
+	uint8ArrayType = reflect.TypeFor[Uint8Array]()
+)
 
 func appendValue(dst []byte, v reflect.Value) ([]byte, error) {
 	if !v.IsValid() {
 		return append(dst, "null"...), nil
+	}
+	if v.Type() == uint8ArrayType {
+		return appendUint8Array(dst, v.Interface().(Uint8Array)), nil
 	}
 	if v.Type() == objectType {
 		if v.IsNil() {
@@ -85,18 +94,37 @@ func appendValue(dst []byte, v reflect.Value) ([]byte, error) {
 
 func appendObject(dst []byte, object *Object) ([]byte, error) {
 	dst = append(dst, '{')
-	for i, key := range object.Keys() {
-		if i > 0 {
+	wrote := false
+	for _, key := range object.Keys() {
+		item, _ := object.Get(key)
+		if o, isOptional := item.(optional); isOptional && o.undefined() {
+			continue
+		}
+		if wrote {
 			dst = append(dst, ',')
 		}
+		wrote = true
 		dst = append(AppendString(dst, key), ':')
-		item, _ := object.Get(key)
 		var err error
 		if dst, err = appendValue(dst, reflect.ValueOf(item)); err != nil {
 			return nil, err
 		}
 	}
 	return append(dst, '}'), nil
+}
+
+func appendUint8Array(dst []byte, bytes Uint8Array) []byte {
+	dst = append(dst, '{')
+	for i, b := range bytes {
+		if i > 0 {
+			dst = append(dst, ',')
+		}
+		dst = append(dst, '"')
+		dst = strconv.AppendInt(dst, int64(i), 10)
+		dst = append(dst, '"', ':')
+		dst = strconv.AppendInt(dst, int64(b), 10)
+	}
+	return append(dst, '}')
 }
 
 func appendList(dst []byte, v reflect.Value) ([]byte, error) {

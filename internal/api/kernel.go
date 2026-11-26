@@ -15,20 +15,24 @@ import (
 )
 
 type Options struct {
-	Store  *store.Store
-	Demo   bool
-	Logger *slog.Logger
-	Clock  func() time.Time
-	Origin func(*http.Request) origin.Origin
+	Store                   *store.Store
+	Demo                    bool
+	AllowDemoAdministration bool
+	AllowDemoAcquisition    bool
+	Logger                  *slog.Logger
+	Clock                   func() time.Time
+	Origin                  func(*http.Request) origin.Origin
 }
 
 type Kernel struct {
-	store  *store.Store
-	demo   bool
-	logger *slog.Logger
-	clock  func() time.Time
-	origin func(*http.Request) origin.Origin
-	limits *RateLimiter
+	store                   *store.Store
+	demo                    bool
+	allowDemoAdministration bool
+	allowDemoAcquisition    bool
+	logger                  *slog.Logger
+	clock                   func() time.Time
+	origin                  func(*http.Request) origin.Origin
+	limits                  *RateLimiter
 }
 
 func NewKernel(options Options) *Kernel {
@@ -41,12 +45,14 @@ func NewKernel(options Options) *Kernel {
 		logger = slog.Default()
 	}
 	return &Kernel{
-		store:  options.Store,
-		demo:   options.Demo,
-		logger: logger,
-		clock:  clock,
-		origin: options.Origin,
-		limits: NewRateLimiter(clock),
+		store:                   options.Store,
+		demo:                    options.Demo,
+		allowDemoAdministration: options.AllowDemoAdministration,
+		allowDemoAcquisition:    options.AllowDemoAcquisition,
+		logger:                  logger,
+		clock:                   clock,
+		origin:                  options.Origin,
+		limits:                  NewRateLimiter(clock),
 	}
 }
 
@@ -58,6 +64,7 @@ type Response struct {
 	Status       int
 	Body         any
 	CacheControl string
+	RetryAfter   int
 }
 
 func JSON(body any) Response {
@@ -86,26 +93,15 @@ func (k *Kernel) run(r *http.Request, handle Handler) (Response, error) {
 			return Response{}, err
 		}
 	}
-	device, err := k.session(ctx, r)
-	if err != nil {
-		return Response{}, err
-	}
-	if device == "" {
-		return Response{}, Fail(401, MessageSignIn)
-	}
-	current, err := k.active(ctx, device)
+	device, current, err := k.resolve(ctx, k.store, r)
 	if err != nil {
 		return Response{}, err
 	}
 	if err := k.touchGrant(ctx, device, current.AccountID); err != nil {
 		return Response{}, err
 	}
-	expected, _ := header(r, "X-Lantern-Profile")
-	if expected == "" {
-		expected, _ = searchParam(r, "profile")
-	}
-	if expected != "" && expected != current.ID {
-		return Response{}, Fail(409, MessageProfileChanged)
+	if err := expectProfile(r, current); err != nil {
+		return Response{}, err
 	}
 	return handle(&Request{HTTP: r, Device: device, Profile: current, kernel: k})
 }
@@ -118,7 +114,7 @@ func (k *Kernel) checkMutation(ctx context.Context, r *http.Request) error {
 	if claimed == "" || claimed == k.externalOrigin(r) {
 		return nil
 	}
-	native, err := k.nativeSession(ctx, r)
+	native, err := k.nativeSession(ctx, k.store, r)
 	if err != nil {
 		return err
 	}
@@ -147,7 +143,7 @@ func (k *Kernel) failure(r *http.Request, err error) Response {
 		if known.Code != "" {
 			body.Code = jsjson.Some(known.Code)
 		}
-		return Response{Status: known.Status, Body: body}
+		return Response{Status: known.Status, Body: body, RetryAfter: known.RetryAfter}
 	}
 	k.logger.Error("Lantern request failed", "method", r.Method, "path", r.URL.EscapedPath(), "error", err)
 	return Response{Status: http.StatusInternalServerError, Body: errorBody{Error: MessageInternal}}
@@ -169,6 +165,9 @@ func (k *Kernel) write(w http.ResponseWriter, response Response, cors bool) {
 	h.Set("Content-Type", "application/json")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Length", strconv.Itoa(len(payload)))
+	if response.RetryAfter > 0 {
+		h.Set("Retry-After", strconv.Itoa(response.RetryAfter))
+	}
 	if cors {
 		h.Set("Access-Control-Allow-Origin", "*")
 		h.Set("Access-Control-Allow-Methods", "GET,HEAD,POST,PATCH,DELETE,OPTIONS")

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"lantern/internal/origin"
 )
@@ -22,6 +23,8 @@ const (
 	DefaultMaxConns     = 512
 
 	DefaultMaxRequestsPerClient = 96
+	DefaultWriteWaitMs          = 5000
+	DefaultWriteQueue           = 64
 )
 
 type Config struct {
@@ -34,6 +37,9 @@ type Config struct {
 
 	MaxRequestsPerClient int
 	SingleSignOnOrigin   origin.Origin
+
+	WriteWait  time.Duration
+	WriteQueue int
 
 	NativeRoutes NativeRoutes
 	Database     string
@@ -99,6 +105,15 @@ func LoadWith(lookup func(string) string, resolve Resolver) (Config, error) {
 	})
 	read("LANTERN_MAX_REQUESTS_PER_CLIENT", strconv.Itoa(DefaultMaxRequestsPerClient), func(v string) (err error) {
 		cfg.MaxRequestsPerClient, err = requestsPerClient(v, cfg.MaxConnections)
+		return err
+	})
+	read("LANTERN_NATIVE_WRITE_WAIT_MS", strconv.Itoa(DefaultWriteWaitMs), func(v string) error {
+		milliseconds, err := boundedCount(v, "milliseconds", 1, 60000)
+		cfg.WriteWait = time.Duration(milliseconds) * time.Millisecond
+		return err
+	})
+	read("LANTERN_NATIVE_WRITE_QUEUE", strconv.Itoa(DefaultWriteQueue), func(v string) (err error) {
+		cfg.WriteQueue, err = boundedCount(v, "waiting writes", 1, 4096)
 		return err
 	})
 	read("LANTERN_NATIVE_ROUTES", "all", func(v string) (err error) {
@@ -337,6 +352,17 @@ func byteCount(value string) (int64, error) {
 	count, err := strconv.ParseInt(value, 10, 64)
 	if err != nil || count < 1 {
 		return 0, fmt.Errorf("%q must be at least 1", value)
+	}
+	return count, nil
+}
+
+func boundedCount(value, unit string, minimum, maximum int) (int, error) {
+	if !digits.MatchString(value) {
+		return 0, fmt.Errorf("%q must be a whole number of %s", value, unit)
+	}
+	count, err := strconv.Atoi(value)
+	if err != nil || count < minimum || count > maximum {
+		return 0, fmt.Errorf("%q must be from %d to %d", value, minimum, maximum)
 	}
 	return count, nil
 }

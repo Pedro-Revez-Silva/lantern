@@ -13,18 +13,15 @@ type Table struct {
 }
 
 func (s *Store) JournalMode(ctx context.Context) (string, error) {
-	rows, err := s.pragma(ctx, "PRAGMA journal_mode")
+	rows, err := s.inspect(ctx, "PRAGMA journal_mode")
 	if err != nil {
 		return "", err
 	}
-	defer rows.Close()
-	var mode string
-	if rows.Next() {
-		if err := rows.Scan(&mode); err != nil {
-			return "", err
-		}
+	if len(rows) != 1 {
+		return "", fmt.Errorf("store: PRAGMA journal_mode returned %d rows", len(rows))
 	}
-	return strings.ToLower(mode), rows.Err()
+	mode, _ := rows[0][0].(string)
+	return strings.ToLower(mode), nil
 }
 
 func (s *Store) SQLiteVersion(ctx context.Context) (string, error) {
@@ -57,22 +54,17 @@ func (s *Store) columns(ctx context.Context, table string) ([]string, error) {
 	if leadingWord(table) != table || table == "" {
 		return nil, fmt.Errorf("store: %q is not a plain table name", table)
 	}
-	rows, err := s.pragma(ctx, "PRAGMA table_info("+table+")")
+	rows, err := s.inspect(ctx, "PRAGMA table_info("+table+")")
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var names []string
-	for rows.Next() {
-		var (
-			position, notNull, primaryKey int
-			name, kind                    string
-			fallback                      any
-		)
-		if err := rows.Scan(&position, &name, &kind, &notNull, &fallback, &primaryKey); err != nil {
-			return nil, err
+	names := make([]string, 0, len(rows))
+	for _, row := range rows {
+		name, ok := row[1].(string)
+		if !ok {
+			return nil, fmt.Errorf("store: PRAGMA table_info(%s) returned a column name of type %T", table, row[1])
 		}
 		names = append(names, name)
 	}
-	return names, rows.Err()
+	return names, nil
 }

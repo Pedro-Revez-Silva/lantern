@@ -25,12 +25,20 @@ var preferenceFields = []api.Field{
 
 const preferencesOf = "SELECT preferences FROM profiles WHERE id=?"
 
-func readPreferences(r *api.Request) (api.Response, error) {
+func storedPreferences(s *api.Scope) (any, error) {
 	var stored store.Value
-	if err := r.Store().QueryRow(r.Context(), preferencesOf, r.Profile.ID).Scan(&stored); err != nil {
-		return api.Response{}, err
+	if err := s.QueryRow(preferencesOf, s.Profile.ID).Scan(&stored); err != nil {
+		return nil, err
 	}
-	preferences, err := api.ParseColumn(stored.JS())
+	return api.ParseColumn(stored.JS())
+}
+
+func readPreferences(r *api.Request) (api.Response, error) {
+	var preferences any
+	err := r.Read(func(s *api.Scope) (err error) {
+		preferences, err = storedPreferences(s)
+		return err
+	})
 	if err != nil {
 		return api.Response{}, err
 	}
@@ -46,16 +54,8 @@ func savePreferences(r *api.Request) (api.Response, error) {
 	if err != nil {
 		return api.Response{}, err
 	}
-	fresh, err := r.CheckedProfile()
-	if err != nil {
-		return api.Response{}, err
-	}
-	err = r.Store().Write(r.Context(), func(tx *store.Tx) error {
-		var stored store.Value
-		if err := tx.QueryRow(r.Context(), preferencesOf, fresh.ID).Scan(&stored); err != nil {
-			return err
-		}
-		previous, err := api.ParseColumn(stored.JS())
+	err = r.Write(func(w *api.Writing) error {
+		previous, err := storedPreferences(&w.Scope)
 		if err != nil {
 			return err
 		}
@@ -66,7 +66,7 @@ func savePreferences(r *api.Request) (api.Response, error) {
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(r.Context(), "UPDATE profiles SET preferences=? WHERE id=?", string(encoded), r.Profile.ID)
+		_, err = w.Exec("UPDATE profiles SET preferences=? WHERE id=?", string(encoded), w.Profile.ID)
 		return err
 	})
 	if err != nil {

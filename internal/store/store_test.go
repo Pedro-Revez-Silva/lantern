@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -13,7 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"lantern/internal/jsjson"
 	"lantern/internal/store/storetest"
+	"modernc.org/sqlite"
 )
 
 func openTest(t *testing.T) (*Store, *sql.DB) {
@@ -65,34 +68,38 @@ func TestOpenNeverCreatesADatabase(t *testing.T) {
 	}
 }
 
+func setting(t *testing.T, s *Store, db *sql.DB, pragma string) int64 {
+	t.Helper()
+	conn, err := db.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	rows, err := s.controlRows(context.Background(), conn, "PRAGMA "+pragma)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("PRAGMA %s: %v %v", pragma, rows, err)
+	}
+	value, _ := rows[0][0].(int64)
+	return value
+}
+
 func TestEveryConnectionUsesNodePragmas(t *testing.T) {
 	s, _ := openTest(t)
-	ctx := context.Background()
 	for name, db := range map[string]*sql.DB{"read": s.read, "write": s.write} {
-		var foreignKeys, busy, queryOnly int
-		if err := db.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&foreignKeys); err != nil {
-			t.Fatal(err)
-		}
-		if err := db.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&busy); err != nil {
-			t.Fatal(err)
-		}
-		if err := db.QueryRowContext(ctx, "PRAGMA query_only").Scan(&queryOnly); err != nil {
-			t.Fatal(err)
-		}
-		if foreignKeys != 1 || busy != BusyTimeoutMillis {
+		if foreignKeys, busy := setting(t, s, db, "foreign_keys"), setting(t, s, db, "busy_timeout"); foreignKeys != 1 || busy != BusyTimeoutMillis {
 			t.Errorf("%s connection: foreign_keys=%d busy_timeout=%d", name, foreignKeys, busy)
 		}
-		if want := map[string]int{"read": 1, "write": 0}[name]; queryOnly != want {
-			t.Errorf("%s connection: query_only=%d, want %d", name, queryOnly, want)
+		if want := map[string]int64{"read": 1, "write": 0}[name]; setting(t, s, db, "query_only") != want {
+			t.Errorf("%s connection: query_only is not %d", name, want)
 		}
 	}
-	mode, err := s.JournalMode(ctx)
+	mode, err := s.JournalMode(context.Background())
 	if err != nil || mode != "wal" {
 		t.Fatalf("journal mode %q, %v", mode, err)
 	}
 }
 
-func schemaChanges(t *testing.T) []string {
+func refusedStatements(t *testing.T) []string {
 	directory := t.TempDir()
 	statements := []string{
 		"CREATE TABLE go_table (a)",
@@ -108,9 +115,28 @@ func schemaChanges(t *testing.T) []string {
 		"REINDEX",
 		"ANALYZE",
 		"ATTACH DATABASE '{{dir}}/other.sqlite' AS other",
+		"DETACH DATABASE other",
 		"PRAGMA user_version = 7",
 		"PRAGMA journal_mode = DELETE",
 		"PRAGMA writable_schema = ON",
+		"PRAGMA query_only = 0",
+		"PRAGMA query_only",
+		"PRAGMA foreign_keys = OFF",
+		"PRAGMA busy_timeout = 0",
+		"PRAGMA table_info(profiles)",
+		"EXPLAIN PRAGMA query_only=0",
+		"EXPLAIN PRAGMA busy_timeout=0",
+		"EXPLAIN SELECT 1",
+		"EXPLAIN QUERY PLAN SELECT 1",
+		"BEGIN",
+		"BEGIN IMMEDIATE",
+		"COMMIT",
+		"END",
+		"ROLLBACK",
+		"SAVEPOINT caller",
+		"RELEASE caller",
+		"VALUES (1)",
+		"REPLACE INTO settings (key, value) VALUES ('replace', '1')",
 		"SELECT 1; DROP TABLE settings",
 		"SELECT 1; SELECT 2",
 	}
@@ -120,23 +146,37 @@ func schemaChanges(t *testing.T) []string {
 	return statements
 }
 
-func TestTheStatementGuardRefusesSchemaChanges(t *testing.T) {
+func TestTheStatementGuardAdmitsOnlyOneDataStatement(t *testing.T) {
 	s, raw := openTest(t)
 	ctx := context.Background()
 	before, version := schemaOf(t, raw), userVersion(t, raw)
-	for _, statement := range schemaChanges(t) {
+	for _, statement := range refusedStatements(t) {
+		var inRead, inWrite, inWriteQuery error
+		if err := s.Read(ctx, func(tx *ReadTx) error {
+			inRead = tx.QueryRow(ctx, statement).Scan(new(any))
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Write(ctx, func(tx *Tx) error {
+			_, inWrite = tx.Exec(ctx, statement)
+			inWriteQuery = tx.QueryRow(ctx, statement).Scan(new(any))
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(ReleaseGap)
 		attempts := map[string]error{
 			"Query":              func() error { rows, err := s.Query(ctx, statement); closeRows(rows); return err }(),
 			"QueryRow":           s.QueryRow(ctx, statement).Scan(new(any)),
 			"ExecWithoutWaiting": s.ExecWithoutWaiting(ctx, statement),
-			"Tx.Exec": s.Write(ctx, func(tx *Tx) error {
-				_, err := tx.Exec(ctx, statement)
-				return err
-			}),
+			"ReadTx.QueryRow":    inRead,
+			"Tx.Exec":            inWrite,
+			"Tx.QueryRow":        inWriteQuery,
 		}
 		for path, err := range attempts {
-			if !errors.Is(err, ErrSchemaChange) {
-				t.Errorf("%s(%q): %v, want ErrSchemaChange", path, statement, err)
+			if !errors.Is(err, ErrRefusedStatement) {
+				t.Errorf("%s(%q): %v, want ErrRefusedStatement", path, statement, err)
 			}
 		}
 	}
@@ -161,34 +201,72 @@ func TestTheGuardLetsOrdinaryStatementsThrough(t *testing.T) {
 	if text != "a; DROP TABLE settings" {
 		t.Fatalf("got %q", text)
 	}
+	var counted int
+	if err := s.QueryRow(ctx, "WITH n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<3) SELECT COUNT(*) FROM n").Scan(&counted); err != nil || counted != 3 {
+		t.Fatalf("WITH: %d %v", counted, err)
+	}
 	err := s.Write(ctx, func(tx *Tx) error {
-		_, err := tx.Exec(ctx, "INSERT INTO settings (key, value) VALUES ('go-test', 'created; dropped');")
-		return err
+		statements := []string{
+			"INSERT INTO settings (key, value) VALUES ('go-test', 'created; dropped');",
+			"WITH v AS (SELECT 'with') UPDATE settings SET value=(SELECT * FROM v) WHERE key='go-test'",
+			"DELETE FROM settings WHERE key='nothing'",
+			"INSERT OR REPLACE INTO settings (key, value) VALUES ('go-test', 'replaced')",
+		}
+		for _, statement := range statements {
+			if _, err := tx.Exec(ctx, statement); err != nil {
+				return fmt.Errorf("%s: %w", statement, err)
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestTheAuthorizerRefusesSchemaChangesEvenPastTheGuard(t *testing.T) {
+func inTransaction(t *testing.T, s *Store, db *sql.DB) bool {
+	t.Helper()
+	conn, err := db.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := s.control(context.Background(), conn, "BEGIN"); err != nil {
+		return true
+	}
+	if err := s.control(context.Background(), conn, "ROLLBACK"); err != nil {
+		t.Fatal(err)
+	}
+	return false
+}
+
+func TestTheAuthorizerRefusesControlAndSchemaStatementsEvenPastTheGuard(t *testing.T) {
 	s, raw := openTest(t)
 	ctx := context.Background()
 	before, version := schemaOf(t, raw), userVersion(t, raw)
-	refusedByEngine := 0
-	statements := schemaChanges(t)
-	for _, statement := range statements {
+	for _, statement := range refusedStatements(t) {
 		for name, db := range map[string]*sql.DB{"read": s.read, "write": s.write} {
 			_, err := db.ExecContext(ctx, statement)
-			if err == nil && !strings.HasPrefix(statement, "VACUUM") && !strings.HasPrefix(statement, "SELECT") {
+			ranOnlySelects := statement == "SELECT 1; SELECT 2" || statement == "VALUES (1)" || statement == "EXPLAIN SELECT 1" ||
+				statement == "EXPLAIN QUERY PLAN SELECT 1" || (name == "write" && strings.HasPrefix(statement, "REPLACE"))
+			if err == nil && !ranOnlySelects {
 				t.Errorf("%s connection ran %q", name, statement)
-			}
-			if err != nil {
-				refusedByEngine++
 			}
 		}
 	}
-	if refusedByEngine == 0 {
-		t.Fatal("the authorizer refused nothing")
+	for name, db := range map[string]*sql.DB{"read": s.read, "write": s.write} {
+		if setting(t, s, db, "foreign_keys") != 1 || setting(t, s, db, "busy_timeout") != BusyTimeoutMillis {
+			t.Errorf("%s connection settings changed", name)
+		}
+		if inTransaction(t, s, db) {
+			t.Errorf("a %s connection was left inside a transaction", name)
+		}
+	}
+	if setting(t, s, s.read, "query_only") != 1 {
+		t.Fatal("EXPLAIN PRAGMA query_only=0 or another statement turned off the read pool's protection")
+	}
+	if _, err := s.read.ExecContext(ctx, "INSERT INTO settings (key, value) VALUES ('after', '1')"); err == nil {
+		t.Fatal("a read connection wrote a row")
 	}
 	if after := schemaOf(t, raw); !slices.Equal(before, after) || userVersion(t, raw) != version {
 		t.Fatal("the schema changed")
@@ -264,9 +342,8 @@ func TestExecWithoutWaitingNeverWaitsForAnotherWriter(t *testing.T) {
 		t.Fatalf("waited %s for the other writer", waited)
 	}
 	storetest.ExecConn(t, other, "ROLLBACK")
-	var busy int
-	if err := s.write.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&busy); err != nil || busy != BusyTimeoutMillis {
-		t.Fatalf("busy_timeout was not restored: %d %v", busy, err)
+	if busy := setting(t, s, s.write, "busy_timeout"); busy != BusyTimeoutMillis {
+		t.Fatalf("busy_timeout was not restored: %d", busy)
 	}
 	if err := s.ExecWithoutWaiting(ctx, "UPDATE settings SET value='x' WHERE key='none'"); err != nil {
 		t.Fatal(err)
@@ -313,7 +390,7 @@ func TestValuesFollowNodeSQLiteMapping(t *testing.T) {
 	if err := s.QueryRow(ctx, "SELECT 14, CAST(x'41ff42' AS TEXT), x'0102', NULL").Scan(&number, &text, &blob, &null); err != nil {
 		t.Fatal(err)
 	}
-	if number.JS() != 14.0 || text.JS() != "A\uFFFDB" || !null.IsNull() || null.Truthy() || !blob.Truthy() {
+	if number.JS() != 14.0 || text.JS() != "A\uFFFDB" || !null.IsNull() || null.Truthy() || !blob.Truthy() || !bytes.Equal(blob.JS().(jsjson.Uint8Array), []byte{1, 2}) {
 		t.Fatalf("got %#v %#v %#v %#v", number.JS(), text.JS(), blob.JS(), null.JS())
 	}
 	var tooLarge Value
@@ -372,5 +449,134 @@ func TestWritesAreSpacedByTheReleaseGap(t *testing.T) {
 		if gap := commits[i].Sub(commits[i-1]); gap < ReleaseGap {
 			t.Fatalf("writes %d and %d were %s apart", i, i+1, gap)
 		}
+	}
+}
+
+func TestAPanickingWriteRollsBackAndFreesTheWriter(t *testing.T) {
+	s, raw := openTest(t)
+	ctx := context.Background()
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("the panic did not reach the caller")
+			}
+		}()
+		_ = s.Write(ctx, func(tx *Tx) error {
+			if _, err := tx.Exec(ctx, "INSERT INTO settings (key, value) VALUES ('panicked', '1')"); err != nil {
+				return err
+			}
+			panic("handler bug")
+		})
+	}()
+	done := make(chan error, 1)
+	go func() {
+		done <- s.Write(ctx, func(tx *Tx) error {
+			_, err := tx.Exec(ctx, "INSERT INTO settings (key, value) VALUES ('after-panic', '1')")
+			return err
+		})
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the next write is still waiting for the writer connection")
+	}
+	var panicked, after int
+	if err := raw.QueryRow("SELECT (SELECT COUNT(*) FROM settings WHERE key='panicked'), (SELECT COUNT(*) FROM settings WHERE key='after-panic')").Scan(&panicked, &after); err != nil {
+		t.Fatal(err)
+	}
+	if panicked != 0 || after != 1 {
+		t.Fatalf("panicked row %d, later row %d", panicked, after)
+	}
+}
+
+func TestACancelledActivityTouchStillRestoresTheBusyTimeout(t *testing.T) {
+	s, _ := openTest(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	watch := observer(func(action sqlite.AuthorizerActionCode, first, second string) {
+		if action == sqlite.AuthPragma && first == "busy_timeout" && second == "0" {
+			cancel()
+		}
+	})
+	s.observed.Store(&watch)
+	err := s.ExecWithoutWaiting(ctx, "UPDATE settings SET value='x' WHERE key='none'")
+	s.observed.Store(nil)
+	if err == nil {
+		t.Fatal("the cancelled touch reported success")
+	}
+	if busy := setting(t, s, s.write, "busy_timeout"); busy != BusyTimeoutMillis {
+		t.Fatalf("the writer was left with busy_timeout=%d", busy)
+	}
+}
+
+func TestReadSeesOneSnapshot(t *testing.T) {
+	s, raw := openTest(t)
+	ctx := context.Background()
+	storetest.Exec(t, raw, "INSERT INTO settings (key, value) VALUES ('snapshot', 'before')")
+	var first, second string
+	err := s.Read(ctx, func(tx *ReadTx) error {
+		if err := tx.QueryRow(ctx, "SELECT value FROM settings WHERE key='snapshot'").Scan(&first); err != nil {
+			return err
+		}
+		storetest.Exec(t, raw, "UPDATE settings SET value='after' WHERE key='snapshot'")
+		return tx.QueryRow(ctx, "SELECT value FROM settings WHERE key='snapshot'").Scan(&second)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first != "before" || second != "before" {
+		t.Fatalf("one read transaction saw %q then %q", first, second)
+	}
+}
+
+func TestTheWriteQueueIsBounded(t *testing.T) {
+	path := storetest.NewDatabase(t)
+	s, err := OpenWith(path, Limits{WriteWait: 300 * time.Millisecond, WriteQueue: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	holding, releaseHolder := make(chan struct{}), make(chan struct{})
+	go s.Write(ctx, func(*Tx) error {
+		close(holding)
+		<-releaseHolder
+		return nil
+	})
+	<-holding
+	type outcome struct {
+		err    error
+		waited time.Duration
+	}
+	results := make(chan outcome, 3)
+	for range 3 {
+		go func() {
+			started := time.Now()
+			err := s.Write(ctx, func(*Tx) error { return nil })
+			results <- outcome{err, time.Since(started)}
+		}()
+	}
+	var quick, timedOut int
+	for range 3 {
+		result := <-results
+		if !errors.Is(result.err, ErrOverloaded) {
+			t.Fatalf("a queued write returned %v", result.err)
+		}
+		switch {
+		case result.waited < 100*time.Millisecond:
+			quick++
+		case result.waited >= 300*time.Millisecond && result.waited < 2*time.Second:
+			timedOut++
+		}
+	}
+	close(releaseHolder)
+	if quick != 1 || timedOut != 2 {
+		t.Fatalf("%d refused at once and %d after the wait; want 1 and 2", quick, timedOut)
+	}
+	time.Sleep(ReleaseGap)
+	if err := s.Write(ctx, func(*Tx) error { return nil }); err != nil {
+		t.Fatalf("the store did not recover: %v", err)
 	}
 }

@@ -28,7 +28,7 @@ func Number(value any) float64 {
 		return v
 	case string:
 		return stringToNumber(v)
-	case []byte:
+	case jsjson.Uint8Array:
 		return stringToNumber(blobText(v))
 	}
 	return math.NaN()
@@ -71,7 +71,7 @@ func parseRadix(digits string, base int) (float64, bool) {
 	return value, true
 }
 
-func blobText(blob []byte) string {
+func blobText(blob jsjson.Uint8Array) string {
 	parts := make([]string, len(blob))
 	for i, b := range blob {
 		parts[i] = strconv.Itoa(int(b))
@@ -101,7 +101,7 @@ func ParseColumn(value any) (any, error) {
 		return jsjson.Parse(v)
 	case float64:
 		return jsjson.Parse(jsjson.FormatNumber(v))
-	case []byte:
+	case jsjson.Uint8Array:
 		return jsjson.Parse(blobText(v))
 	}
 	return jsjson.Parse("")

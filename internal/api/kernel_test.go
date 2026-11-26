@@ -2,11 +2,14 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,10 +23,10 @@ func ownerAnswer(device string) string {
 
 func TestPathsAreClaimedExactlyAsNodeNormalisesThem(t *testing.T) {
 	f := newFixture(t)
-	for _, path := range []string{"/api/probe", "/api/probe/", "/api/probe?x=1"} {
+	for _, path := range []string{"/api/probe", "/api/probe/", "/api/probe?x=1", "/api/./probe", "/api/x/../probe", "/api/%2e/probe", "/api/x/%2E%2e/probe/."} {
 		f.do(call{path: path, cookie: signedIn(cookieToken)}).expect(t, 200, ownerAnswer(cookieToken))
 	}
-	for _, path := range []string{"/api/probe//", "/api//probe", "/api/prob%65", "/api/./probe", "/api/PROBE", "/apiprobe", "/probe", "/api/probe/x"} {
+	for _, path := range []string{"/api/probe//", "/api//probe", "/api/prob%65", "/api/PROBE", "/apiprobe", "/probe", "/api/probe/x"} {
 		if got := f.do(call{path: path, cookie: signedIn(cookieToken)}); got.status != http.StatusTeapot {
 			t.Errorf("%s was claimed: %d %s", path, got.status, got.body)
 		}
@@ -92,7 +95,9 @@ func TestCookieSessions(t *testing.T) {
 		"expired":                   {signedIn(expiredToken), 401, errorJSON(MessageSignIn)},
 		"first of two":              {signedIn(cookieToken) + "; " + signedIn(expiredToken), 200, ownerAnswer(cookieToken)},
 		"expired first":             {signedIn(expiredToken) + "; " + signedIn(cookieToken), 401, errorJSON(MessageSignIn)},
-		"among others with padding": {"theme=dark;\u00a0 " + signedIn(cookieToken) + " ;x=1", 200, ownerAnswer(cookieToken)},
+		"among others with padding": {"theme=dark;\t " + signedIn(cookieToken) + " ;x=1", 200, ownerAnswer(cookieToken)},
+		"Latin-1 no-break space":    {"theme=dark;\xa0" + signedIn(cookieToken), 200, ownerAnswer(cookieToken)},
+		"UTF-8 no-break space":      {"theme=dark;\xc2\xa0" + signedIn(cookieToken), 401, errorJSON(MessageSignIn)},
 		"name prefix only":          {"xlantern_device=" + cookieToken, 401, errorJSON(MessageSignIn)},
 		"no active profile":         {signedIn(choosyToken), 401, errorJSON(MessageChooseProfile)},
 		"disabled active profile":   {signedIn(hiddenToken), 403, errorJSON(MessageProfileGone)},
@@ -279,21 +284,113 @@ func TestTouchGrantSkipsQuietlyWhenAnotherWriterHoldsTheLock(t *testing.T) {
 	}
 }
 
-func TestCheckedProfileNoticesAProfileSwitch(t *testing.T) {
+func settingValue(t *testing.T, f *fixture, key string) any {
+	t.Helper()
+	var value any
+	err := f.raw.QueryRow("SELECT value FROM settings WHERE key=?", key).Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return value
+}
+
+func TestWritesAreAuthorisedInsideTheirTransaction(t *testing.T) {
+	cases := map[string]struct {
+		change []string
+		status int
+		body   string
+	}{
+		"selection cleared":                              {[]string{"UPDATE devices SET active_profile_id=NULL WHERE token=:device"}, 401, errorJSON(MessageChooseProfile)},
+		"selection switched":                             {[]string{"UPDATE devices SET active_profile_id='" + member + "' WHERE token=:device"}, 409, errorJSON(MessageProfileSwitched)},
+		"grant revoked":                                  {[]string{"DELETE FROM device_accounts WHERE device_token=:device"}, 403, errorJSON(MessageProfileGone)},
+		"grant expired":                                  {[]string{"UPDATE account_sessions SET expires_at=0 WHERE device_token=:device"}, 403, errorJSON(MessageProfileGone)},
+		"device signed out":                              {[]string{"DELETE FROM devices WHERE token=:device"}, 401, errorJSON(MessageChooseProfile)},
+		"profile disabled":                               {[]string{"UPDATE profiles SET disabled=1 WHERE id='" + owner + "'"}, 403, errorJSON(MessageProfileGone)},
+		"household disabled":                             {[]string{"UPDATE accounts SET disabled=1"}, 403, errorJSON(MessageProfileGone)},
+		"PIN set, selection cleared as Node does":        {[]string{"UPDATE profiles SET pin='scrypt:a:b' WHERE id='" + owner + "'", "UPDATE devices SET active_profile_id=NULL WHERE active_profile_id='" + owner + "'"}, 401, errorJSON(MessageChooseProfile)},
+		"profile row deleted under a dangling selection": {[]string{"PRAGMA foreign_keys=OFF", "DELETE FROM profiles WHERE id='" + owner + "'"}, 403, errorJSON(MessageProfileGone)},
+		"nothing changed":                                {nil, 200, `"written"`},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			var f *fixture
+			var called atomic.Bool
+			route := Route{Group: "write", Method: http.MethodPost, Path: "write", Handle: func(r *Request) (Response, error) {
+				if _, err := r.ReadJSON(); err != nil {
+					return Response{}, err
+				}
+				conn, err := f.raw.Conn(context.Background())
+				if err != nil {
+					return Response{}, err
+				}
+				for _, statement := range c.change {
+					statement = strings.ReplaceAll(statement, ":device", "'"+Digest(cookieToken)+"'")
+					if _, err := conn.ExecContext(context.Background(), statement); err != nil {
+						return Response{}, err
+					}
+				}
+				conn.Close()
+				err = r.Write(func(w *Writing) error {
+					called.Store(true)
+					_, err := w.Exec("INSERT INTO settings (key, value) VALUES ('written', ?)", w.Profile.ID)
+					return err
+				})
+				if err != nil {
+					return Response{}, err
+				}
+				return JSON("written"), nil
+			}}
+			f = newFixture(t, route)
+			f.do(call{method: "POST", path: "/api/write", cookie: signedIn(cookieToken), headers: mutation(nil)}).expect(t, c.status, c.body)
+			wrote := settingValue(t, f, "written")
+			if c.status == 200 {
+				if wrote != owner || !called.Load() {
+					t.Fatalf("the write did not happen: %v", wrote)
+				}
+				return
+			}
+			if wrote != nil || called.Load() {
+				t.Fatalf("the handler ran or the row was written after the change: %v", wrote)
+			}
+		})
+	}
+}
+
+func TestReadsSeeOneSnapshotFromActorToLastQuery(t *testing.T) {
 	var f *fixture
-	switched := Route{Group: "switch", Method: http.MethodPost, Path: "switch", Handle: func(r *Request) (Response, error) {
-		if _, err := r.ReadJSON(); err != nil {
+	var before, after int
+	route := Route{Group: "read", Method: http.MethodGet, Path: "read", Handle: func(r *Request) (Response, error) {
+		if r.HTTP.URL.Query().Get("change") == "before" {
+			f.exec("UPDATE devices SET active_profile_id=NULL WHERE token=?", Digest(cookieToken))
+		}
+		err := r.Read(func(s *Scope) error {
+			if _, err := s.RequireManager(); err != nil {
+				return err
+			}
+			if err := s.QueryRow("SELECT COUNT(*) FROM identity_events").Scan(&before); err != nil {
+				return err
+			}
+			f.exec("UPDATE profiles SET pin='scrypt:a:b' WHERE id=?", owner)
+			f.exec("UPDATE devices SET active_profile_id=NULL WHERE active_profile_id=?", owner)
+			f.exec("INSERT INTO identity_events VALUES ('pin-changed', ?, ?, 'profile-protected', ?, '{}', 1)", household, owner, owner)
+			if _, err := s.RequireManager(); err != nil {
+				return err
+			}
+			return s.QueryRow("SELECT COUNT(*) FROM identity_events").Scan(&after)
+		})
+		if err != nil {
 			return Response{}, err
 		}
-		f.exec("UPDATE devices SET active_profile_id=? WHERE token=?", member, Digest(cookieToken))
-		if _, err := r.CheckedProfile(); err != nil {
-			return Response{}, err
-		}
-		return JSON(true), nil
+		return JSON([]int{before, after}), nil
 	}}
-	f = newFixture(t, switched)
-	f.do(call{method: "POST", path: "/api/switch", cookie: signedIn(cookieToken), headers: mutation(nil)}).expect(t, 409, errorJSON(MessageProfileSwitched))
-	f.do(call{method: "POST", path: "/api/switch", cookie: signedIn(cookieToken), headers: mutation(nil)}).expect(t, 200, "true")
+	f = newFixture(t, route)
+	f.do(call{path: "/api/read", cookie: signedIn(cookieToken)}).expect(t, 200, "[0,0]")
+	f.do(call{path: "/api/read", cookie: signedIn(cookieToken)}).expect(t, 401, errorJSON(MessageChooseProfile))
+	f.exec("UPDATE devices SET active_profile_id=? WHERE token=?", owner, Digest(cookieToken))
+	f.do(call{path: "/api/read?change=before", cookie: signedIn(cookieToken)}).expect(t, 401, errorJSON(MessageChooseProfile))
 }
 
 func TestBodyReader(t *testing.T) {
@@ -420,5 +517,88 @@ func TestGroupsWhoseTablesNodeHasNotCreatedAreProxied(t *testing.T) {
 	}
 	if strings.Join(router.Enabled(), ",") != "probe,body" {
 		t.Fatalf("enabled %v", router.Enabled())
+	}
+}
+
+func TestAFullWriteQueueAnswers503WithoutTouchingSQLite(t *testing.T) {
+	f := newFixture(t)
+	limited, err := store.OpenWith(f.store.Path(), store.Limits{WriteWait: 300 * time.Millisecond, WriteQueue: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer limited.Close()
+	holding, releaseHolder := make(chan struct{}), make(chan struct{})
+	var holderStarted atomic.Bool
+	route := Route{Group: "queue", Method: http.MethodPost, Path: "queue", Handle: func(r *Request) (Response, error) {
+		err := r.Write(func(w *Writing) error {
+			if holderStarted.CompareAndSwap(false, true) {
+				close(holding)
+				<-releaseHolder
+			}
+			return nil
+		})
+		if err != nil {
+			return Response{}, err
+		}
+		return JSON(true), nil
+	}}
+	kernel := NewKernel(Options{Store: limited, Logger: f.kernel.logger, Clock: f.kernel.clock, Origin: f.kernel.origin})
+	router, _, err := NewRouter(t.Context(), kernel, []Route{route}, Selection{All: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handler, _ := router.Claim(r)
+		handler.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	post := func() (*http.Response, string) {
+		request, _ := http.NewRequest(http.MethodPost, server.URL+"/api/queue", nil)
+		request.Header.Set("Cookie", signedIn(cookieToken))
+		request.Header.Set("X-Lantern-Request", "1")
+		response, err := http.DefaultTransport.RoundTrip(request)
+		if err != nil {
+			t.Error(err)
+			return nil, ""
+		}
+		defer response.Body.Close()
+		body, _ := io.ReadAll(response.Body)
+		return response, string(body)
+	}
+	holderDone := make(chan int, 1)
+	go func() {
+		response, _ := post()
+		holderDone <- response.StatusCode
+	}()
+	<-holding
+	type reply struct {
+		response *http.Response
+		body     string
+		waited   time.Duration
+	}
+	replies := make(chan reply, 2)
+	for range 2 {
+		go func() {
+			started := time.Now()
+			response, body := post()
+			replies <- reply{response, body, time.Since(started)}
+		}()
+	}
+	var quick, waited int
+	for range 2 {
+		got := <-replies
+		if got.response.StatusCode != 503 || got.body != errorJSON(MessageBusy) ||
+			got.response.Header.Get("Retry-After") != "1" || got.response.Header.Get("Cache-Control") != "no-store" {
+			t.Fatalf("got %d %v %s", got.response.StatusCode, got.response.Header, got.body)
+		}
+		if got.waited < 200*time.Millisecond {
+			quick++
+		} else {
+			waited++
+		}
+	}
+	close(releaseHolder)
+	if status := <-holderDone; status != 200 || quick != 1 || waited != 1 {
+		t.Fatalf("holder %d, refused at once %d, after waiting %d", status, quick, waited)
 	}
 }

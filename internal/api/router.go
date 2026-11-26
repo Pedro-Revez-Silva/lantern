@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"lantern/internal/nodepath"
 	"lantern/internal/store"
 )
 
@@ -115,11 +116,10 @@ func (rt *Router) Enabled() []string {
 }
 
 func (rt *Router) Claim(r *http.Request) (http.Handler, bool) {
-	path, ok := strings.CutPrefix(r.URL.EscapedPath(), "/api/")
+	path, ok := nodepath.APIPath(nodepath.Pathname(r))
 	if !ok {
 		return nil, false
 	}
-	path = strings.TrimSuffix(path, "/")
 	handler, ok := rt.routes[r.Method+" "+path]
 	return handler, ok
 }

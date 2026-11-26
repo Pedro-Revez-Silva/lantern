@@ -17,7 +17,7 @@ func header(r *http.Request, name string) (string, bool) {
 	if strings.EqualFold(name, "Cookie") {
 		separator = "; "
 	}
-	return strings.Join(values, separator), true
+	return latin1(strings.Join(values, separator)), true
 }
 
 func cookie(r *http.Request, name string) (string, bool) {

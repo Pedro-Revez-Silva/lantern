@@ -5,6 +5,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"lantern/internal/jsjson"
 	"lantern/internal/jsstring"
 )
 
@@ -28,7 +29,7 @@ func (v *Value) Scan(source any) error {
 	case string:
 		v.js = nodeText(value)
 	case []byte:
-		v.js = append([]byte(nil), value...)
+		v.js = jsjson.Uint8Array(append([]byte(nil), value...))
 	case time.Time:
 		return fmt.Errorf("store: a column with a DATE, DATETIME or TIMESTAMP declared type reached the driver's time conversion")
 	default:

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"io"
 	"net/http"
@@ -24,31 +25,77 @@ func (r *Request) Context() context.Context {
 	return r.HTTP.Context()
 }
 
-func (r *Request) Store() *store.Store {
-	return r.kernel.store
-}
-
 func (r *Request) Now() int64 {
 	return r.kernel.now()
 }
 
-func (r *Request) Demo() bool {
-	return r.kernel.demo
-}
-
-func (r *Request) CheckedProfile() (Profile, error) {
-	fresh, err := r.kernel.active(r.Context(), r.Device)
-	if err != nil {
-		return Profile{}, err
-	}
-	if fresh.ID != r.Profile.ID {
-		return Profile{}, Fail(409, MessageProfileSwitched)
-	}
-	return fresh, nil
-}
-
 func (r *Request) RateLimit(key string, maximum int) error {
 	return r.kernel.limits.Hit(key, maximum)
+}
+
+type Scope struct {
+	Device  string
+	Profile Profile
+	ctx     context.Context
+	q       store.Querier
+	kernel  *Kernel
+}
+
+func (s *Scope) Context() context.Context {
+	return s.ctx
+}
+
+func (s *Scope) Now() int64 {
+	return s.kernel.now()
+}
+
+func (s *Scope) QueryRow(query string, args ...any) store.Row {
+	return s.q.QueryRow(s.ctx, query, args...)
+}
+
+func (s *Scope) Query(query string, args ...any) (*sql.Rows, error) {
+	return s.q.Query(s.ctx, query, args...)
+}
+
+type Writing struct {
+	Scope
+	tx *store.Tx
+}
+
+func (w *Writing) Exec(query string, args ...any) (sql.Result, error) {
+	return w.tx.Exec(w.ctx, query, args...)
+}
+
+func (r *Request) Read(work func(*Scope) error) error {
+	ctx := r.Context()
+	return r.kernel.store.Read(ctx, func(tx *store.ReadTx) error {
+		device, current, err := r.kernel.resolve(ctx, tx, r.HTTP)
+		if err != nil {
+			return err
+		}
+		if err := expectProfile(r.HTTP, current); err != nil {
+			return err
+		}
+		return work(&Scope{Device: device, Profile: current, ctx: ctx, q: tx, kernel: r.kernel})
+	})
+}
+
+func (r *Request) Write(work func(*Writing) error) error {
+	ctx := r.Context()
+	err := r.kernel.store.Write(ctx, func(tx *store.Tx) error {
+		fresh, err := r.kernel.active(ctx, tx, r.Device)
+		if err != nil {
+			return err
+		}
+		if fresh.ID != r.Profile.ID {
+			return Fail(409, MessageProfileSwitched)
+		}
+		return work(&Writing{Scope: Scope{Device: r.Device, Profile: fresh, ctx: ctx, q: tx, kernel: r.kernel}, tx: tx})
+	})
+	if errors.Is(err, store.ErrOverloaded) {
+		return &Error{Status: http.StatusServiceUnavailable, Message: MessageBusy, RetryAfter: 1}
+	}
+	return err
 }
 
 func (r *Request) ReadJSON() (any, error) {

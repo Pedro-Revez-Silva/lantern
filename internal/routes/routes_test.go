@@ -6,11 +6,15 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"lantern/internal/api"
+	"lantern/internal/config"
+	"lantern/internal/frontdoor"
 	"lantern/internal/origin"
 	"lantern/internal/store"
 	"lantern/internal/store/storetest"
@@ -26,6 +30,7 @@ type fixture struct {
 	t      *testing.T
 	raw    *sql.DB
 	server *httptest.Server
+	router *api.Router
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -90,6 +95,7 @@ func newFixture(t *testing.T) *fixture {
 	if err != nil || len(disabled) != 0 {
 		t.Fatal(err, disabled)
 	}
+	f.router = router
 	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		handler, ok := router.Claim(r)
 		if !ok {
@@ -202,21 +208,74 @@ func TestInvalidPreferencesAreRefusedWithoutAWrite(t *testing.T) {
 func TestHouseholdAccessForTheManager(t *testing.T) {
 	f := newFixture(t)
 	status, body := f.send("GET", "/api/household", ownerToken, "")
-	want := `{"account":{"id":"home","name":"Home","username":"owner","isAdmin":true,"canRequest":true,"canRecord":true,"ageLimit":16},` +
-		`"profiles":[` +
-		`{"id":"owner","accountId":"home","accountName":"Home","name":"Owner","avatar":"amber","ageLimit":16,"canRequest":true,"canRecord":true,"locked":true,"isManager":true,"configuredAgeLimit":null,"configuredCanRequest":true,"configuredCanRecord":true,"disabled":false},` +
-		`{"id":"member","accountId":"home","accountName":"Home","name":"Member","avatar":"teal","ageLimit":12,"canRequest":false,"canRecord":true,"locked":false,"isManager":false,"configuredAgeLimit":12,"configuredCanRequest":false,"configuredCanRecord":true,"disabled":false},` +
-		`{"id":"retired","accountId":"home","accountName":"Home","name":"Retired","avatar":"rose","ageLimit":16,"canRequest":true,"canRecord":true,"locked":false,"isManager":false,"configuredAgeLimit":18,"configuredCanRequest":true,"configuredCanRecord":true,"disabled":true}],` +
-		`"devices":[` +
-		`{"id":"session-member","label":"Device member","current":false,"createdAt":1794999999999,"lastSeenAt":1794999999991,"expiresAt":1795003600000},` +
-		`{"id":"session-owner","label":"Device owner","current":true,"createdAt":1795000000000,"lastSeenAt":1794999999990,"expiresAt":1795003600000}],` +
-		`"events":[{"id":"event-2","kind":"profile-edited","subjectId":"member","at":1794999999999,"detail":{"2":"two","b":1,"a":[1.5,1e+21]}},` +
-		`{"id":"event-1","kind":"profile-edited","subjectId":"member","at":1794999999995,"detail":{}}]}`
-	expect(t, status, body, 200, want)
+	expect(t, status, body, 200, householdWant)
 }
+
+func TestABlobLabelSerialisesAsNodesUint8Array(t *testing.T) {
+	f := newFixture(t)
+	storetest.Exec(t, f.raw, "UPDATE account_sessions SET label=x'41ff' WHERE id='session-member'")
+	status, body := f.send("GET", "/api/household", ownerToken, "")
+	expect(t, status, body, 200, strings.Replace(householdWant, `"label":"Device member"`, `"label":{"0":65,"1":255}`, 1))
+}
+
+var householdWant = `{"account":{"id":"home","name":"Home","username":"owner","isAdmin":true,"canRequest":true,"canRecord":true,"ageLimit":16},` +
+	`"profiles":[` +
+	`{"id":"owner","accountId":"home","accountName":"Home","name":"Owner","avatar":"amber","ageLimit":16,"canRequest":true,"canRecord":true,"locked":true,"isManager":true,"configuredAgeLimit":null,"configuredCanRequest":true,"configuredCanRecord":true,"disabled":false},` +
+	`{"id":"member","accountId":"home","accountName":"Home","name":"Member","avatar":"teal","ageLimit":12,"canRequest":false,"canRecord":true,"locked":false,"isManager":false,"configuredAgeLimit":12,"configuredCanRequest":false,"configuredCanRecord":true,"disabled":false},` +
+	`{"id":"retired","accountId":"home","accountName":"Home","name":"Retired","avatar":"rose","ageLimit":16,"canRequest":true,"canRecord":true,"locked":false,"isManager":false,"configuredAgeLimit":18,"configuredCanRequest":true,"configuredCanRecord":true,"disabled":true}],` +
+	`"devices":[` +
+	`{"id":"session-member","label":"Device member","current":false,"createdAt":1794999999999,"lastSeenAt":1794999999991,"expiresAt":1795003600000},` +
+	`{"id":"session-owner","label":"Device owner","current":true,"createdAt":1795000000000,"lastSeenAt":1794999999990,"expiresAt":1795003600000}],` +
+	`"events":[{"id":"event-2","kind":"profile-edited","subjectId":"member","at":1794999999999,"detail":{"2":"two","b":1,"a":[1.5,1e+21]}},` +
+	`{"id":"event-1","kind":"profile-edited","subjectId":"member","at":1794999999995,"detail":{}}]}`
 
 func TestHouseholdAccessNeedsTheManager(t *testing.T) {
 	f := newFixture(t)
 	status, body := f.send("GET", "/api/household", memberToken, "")
 	expect(t, status, body, 403, `{"error":"This action requires the household owner."}`)
+}
+
+func TestDotSegmentAliasesOfNativeRoutesNeverReachNode(t *testing.T) {
+	f := newFixture(t)
+	var reached atomic.Int64
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached.Add(1)
+		w.WriteHeader(http.StatusTeapot)
+	}))
+	defer upstream.Close()
+	target, _ := url.Parse(upstream.URL)
+	front := httptest.NewServer(frontdoor.New(frontdoor.Options{
+		Config: config.Config{Listen: "127.0.0.1:0", Upstream: target, MaxBodyBytes: 1 << 20},
+		Native: f.router,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}))
+	defer front.Close()
+	paths := []string{"/api/./preferences", "/api/x/../preferences", "/api/%2e/preferences", "/api/%2E%2e/api/preferences", "/api/preferences/.", "/x/../api/preferences"}
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		for _, path := range paths {
+			var body io.Reader
+			if method == http.MethodPost {
+				body = strings.NewReader(`{"audioRole":"main"}`)
+			}
+			request, err := http.NewRequest(method, front.URL+path, body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request.URL.Opaque = path
+			request.Header.Set("Cookie", "lantern_device="+ownerToken)
+			request.Header.Set("X-Lantern-Request", "1")
+			response, err := http.DefaultTransport.RoundTrip(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			payload, _ := io.ReadAll(response.Body)
+			response.Body.Close()
+			if response.StatusCode != 200 {
+				t.Errorf("%s %s: %d %s", method, path, response.StatusCode, payload)
+			}
+		}
+	}
+	if reached.Load() != 0 {
+		t.Fatalf("%d aliases of a native route reached Node", reached.Load())
+	}
 }
