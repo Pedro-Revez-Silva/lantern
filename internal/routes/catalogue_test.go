@@ -205,3 +205,16 @@ func TestOneUnreadableTitleFailsTheWholeCatalogueLikeNode(t *testing.T) {
 		}
 	}
 }
+
+func TestLanternOrdersTitlesTiedOnYearAndNameByRowid(t *testing.T) {
+	f := newFixture(t)
+	for _, id := range []string{"tie-z", "tie-a", "tie-m"} {
+		storetest.Exec(t, f.raw, "INSERT INTO titles (id, name, year, age_rating) VALUES (?, 'Same Name', 2020, 10)", id)
+	}
+	for _, query := range []string{"", "?sort=name", "?sort=oldest"} {
+		page := decode[cataloguePage](t, f, "/api/catalogue/page"+query, ownerToken)
+		if ids := pageIDs(page); !slices.Equal(ids, []string{"tie-z", "tie-a", "tie-m"}) {
+			t.Errorf("%q: %v, want insertion (rowid) order", query, ids)
+		}
+	}
+}
