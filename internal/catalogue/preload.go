@@ -385,3 +385,34 @@ func (m *Model) fullRow(row media.Row) (media.Row, error) {
 	}
 	return found, nil
 }
+
+func (m *Model) Prepare(ids []string) {
+	m.prepare(ids)
+}
+
+func (m *Model) Rows(query string, args ...any) ([]media.Row, error) {
+	return m.all(query, args...)
+}
+
+func (m *Model) TitlesOf(rows []media.Row) ([]*Title, error) {
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if id, ok := row["id"].Text(); ok {
+			ids = append(ids, id)
+		}
+	}
+	m.prepare(ids)
+	titles := []*Title{}
+	for _, row := range rows {
+		title, err := m.Title(row)
+		if err != nil {
+			return nil, err
+		}
+		titles = append(titles, title)
+	}
+	return titles, nil
+}
+
+func (m *Model) Restricted() (bool, []string) {
+	return m.restricted, m.allowedList()
+}

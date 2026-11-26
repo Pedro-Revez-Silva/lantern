@@ -78,5 +78,10 @@ func All(env nodeenv.Options) []api.Route {
 		{Group: "tv-pairing", Method: http.MethodGet, Path: "tv-pairing/status", Access: api.OpenAccess, Tables: tvPairingTables, Handle: pairingStatus},
 		{Group: "tv-pairing", Method: http.MethodPost, Path: "tv-pairing/approve", Tables: tvPairingTables, Handle: approvePairing},
 		{Group: "tv-pairing", Method: http.MethodPost, Path: "tv-devices/disconnect", Access: api.DeviceAccess, Tables: tvPairingTables, Handle: disconnectTV},
-	}, catalogue.routes(env)...)
+	}, personalRoutes(env, catalogue.routes(env))...)
+}
+
+func personalRoutes(env nodeenv.Options, routes []api.Route) []api.Route {
+	routes = append(routes, collectionRoutes{media: env.Media}.routes(env)...)
+	return routes
 }
