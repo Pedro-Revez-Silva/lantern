@@ -439,26 +439,42 @@ func (m *Model) candidates(filters Filters) ([]*candidate, error) {
 		}
 		out = kept
 	}
-	sortCandidates(out, filters["sort"])
+	sortCandidates(out, filters["sort"], m.names)
 	return out, nil
 }
 
-func yearDifference(a, b *candidate) float64 {
-	return api.Number(js(a.row, "year")) - api.Number(js(b.row, "year"))
+type sortable struct {
+	c    *candidate
+	year float64
+	name sortName
 }
 
-func sortCandidates(list []*candidate, mode string) {
-	slices.SortStableFunc(list, func(a, b *candidate) int {
+func compareSortNames(a, b sortName) int {
+	if order := compareUnitSlices(a.key, b.key); order != 0 {
+		return order
+	}
+	return compareUnits(a.name, b.name)
+}
+
+func sortCandidates(list []*candidate, mode string, names nameKeys) {
+	items := make([]sortable, len(list))
+	for i, c := range list {
+		items[i] = sortable{c: c, year: api.Number(js(c.row, "year"))}
+		if mode != "oldest" {
+			items[i].name = names.of(api.JSString(js(c.row, "name")))
+		}
+	}
+	slices.SortStableFunc(items, func(a, b sortable) int {
 		var order float64
 		switch mode {
 		case "name":
-			order = float64(CompareNames(api.JSString(js(a.row, "name")), api.JSString(js(b.row, "name"))))
+			order = float64(compareSortNames(a.name, b.name))
 		case "oldest":
-			order = yearDifference(a, b)
+			order = a.year - b.year
 		default:
-			order = -yearDifference(a, b)
+			order = b.year - a.year
 			if order == 0 || math.IsNaN(order) {
-				order = float64(CompareNames(api.JSString(js(a.row, "name")), api.JSString(js(b.row, "name"))))
+				order = float64(compareSortNames(a.name, b.name))
 			}
 		}
 		switch {
@@ -469,6 +485,9 @@ func sortCandidates(list []*candidate, mode string) {
 		}
 		return 0
 	})
+	for i, item := range items {
+		list[i] = item.c
+	}
 }
 
 func (m *Model) oneCardPerIdentity(rows []media.Row, owned, requested map[any]bool) ([]media.Row, error) {
@@ -557,7 +576,7 @@ func (m *Model) oneCardPerIdentity(rows []media.Row, owned, requested map[any]bo
 		if d := yearOf(b) - yearOf(a); d != 0 && !math.IsNaN(d) {
 			return d
 		}
-		if d := CompareNames(api.JSString(js(a.row, "name")), api.JSString(js(b.row, "name"))); d != 0 {
+		if d := m.names.compare(api.JSString(js(a.row, "name")), api.JSString(js(b.row, "name"))); d != 0 {
 			return float64(d)
 		}
 		return float64(compareUnits(api.JSString(js(a.row, "id")), api.JSString(js(b.row, "id"))))

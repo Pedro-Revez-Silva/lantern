@@ -42,6 +42,7 @@ type Model struct {
 	consolidated map[string]bool
 	tables       map[string]bool
 	load         *preload
+	names        nameKeys
 }
 
 func NewModel(s *api.Scope, options media.Options) (*Model, error) {
@@ -50,7 +51,7 @@ func NewModel(s *api.Scope, options media.Options) (*Model, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &Model{db: counter, media: media.NewResolver(options, counter), profile: s.Profile, restricted: restricted, allowed: map[string]bool{}, tables: map[string]bool{}, load: newPreload()}
+	m := &Model{db: counter, media: media.NewResolver(options, counter), profile: s.Profile, restricted: restricted, allowed: map[string]bool{}, tables: map[string]bool{}, load: newPreload(), names: nameKeys{}}
 	for _, library := range allowed {
 		m.allowed[library] = true
 	}
