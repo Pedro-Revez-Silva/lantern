@@ -69,20 +69,18 @@ func TestChangingThePasswordRevokesOtherDevicesAndRotatesThisOne(t *testing.T) {
 	}
 }
 
-func TestHouseholdManagementStaysWithNodeWhileTheJellyfinCompatibleAPIIsOn(t *testing.T) {
-	for _, enabled := range []string{"on", "true", "anything"} {
-		env := nodeenv.Options{Compat: nodeenv.Compat{Defined: true, Enabled: enabled}}
-		for _, route := range All(env) {
-			if route.Group == manageFamily.Group && route.Withheld != compatWithheld {
-				t.Fatalf("%s %s stays native with LANTERN_JELLYFIN_COMPAT=%s", route.Method, route.Path, enabled)
+func TestHouseholdManagementStaysNativeWhileTheJellyfinCompatibleAPIIsOn(t *testing.T) {
+	reason := "Node chooses the Jellyfin sign-in profile and re-reads an API key's grant inside their write transactions, and lanternd always ships with that Node, so a Go PIN change or revocation can no longer be lost to them"
+	for _, compat := range []nodeenv.Compat{{}, {Defined: true}, {Defined: true, Enabled: "on"}, {Defined: true, Enabled: "true"}, {Defined: true, Enabled: "off"}} {
+		for _, route := range All(nodeenv.Options{Compat: compat}) {
+			if route.Group == manageFamily.Group && route.Withheld != "" {
+				t.Fatalf("%s %s is withheld with %+v (%q); it should stay native: %s", route.Method, route.Path, compat, route.Withheld, reason)
 			}
 		}
 	}
-	for _, off := range []nodeenv.Compat{{}, {Defined: true, Enabled: "off"}, {Defined: true, Enabled: "false"}, {Defined: true}} {
-		for _, route := range All(nodeenv.Options{Compat: off}) {
-			if route.Group == manageFamily.Group && route.Withheld != "" {
-				t.Fatalf("household management withheld with %+v", off)
-			}
+	for _, route := range All(nodeenv.Options{SingleSignOnDefined: true, Compat: nodeenv.Compat{Defined: true, Enabled: "on"}}) {
+		if route.Group == manageFamily.Group && route.Withheld != singleSignOnWithheld {
+			t.Fatalf("%s %s stays native with single sign-on configured", route.Method, route.Path)
 		}
 	}
 }

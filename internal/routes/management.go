@@ -31,7 +31,6 @@ const (
 	messageHouseholdGone     = "Household unavailable."
 	messageOwnPassword       = "Use Change password for your own household."
 	profileLimit             = 12
-	compatWithheld           = "the Jellyfin-compatible API is enabled, and its sign-in and API-key renewal read profiles and grants outside their transactions"
 )
 
 var managementTables = append(append([]store.Table{}, identityTables...), store.Table{Name: "request_policies", Columns: []string{"account_id", "requires_approval"}})
