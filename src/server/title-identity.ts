@@ -1,4 +1,5 @@
 import type { Store } from './store.ts'
+import { compareNames } from './name-order.ts'
 
 type Row = Record<string, any>
 
@@ -34,12 +35,16 @@ export function exactIdentities(store: Store) {
 
 export type IdentityRank = { row: Row; owned: boolean; requested: boolean }
 
-export function preferredTitle(a: IdentityRank, b: IdentityRank) {
+export function preferredTitle(
+  a: IdentityRank,
+  b: IdentityRank,
+  names: (a: string, b: string) => number = (x, y) => x.localeCompare(y),
+) {
   return (
     Number(b.owned) - Number(a.owned) ||
     Number(b.requested) - Number(a.requested) ||
     Number(b.row.year ?? 0) - Number(a.row.year ?? 0) ||
-    String(a.row.name).localeCompare(String(b.row.name)) ||
+    names(String(a.row.name), String(b.row.name)) ||
     String(a.row.id).localeCompare(String(b.row.id))
   )
 }
@@ -64,7 +69,7 @@ export function oneCardPerIdentity(
     const rank = { row, owned: owned.has(row.id), requested: requested.has(row.id) }
     const group = root(String(row.id))
     const current = best.get(group)
-    if (!current || preferredTitle(rank, current) < 0) best.set(group, rank)
+    if (!current || preferredTitle(rank, current, compareNames) < 0) best.set(group, rank)
   }
   const kept = new Set([...best.values()].map((rank) => rank.row.id))
   return rows.filter((row) => kept.has(row.id))

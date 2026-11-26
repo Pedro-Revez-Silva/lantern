@@ -52,6 +52,7 @@ import {
   releaseImportHoldOnApproval,
 } from './request-import-holds.ts'
 import { exactIdentities, oneCardPerIdentity } from './title-identity.ts'
+import { compareNames } from './name-order.ts'
 import { arrRequestStage } from './arr-fence.ts'
 
 export function profileDto(row: Row): Profile {
@@ -822,10 +823,10 @@ function catalogueCandidates(
     )
     .sort((a, b) =>
       filters.sort === 'name'
-        ? a.name.localeCompare(b.name)
+        ? compareNames(a.name, b.name)
         : filters.sort === 'oldest'
           ? a.year - b.year
-          : b.year - a.year || a.name.localeCompare(b.name),
+          : b.year - a.year || compareNames(a.name, b.name),
     )
 }
 
