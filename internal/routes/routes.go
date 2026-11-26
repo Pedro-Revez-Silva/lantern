@@ -11,5 +11,6 @@ func All() []api.Route {
 		{Group: "preferences", Method: http.MethodGet, Path: "preferences", Tables: preferenceTables, Handle: readPreferences},
 		{Group: "preferences", Method: http.MethodPost, Path: "preferences", Tables: preferenceTables, Handle: savePreferences},
 		{Group: "household", Method: http.MethodGet, Path: "household", Tables: householdTables, Handle: household},
+		{Group: "history", Method: http.MethodGet, Path: "history", Tables: historyTables, Handle: viewingHistory},
 	}
 }
