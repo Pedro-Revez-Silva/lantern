@@ -1,0 +1,98 @@
+package api
+
+import (
+	"context"
+	"crypto/subtle"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"golang.org/x/crypto/scrypt"
+
+	"lantern/internal/jsstring"
+)
+
+type HashLimits struct {
+	Concurrent int
+	Queue      int
+	Wait       time.Duration
+}
+
+var DefaultHashLimits = HashLimits{Concurrent: 4, Queue: 64, Wait: 5 * time.Second}
+
+type hasher struct {
+	limits  HashLimits
+	slots   chan struct{}
+	waiting atomic.Int64
+	derive  func(password, salt []byte) ([]byte, error)
+}
+
+func newHasher(limits HashLimits) *hasher {
+	if limits.Concurrent < 1 || limits.Queue < 1 || limits.Wait <= 0 {
+		limits = DefaultHashLimits
+	}
+	return &hasher{limits: limits, slots: make(chan struct{}, limits.Concurrent), derive: deriveScrypt}
+}
+
+func deriveScrypt(password, salt []byte) ([]byte, error) {
+	return scrypt.Key(password, salt, 16384, 8, 1, 64)
+}
+
+func busy() error {
+	return &Error{Status: 503, Message: MessageBusy, RetryAfter: 1}
+}
+
+func (h *hasher) acquire(ctx context.Context) error {
+	select {
+	case h.slots <- struct{}{}:
+		return nil
+	default:
+	}
+	if h.waiting.Add(1) > int64(h.limits.Queue) {
+		h.waiting.Add(-1)
+		return busy()
+	}
+	defer h.waiting.Add(-1)
+	timer := time.NewTimer(h.limits.Wait)
+	defer timer.Stop()
+	select {
+	case h.slots <- struct{}{}:
+		return nil
+	case <-timer.C:
+		return busy()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (h *hasher) verify(ctx context.Context, secret, encoded string) (bool, error) {
+	parts := strings.Split(encoded, ":")
+	if parts[0] != "scrypt" || len(parts) < 3 || parts[1] == "" || parts[2] == "" {
+		return false, nil
+	}
+	if err := h.acquire(ctx); err != nil {
+		return false, err
+	}
+	defer func() { <-h.slots }()
+	actual, err := h.derive([]byte(jsstring.WellFormed(secret)), []byte(parts[1]))
+	if err != nil {
+		return false, err
+	}
+	expected := nodeHex(parts[2])
+	return len(expected) == len(actual) && subtle.ConstantTimeCompare(expected, actual) == 1, nil
+}
+
+func nodeHex(text string) []byte {
+	decoded := make([]byte, 0, len(text)/2)
+	for i := 0; i+1 < len(text); i += 2 {
+		if !isHex(text[i]) || !isHex(text[i+1]) {
+			break
+		}
+		decoded = append(decoded, unhex(text[i])<<4|unhex(text[i+1]))
+	}
+	return decoded
+}
+
+func (r *Request) VerifySecret(secret, encoded string) (bool, error) {
+	return r.kernel.hasher.verify(r.Context(), secret, encoded)
+}

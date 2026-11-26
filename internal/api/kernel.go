@@ -22,6 +22,7 @@ type Options struct {
 	Logger                  *slog.Logger
 	Clock                   func() time.Time
 	Origin                  func(*http.Request) origin.Origin
+	Hashes                  HashLimits
 }
 
 type Kernel struct {
@@ -33,6 +34,7 @@ type Kernel struct {
 	clock                   func() time.Time
 	origin                  func(*http.Request) origin.Origin
 	limits                  *RateLimiter
+	hasher                  *hasher
 }
 
 func NewKernel(options Options) *Kernel {
@@ -53,6 +55,7 @@ func NewKernel(options Options) *Kernel {
 		clock:                   clock,
 		origin:                  options.Origin,
 		limits:                  NewRateLimiter(clock),
+		hasher:                  newHasher(options.Hashes),
 	}
 }
 

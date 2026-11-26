@@ -179,3 +179,17 @@ func whitespace(r rune) bool {
 	}
 	return r >= 0x2000 && r <= 0x200A
 }
+
+func WellFormed(s string) string {
+	var out strings.Builder
+	out.Grow(len(s))
+	for i := 0; i < len(s); {
+		r, size := DecodeRune(s[i:])
+		if r >= 0xD800 && r <= 0xDFFF {
+			r = replacement
+		}
+		out.WriteRune(r)
+		i += size
+	}
+	return out.String()
+}

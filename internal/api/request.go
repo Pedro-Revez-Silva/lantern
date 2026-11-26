@@ -103,7 +103,7 @@ func (r *Request) Write(work func(*Writing) error) error {
 		return work(&Writing{Scope: Scope{Device: r.Device, Profile: fresh, ctx: ctx, q: tx, kernel: r.kernel}, tx: tx})
 	})
 	if errors.Is(err, store.ErrOverloaded) || errors.Is(err, store.ErrLocked) {
-		return &Error{Status: http.StatusServiceUnavailable, Message: MessageBusy, RetryAfter: 1}
+		return busy()
 	}
 	return err
 }

@@ -25,6 +25,7 @@ const (
 	DefaultMaxRequestsPerClient = 96
 	DefaultWriteWaitMs          = 5000
 	DefaultWriteQueue           = 64
+	DefaultNativeHashes         = 4
 )
 
 type Config struct {
@@ -40,6 +41,7 @@ type Config struct {
 
 	WriteWait  time.Duration
 	WriteQueue int
+	Hashes     int
 
 	NativeRoutes NativeRoutes
 	Database     string
@@ -114,6 +116,10 @@ func LoadWith(lookup func(string) string, resolve Resolver) (Config, error) {
 	})
 	read("LANTERN_NATIVE_WRITE_QUEUE", strconv.Itoa(DefaultWriteQueue), func(v string) (err error) {
 		cfg.WriteQueue, err = boundedCount(v, "waiting writes", 1, 4096)
+		return err
+	})
+	read("LANTERN_NATIVE_HASHES", strconv.Itoa(DefaultNativeHashes), func(v string) (err error) {
+		cfg.Hashes, err = boundedCount(v, "concurrent password checks", 1, 64)
 		return err
 	})
 	read("LANTERN_NATIVE_ROUTES", "all", func(v string) (err error) {

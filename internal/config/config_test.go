@@ -20,7 +20,7 @@ func TestDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cfg.Listen != "127.0.0.1:4317" || cfg.Upstream.String() != "http://127.0.0.1:4318" || !cfg.PublicOrigin.IsZero() || cfg.TrustedProxies != nil || cfg.MaxBodyBytes != 1<<20 ||
-		!cfg.NativeRoutes.All || cfg.Database != ".data/lantern.sqlite" || !cfg.Demo || cfg.WriteWait != 5*time.Second || cfg.WriteQueue != 64 {
+		!cfg.NativeRoutes.All || cfg.Database != ".data/lantern.sqlite" || !cfg.Demo || cfg.WriteWait != 5*time.Second || cfg.WriteQueue != 64 || cfg.Hashes != 4 {
 		t.Fatalf("defaults: %+v", cfg)
 	}
 }
@@ -42,6 +42,7 @@ func TestFullConfiguration(t *testing.T) {
 		"LANTERN_MAX_CONNECTIONS":      "2048",
 		"LANTERN_NATIVE_WRITE_WAIT_MS": "1500",
 		"LANTERN_NATIVE_WRITE_QUEUE":   "8",
+		"LANTERN_NATIVE_HASHES":        "2",
 		"LANTERN_OIDC_REDIRECT_URI":    "https://lantern.example.org/api/auth/oidc/callback",
 	}), loopbackResolver)
 	if err != nil {
@@ -62,6 +63,7 @@ func TestFullConfiguration(t *testing.T) {
 		SingleSignOnOrigin:   origin.Origin{Scheme: "https", Host: "lantern.example.org"},
 		WriteWait:            1500 * time.Millisecond,
 		WriteQueue:           8,
+		Hashes:               2,
 		NativeRoutes:         NativeRoutes{Groups: []string{"preferences", "household"}},
 		Database:             "/srv/lantern/lantern.sqlite",
 	}
@@ -137,6 +139,8 @@ func TestSecurityLimitsOnConfiguration(t *testing.T) {
 		{map[string]string{"LANTERN_NATIVE_WRITE_WAIT_MS": "5s"}, loopbackResolver, `LANTERN_NATIVE_WRITE_WAIT_MS: "5s" must be a whole number of milliseconds`},
 		{map[string]string{"LANTERN_NATIVE_WRITE_QUEUE": "4097"}, loopbackResolver, `LANTERN_NATIVE_WRITE_QUEUE: "4097" must be from 1 to 4096`},
 		{map[string]string{"LANTERN_NATIVE_WRITE_QUEUE": "-1"}, loopbackResolver, `LANTERN_NATIVE_WRITE_QUEUE: "-1" must be a whole number of waiting writes`},
+		{map[string]string{"LANTERN_NATIVE_HASHES": "65"}, loopbackResolver, `LANTERN_NATIVE_HASHES: "65" must be from 1 to 64`},
+		{map[string]string{"LANTERN_NATIVE_HASHES": "many"}, loopbackResolver, `LANTERN_NATIVE_HASHES: "many" must be a whole number of concurrent password checks`},
 		{map[string]string{"LANTERN_PUBLIC_URL": "https://lantern.example.org", "LANTERN_OIDC_REDIRECT_URI": "https://sso.example.org/api/auth/oidc/callback"}, loopbackResolver, `LANTERN_OIDC_REDIRECT_URI: "https://sso.example.org/api/auth/oidc/callback" is on https://sso.example.org, but LANTERN_PUBLIC_URL is https://lantern.example.org`},
 		{map[string]string{"LANTERN_PUBLIC_URL": "https://lantern.example.org", "LANTERN_OIDC_REDIRECT_URI": "http://lantern.example.org/api/auth/oidc/callback"}, loopbackResolver, "is on http://lantern.example.org, but LANTERN_PUBLIC_URL is https://lantern.example.org"},
 		{map[string]string{"LANTERN_PUBLIC_URL": "https://lantern.example.org", "LANTERN_OIDC_REDIRECT_URI": "/api/auth/oidc/callback"}, loopbackResolver, "is not an absolute http(s) URL"},
