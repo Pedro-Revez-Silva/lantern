@@ -137,3 +137,7 @@ CREATE TABLE seerr_watchlist_creation_events (
       created_at INTEGER NOT NULL,
       UNIQUE(move_id,kind,tmdb_id)
     );
+CREATE TABLE taste_choice_events (
+        profile_id TEXT NOT NULL REFERENCES profiles(id), title_id TEXT NOT NULL,
+        first_at INTEGER NOT NULL, PRIMARY KEY(profile_id,title_id)
+      );
