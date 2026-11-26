@@ -23,7 +23,35 @@ func resolve(base, target string) string {
 	return filepath.Clean(base + "/" + target)
 }
 
+type walker interface {
+	lstat(path string) (syscall.Stat_t, error)
+	stat(path string) (syscall.Stat_t, error)
+	readlink(path string) (string, error)
+}
+
+type system struct{}
+
+func (system) lstat(path string) (syscall.Stat_t, error) {
+	var info syscall.Stat_t
+	err := syscall.Lstat(path, &info)
+	return info, err
+}
+
+func (system) stat(path string) (syscall.Stat_t, error) {
+	var info syscall.Stat_t
+	err := syscall.Stat(path, &info)
+	return info, err
+}
+
+func (system) readlink(path string) (string, error) {
+	return os.Readlink(path)
+}
+
 func Realpath(path string) (string, error) {
+	return realpath(path, system{})
+}
+
+func realpath(path string, fs walker) (string, error) {
 	if strings.ContainsRune(path, 0) {
 		return "", errInvalidPath
 	}
@@ -45,8 +73,8 @@ func Realpath(path string) (string, error) {
 			current = base + "/"
 			pos += next + 1
 		}
-		var info syscall.Stat_t
-		if err := syscall.Lstat(base, &info); err != nil {
+		info, err := fs.lstat(base)
+		if err != nil {
 			return "", err
 		}
 		if info.Mode&syscall.S_IFMT != syscall.S_IFLNK {
@@ -55,11 +83,10 @@ func Realpath(path string) (string, error) {
 		id := [2]uint64{uint64(info.Dev), info.Ino}
 		target, seen := links[id]
 		if !seen {
-			var followed syscall.Stat_t
-			if err := syscall.Stat(base, &followed); err != nil {
+			if _, err := fs.stat(base); err != nil {
 				return "", err
 			}
-			read, err := os.Readlink(base)
+			read, err := fs.readlink(base)
 			if err != nil {
 				return "", err
 			}

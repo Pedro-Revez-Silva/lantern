@@ -2,10 +2,11 @@ package media
 
 import (
 	"database/sql"
-	"errors"
+	"slices"
 	"strconv"
 	"syscall"
 
+	"lantern/internal/jsjson"
 	"lantern/internal/store"
 )
 
@@ -27,24 +28,36 @@ type DB interface {
 	Query(query string, args ...any) (*sql.Rows, error)
 }
 
+type pathResult struct {
+	actual string
+	err    error
+}
+
 type Resolver struct {
 	options    Options
 	db         DB
 	config     *Configuration
 	denied     []string
-	tables     map[string]bool
-	FileChecks int
+	readable   []string
+	schema     map[string]bool
+	segmentSQL string
+	fs         *filesystem
+	paths      map[string]pathResult
+	download   *downloadLookup
+	batch      *batch
 }
 
 func NewResolver(options Options, db DB) *Resolver {
-	return &Resolver{options: options, db: db, tables: map[string]bool{}}
+	return &Resolver{options: options, db: db, fs: newFilesystem(), paths: map[string]pathResult{}, batch: newBatch()}
 }
+
+func (r *Resolver) FilesystemCalls() int { return r.fs.Syscalls }
 
 func (r *Resolver) Options() Options { return r.options }
 
 func (r *Resolver) Libraries() Configuration {
 	if r.config == nil {
-		config := r.options.Resolve()
+		config := r.options.resolve(r.fs)
 		r.config = &config
 	}
 	return *r.config
@@ -52,36 +65,59 @@ func (r *Resolver) Libraries() Configuration {
 
 func (r *Resolver) deniedRoots() []string {
 	if r.denied == nil {
-		r.denied = append([]string{}, r.options.DeniedRoots()...)
+		r.denied = append([]string{}, r.options.deniedRoots(r.fs)...)
 	}
 	return r.denied
 }
 
 func (r *Resolver) readableRoots() []string {
-	roots := append([]string{}, r.Libraries().AuthorizedRoots()...)
-	if r.options.DownloadRoot != "" {
-		if real, err := Realpath(r.options.DownloadRoot); err == nil {
-			roots = append(roots, real)
+	if r.readable == nil {
+		roots := append([]string{}, r.Libraries().AuthorizedRoots()...)
+		if r.options.DownloadRoot != "" {
+			if real, err := r.fs.realpath(r.options.DownloadRoot); err == nil {
+				roots = append(roots, real)
+			}
 		}
+		r.readable = roots
 	}
-	return roots
+	return r.readable
 }
 
 func (r *Resolver) Table(name string) (bool, error) {
-	if present, known := r.tables[name]; known {
+	if r.schema == nil {
+		names, err := jsjson.Marshal(knownTables)
+		if err != nil {
+			return false, err
+		}
+		rows, err := r.all("SELECT name,CASE WHEN name='episode_file_segments' THEN sql END sql FROM sqlite_master WHERE type='table' AND name IN (SELECT value FROM json_each(?))", string(names))
+		if err != nil {
+			return false, err
+		}
+		r.schema = map[string]bool{}
+		for _, row := range rows {
+			if table, ok := row["name"].Text(); ok {
+				if table == "episode_file_segments" && !r.schema[table] {
+					r.segmentSQL = row.text("sql")
+				}
+				r.schema[table] = true
+			}
+		}
+	}
+	if present, known := r.schema[name]; known || slices.Contains(knownTables, name) {
 		return present, nil
 	}
-	var found any
-	err := r.db.QueryRow("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", name).Scan(&found)
-	if errors.Is(err, sql.ErrNoRows) {
-		r.tables[name] = false
-		return false, nil
-	}
+	row, err := r.one("SELECT 1 one FROM sqlite_master WHERE type='table' AND name=?", name)
 	if err != nil {
 		return false, err
 	}
-	r.tables[name] = true
-	return true, nil
+	r.schema[name] = row != nil
+	return row != nil, nil
+}
+
+var knownTables = []string{
+	"title_redirects", "media_default_promotions", "metadata_source_identities", "jellyfin_migrations", "episode_file_segments",
+	"episode_part_sets", "episode_segment_progress", "catalogued_file_identities", "combined_download_imports", "combined_episode_sets",
+	"episode_part_members", "media_file_availability",
 }
 
 type fileIdentity struct {
@@ -90,31 +126,43 @@ type fileIdentity struct {
 }
 
 func identityOf(path string) (fileIdentity, error) {
-	var info syscall.Stat_t
-	if err := syscall.Stat(path, &info); err != nil {
+	info, err := system{}.stat(path)
+	if err != nil {
 		return fileIdentity{}, err
 	}
+	return identityFrom(info), nil
+}
+
+func identityFrom(info syscall.Stat_t) fileIdentity {
 	return fileIdentity{
 		device:  strconv.FormatUint(uint64(info.Dev), 10),
 		inode:   strconv.FormatUint(info.Ino, 10),
 		size:    strconv.FormatInt(info.Size, 10),
 		mtime:   strconv.FormatInt(info.Mtim.Sec*1_000_000_000+info.Mtim.Nsec, 10),
 		regular: info.Mode&syscall.S_IFMT == syscall.S_IFREG,
-	}, nil
+	}
 }
 
 func (r *Resolver) MediaPath(path string) (string, error) {
-	r.FileChecks++
+	if known, ok := r.paths[path]; ok {
+		return known.actual, known.err
+	}
+	actual, err := r.mediaPath(path)
+	r.paths[path] = pathResult{actual, err}
+	return actual, err
+}
+
+func (r *Resolver) mediaPath(path string) (string, error) {
 	gone := &Refusal{404, MessageGone}
-	actual, err := Realpath(path)
+	actual, err := r.fs.realpath(path)
 	if err != nil {
 		return "", gone
 	}
-	identity, err := identityOf(actual)
+	identity, err := r.fs.identity(actual)
 	if err != nil || !identity.regular {
 		return "", gone
 	}
-	if syscall.Access(actual, 4) != nil {
+	if r.fs.canRead(actual) != nil {
 		return "", gone
 	}
 	for _, root := range r.deniedRoots() {
@@ -154,13 +202,14 @@ func (r *Resolver) lifecycleUnavailable(path, device, inode string) (bool, error
 	if !identities {
 		return true, nil
 	}
-	var found any
-	err = r.db.QueryRow(`SELECT 1 FROM media_file_availability a JOIN files f ON f.id=a.file_id
-    WHERE a.state<>'available' AND ((? IS NOT NULL AND f.id=?) OR (? IS NOT NULL AND f.path=?) OR (
-      a.state<>'purged' AND ? IS NOT NULL AND EXISTS (SELECT 1 FROM catalogued_file_identities i WHERE i.file_id=f.id AND i.device=? AND i.inode=?)
-    )) LIMIT 1`, nil, nil, path, path, device, device, inode).Scan(&found)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+	rows, err := r.lifecycleRows()
+	if err != nil {
+		return false, err
 	}
-	return err == nil, err
+	for _, row := range rows {
+		if (row.hasPath && row.path == path) || (!row.purged && row.identity && row.device == device && row.inode == inode) {
+			return true, nil
+		}
+	}
+	return false, nil
 }

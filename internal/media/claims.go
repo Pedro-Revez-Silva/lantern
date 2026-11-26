@@ -58,7 +58,7 @@ func scanRows(rows *sql.Rows) ([]Row, error) {
 		if err := rows.Scan(targets...); err != nil {
 			return nil, err
 		}
-		row := Row{}
+		row := make(Row, len(columns))
 		for i, column := range columns {
 			row[column] = values[i]
 		}
@@ -86,15 +86,19 @@ func (r *Resolver) one(query string, args ...any) (Row, error) {
 var segmentDefinition = regexp.MustCompile("[\"`\\[\\]\\s]")
 
 func (r *Resolver) segmentsReady() (bool, error) {
+	if !r.batch.segments.known {
+		ready, err := r.checkSegments()
+		r.batch.segments = readiness{known: true, ready: ready, err: err}
+	}
+	return r.batch.segments.ready, r.batch.segments.err
+}
+
+func (r *Resolver) checkSegments() (bool, error) {
 	present, err := r.Table("episode_file_segments")
 	if err != nil || !present {
 		return false, err
 	}
-	row, err := r.one("SELECT sql FROM sqlite_master WHERE type='table' AND name='episode_file_segments'")
-	if err != nil {
-		return false, err
-	}
-	definition := strings.ToLower(segmentDefinition.ReplaceAllString(row.text("sql"), ""))
+	definition := strings.ToLower(segmentDefinition.ReplaceAllString(r.segmentSQL, ""))
 	if !strings.Contains(definition, "check(ordinalin(1,2))") && !strings.Contains(definition, "check(ordinalbetween1and8)") {
 		return false, errors.New("Unrecognised reviewed episode range storage. Lantern will not guess its rules.")
 	}
@@ -109,43 +113,48 @@ func (r *Resolver) setsReady() (bool, error) {
 	return r.Table("combined_episode_sets")
 }
 
-func (r *Resolver) claimByFile(fileID string) (Row, error) {
+func (r *Resolver) claimByFile(fileID string) (bool, error) {
 	ready, err := r.setsReady()
 	if err != nil || !ready {
-		return nil, err
+		return false, err
 	}
-	return r.one("SELECT * FROM combined_episode_sets WHERE file_id=?", fileID)
+	keys, err := r.claimKeys()
+	if err != nil {
+		return false, err
+	}
+	return keys.sets.byFile[fileID], nil
 }
 
 func (r *Resolver) realIdentity(path string) (string, *fileIdentity) {
-	real, err := Realpath(path)
+	real, err := r.fs.realpath(path)
 	if err != nil {
 		return path, nil
 	}
-	identity, err := identityOf(real)
+	identity, err := r.fs.identity(real)
 	if err != nil {
 		return real, nil
 	}
 	return real, &identity
 }
 
-func (r *Resolver) claimForPath(path string) (Row, error) {
+func (r *Resolver) claimForPath(path string) (bool, error) {
 	ready, err := r.setsReady()
 	if err != nil || !ready {
-		return nil, err
+		return false, err
 	}
+	keys, err := r.claimKeys()
+	if err != nil {
+		return false, err
+	}
+	return r.claimed(path, keys.sets.byPath, keys.sets.byIdentity), nil
+}
+
+func (r *Resolver) claimed(path string, byPath, byIdentity map[string]bool) bool {
 	real, identity := r.realIdentity(path)
-	claim := func(path string, identity *fileIdentity) (Row, error) {
-		if identity != nil {
-			return r.one("SELECT * FROM combined_episode_sets WHERE path=? OR (device=? AND inode=?) LIMIT 1", path, identity.device, identity.inode)
-		}
-		return r.one("SELECT * FROM combined_episode_sets WHERE path=? LIMIT 1", path)
+	if byPath[real] || (identity != nil && byIdentity[identityKey(identity.device, identity.inode)]) {
+		return true
 	}
-	found, err := claim(real, identity)
-	if err != nil || found != nil || real == path {
-		return found, err
-	}
-	return claim(path, nil)
+	return real != path && byPath[path]
 }
 
 func (r *Resolver) partsMemberInvolved(fileID, path string) (bool, error) {
@@ -153,34 +162,24 @@ func (r *Resolver) partsMemberInvolved(fileID, path string) (bool, error) {
 	if err != nil || !present {
 		return false, err
 	}
-	byFile, err := r.one("SELECT 1 one FROM episode_part_members WHERE file_id=?", fileID)
-	if err != nil || byFile != nil {
-		return byFile != nil, err
-	}
-	any, err := r.one("SELECT 1 one FROM episode_part_members LIMIT 1")
-	if err != nil || any == nil {
+	keys, err := r.claimKeys()
+	if err != nil {
 		return false, err
 	}
-	real, identity := r.realIdentity(path)
-	member := func(path string, identity *fileIdentity) (Row, error) {
-		if identity != nil {
-			return r.one("SELECT 1 one FROM episode_part_members WHERE path=? OR (device=? AND inode=?) LIMIT 1", path, identity.device, identity.inode)
-		}
-		return r.one("SELECT 1 one FROM episode_part_members WHERE path=? LIMIT 1", path)
+	if keys.members.byFile[fileID] {
+		return true, nil
 	}
-	found, err := member(real, identity)
-	if err != nil || found != nil || real == path {
-		return found != nil, err
+	if !keys.members.any {
+		return false, nil
 	}
-	found, err = member(path, nil)
-	return found != nil, err
+	return r.claimed(path, keys.members.byPath, keys.members.byIdentity), nil
 }
 
 func (r *Resolver) WholeFileAllowed(fileID, path string) (bool, error) {
-	if claim, err := r.claimByFile(fileID); err != nil || claim != nil {
+	if claim, err := r.claimByFile(fileID); err != nil || claim {
 		return false, err
 	}
-	if claim, err := r.claimForPath(path); err != nil || claim != nil {
+	if claim, err := r.claimForPath(path); err != nil || claim {
 		return false, err
 	}
 	involved, err := r.partsMemberInvolved(fileID, path)
@@ -232,22 +231,17 @@ func (r *Resolver) libraryFor(libraryID, path string) *Library {
 	return nil
 }
 
-func lstatFile(path string) bool {
-	var info syscall.Stat_t
-	return syscall.Lstat(path, &info) == nil && info.Mode&syscall.S_IFMT == syscall.S_IFREG
-}
-
 func (r *Resolver) attested(path string, row Row) (string, error) {
-	if !lstatFile(path) {
+	if !r.fs.regular(path) {
 		return "missing", nil
 	}
-	if real, err := Realpath(path); err != nil || real != path {
+	if real, err := r.fs.realpath(path); err != nil || real != path {
 		return "missing", nil
 	}
 	if _, err := r.MediaPath(path); err != nil {
 		return "missing", nil
 	}
-	now, err := identityOf(path)
+	now, err := r.fs.identity(path)
 	if err != nil || !now.regular {
 		return "missing", nil
 	}
@@ -258,7 +252,7 @@ func (r *Resolver) attested(path string, row Row) (string, error) {
 }
 
 func (r *Resolver) setValid(set Row) (bool, error) {
-	file, err := r.one("SELECT present,path FROM files WHERE id=?", set["file_id"].JS())
+	file, err := r.fileByID(set["file_id"].JS())
 	if err != nil {
 		return false, err
 	}
@@ -286,16 +280,23 @@ type downloadRoot struct {
 }
 
 func (r *Resolver) downloadRoot() *downloadRoot {
+	if r.download == nil {
+		r.download = &downloadLookup{root: r.resolveDownloadRoot()}
+	}
+	return r.download.root
+}
+
+func (r *Resolver) resolveDownloadRoot() *downloadRoot {
 	configured := r.options.DownloadRoot
 	if configured == "" {
 		return nil
 	}
-	path, err := Realpath(configured)
+	path, err := r.fs.realpath(configured)
 	if err != nil {
 		return nil
 	}
-	var info syscall.Stat_t
-	if syscall.Stat(path, &info) != nil || info.Mode&syscall.S_IFMT != syscall.S_IFDIR {
+	info, err := r.fs.stat(path)
+	if err != nil || info.Mode&syscall.S_IFMT != syscall.S_IFDIR {
 		return nil
 	}
 	client := r.options.DownloadClientPath
@@ -306,6 +307,10 @@ func (r *Resolver) downloadRoot() *downloadRoot {
 	device := fmt.Sprint(uint64(info.Dev))
 	inode := fmt.Sprint(info.Ino)
 	return &downloadRoot{path: path, digest: hexDigest(digestText(configured, client, path, device, inode))}
+}
+
+type downloadLookup struct {
+	root *downloadRoot
 }
 
 func digestText(configured, client, path, device, inode string) string {
@@ -323,7 +328,7 @@ func (r *Resolver) downloadOriginValid(set Row) (bool, error) {
 	if err != nil || !present {
 		return false, err
 	}
-	origin, err := r.one("SELECT * FROM combined_download_imports WHERE set_id=?", set["id"].JS())
+	origin, err := r.importFor(set["id"].JS())
 	if err != nil || origin == nil {
 		return false, err
 	}
@@ -333,7 +338,7 @@ func (r *Resolver) downloadOriginValid(set Row) (bool, error) {
 		!strictEqual(origin["size"], set["size"]) || !strictEqual(origin["mtime"], set["mtime"]) {
 		return false, nil
 	}
-	file, err := r.one("SELECT source,library_id FROM files WHERE id=?", set["file_id"].JS())
+	file, err := r.fileByID(set["file_id"].JS())
 	if err != nil || file == nil || file.text("source") != "download" || !file["library_id"].IsNull() {
 		return false, err
 	}
@@ -341,10 +346,10 @@ func (r *Resolver) downloadOriginValid(set Row) (bool, error) {
 	if root == nil || root.digest != set.text("library_digest") || !strictlyInside(root.path, set.text("path")) {
 		return false, nil
 	}
-	if !lstatFile(set.text("path")) {
+	if !r.fs.regular(set.text("path")) {
 		return false, nil
 	}
-	real, err := Realpath(set.text("path"))
+	real, err := r.fs.realpath(set.text("path"))
 	return err == nil && real == set.text("path"), nil
 }
 
@@ -394,9 +399,13 @@ func (r *Resolver) segmentPlayables(titleID string) ([]Row, []Playable, error) {
 	if err != nil || !ready {
 		return nil, nil, err
 	}
-	rows, err := r.all(`SELECT s.*,c.file_id,f.rowid file_rowid FROM episode_file_segments s
+	rows, err := r.titleRows(r.batch.ranges, titleID, `SELECT s.*,c.file_id,f.rowid file_rowid FROM episode_file_segments s
        JOIN combined_episode_sets c ON c.id=s.set_id JOIN files f ON f.id=c.file_id
-       WHERE s.title_id=? ORDER BY f.rowid,s.ordinal`, titleID)
+       WHERE s.title_id IN (SELECT value FROM json_each(?)) ORDER BY f.rowid,s.ordinal`)
+	if err != nil || len(rows) == 0 {
+		return nil, nil, err
+	}
+	claims, err := r.claimIndex()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -405,10 +414,7 @@ func (r *Resolver) segmentPlayables(titleID string) ([]Row, []Playable, error) {
 	var playables []Playable
 	for _, row := range rows {
 		setID := row.text("set_id")
-		set, err := r.one("SELECT * FROM combined_episode_sets WHERE id=?", setID)
-		if err != nil {
-			return nil, nil, err
-		}
+		set := claims.byID[setID]
 		ok, known := valid[setID]
 		if !known {
 			if ok, err = r.setValid(set); err != nil {
@@ -434,7 +440,7 @@ func (r *Resolver) segmentPlayables(titleID string) ([]Row, []Playable, error) {
 }
 
 func (r *Resolver) memberValid(set, member Row) (bool, error) {
-	file, err := r.one("SELECT rowid AS file_rowid,present,path,title_id,episode_id,library_id FROM files WHERE id=?", member["file_id"].JS())
+	file, err := r.fileByID(member["file_id"].JS())
 	if err != nil {
 		return false, err
 	}
@@ -465,7 +471,7 @@ func (r *Resolver) partsPlayables(titleID string) ([]partsSource, error) {
 	if err != nil || !present {
 		return nil, err
 	}
-	sets, err := r.all("SELECT * FROM episode_part_sets WHERE title_id=? ORDER BY at,rowid", titleID)
+	sets, err := r.titleRows(r.batch.parts, titleID, "SELECT * FROM episode_part_sets WHERE title_id IN (SELECT value FROM json_each(?)) ORDER BY at,rowid")
 	if err != nil {
 		return nil, err
 	}
@@ -477,8 +483,12 @@ func (r *Resolver) partsPlayables(titleID string) ([]partsSource, error) {
 	for _, set := range sets {
 		var members []Row
 		if membersReady {
-			if members, err = r.all("SELECT * FROM episode_part_members WHERE set_id=? ORDER BY ordinal", set["id"].JS()); err != nil {
+			index, err := r.memberIndex()
+			if err != nil {
 				return nil, err
+			}
+			if id, ok := textOf(set, "id"); ok {
+				members = index.bySet[id]
 			}
 		}
 		if float64(len(members)) != set.number("count") {

@@ -56,8 +56,8 @@ func NewModel(s *api.Scope, options media.Options) (*Model, error) {
 	return m, nil
 }
 
-func (m *Model) Queries() int    { return m.db.Queries }
-func (m *Model) FileChecks() int { return m.media.FileChecks }
+func (m *Model) Queries() int         { return m.db.Queries }
+func (m *Model) FilesystemCalls() int { return m.media.FilesystemCalls() }
 func (m *Model) Media() *media.Resolver {
 	return m.media
 }

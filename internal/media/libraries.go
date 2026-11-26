@@ -225,8 +225,8 @@ type Configuration struct {
 	Error     *string
 }
 
-func physicalOf(path string) string {
-	if real, err := Realpath(path); err == nil {
+func physicalOf(path string, fs walker) string {
+	if real, err := realpath(path, fs); err == nil {
 		return real
 	}
 	return filepath.Clean(path)
@@ -245,7 +245,7 @@ type protectedRoot struct {
 	physical string
 }
 
-func (o Options) protectedRoots() []protectedRoot {
+func (o Options) protectedRoots(fs walker) []protectedRoot {
 	playback, live := o.PlaybackCacheRoot, o.LiveCacheRoot
 	if playback == "" {
 		playback = defaultPlayback
@@ -261,7 +261,7 @@ func (o Options) protectedRoots() []protectedRoot {
 		{"recordings", o.RecordingsRoot},
 	} {
 		if root.path != "" {
-			roots = append(roots, protectedRoot{root.kind, physicalOf(root.path)})
+			roots = append(roots, protectedRoot{root.kind, physicalOf(root.path, fs)})
 		}
 	}
 	return roots
@@ -290,19 +290,23 @@ func (o Options) quarantinePaths() []string {
 	return paths
 }
 
-func directory(path string) string {
-	real, err := Realpath(path)
+func directory(path string, fs walker) string {
+	real, err := realpath(path, fs)
 	if err != nil {
 		return ""
 	}
-	var info syscall.Stat_t
-	if syscall.Stat(real, &info) != nil || info.Mode&syscall.S_IFMT != syscall.S_IFDIR {
+	info, err := fs.stat(real)
+	if err != nil || info.Mode&syscall.S_IFMT != syscall.S_IFDIR {
 		return ""
 	}
 	return real
 }
 
 func (o Options) Resolve() Configuration {
+	return o.resolve(system{})
+}
+
+func (o Options) resolve(fs walker) Configuration {
 	parsed := parseDescriptors(o.Libraries)
 	errText := parsed.err
 	var libraries []Library
@@ -327,7 +331,7 @@ func (o Options) Resolve() Configuration {
 		}
 	}
 	for i := range libraries {
-		libraries[i].Physical = directory(libraries[i].Path)
+		libraries[i].Physical = directory(libraries[i].Path, fs)
 		libraries[i].Online = libraries[i].Physical != ""
 		libraries[i].Exclusions = []string{}
 	}
@@ -345,13 +349,13 @@ func (o Options) Resolve() Configuration {
 			}
 		}
 	}
-	guarded := o.protectedRoots()
+	guarded := o.protectedRoots(fs)
 	quarantines := o.quarantinePaths()
 	for i := range libraries {
 		library := &libraries[i]
 		k := key(*library)
 		for _, root := range quarantines {
-			physical := physicalOf(root)
+			physical := physicalOf(root, fs)
 			if overlaps(k, root) || overlaps(k, physical) || overlaps(library.Path, root) {
 				library.Exclusions = append(library.Exclusions, root, physical)
 			}
@@ -371,11 +375,15 @@ func (o Options) Resolve() Configuration {
 }
 
 func (o Options) DeniedRoots() []string {
+	return o.deniedRoots(system{})
+}
+
+func (o Options) deniedRoots(fs walker) []string {
 	var roots []string
 	for _, root := range o.quarantinePaths() {
-		roots = append(roots, physicalOf(root))
+		roots = append(roots, physicalOf(root, fs))
 	}
-	for _, root := range o.protectedRoots() {
+	for _, root := range o.protectedRoots(fs) {
 		if root.kind == "cache" || root.kind == "recordings" {
 			roots = append(roots, root.physical)
 		}
