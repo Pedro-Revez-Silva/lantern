@@ -56,3 +56,15 @@ func TestProfileSelectionRechecksThePINInsideItsTransaction(t *testing.T) {
 		t.Fatalf("the selection moved to %v after the PIN changed", active)
 	}
 }
+
+func TestPairingApprovalRechecksThePasswordInsideItsTransaction(t *testing.T) {
+	f := newFixture(t)
+	password, other := nodeHash(t, "correct horse battery"), nodeHash(t, "2468")
+	storetest.Exec(t, f.raw, "UPDATE accounts SET password=? WHERE id='home'", password)
+	storetest.Exec(t, f.raw, "INSERT INTO tv_pairing VALUES ('pairing-hash', 'ABCDEFGH', 'Den TV', ?, NULL)", now+600000)
+	got := changedBeforeTheWrite(t, f, []string{"UPDATE accounts SET password='" + other + "' WHERE id='home'"}, "POST", "/api/tv-pairing/approve", `{"code":"ABCDEFGH","password":"correct horse battery"}`)
+	expect(t, got.status, got.body, 403, `{"error":"Household access changed. Sign in again."}`)
+	if n := count(t, f, "SELECT COUNT(*) FROM tv_pairing WHERE approved_account_id IS NOT NULL") + count(t, f, "SELECT COUNT(*) FROM native_devices") + count(t, f, "SELECT COUNT(*) FROM identity_events WHERE kind='tv-paired'"); n != 0 {
+		t.Fatalf("%d rows were written after the password changed", n)
+	}
+}

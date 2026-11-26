@@ -52,5 +52,9 @@ func All(env nodeenv.Options) []api.Route {
 		{Group: "profile-selection", Method: http.MethodPost, Path: "profiles/clear", Access: api.DeviceAccess, Tables: identityTables, Ready: ready, Withheld: withheld, Handle: h.clearProfile},
 		{Group: "session", Method: http.MethodPost, Path: "auth/demo", Access: api.SessionAccess, Tables: identityTables, Ready: ready, Withheld: withheld, Handle: h.demo},
 		{Group: "session", Method: http.MethodPost, Path: "auth/logout", Access: api.SessionAccess, Tables: identityTables, Ready: ready, Withheld: withheld, Handle: h.logout},
+		{Group: "tv-pairing", Method: http.MethodPost, Path: "tv-pairing", Access: api.PairingAccess, Tables: tvPairingTables, Handle: startPairing},
+		{Group: "tv-pairing", Method: http.MethodGet, Path: "tv-pairing/status", Access: api.OpenAccess, Tables: tvPairingTables, Handle: pairingStatus},
+		{Group: "tv-pairing", Method: http.MethodPost, Path: "tv-pairing/approve", Tables: tvPairingTables, Handle: approvePairing},
+		{Group: "tv-pairing", Method: http.MethodPost, Path: "tv-devices/disconnect", Access: api.DeviceAccess, Tables: tvPairingTables, Handle: disconnectTV},
 	}
 }
