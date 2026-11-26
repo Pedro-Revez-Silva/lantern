@@ -66,7 +66,7 @@ export function collectionDetails(store: Store, profile: Profile, collection: st
 }
 export function createCollection(store: Store, profile: Profile, name: string, description = '') {
   const data = metadata(name, description)
-  return store.transaction(() => {
+  const collection = store.transaction(() => {
     if (store.one('SELECT COUNT(*) n FROM collections WHERE profile_id=?', profile.id)!.n >= 100)
       fail(409, 'This profile has reached its 100 collection limit.')
     if (
@@ -77,19 +77,20 @@ export function createCollection(store: Store, profile: Profile, name: string, d
       )
     )
       fail(409, 'Choose a different collection name.')
-    const collection = id(),
+    const created = id(),
       now = Date.now()
     store.run(
       'INSERT INTO collections (id,profile_id,name,description,created_at,updated_at) VALUES (?,?,?,?,?,?)',
-      collection,
+      created,
       profile.id,
       data.name,
       data.description,
       now,
       now,
     )
-    return collectionDetails(store, profile, collection)
+    return created
   })
+  return collectionDetails(store, profile, collection)
 }
 export function editCollection(
   store: Store,
@@ -98,7 +99,7 @@ export function editCollection(
   input: { name: string; description: string; archived: boolean },
 ) {
   const data = metadata(input.name, input.description)
-  return store.transaction(() => {
+  store.transaction(() => {
     const row = owned(store, profile, collection)
     if (
       !input.archived &&
@@ -118,8 +119,8 @@ export function editCollection(
       Date.now(),
       collection,
     )
-    return collectionDetails(store, profile, collection)
   })
+  return collectionDetails(store, profile, collection)
 }
 export function collectTitle(
   store: Store,
@@ -128,7 +129,7 @@ export function collectTitle(
   title: string,
   included: boolean,
 ) {
-  return store.transaction(() => {
+  store.transaction(() => {
     const row = owned(store, profile, collection)
     if (row.archived_at != null) fail(409, 'Restore this collection before changing its titles.')
     if (included) {
@@ -159,8 +160,8 @@ export function collectTitle(
         title,
       )
     store.run('UPDATE collections SET updated_at=? WHERE id=?', Date.now(), collection)
-    return collectionDetails(store, profile, collection)
   })
+  return collectionDetails(store, profile, collection)
 }
 export function recommendationFeedback(store: Store, profile: Profile, title: string) {
   titleRow(store, profile, title)

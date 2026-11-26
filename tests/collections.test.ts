@@ -176,3 +176,30 @@ test('collections and feedback survive a database restart with stable identities
     restarted.close()
   }
 })
+
+test('a collection change is committed before its response is built, as a playlist change is', async (t) => {
+  const f = await fixture(t)
+  f.store.run(`INSERT INTO titles (id,name,age_rating,genres) VALUES ('broken','Broken',6,'{')`)
+  const collection = createCollection(f.store, f.owner, 'Weekend')
+  f.store.run('INSERT INTO collection_titles VALUES (?,?,1)', collection.id, 'broken')
+  assert.throws(() =>
+    editCollection(f.store, f.owner, collection.id, {
+      name: 'Renamed',
+      description: '',
+      archived: false,
+    }),
+  )
+  assert.equal(
+    f.store.one('SELECT name FROM collections WHERE id=?', collection.id)!.name,
+    'Renamed',
+  )
+  assert.throws(() => collectTitle(f.store, f.owner, collection.id, 'family', true))
+  assert.equal(
+    f.store.one(
+      'SELECT COUNT(*) n FROM collection_titles WHERE collection_id=? AND title_id=?',
+      collection.id,
+      'family',
+    )!.n,
+    1,
+  )
+})
