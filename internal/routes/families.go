@@ -11,9 +11,10 @@ const (
 )
 
 type familyMember struct {
-	Node   string
-	Routes []string
-	Mode   familyMode
+	Node    string
+	Routes  []string
+	Counted []string
+	Mode    familyMode
 }
 
 type rateFamily struct {
@@ -71,4 +72,4 @@ var manageFamily = rateFamily{Bucket: "manage:", Limit: 10, Group: "household-ma
 	{Node: "identity-provider.ts: async function manageChange(route: IdentityProviderRoute, action: 'cancel' | 'unlink') {", Mode: singleSignOnMember},
 }}
 
-var rateFamilies = []*rateFamily{&pairingFamily, &approvalFamily, &codeLookupFamily, &profileFamily, &loginFamily, &registrationFamily, &manageFamily}
+var rateFamilies = []*rateFamily{&pairingFamily, &approvalFamily, &codeLookupFamily, &profileFamily, &loginFamily, &registrationFamily, &manageFamily, &historyExportFamily}

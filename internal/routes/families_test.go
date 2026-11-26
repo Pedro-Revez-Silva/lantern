@@ -146,10 +146,14 @@ func TestFamilyMembersAreRoutesOfTheirGroup(t *testing.T) {
 					}
 					continue
 				}
-				if len(member.Routes) == 0 {
+				if len(member.Routes)+len(member.Counted) == 0 {
 					t.Errorf("%s lists no Go route", member.Node)
 				}
-				for _, name := range member.Routes {
+				counted := slices.Clone(member.Counted)
+				if member.Mode == countedMember {
+					counted = append(counted, member.Routes...)
+				}
+				for _, name := range append(slices.Clone(member.Routes), member.Counted...) {
 					index := slices.IndexFunc(all, func(route api.Route) bool {
 						return route.Group == family.Group && routeName(route) == name
 					})
@@ -158,15 +162,12 @@ func TestFamilyMembersAreRoutesOfTheirGroup(t *testing.T) {
 						continue
 					}
 					route := all[index]
-					switch member.Mode {
-					case nativeMember:
-						if route.Count != nil || route.Handle == nil {
-							t.Errorf("%s should be served natively", name)
-						}
-					case countedMember:
+					if slices.Contains(counted, name) {
 						if route.Count == nil || route.Handle != nil || route.Count.Limit != family.Limit {
 							t.Errorf("%s should be counted against %s and then proxied", name, family.Bucket)
 						}
+					} else if route.Count != nil || route.Handle == nil {
+						t.Errorf("%s should be served natively", name)
 					}
 				}
 			}
