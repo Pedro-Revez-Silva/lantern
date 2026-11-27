@@ -18,7 +18,6 @@ import (
 	"lantern/internal/jsjson"
 	"lantern/internal/jsunicode"
 	"lantern/internal/media"
-	"lantern/internal/store"
 )
 
 type jellyfinRow = map[string]any
@@ -419,19 +418,8 @@ func (h jellyfinRoutes) itemDetail(c *jellyfinCall, s *api.Scope, value string) 
 		}
 	}
 	if ref.kind == "movie" || ref.kind == "series" {
-		exists, err := jellyfinTableExists(s, "jellyfin_migrations")
-		if err != nil {
+		if err := c.addCredits(s, item.(jellyfinRow), ref.native); err != nil {
 			return nil, err
-		}
-		if exists {
-			var found int
-			err := s.QueryRow("SELECT 1 FROM jellyfin_migration_title_facts WHERE title_id=?", ref.native).Scan(&found)
-			if err == nil {
-				return nil, api.ErrUnproven
-			}
-			if !errors.Is(err, sql.ErrNoRows) {
-				return nil, err
-			}
 		}
 	}
 	return item, nil
@@ -667,38 +655,18 @@ func (c *jellyfinCall) episodeItem(s *api.Scope, series media.Row, title *catalo
 	if duration := api.Number(episode.Duration); duration > 0 {
 		item["RunTimeTicks"] = math.Floor(duration*jellyfinTicks + 0.5)
 	}
-	hasMigration, err := jellyfinTableExists(s, "jellyfin_migrations")
+	fact, err := c.episodeFact(s, rowText(series, "id"), api.Number(episode.Season), native)
 	if err != nil {
 		return nil, err
 	}
-	if !hasMigration {
-		return item, nil
+	if truthy(fact.name) {
+		item["Name"] = fact.name
 	}
-	var facts, still store.Value
-	err = s.QueryRow(`SELECT f.facts,a.sha256 FROM episodes e
-		LEFT JOIN jellyfin_migration_episode_facts f ON f.episode_id=e.id
-		LEFT JOIN jellyfin_migration_episode_art a ON a.episode_id=e.id WHERE e.id=?`, native).Scan(&facts, &still)
-	if err != nil {
-		return nil, err
+	if truthy(fact.overview) {
+		item["Overview"] = fact.overview
 	}
-	if facts.Truthy() {
-		value, err := api.ParseColumn(facts.JS())
-		if err != nil {
-			return nil, err
-		}
-		if obj, ok := value.(*jsjson.Object); ok {
-			if name, _ := obj.Get("name"); truthy(name) {
-				item["Name"] = name
-			}
-			if overview, _ := obj.Get("overview"); truthy(overview) {
-				item["Overview"] = overview
-			}
-		} else if value == nil {
-			return nil, api.Fail(500, api.MessageInternal)
-		}
-	}
-	if sha, ok := still.Text(); ok && sha != "" {
-		tag, err := c.imageTag(s, id, "still", jellyfinClip(sha, 32))
+	if fact.sha != "" {
+		tag, err := c.imageTag(s, id, "still", fact.sha)
 		if err != nil {
 			return nil, err
 		}

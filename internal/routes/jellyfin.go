@@ -290,6 +290,7 @@ type jellyfinCall struct {
 	deviceKey    string
 	signingKey   string
 	mediaOptions media.Options
+	episodeFacts map[jellyfinEpisodeSeason]map[string]jellyfinEpisodeFact
 }
 
 func (h jellyfinRoutes) claim(r *api.Request) (http.Handler, bool) {

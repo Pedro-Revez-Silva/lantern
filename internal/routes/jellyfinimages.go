@@ -46,16 +46,26 @@ func (c *jellyfinCall) image(match []string) (jellyfinResponse, error) {
 		if err != nil {
 			return err
 		}
+		if c.token() != "" && identity.needsAuthRefresh(s.Now()) {
+			if ref.kind == "episode" {
+				if _, err := jellyfinEpisodeTitle(scope, ref.native); err != nil {
+					return err
+				}
+			}
+			return api.ErrUnproven
+		}
 		var art jellyfinArtwork
 		if ref.kind == "episode" || ref.kind == "person" {
 			if slot != "poster" {
 				return api.Fail(404, jellyfinImageNotFound)
 			}
 			if ref.kind == "person" {
-				return api.ErrUnproven
+				art, err = jellyfinPersonArtwork(scope, ref.native)
+				slot = "person"
+			} else {
+				art, err = c.episodeArtwork(scope, ref.native)
+				slot = "still"
 			}
-			art, err = jellyfinEpisodeArtwork(scope, ref.native)
-			slot = "still"
 		} else {
 			art, err = jellyfinOwnedArtwork(scope, ref.native, slot)
 		}
@@ -68,7 +78,7 @@ func (c *jellyfinCall) image(match []string) (jellyfinResponse, error) {
 				return err
 			}
 			sha := art.sha
-			if slot == "still" {
+			if slot == "still" || slot == "person" {
 				sha = jellyfinClip(sha, 32)
 			}
 			expected, err := c.imageTag(scope, id, slot, sha)
@@ -90,14 +100,7 @@ func (c *jellyfinCall) image(match []string) (jellyfinResponse, error) {
 
 func (c *jellyfinCall) imageIdentity(s *api.Session, tag string) (jellyfinIdentity, error) {
 	if token := c.token(); token != "" {
-		identity, err := jellyfinAuthenticate(s, token)
-		if err != nil {
-			return jellyfinIdentity{}, err
-		}
-		if identity.needsAuthRefresh(s.Now()) {
-			return jellyfinIdentity{}, api.ErrUnproven
-		}
-		return identity, nil
+		return jellyfinAuthenticate(s, token)
 	}
 	if !jellyfinTag.MatchString(tag) {
 		return jellyfinIdentity{}, api.Fail(401, api.MessageSignIn)
@@ -152,7 +155,7 @@ func jellyfinOwnedArtwork(s *api.Scope, native, slot string) (jellyfinArtwork, e
 	return jellyfinArtworkRow(s.QueryRow("SELECT mime,sha256,size,bytes FROM artwork_blobs WHERE sha256=?", version))
 }
 
-func jellyfinEpisodeArtwork(s *api.Scope, id string) (jellyfinArtwork, error) {
+func (c *jellyfinCall) episodeArtwork(s *api.Scope, id string) (jellyfinArtwork, error) {
 	title, err := jellyfinEpisodeTitle(s, id)
 	if err != nil {
 		return jellyfinArtwork{}, err
@@ -160,11 +163,15 @@ func jellyfinEpisodeArtwork(s *api.Scope, id string) (jellyfinArtwork, error) {
 	if _, err := s.TitleRow(title); err != nil {
 		return jellyfinArtwork{}, err
 	}
-	exists, err := jellyfinTableExists(s, "jellyfin_migrations")
+	var season float64
+	if err := s.QueryRow("SELECT season FROM episodes WHERE id=?", id).Scan(&season); err != nil {
+		return jellyfinArtwork{}, err
+	}
+	fact, err := c.episodeFact(s, title, season, id)
 	if err != nil {
 		return jellyfinArtwork{}, err
 	}
-	if !exists {
+	if fact.sha == "" {
 		return jellyfinArtwork{}, api.Fail(404, jellyfinImageNotFound)
 	}
 	if !jellyfinRawArtID.MatchString(id) {

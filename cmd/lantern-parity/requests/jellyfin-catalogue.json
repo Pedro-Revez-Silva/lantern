@@ -816,6 +816,47 @@
         "X-Emby-Token": "{{ownerToken}}"
       },
       "changesState": true
+    },
+    {
+      "name": "a legacy GUID coalesces its own file binding",
+      "path": "/Items/{{safeMovie}}",
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true,
+      "status": 200
+    },
+    {
+      "name": "an existing generated alias still resolves a migrated title",
+      "path": "/Items/{{safeAlias}}?Fields=Overview",
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true,
+      "status": 200
+    },
+    {
+      "name": "conflicting legacy bindings are ambiguous",
+      "path": "/Items/{{ambiguous}}",
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true,
+      "status": 409
+    },
+    {
+      "name": "narrow profile cannot fetch an episode from another library",
+      "path": "/Items/{{hiddenEpisode}}?Fields=Overview",
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{narrowToken}}"
+      },
+      "changesState": true,
+      "statusA": 200,
+      "statusB": 404
     }
   ],
   "rows": [

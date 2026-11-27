@@ -146,6 +146,37 @@
         "X-Emby-Token": "{{expiredToken}}"
       },
       "changesState": true
+    },
+    {
+      "name": "imported episode still with a capability tag",
+      "path": "/Items/{{episode}}/Images/Primary?Tag={{stillTag}}",
+      "headers": {
+        "Host": "lantern.test"
+      },
+      "changesState": true,
+      "status": 200,
+      "compare": "bytes"
+    },
+    {
+      "name": "imported cast photo with a capability tag",
+      "path": "/Items/{{person}}/Images/Primary?Tag={{personTag}}",
+      "headers": {
+        "Host": "lantern.test"
+      },
+      "changesState": true,
+      "status": 200,
+      "compare": "bytes"
+    },
+    {
+      "name": "narrow profile cannot fetch still of hidden episode",
+      "path": "/Items/{{hiddenEpisode}}/Images/Primary",
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{narrowToken}}"
+      },
+      "changesState": true,
+      "statusA": 200,
+      "statusB": 404
     }
   ]
 }

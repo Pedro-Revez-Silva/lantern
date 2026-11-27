@@ -39,6 +39,42 @@ func (c *jellyfinCall) hasCatalogueRead() bool {
 		jellyfinResumePath.MatchString(c.path) || c.path == "shows/nextup"
 }
 
+func (c *jellyfinCall) protectEpisodeScope(s *api.Scope) (bool, error) {
+	var ids []string
+	if jellyfinItemList.MatchString(c.path) {
+		ids = c.query.list("ids")
+		if len(ids) > 200 {
+			return false, nil
+		}
+	} else if path := jellyfinItemDetail.FindStringSubmatch(c.path); path != nil {
+		ids = []string{path[1]}
+	}
+	if len(ids) == 0 {
+		return false, nil
+	}
+	restricted, _, err := s.LibraryAccess()
+	if err != nil || !restricted {
+		return false, err
+	}
+	for _, id := range ids {
+		ref, err := c.aliases.resolve(s, id, "library", "movie", "series", "season", "episode", "view", "playlist", "collection")
+		if err != nil {
+			return true, err
+		}
+		if ref.kind != "episode" {
+			continue
+		}
+		if _, err := jellyfinEpisodeTitle(s, ref.native); err != nil {
+			var known *api.Error
+			if errors.As(err, &known) && known.Status == 404 {
+				return true, nil
+			}
+			return true, err
+		}
+	}
+	return false, nil
+}
+
 func jellyfinPage(items []any, total int64, start float64) map[string]any {
 	if items == nil {
 		items = []any{}

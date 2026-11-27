@@ -124,13 +124,18 @@ func (h jellyfinRoutes) authenticated(c *jellyfinCall) (jellyfinResponse, error)
 	}
 	var answer jellyfinResponse
 	var device, profile string
+	var protectEpisodeScope bool
 	c.aliases = newJellyfinAliases(c.config)
 	err := c.request.ReadOpen(func(s *api.Session) error {
 		identity, err := jellyfinAuthenticate(s, c.token())
 		if err != nil {
 			return err
 		}
-		if identity.needsAuthRefresh(s.Now()) {
+		protectEpisodeScope, err = c.protectEpisodeScope(identity.scope)
+		if err != nil {
+			return err
+		}
+		if identity.needsAuthRefresh(s.Now()) && !protectEpisodeScope {
 			return api.ErrUnproven
 		}
 		c.deviceKey = identity.device.key
@@ -146,6 +151,9 @@ func (h jellyfinRoutes) authenticated(c *jellyfinCall) (jellyfinResponse, error)
 		answer, err = h.readAuthenticated(c, identity)
 		return err
 	})
+	if protectEpisodeScope && errors.Is(err, api.ErrUnproven) {
+		return jellyfinResponse{}, api.Busy()
+	}
 	if !errors.Is(err, api.ErrUnproven) {
 		if writeErr := c.aliases.flush(c.request, device, profile); writeErr != nil {
 			return jellyfinResponse{}, writeErr
