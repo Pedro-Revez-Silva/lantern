@@ -1,7 +1,6 @@
 package mediaproc
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -9,10 +8,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode/utf8"
+
+	"golang.org/x/sys/unix"
 )
 
 type Program string
@@ -24,21 +27,29 @@ const (
 
 const (
 	LocalMediaFormats = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mpegts,avi"
+	FilePipe          = "file,pipe"
 	QueueLimit        = 16
 	DefaultSlots      = 2
+	readChunk         = 64 * 1024
+	drainBound        = 2 * time.Second
+	atlasMaximum      = 256 * 1024 * 1024
 
 	MessageCancelled      = "Playback was cancelled."
 	MessageQueueCancelled = "Playback request was cancelled."
 	MessageQueueFull      = "The playback encoder queue is full. Retry shortly."
 	MessageTooSlow        = "The playback encoder is too slow for this request. Try a lower quality."
 	MessageOutputTooLarge = "The media metadata response is too large."
-	MessageSegmentTooBig  = "The generated segment exceeded its cache allowance."
 	MessageSegmentNoRoom  = "The generated segment could not fit in the playback cache."
 	MessageNotConverted   = "This source could not be converted. Choose Original or try another audio track."
 	MessageStopping       = "The server is stopping."
 )
 
-var passedEnvironment = []string{"LIBVA_DRIVER_NAME", "LIBVA_DRIVERS_PATH", "LIBVA_MESSAGING_LEVEL"}
+var (
+	passedEnvironment = []string{"LIBVA_DRIVER_NAME", "LIBVA_DRIVERS_PATH", "LIBVA_MESSAGING_LEVEL"}
+	reservedTokens    = map[string]bool{"-i": true, "-format_whitelist": true, "-protocol_whitelist": true}
+	ErrSlot           = errors.New("mediaproc: a process runs only inside a live processing slot of its runner, one job at a time")
+	ErrArgs           = errors.New("mediaproc: inputs and their whitelists are written by the runner, never by a builder")
+)
 
 type Failure struct {
 	Status  int
@@ -57,6 +68,60 @@ func missingProgram(program Program) error {
 	return fail(503, name+" is required for this playback mode.")
 }
 
+type inputKind int
+
+const (
+	sourceInput inputKind = iota
+	atlasInput
+	syntheticInput
+)
+
+type Input struct {
+	kind  inputKind
+	file  *os.File
+	atlas []byte
+	spec  string
+}
+
+func Source(file *os.File) Input { return Input{kind: sourceInput, file: file} }
+
+func Atlas(atlas []byte) Input { return Input{kind: atlasInput, atlas: atlas} }
+
+var syntheticSpecs = map[string]bool{"testsrc2=size=320x240:rate=24:duration=1": true}
+
+func Synthetic(spec string) Input { return Input{kind: syntheticInput, spec: spec} }
+
+type Arg struct {
+	text    string
+	input   int
+	isInput bool
+}
+
+func Args(tokens ...string) []Arg {
+	out := make([]Arg, len(tokens))
+	for i, token := range tokens {
+		out[i] = Arg{text: token}
+	}
+	return out
+}
+
+func InputAt(index int) Arg { return Arg{input: index, isInput: true} }
+
+type Destination struct {
+	File    *os.File
+	Maximum int64
+}
+
+type Job struct {
+	Program     Program
+	Args        []Arg
+	Inputs      []Input
+	Timeout     time.Duration
+	MaxOutput   int
+	Destination *Destination
+	Stream      chan<- []byte
+}
+
 type Config struct {
 	Slots     int
 	Lookup    func(string) (string, bool)
@@ -64,8 +129,13 @@ type Config struct {
 	Directory string
 }
 
+type pinned struct {
+	file *os.File
+	path string
+}
+
 type Runner struct {
-	programs  map[Program]string
+	programs  map[Program]pinned
 	missing   map[Program]error
 	env       []string
 	directory string
@@ -76,8 +146,10 @@ type Runner struct {
 	queue    []*waiter
 	children map[*child]bool
 	closed   bool
+	jobs     sync.WaitGroup
 
 	spawns  chan spawnRequest
+	stopped chan struct{}
 	started atomic.Int64
 }
 
@@ -88,7 +160,7 @@ type waiter struct {
 }
 
 type child struct {
-	cmd  *exec.Cmd
+	pid  int
 	done chan struct{}
 }
 
@@ -102,7 +174,7 @@ func New(cfg Config) *Runner {
 	if lookup == nil {
 		lookup = os.LookupEnv
 	}
-	r := &Runner{programs: map[Program]string{}, missing: map[Program]error{}, directory: cfg.Directory, limit: max(1, min(4, cfg.Slots)), children: map[*child]bool{}, spawns: make(chan spawnRequest)}
+	r := &Runner{programs: map[Program]pinned{}, missing: map[Program]error{}, directory: cfg.Directory, limit: max(1, min(4, cfg.Slots)), children: map[*child]bool{}, spawns: make(chan spawnRequest), stopped: make(chan struct{})}
 	if cfg.Slots == 0 {
 		r.limit = DefaultSlots
 	}
@@ -116,18 +188,18 @@ func New(cfg Config) *Runner {
 	}
 	path, _ := lookup("PATH")
 	for _, program := range []Program{FFmpeg, FFprobe} {
-		resolved, err := resolveProgram(program, cfg.Programs[program], path)
+		file, err := pinProgram(program, cfg.Programs[program], path)
 		if err != nil {
 			r.missing[program] = err
 			continue
 		}
-		r.programs[program] = resolved
+		r.programs[program] = pinned{file: file, path: "/proc/self/fd/" + strconv.Itoa(int(file.Fd()))}
 	}
 	go r.spawner()
 	return r
 }
 
-func resolveProgram(program Program, configured, path string) (string, error) {
+func pinProgram(program Program, configured, path string) (*os.File, error) {
 	candidates := []string{configured}
 	if configured == "" {
 		candidates = nil
@@ -141,42 +213,75 @@ func resolveProgram(program Program, configured, path string) (string, error) {
 		if !filepath.IsAbs(candidate) {
 			continue
 		}
-		real, err := filepath.EvalSymlinks(candidate)
+		file, err := os.OpenFile(candidate, os.O_RDONLY|syscall.O_CLOEXEC, 0)
 		if err != nil {
 			continue
 		}
 		var info syscall.Stat_t
-		if syscall.Stat(real, &info) != nil || info.Mode&syscall.S_IFMT != syscall.S_IFREG || info.Mode&0o111 == 0 || info.Mode&0o002 != 0 {
+		if syscall.Fstat(int(file.Fd()), &info) != nil || info.Mode&syscall.S_IFMT != syscall.S_IFREG || info.Mode&0o002 != 0 ||
+			unix.Access("/proc/self/fd/"+strconv.Itoa(int(file.Fd())), unix.X_OK) != nil {
+			file.Close()
 			continue
 		}
-		return real, nil
+		return file, nil
 	}
-	return "", missingProgram(program)
+	return nil, missingProgram(program)
 }
 
-func (r *Runner) Program(program Program) (string, error) {
-	if err := r.missing[program]; err != nil {
-		return "", err
-	}
-	return r.programs[program], nil
-}
+func (r *Runner) Available(program Program) error { return r.missing[program] }
 
 func (r *Runner) Limit() int { return r.limit }
 
 func (r *Runner) spawner() {
 	runtime.LockOSThread()
+	defer close(r.stopped)
 	for request := range r.spawns {
 		request.result <- request.cmd.Start()
 	}
 }
 
 type Slot struct {
-	runner *Runner
-	once   sync.Once
+	runner   *Runner
+	mu       sync.Mutex
+	running  bool
+	released bool
+	freed    bool
 }
 
 func (s *Slot) Release() {
-	s.once.Do(s.runner.release)
+	s.mu.Lock()
+	s.released = true
+	free := !s.running && !s.freed
+	if free {
+		s.freed = true
+	}
+	s.mu.Unlock()
+	if free {
+		s.runner.release()
+	}
+}
+
+func (s *Slot) begin(r *Runner) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.runner != r || s.released || s.running {
+		return false
+	}
+	s.running = true
+	return true
+}
+
+func (s *Slot) end() {
+	s.mu.Lock()
+	s.running = false
+	free := s.released && !s.freed
+	if free {
+		s.freed = true
+	}
+	s.mu.Unlock()
+	if free {
+		s.runner.release()
+	}
 }
 
 func (r *Runner) Acquire(ctx context.Context) (*Slot, error) {
@@ -207,7 +312,9 @@ func (r *Runner) Acquire(ctx context.Context) (*Slot, error) {
 		r.mu.Lock()
 		if w.handed {
 			r.mu.Unlock()
-			return &Slot{runner: r}, nil
+			slot := &Slot{runner: r}
+			slot.Release()
+			return nil, fail(499, MessageQueueCancelled)
 		}
 		for i, queued := range r.queue {
 			if queued == w {
@@ -238,194 +345,356 @@ func (r *Runner) release() {
 	}
 }
 
-type Destination struct {
-	File    *os.File
-	Maximum int64
+type failures struct {
+	mu  sync.Mutex
+	err error
 }
 
-type Job struct {
-	Program     Program
-	Args        []string
-	Whitelisted bool
-	Stream      io.Writer
-	Inputs      []*os.File
-	Stdin       []byte
-	Timeout     time.Duration
-	MaxOutput   int
-	Destination *Destination
-}
-
-type cappedBuffer struct {
-	data     bytes.Buffer
-	limit    int
-	overflow func()
-	over     bool
-}
-
-func (b *cappedBuffer) Write(p []byte) (int, error) {
-	if b.over {
-		return len(p), nil
+func (f *failures) set(err error, override bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if override || f.err == nil {
+		f.err = err
 	}
-	b.data.Write(p)
-	if b.data.Len() > b.limit {
-		b.over = true
-		b.overflow()
-	}
-	return len(p), nil
 }
 
-type cappedFile struct {
-	file    *os.File
-	maximum int64
-	written int64
-	failure func(error)
+func (f *failures) get() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.err
 }
 
-func (f *cappedFile) Write(p []byte) (int, error) {
-	f.written += int64(len(p))
-	if f.written > f.maximum {
-		f.failure(fail(503, MessageSegmentTooBig))
-		return 0, io.ErrShortWrite
-	}
-	n, err := f.file.Write(p)
-	if err != nil {
-		f.failure(fail(503, MessageSegmentNoRoom))
-	}
-	return n, err
-}
-
-type failingWriter struct {
-	writer  io.Writer
-	failure func(error)
-}
-
-func (w *failingWriter) Write(p []byte) (int, error) {
-	n, err := w.writer.Write(p)
-	if err != nil {
-		w.failure(err)
-	}
-	return n, err
-}
-
-func whitelistedBeforeInput(args []string) bool {
-	allowed := false
-	for i, arg := range args {
-		if arg == "-format_whitelist" && i+1 < len(args) && args[i+1] == LocalMediaFormats {
-			allowed = true
+func (r *Runner) render(job Job) ([]string, []*os.File, []byte, error) {
+	descriptors := map[*os.File]int{}
+	var files []*os.File
+	var stdin []byte
+	path := func(index int) (string, string, string, error) {
+		if index < 0 || index >= len(job.Inputs) {
+			return "", "", "", ErrArgs
 		}
-		if arg == "-i" && !allowed {
-			return false
+		in := job.Inputs[index]
+		switch in.kind {
+		case sourceInput:
+			if in.file == nil {
+				return "", "", "", ErrArgs
+			}
+			fd, ok := descriptors[in.file]
+			if !ok {
+				fd = 3 + len(files)
+				descriptors[in.file] = fd
+				files = append(files, in.file)
+			}
+			return "/proc/self/fd/" + strconv.Itoa(fd), LocalMediaFormats, FilePipe, nil
+		case atlasInput:
+			if stdin != nil || len(in.atlas) == 0 || len(in.atlas) > atlasMaximum {
+				return "", "", "", ErrArgs
+			}
+			stdin = in.atlas
+			return "pipe:0", "rawvideo", "pipe", nil
+		case syntheticInput:
+			if !syntheticSpecs[in.spec] {
+				return "", "", "", ErrArgs
+			}
+			return in.spec, "", "", nil
 		}
+		return "", "", "", ErrArgs
 	}
-	return allowed
+	var argv []string
+	inputs := 0
+	for _, arg := range job.Args {
+		if !arg.isInput {
+			if reservedTokens[arg.text] {
+				return nil, nil, nil, ErrArgs
+			}
+			continue
+		}
+		inputs++
+	}
+	if job.Program == FFprobe {
+		if inputs != 1 || len(job.Args) == 0 || !job.Args[len(job.Args)-1].isInput {
+			return nil, nil, nil, ErrArgs
+		}
+		name, formats, protocols, err := path(job.Args[len(job.Args)-1].input)
+		if err != nil || formats != LocalMediaFormats {
+			return nil, nil, nil, ErrArgs
+		}
+		argv = append(argv, "-format_whitelist", formats, "-protocol_whitelist", protocols)
+		for _, arg := range job.Args[:len(job.Args)-1] {
+			argv = append(argv, arg.text)
+		}
+		return append(argv, name), files, stdin, nil
+	}
+	for _, arg := range job.Args {
+		if !arg.isInput {
+			argv = append(argv, arg.text)
+			continue
+		}
+		name, formats, protocols, err := path(arg.input)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if formats != "" {
+			argv = append(argv, "-format_whitelist", formats, "-protocol_whitelist", protocols)
+		}
+		argv = append(argv, "-i", name)
+	}
+	if inputs == 0 {
+		return nil, nil, nil, ErrArgs
+	}
+	return argv, files, stdin, nil
 }
 
 func (r *Runner) Run(ctx context.Context, slot *Slot, job Job) (string, error) {
-	if slot == nil || slot.runner != r {
-		return "", errors.New("mediaproc: a process runs only inside a processing slot of its runner")
+	if slot == nil || !slot.begin(r) {
+		return "", ErrSlot
 	}
-	if ctx.Err() != nil {
-		return "", fail(499, MessageCancelled)
-	}
-	path, err := r.Program(job.Program)
-	if err != nil {
-		return "", err
-	}
+	defer slot.end()
 	timeout := job.Timeout
 	if timeout <= 0 {
 		timeout = 60 * time.Second
 	}
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
 	maxOutput := job.MaxOutput
 	if maxOutput <= 0 {
 		maxOutput = 2_000_000
 	}
-	argv := append([]string{string(job.Program), "-format_whitelist", LocalMediaFormats}, job.Args...)
-	if job.Whitelisted {
-		if !whitelistedBeforeInput(job.Args) {
-			return "", errors.New("mediaproc: the arguments name an input before the local format whitelist")
+	if job.Stream != nil {
+		defer close(job.Stream)
+	}
+	if ctx.Err() != nil {
+		return "", fail(499, MessageCancelled)
+	}
+	program, ok := r.programs[job.Program]
+	if !ok {
+		return "", missingProgram(job.Program)
+	}
+	argv, files, atlas, err := r.render(job)
+	if err != nil {
+		return "", err
+	}
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		return "", err
+	}
+	var stdinReader, stdinWriter *os.File
+	if atlas != nil {
+		if stdinReader, stdinWriter, err = os.Pipe(); err != nil {
+			reader.Close()
+			writer.Close()
+			return "", err
 		}
-		argv = append([]string{string(job.Program)}, job.Args...)
 	}
 	cmd := &exec.Cmd{
-		Path:        path,
-		Args:        argv,
+		Path:        program.path,
+		Args:        append([]string{string(job.Program)}, argv...),
 		Env:         append([]string{}, r.env...),
 		Dir:         r.directory,
-		ExtraFiles:  job.Inputs,
+		ExtraFiles:  files,
+		Stdout:      writer,
 		SysProcAttr: &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL},
 	}
-	var failure error
-	var failed sync.Once
-	var group atomic.Int64
-	kill := func() {
-		if pid := group.Load(); pid > 0 {
-			_ = syscall.Kill(-int(pid), syscall.SIGKILL)
+	if stdinReader != nil {
+		cmd.Stdin = stdinReader
+	}
+	cleanupPipes := func() {
+		writer.Close()
+		if stdinReader != nil {
+			stdinReader.Close()
 		}
 	}
-	setFailure := func(err error) {
-		failed.Do(func() { failure = err })
-		kill()
-	}
-	output := &cappedBuffer{limit: maxOutput, overflow: func() { setFailure(fail(503, MessageOutputTooLarge)) }}
-	switch {
-	case job.Stream != nil:
-		cmd.Stdout = &failingWriter{writer: job.Stream, failure: setFailure}
-	case job.Destination != nil:
-		cmd.Stdout = &cappedFile{file: job.Destination.File, maximum: job.Destination.Maximum, failure: setFailure}
-	default:
-		cmd.Stdout = output
-	}
-	if job.Stdin != nil {
-		cmd.Stdin = bytes.NewReader(job.Stdin)
-	}
-	running := &child{cmd: cmd, done: make(chan struct{})}
 	r.mu.Lock()
 	if r.closed {
 		r.mu.Unlock()
+		cleanupPipes()
+		reader.Close()
+		if stdinWriter != nil {
+			stdinWriter.Close()
+		}
 		return "", fail(499, MessageStopping)
 	}
+	if ctx.Err() != nil {
+		r.mu.Unlock()
+		cleanupPipes()
+		reader.Close()
+		if stdinWriter != nil {
+			stdinWriter.Close()
+		}
+		return "", fail(499, MessageCancelled)
+	}
+	r.jobs.Add(1)
 	result := make(chan error, 1)
 	r.spawns <- spawnRequest{cmd: cmd, result: result}
-	if err := <-result; err != nil {
+	startErr := <-result
+	if startErr != nil {
 		r.mu.Unlock()
+		r.jobs.Done()
+		cleanupPipes()
+		reader.Close()
+		if stdinWriter != nil {
+			stdinWriter.Close()
+		}
 		return "", missingProgram(job.Program)
 	}
+	running := &child{pid: cmd.Process.Pid, done: make(chan struct{})}
 	r.children[running] = true
 	r.started.Add(1)
 	r.mu.Unlock()
-	group.Store(int64(cmd.Process.Pid))
-	waited := make(chan error, 1)
-	go func() {
-		waited <- cmd.Wait()
-		close(running.done)
-		r.mu.Lock()
-		delete(r.children, running)
-		r.mu.Unlock()
-	}()
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-	var exit error
-	select {
-	case exit = <-waited:
-	case <-ctx.Done():
-		setFailure(fail(499, MessageCancelled))
-		exit = <-waited
-	case <-timer.C:
-		setFailure(fail(503, MessageTooSlow))
-		exit = <-waited
+	defer r.jobs.Done()
+	cleanupPipes()
+	pid := cmd.Process.Pid
+	var failure failures
+	killGroup := func() { _ = syscall.Kill(-pid, syscall.SIGKILL) }
+	stop := make(chan struct{})
+	var stopping sync.Once
+	halt := func() { stopping.Do(func() { close(stop) }) }
+	if stdinWriter != nil {
+		go func() {
+			defer stdinWriter.Close()
+			done := make(chan struct{})
+			go func() {
+				select {
+				case <-stop:
+					stdinWriter.Close()
+				case <-done:
+				}
+			}()
+			_, _ = stdinWriter.Write(atlas)
+			close(done)
+		}()
 	}
-	kill()
-	if failure != nil {
-		return "", failure
+	output := make(chan error, 1)
+	var captured []byte
+	go func() {
+		output <- r.consume(reader, job, maxOutput, &captured, &failure, killGroup, halt, stop)
+	}()
+	exited := make(chan struct{})
+	go func() {
+		var info unix.Siginfo
+		for {
+			err := unix.Waitid(unix.P_PID, pid, &info, unix.WEXITED|unix.WNOWAIT, nil)
+			if err != syscall.EINTR {
+				break
+			}
+		}
+		close(exited)
+	}()
+	select {
+	case <-exited:
+	case <-ctx.Done():
+		failure.set(fail(499, MessageCancelled), true)
+		killGroup()
+		<-exited
+	case <-deadline.C:
+		failure.set(fail(503, MessageTooSlow), false)
+		killGroup()
+		<-exited
+	case <-stop:
+		killGroup()
+		<-exited
+	}
+	killGroup()
+	halt()
+	r.mu.Lock()
+	delete(r.children, running)
+	r.mu.Unlock()
+	exit := cmd.Wait()
+	close(running.done)
+	drained := time.NewTimer(drainBound)
+	defer drained.Stop()
+	select {
+	case <-output:
+	case <-drained.C:
+		reader.Close()
+		<-output
+	}
+	reader.Close()
+	if err := failure.get(); err != nil {
+		return "", err
 	}
 	if exit != nil {
 		return "", fail(503, MessageNotConverted)
 	}
-	return output.data.String(), nil
+	return string(captured), nil
+}
+
+func (r *Runner) consume(reader *os.File, job Job, maxOutput int, captured *[]byte, failure *failures, kill func(), halt func(), stop <-chan struct{}) error {
+	buffer := make([]byte, readChunk)
+	var written int64
+	units := 0
+	var pending []byte
+	full := false
+	for {
+		n, err := reader.Read(buffer)
+		if n > 0 {
+			chunk := buffer[:n]
+			switch {
+			case job.Stream != nil:
+				copied := append([]byte(nil), chunk...)
+				select {
+				case job.Stream <- copied:
+				case <-stop:
+					return nil
+				}
+			case job.Destination != nil:
+				if full {
+					break
+				}
+				written += int64(n)
+				if written > job.Destination.Maximum {
+					full = true
+					failure.set(fail(503, MessageSegmentNoRoom), false)
+					kill()
+					halt()
+					break
+				}
+				if _, err := job.Destination.File.Write(chunk); err != nil {
+					full = true
+					failure.set(fail(503, MessageSegmentNoRoom), false)
+					kill()
+					halt()
+				}
+			default:
+				if full {
+					break
+				}
+				*captured = append(*captured, chunk...)
+				pending = append(pending, chunk...)
+				for len(pending) > 0 {
+					r, size := utf8.DecodeRune(pending)
+					if r == utf8.RuneError && size <= 1 && !utf8.FullRune(pending) {
+						break
+					}
+					if r > 0xFFFF {
+						units += 2
+					} else {
+						units++
+					}
+					pending = pending[size:]
+				}
+				if units > maxOutput {
+					full = true
+					failure.set(fail(503, MessageOutputTooLarge), true)
+					kill()
+					halt()
+				}
+			}
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) || errors.Is(err, os.ErrClosed) {
+				return nil
+			}
+			return err
+		}
+	}
 }
 
 func (r *Runner) Close() {
 	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return
+	}
 	r.closed = true
 	queued := r.queue
 	r.queue = nil
@@ -438,11 +707,22 @@ func (r *Runner) Close() {
 		w.ready <- fail(499, MessageQueueCancelled)
 	}
 	for _, c := range running {
-		_ = syscall.Kill(-c.cmd.Process.Pid, syscall.SIGKILL)
+		_ = syscall.Kill(-c.pid, syscall.SIGKILL)
 	}
-	for _, c := range running {
-		<-c.done
+	r.jobs.Wait()
+	close(r.spawns)
+	<-r.stopped
+	for _, p := range r.programs {
+		p.file.Close()
 	}
+}
+
+func (r *Runner) Preview(job Job) ([]string, error) {
+	argv, _, _, err := r.render(job)
+	if err != nil {
+		return nil, err
+	}
+	return append([]string{string(job.Program)}, argv...), nil
 }
 
 func (r *Runner) Started() int64 { return r.started.Load() }

@@ -135,7 +135,11 @@ func (v vodRoutes) metadataProcess(kernel *api.Kernel, ref sourceRef, args []str
 		return nil, err
 	}
 	defer file.Close()
-	output, err := v.runner.Run(ctx, slot, mediaproc.Job{Program: mediaproc.FFprobe, Args: append(append([]string{}, args...), vod.SourceInput), Inputs: []*os.File{file}, Timeout: probeTimeout, MaxOutput: maximum})
+	probeArgs, err := vod.FFprobeArgs(args)
+	if err != nil {
+		return nil, err
+	}
+	output, err := v.runner.Run(ctx, slot, mediaproc.Job{Program: mediaproc.FFprobe, Args: probeArgs, Inputs: []mediaproc.Input{mediaproc.Source(file)}, Timeout: probeTimeout, MaxOutput: maximum})
 	if err != nil {
 		return nil, mapped(err)
 	}

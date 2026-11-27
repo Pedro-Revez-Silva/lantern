@@ -1,8 +1,12 @@
 package vod
 
 import (
+	"os"
+	"slices"
 	"strings"
 	"testing"
+
+	"lantern/internal/mediaproc"
 )
 
 const recordedPrefix = "-hide_banner -loglevel error -nostdin "
@@ -29,8 +33,29 @@ func TestSegmentArgsReproduceNodesRecordedSegments(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
-		if got := strings.Join(RenderArgs(work.Args), " "); got != recordedPrefix+c.want {
-			t.Errorf("%s:\n got %s\nwant %s", c.name, got, recordedPrefix+c.want)
+		node := strings.Fields("ffmpeg -format_whitelist " + mediaproc.LocalMediaFormats + " " + recordedPrefix + c.want)
+		if got := RenderArgs(work.Args); !slices.Equal(got, node[3:]) {
+			t.Errorf("%s: builder tokens differ from Node's:\n got %q\nwant %q", c.name, got, node[3:])
+		}
+		args, err := FFmpegArgs(RenderArgs(work.Args))
+		if err != nil {
+			t.Fatal(err)
+		}
+		source, _ := os.Open(os.DevNull)
+		defer source.Close()
+		runner := mediaproc.New(mediaproc.Config{})
+		defer runner.Close()
+		argv, err := runner.Preview(mediaproc.Job{Program: mediaproc.FFmpeg, Args: args, Inputs: []mediaproc.Input{mediaproc.Source(source)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(Normalised(argv), Normalised(node)) {
+			t.Errorf("%s: the runner's argv differs from Node's beyond the whitelists:\n got %q\nwant %q", c.name, Normalised(argv), Normalised(node))
+		}
+		for i, token := range argv {
+			if token == "-i" && (i < 4 || argv[i-4] != "-format_whitelist" || argv[i-2] != "-protocol_whitelist") {
+				t.Errorf("%s: input %d is not behind its own whitelists: %q", c.name, i, argv)
+			}
 		}
 	}
 }

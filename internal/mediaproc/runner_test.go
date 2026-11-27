@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -54,19 +55,32 @@ func helper(mode string, args []string) int {
 		fmt.Println(cmd.Process.Pid)
 		os.Stdout.Sync()
 		time.Sleep(time.Minute)
+	case "orphan-holder":
+		path, _ := os.Executable()
+		cmd := exec.Command(path, helperFlag+"sleep")
+		cmd.Stdout = os.Stdout
+		_ = cmd.Start()
+		fmt.Println(cmd.Process.Pid)
+		return 0
 	case "flood":
 		n, _ := strconv.Atoi(args[0])
 		os.Stdout.Write(make([]byte, n))
+	case "units":
+		n, _ := strconv.Atoi(args[0])
+		os.Stdout.WriteString(strings.Repeat("é", n))
 	case "fail":
 		return 3
 	case "stdin":
 		data := make([]byte, 64)
 		n, _ := os.Stdin.Read(data)
 		os.Stdout.Write(data[:n])
+	case "version":
+		fmt.Print("first")
 	case "parent":
 		r := New(Config{Programs: map[Program]string{FFprobe: args[0]}})
+		input, _ := os.Open(args[0])
 		slot, _ := r.Acquire(context.Background())
-		go r.Run(context.Background(), slot, Job{Program: FFprobe, Args: []string{helperFlag + "sleep"}, Timeout: time.Hour})
+		go r.Run(context.Background(), slot, Job{Program: FFprobe, Args: append(Args(helperFlag+"sleep"), InputAt(0)), Inputs: []Input{Source(input)}, Timeout: time.Hour})
 		time.Sleep(time.Hour)
 	}
 	return 0
@@ -96,6 +110,20 @@ func testRunner(t *testing.T, slots int) *Runner {
 	return r
 }
 
+func inputFile(t *testing.T) *os.File {
+	t.Helper()
+	file, err := os.Create(filepath.Join(t.TempDir(), "input.mkv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { file.Close() })
+	return file
+}
+
+func probeJob(t *testing.T, mode string, extra ...string) Job {
+	return Job{Program: FFprobe, Args: append(Args(append([]string{helperFlag + mode}, extra...)...), InputAt(0)), Inputs: []Input{Source(inputFile(t))}}
+}
+
 func run(t *testing.T, r *Runner, ctx context.Context, job Job) (string, error) {
 	t.Helper()
 	slot, err := r.Acquire(ctx)
@@ -123,6 +151,11 @@ func alive(pid int) bool {
 	return len(fields) > 0 && fields[0] != "Z"
 }
 
+func present(pid int) bool {
+	_, err := os.Stat("/proc/" + strconv.Itoa(pid))
+	return err == nil
+}
+
 func childrenOf(pid int) []int {
 	var found []int
 	entries, _ := os.ReadDir("/proc")
@@ -143,14 +176,40 @@ func childrenOf(pid int) []int {
 	return found
 }
 
-func TestTheArgvIsPassedAsIsBehindTheFormatWhitelist(t *testing.T) {
+func TestTheRunnerWritesEveryInputWithItsOwnWhitelist(t *testing.T) {
 	r := testRunner(t, 1)
-	out, err := run(t, r, context.Background(), Job{Program: FFprobe, Args: []string{helperFlag + "echo", "a b", "$(touch /x)", "-i", "file:/proc/self/fd/3"}})
+	source, other := inputFile(t), inputFile(t)
+	job := Job{Program: FFmpeg, Args: append(append(Args("-ss", "0"), InputAt(0), InputAt(1)), append(Args("-ss", "8"), InputAt(0))...), Inputs: []Input{Source(source), Source(other)}}
+	argv, err := r.Preview(job)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "-format_whitelist\n" + LocalMediaFormats + "\n" + helperFlag + "echo\na b\n$(touch /x)\n-i\nfile:/proc/self/fd/3"; out != want {
-		t.Fatalf("argv %q, want %q", out, want)
+	want := []string{"ffmpeg", "-ss", "0", "-format_whitelist", LocalMediaFormats, "-protocol_whitelist", FilePipe, "-i", "/proc/self/fd/3", "-format_whitelist", LocalMediaFormats, "-protocol_whitelist", FilePipe, "-i", "/proc/self/fd/4", "-ss", "8", "-format_whitelist", LocalMediaFormats, "-protocol_whitelist", FilePipe, "-i", "/proc/self/fd/3"}
+	if !slices.Equal(argv, want) {
+		t.Fatalf("argv %q\nwant %q", argv, want)
+	}
+	atlas := Job{Program: FFmpeg, Args: append(Args("-f", "rawvideo"), InputAt(0), InputAt(1)), Inputs: []Input{Source(source), Atlas([]byte("rgba"))}}
+	argv, err = r.Preview(atlas)
+	if err != nil || !slices.Equal(argv[len(argv)-6:], []string{"-format_whitelist", "rawvideo", "-protocol_whitelist", "pipe", "-i", "pipe:0"}) {
+		t.Fatalf("the caption atlas input: %q %v", argv, err)
+	}
+	probe := Job{Program: FFprobe, Args: append(Args("-v", "error", "-of", "json"), InputAt(0)), Inputs: []Input{Source(source)}}
+	if argv, err := r.Preview(probe); err != nil || !slices.Equal(argv, []string{"ffprobe", "-format_whitelist", LocalMediaFormats, "-protocol_whitelist", FilePipe, "-v", "error", "-of", "json", "/proc/self/fd/3"}) {
+		t.Fatalf("ffprobe argv %q %v", argv, err)
+	}
+	for _, bad := range []Job{
+		{Program: FFmpeg, Args: append(Args("-i", "/etc/passwd"), InputAt(0)), Inputs: []Input{Source(source)}},
+		{Program: FFmpeg, Args: append(Args("-protocol_whitelist", "file,http"), InputAt(0)), Inputs: []Input{Source(source)}},
+		{Program: FFmpeg, Args: append(Args("-format_whitelist", "lavfi"), InputAt(0)), Inputs: []Input{Source(source)}},
+		{Program: FFmpeg, Args: Args("-f", "mpegts", "pipe:1")},
+		{Program: FFmpeg, Args: []Arg{InputAt(2)}, Inputs: []Input{Source(source)}},
+		{Program: FFmpeg, Args: []Arg{InputAt(0)}, Inputs: []Input{Synthetic("movie=/etc/passwd")}},
+		{Program: FFmpeg, Args: []Arg{InputAt(0)}, Inputs: []Input{Atlas(nil)}},
+		{Program: FFprobe, Args: append([]Arg{InputAt(0)}, Args("-v", "error")...), Inputs: []Input{Source(source)}},
+	} {
+		if _, err := r.Preview(bad); !errors.Is(err, ErrArgs) {
+			t.Errorf("%+v was rendered: %v", bad.Args, err)
+		}
 	}
 }
 
@@ -169,44 +228,27 @@ func TestTheChildGetsOnlyTheEnvironmentAndDescriptorsItIsGiven(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer unrelated.Close()
-	input, err := os.Create(filepath.Join(t.TempDir(), "input.mkv"))
+	job := probeJob(t, "fds")
+	out, err := run(t, r, context.Background(), job)
 	if err != nil {
 		t.Fatal(err)
-	}
-	defer input.Close()
-	lister := filepath.Join(t.TempDir(), "ffprobe")
-	if err := os.WriteFile(lister, []byte("#!/bin/sh\nexec /bin/ls -l /proc/self/fd\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	listing := New(Config{Programs: map[Program]string{FFprobe: lister}})
-	defer listing.Close()
-	listed, err := run(t, listing, context.Background(), Job{Program: FFprobe, Inputs: []*os.File{input}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out strings.Builder
-	for _, line := range strings.Split(listed, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) >= 11 && fields[len(fields)-2] == "->" {
-			fmt.Fprintf(&out, "%s %s\n", fields[len(fields)-3], fields[len(fields)-1])
-		}
 	}
 	var kept []string
-	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 		fd, target, _ := strings.Cut(line, " ")
-		if strings.HasPrefix(target, "anon_inode:") || strings.HasSuffix(target, "/fd") && strings.HasPrefix(target, "/proc/") {
+		if strings.HasPrefix(target, "anon_inode:") || strings.HasPrefix(target, "/sys/fs/cgroup/") || (strings.HasPrefix(target, "/proc/") && strings.HasSuffix(target, "/fd")) || target == "" {
 			continue
 		}
-		kept = append(kept, fd+" "+strings.TrimPrefix(target, "pipe:"))
+		kept = append(kept, fd+" "+target)
 	}
-	if len(kept) != 4 || kept[0] != "0 /dev/null" || !strings.HasPrefix(kept[1], "1 [") || kept[2] != "2 /dev/null" || kept[3] != "3 "+input.Name() {
+	if len(kept) != 4 || kept[0] != "0 /dev/null" || !strings.HasPrefix(kept[1], "1 pipe:[") || kept[2] != "2 /dev/null" || kept[3] != "3 "+job.Inputs[0].file.Name() {
 		t.Fatalf("the child holds %q, want only stdin, stdout, stderr and the input", kept)
 	}
-	env, err := run(t, r, context.Background(), Job{Program: FFprobe, Args: []string{helperFlag + "env"}})
+	env, err := run(t, r, context.Background(), probeJob(t, "env"))
 	if err != nil || env != "LIBVA_DRIVER_NAME=iHD" {
 		t.Fatalf("environment %q (%v), want only the VAAPI driver choice", env, err)
 	}
-	cwd, err := run(t, r, context.Background(), Job{Program: FFprobe, Args: []string{helperFlag + "cwd"}})
+	cwd, err := run(t, r, context.Background(), probeJob(t, "cwd"))
 	if err != nil || cwd != "/" {
 		t.Fatalf("working directory %q (%v)", cwd, err)
 	}
@@ -214,42 +256,140 @@ func TestTheChildGetsOnlyTheEnvironmentAndDescriptorsItIsGiven(t *testing.T) {
 
 func TestFailuresAnswerNodesMessages(t *testing.T) {
 	r := testRunner(t, 2)
-	_, err := run(t, r, context.Background(), Job{Program: FFprobe, Args: []string{helperFlag + "fail"}})
+	_, err := run(t, r, context.Background(), probeJob(t, "fail"))
 	failure(t, err, 503, MessageNotConverted)
-	_, err = run(t, r, context.Background(), Job{Program: FFprobe, Args: []string{helperFlag + "sleep"}, Timeout: 200 * time.Millisecond})
+	slow := probeJob(t, "sleep")
+	slow.Timeout = 200 * time.Millisecond
+	_, err = run(t, r, context.Background(), slow)
 	failure(t, err, 503, MessageTooSlow)
-	_, err = run(t, r, context.Background(), Job{Program: FFprobe, Args: []string{helperFlag + "flood", "3000000"}})
+	_, err = run(t, r, context.Background(), probeJob(t, "flood", "3000000"))
+	failure(t, err, 503, MessageOutputTooLarge)
+	units := probeJob(t, "units", "1500000")
+	if _, err := run(t, r, context.Background(), units); err != nil {
+		t.Fatalf("3,000,000 bytes of two-byte characters are 1,500,000 UTF-16 units, under Node's cap: %v", err)
+	}
+	over := probeJob(t, "units", "2000001")
+	_, err = run(t, r, context.Background(), over)
 	failure(t, err, 503, MessageOutputTooLarge)
 	target, err := os.Create(filepath.Join(t.TempDir(), "part.ts"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer target.Close()
-	_, err = run(t, r, context.Background(), Job{Program: FFmpeg, Args: []string{helperFlag + "flood", "100000"}, Destination: &Destination{File: target, Maximum: 50000}})
-	failure(t, err, 503, MessageSegmentTooBig)
+	overflow := Job{Program: FFmpeg, Args: append(Args(helperFlag+"flood", "100000"), InputAt(0)), Inputs: []Input{Source(inputFile(t))}, Destination: &Destination{File: target, Maximum: 50000}}
+	_, err = run(t, r, context.Background(), overflow)
+	failure(t, err, 503, MessageSegmentNoRoom)
 	full, err := os.OpenFile("/dev/full", os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer full.Close()
-	_, err = run(t, r, context.Background(), Job{Program: FFmpeg, Args: []string{helperFlag + "flood", "100000"}, Destination: &Destination{File: full, Maximum: 1 << 20}})
+	disk := Job{Program: FFmpeg, Args: append(Args(helperFlag+"flood", "100000"), InputAt(0)), Inputs: []Input{Source(inputFile(t))}, Destination: &Destination{File: full, Maximum: 1 << 20}}
+	_, err = run(t, r, context.Background(), disk)
 	failure(t, err, 503, MessageSegmentNoRoom)
-	if out, err := run(t, r, context.Background(), Job{Program: FFmpeg, Args: []string{helperFlag + "stdin"}, Stdin: []byte("atlas bytes")}); err != nil || out != "atlas bytes" {
+	stdin := Job{Program: FFmpeg, Args: append(Args(helperFlag+"stdin"), InputAt(0)), Inputs: []Input{Atlas([]byte("atlas bytes"))}}
+	if out, err := run(t, r, context.Background(), stdin); err != nil || out != "atlas bytes" {
 		t.Fatalf("stdin %q %v", out, err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(100*time.Millisecond, cancel)
-	_, err = run(t, r, ctx, Job{Program: FFprobe, Args: []string{helperFlag + "sleep"}})
+	_, err = run(t, r, ctx, probeJob(t, "sleep"))
 	failure(t, err, 499, MessageCancelled)
+	both := probeJob(t, "sleep")
+	both.Timeout = 50 * time.Millisecond
+	ctx, cancel = context.WithCancel(context.Background())
+	time.AfterFunc(40*time.Millisecond, cancel)
+	_, err = run(t, r, ctx, both)
+	var known *Failure
+	if !errors.As(err, &known) || (known.Message != MessageCancelled && known.Message != MessageTooSlow) {
+		t.Fatalf("a timeout racing an abort: %v", err)
+	}
 	missing := New(Config{Programs: map[Program]string{FFmpeg: "/nonexistent/ffmpeg", FFprobe: "relative/ffprobe"}})
 	defer missing.Close()
-	_, err = run(t, missing, context.Background(), Job{Program: FFmpeg})
-	failure(t, err, 503, "FFmpeg is required for this playback mode.")
-	_, err = run(t, missing, context.Background(), Job{Program: FFprobe})
+	failure(t, missing.Available(FFmpeg), 503, "FFmpeg is required for this playback mode.")
+	_, err = run(t, missing, context.Background(), Job{Program: FFprobe, Args: []Arg{InputAt(0)}, Inputs: []Input{Source(inputFile(t))}})
 	failure(t, err, 503, "FFprobe is required for this playback mode.")
-	if _, err := r.Run(context.Background(), nil, Job{Program: FFprobe}); err == nil {
-		t.Fatal("a process ran without a slot")
+}
+
+func TestFailurePrecedenceFollowsNodesAssignments(t *testing.T) {
+	timeout, abort, overflow, pipeline := fail(503, MessageTooSlow), fail(499, MessageCancelled), fail(503, MessageOutputTooLarge), fail(503, MessageSegmentNoRoom)
+	for _, c := range []struct {
+		steps []struct {
+			err      error
+			override bool
+		}
+		want error
+	}{
+		{[]struct {
+			err      error
+			override bool
+		}{{timeout, false}, {abort, true}}, abort},
+		{[]struct {
+			err      error
+			override bool
+		}{{overflow, true}, {timeout, false}}, overflow},
+		{[]struct {
+			err      error
+			override bool
+		}{{pipeline, false}, {timeout, false}}, pipeline},
+		{[]struct {
+			err      error
+			override bool
+		}{{pipeline, false}, {abort, true}}, abort},
+	} {
+		var f failures
+		for _, step := range c.steps {
+			f.set(step.err, step.override)
+		}
+		if f.get() != c.want {
+			t.Errorf("%v: %v, want %v", c.steps, f.get(), c.want)
+		}
 	}
+}
+
+func TestASlotRunsOneJobAtATimeAndNothingAfterItsRelease(t *testing.T) {
+	r := testRunner(t, 1)
+	slot, err := r.Acquire(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := r.Run(context.Background(), slot, probeJob(t, "echo")); err != nil {
+			t.Fatalf("sequential jobs on one live slot: %v", err)
+		}
+	}
+	started := make(chan struct{})
+	finished := make(chan error, 1)
+	go func() {
+		close(started)
+		_, err := r.Run(context.Background(), slot, probeJob(t, "sleep"))
+		finished <- err
+	}()
+	<-started
+	for r.Children() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	if _, err := r.Run(context.Background(), slot, probeJob(t, "echo")); !errors.Is(err, ErrSlot) {
+		t.Fatalf("an overlapping job on one slot: %v", err)
+	}
+	slot.Release()
+	r.mu.Lock()
+	active := r.active
+	r.mu.Unlock()
+	if active != 1 {
+		t.Fatalf("the slot was freed while its job still ran: %d active", active)
+	}
+	r.Close()
+	<-finished
+	if _, err := r.Run(context.Background(), slot, probeJob(t, "echo")); !errors.Is(err, ErrSlot) {
+		t.Fatalf("a job on a released slot: %v", err)
+	}
+	other := testRunner(t, 1)
+	foreign, _ := other.Acquire(context.Background())
+	if _, err := r.Run(context.Background(), foreign, probeJob(t, "echo")); !errors.Is(err, ErrSlot) {
+		t.Fatalf("a slot of another runner: %v", err)
+	}
+	foreign.Release()
 }
 
 func TestSlotsQueueInOrderUpToNodesLimit(t *testing.T) {
@@ -297,16 +437,112 @@ func TestSlotsQueueInOrderUpToNodesLimit(t *testing.T) {
 	if !slices.IsSorted(order) || len(order) != QueueLimit {
 		t.Fatalf("slots were handed out in %v", order)
 	}
-	r.mu.Lock()
-	active := r.active
-	r.mu.Unlock()
-	if active != 0 {
-		t.Fatalf("%d slots still counted active", active)
+}
+
+func TestAStalledConsumerCannotHoldTheSlotOrBlockClose(t *testing.T) {
+	r := testRunner(t, 1)
+	slot, _ := r.Acquire(context.Background())
+	stream := make(chan []byte)
+	job := probeJob(t, "flood", "50000000")
+	job.Stream = stream
+	job.Timeout = 300 * time.Millisecond
+	began := time.Now()
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.Run(context.Background(), slot, job)
+		done <- err
+	}()
+	<-stream
+	select {
+	case err := <-done:
+		failure(t, err, 503, MessageTooSlow)
+	case <-time.After(5 * time.Second):
+		t.Fatal("a consumer that stopped reading held the job past its timeout")
+	}
+	if elapsed := time.Since(began); elapsed > 3*time.Second {
+		t.Fatalf("the job took %v", elapsed)
+	}
+	slot.Release()
+	if _, open := <-stream; open {
+		for range stream {
+		}
+	}
+	next, err := r.Acquire(context.Background())
+	if err != nil {
+		t.Fatalf("the slot was not returned: %v", err)
+	}
+	next.Release()
+	closed := make(chan struct{})
+	go func() {
+		r.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close waited on a consumer")
 	}
 }
 
-func TestNoChildOutlivesCancellationTimeoutOrClose(t *testing.T) {
-	r := testRunner(t, 4)
+func TestADescendantHoldingOutputDoesNotStretchTheJob(t *testing.T) {
+	r := testRunner(t, 1)
+	began := time.Now()
+	out, err := run(t, r, context.Background(), probeJob(t, "orphan-holder"))
+	if err != nil {
+		t.Fatalf("%v", err)
+	}
+	if elapsed := time.Since(began); elapsed > 3*time.Second {
+		t.Fatalf("a descendant holding stdout stretched the job to %v", elapsed)
+	}
+	pid, _ := strconv.Atoi(strings.TrimSpace(out))
+	for deadline := time.Now().Add(5 * time.Second); pid > 0 && alive(pid); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("descendant %d of an exited job survived the group kill", pid)
+		}
+	}
+}
+
+func TestThePinnedProgramIsTheOneExecutedUntilRestart(t *testing.T) {
+	dir := t.TempDir()
+	program := filepath.Join(dir, "ffprobe")
+	source, err := os.ReadFile(self(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(program, source, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r := New(Config{Programs: map[Program]string{FFprobe: program}})
+	defer r.Close()
+	if out, err := run(t, r, context.Background(), probeJob(t, "version")); err != nil || out != "first" {
+		t.Fatalf("%q %v", out, err)
+	}
+	if err := os.WriteFile(program+".next", []byte("#!/bin/sh\necho replaced\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(program+".next", program); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(t, r, context.Background(), probeJob(t, "version")); err != nil || out != "first" {
+		t.Fatalf("a replaced program ran before restart: %q %v", out, err)
+	}
+	if err := os.Chmod(program, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r.Available(FFprobe) != nil {
+		t.Fatal("availability changed without a restart")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "plain"), source, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	unexecutable := New(Config{Programs: map[Program]string{FFprobe: filepath.Join(dir, "plain")}})
+	defer unexecutable.Close()
+	failure(t, unexecutable.Available(FFprobe), 503, "FFprobe is required for this playback mode.")
+}
+
+func TestNoChildOrWorkerOutlivesCancellationTimeoutOrClose(t *testing.T) {
+	before := runtime.NumGoroutine()
+	r := New(Config{Slots: 4, Programs: map[Program]string{FFprobe: self(t), FFmpeg: self(t)}})
 	var group sync.WaitGroup
 	for round := range 75 {
 		for i := range 4 {
@@ -314,12 +550,15 @@ func TestNoChildOutlivesCancellationTimeoutOrClose(t *testing.T) {
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
 				mode := []string{"sleep", "grandchild", "echo", "flood"}[(round+i)%4]
-				args := []string{helperFlag + mode}
+				var job Job
 				if mode == "flood" {
-					args = append(args, "5000000")
+					job = probeJob(t, mode, "5000000")
+				} else {
+					job = probeJob(t, mode)
 				}
+				job.Timeout = time.Second
 				time.AfterFunc(time.Duration(5+(round*4+i)%23)*time.Millisecond, cancel)
-				_, _ = run(t, r, ctx, Job{Program: FFprobe, Args: args, Timeout: time.Second})
+				_, _ = run(t, r, ctx, job)
 			})
 		}
 		group.Wait()
@@ -327,32 +566,17 @@ func TestNoChildOutlivesCancellationTimeoutOrClose(t *testing.T) {
 	if started := r.Started(); started < 250 {
 		t.Fatalf("only %d of 300 jobs started a child", started)
 	}
-	group.Wait()
 	if n := r.Children(); n != 0 {
 		t.Fatalf("%d children are still tracked", n)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		var living []int
-		for _, pid := range childrenOf(os.Getpid()) {
-			if alive(pid) {
-				living = append(living, pid)
-			}
-		}
-		if len(living) == 0 {
-			break
-		}
+	for deadline := time.Now().Add(5 * time.Second); len(childrenOf(os.Getpid())) > 0; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatalf("children of the test process still alive: %v", living)
+			t.Fatalf("children of the test process still present (zombies count): %v", childrenOf(os.Getpid()))
 		}
-		time.Sleep(20 * time.Millisecond)
 	}
 	slot, _ := r.Acquire(context.Background())
 	done := make(chan error, 1)
-	go func() {
-		_, err := r.Run(context.Background(), slot, Job{Program: FFprobe, Args: []string{helperFlag + "sleep"}, Timeout: time.Hour})
-		done <- err
-	}()
+	go func() { _, err := r.Run(context.Background(), slot, probeJob(t, "sleep")); done <- err }()
 	for r.Children() == 0 {
 		time.Sleep(time.Millisecond)
 	}
@@ -360,11 +584,13 @@ func TestNoChildOutlivesCancellationTimeoutOrClose(t *testing.T) {
 	if err := <-done; err == nil {
 		t.Fatal("a child survived Close")
 	}
-	if n := r.Children(); n != 0 {
-		t.Fatalf("%d children after Close", n)
-	}
-	if _, err := run(t, r, context.Background(), Job{Program: FFprobe, Args: []string{helperFlag + "echo"}}); err == nil {
+	if _, err := run(t, r, context.Background(), probeJob(t, "echo")); err == nil {
 		t.Fatal("a closed runner started a child")
+	}
+	for deadline := time.Now().Add(2 * time.Second); runtime.NumGoroutine() > before+2; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d goroutines after Close, %d before New", runtime.NumGoroutine(), before)
+		}
 	}
 }
 
@@ -375,7 +601,9 @@ func TestAGrandchildDiesWithItsGroupWhenTheJobIsCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		_, _ = r.Run(ctx, slot, Job{Program: FFprobe, Args: []string{helperFlag + "grandchild"}, Timeout: time.Hour})
+		job := probeJob(t, "grandchild")
+		job.Timeout = time.Hour
+		_, _ = r.Run(ctx, slot, job)
 		close(done)
 	}()
 	var grandchild int
@@ -400,7 +628,7 @@ func TestAGrandchildDiesWithItsGroupWhenTheJobIsCancelled(t *testing.T) {
 	}
 }
 
-func TestChildrenDieWhenLanterndIsKilled(t *testing.T) {
+func TestADirectChildDiesWhenLanterndIsKilled(t *testing.T) {
 	parent := exec.Command(self(t), helperFlag+"parent", self(t))
 	if err := parent.Start(); err != nil {
 		t.Fatal(err)
@@ -421,7 +649,7 @@ func TestChildrenDieWhenLanterndIsKilled(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = parent.Wait()
-	for deadline := time.Now().Add(5 * time.Second); alive(child); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(5 * time.Second); present(child) && alive(child); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("child %d survived lanternd being killed", child)
 		}

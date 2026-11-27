@@ -4,11 +4,13 @@ import (
 	"math"
 	"math/big"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"lantern/internal/api"
 	"lantern/internal/jsjson"
 	"lantern/internal/jsstring"
+	"lantern/internal/mediaproc"
 )
 
 const (
@@ -145,8 +147,8 @@ func readArgs(interval string) []string {
 	return []string{"-v", "error", "-protocol_whitelist", "file,pipe", "-read_intervals", interval, "-show_packets", "-show_entries", packetEntries, "-of", "json"}
 }
 
-func frameArgs(interval string, index any, present bool) []string {
-	return []string{"-v", "error", "-protocol_whitelist", "file,pipe", "-read_intervals", interval, "-select_streams", jsString(index, present), "-show_frames", "-show_entries", frameEntries, "-of", "json"}
+func frameArgs(interval string, index float64) []string {
+	return []string{"-v", "error", "-protocol_whitelist", "file,pipe", "-read_intervals", interval, "-select_streams", strconv.FormatInt(int64(index), 10), "-show_frames", "-show_entries", frameEntries, "-of", "json"}
 }
 
 func MetadataArgs() []string {
@@ -404,8 +406,12 @@ func VideoClock(metadata, video any, verifyTail bool, read Reader) (Clock, error
 			}
 		}
 		index, indexPresent := field(video, "index")
+		selector, integral := index.(float64)
+		if !indexPresent || !integral || selector < 0 || !safeInteger(selector) {
+			return Clock{}, &Failure{503, mediaproc.MessageNotConverted}
+		}
 		for _, start := range starts {
-			output, err := read(frameArgs(jsjson.FormatNumber(start)+"%+#4096", index, indexPresent))
+			output, err := read(frameArgs(jsjson.FormatNumber(start)+"%+#4096", selector))
 			if err != nil {
 				return Clock{}, err
 			}
