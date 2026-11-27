@@ -28,10 +28,25 @@ type sourceRef struct {
 	rowPath   string
 	path      string
 	identity  syscall.Stat_t
+	expected  *playbackExpectation
+	reviewed  *vodRangeSource
+	sidecars  []ownedSidecar
 }
 
 func (ref sourceRef) scope() api.ClaimResource {
 	return api.FileScope(ref.fileID, ref.libraryID, uint64(ref.identity.Dev), ref.identity.Ino)
+}
+
+func (ref sourceRef) ownerScope() []api.ClaimResource {
+	resources := []api.ClaimResource{ref.scope()}
+	for _, sidecar := range ref.sidecars {
+		resources = append(resources, ref.sidecarScope(sidecar.id, sidecar.identity))
+	}
+	return resources
+}
+
+func (ref sourceRef) sidecarScope(id string, identity syscall.Stat_t) api.ClaimResource {
+	return api.FileScope("subtitle:"+id, ref.libraryID, uint64(identity.Dev), identity.Ino)
 }
 
 func mapped(err error) error {
@@ -71,7 +86,19 @@ func (v vodRoutes) verifySource(q media.DB, ref sourceRef) error {
 	if err != nil || !sameReadIdentity(ref.identity, now) {
 		return api.Fail(409, messageSourceChanged)
 	}
-	allowed, err := resolver.WholeFileAllowed(ref.fileID, ref.path)
+	var allowed bool
+	if ref.reviewed != nil {
+		row, err := checkRangeRows(q, ref)
+		if err != nil {
+			return err
+		}
+		allowed, err = resolver.ReviewedRangeAllowed(row, ref.path, now)
+		if err != nil {
+			return err
+		}
+	} else {
+		allowed, err = resolver.WholeFileAllowed(ref.fileID, ref.path)
+	}
 	if err != nil {
 		return err
 	}

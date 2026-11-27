@@ -57,7 +57,7 @@ func newVODCaptionIndexes(life context.Context, run func(func())) *vodCaptionInd
 		tracks: vodCaptionTracks, maximum: vodCaptionBytes, perTrack: vod.BitmapIndexBytes}
 }
 
-func chooseVODCaption(input startInput, streams []any, video any, duration float64, formatStart any) (*vodCaptionChoice, error) {
+func chooseVODCaption(input startInput, streams []any, video any, duration float64, formatStart any, reviewed *vodRangeSource) (*vodCaptionChoice, error) {
 	var selected any
 	for _, stream := range streams {
 		if vod.JSEqual(vod.Optional(stream, "index"), float64(*input.burnIn)) &&
@@ -69,7 +69,7 @@ func chooseVODCaption(input startInput, streams []any, video any, duration float
 	if selected == nil {
 		return nil, api.Fail(400, "Choose a caption track in this file.")
 	}
-	allowed := vod.BitmapCapability(selected, video, duration, formatStart)
+	allowed := reviewedBitmapCapability(selected, video, duration, formatStart, reviewed)
 	if allowed == nil {
 		return nil, api.Fail(400, "This caption track is shown as text. Choose it as a caption instead.")
 	}

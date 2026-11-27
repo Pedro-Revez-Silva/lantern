@@ -48,23 +48,32 @@ type ReviewedTimeline struct {
 
 func ReadReviewedTimeline(data []byte) (ReviewedTimeline, error) {
 	var timeline ReviewedTimeline
-	if len(data) == 0 || len(data) > 1048576 {
-		return timeline, ErrPlan
-	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&timeline); err != nil || decoder.Decode(new(any)) != io.EOF || !timeline.valid() {
-		return ReviewedTimeline{}, ErrPlan
-	}
-	var source bytes.Buffer
-	if err := json.Compact(&source, data); err != nil {
-		return ReviewedTimeline{}, ErrPlan
-	}
-	canonical, err := json.Marshal(timeline)
-	if err != nil || !bytes.Equal(canonical, source.Bytes()) {
+	if err := readCanonicalReview(data, &timeline); err != nil || !timeline.valid() {
 		return ReviewedTimeline{}, ErrPlan
 	}
 	return timeline, nil
+}
+
+func readCanonicalReview(data []byte, out any) error {
+	if len(data) == 0 || len(data) > 1048576 {
+		return ErrPlan
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(out); err != nil || decoder.Decode(new(any)) != io.EOF {
+		return ErrPlan
+	}
+	var source bytes.Buffer
+	if err := json.Compact(&source, data); err != nil {
+		return ErrPlan
+	}
+	var canonical bytes.Buffer
+	encoder := json.NewEncoder(&canonical)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(out); err != nil || !bytes.Equal(bytes.TrimSuffix(canonical.Bytes(), []byte{'\n'}), source.Bytes()) {
+		return ErrPlan
+	}
+	return nil
 }
 
 func reviewedRatio(n, d int64) bool {
@@ -114,11 +123,4 @@ func (t ReviewedTimeline) absolute(frame float64) float64 {
 
 func (t ReviewedTimeline) ClockTime(frame float64) float64 {
 	return t.absolute(frame) - float64(t.FormatStartUs)/1e6
-}
-
-func (t ReviewedTimeline) DurationBetween(first, end int) (float64, error) {
-	if first < 0 || end <= first || end > t.Video.Frames {
-		return 0, ErrPlan
-	}
-	return t.frames(float64(end - first)), nil
 }

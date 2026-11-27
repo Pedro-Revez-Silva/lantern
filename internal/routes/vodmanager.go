@@ -111,6 +111,13 @@ func (v vodRoutes) publish(r *api.Request, s *vodSession, original playbackSourc
 	if err := v.checkStart(r, original, s.owner.claim); err != nil {
 		return nil, err
 	}
+	if s.src.reviewed != nil {
+		grant, err := v.issueRangeGrant(r, s)
+		if err != nil {
+			return nil, err
+		}
+		s.dto.reviewed.Set("progressGrant", grant)
+	}
 	v.ownership.mu.Lock()
 	defer v.ownership.mu.Unlock()
 	if m.stopping || s.owner.closed {
@@ -148,11 +155,11 @@ func (v vodRoutes) sessionLocked(r *api.Request) (*vodSession, error) {
 
 func (v vodRoutes) validateSession(r *api.Request, s *vodSession, claim *api.Claim) error {
 	return v.live(r, func(scope *api.Scope) error {
-		current, err := v.source(scope, s.fileID)
+		current, err := v.source(scope, s.fileID, s.src.expected)
 		if err != nil {
 			return err
 		}
-		if current.fingerprint != s.fingerprint || current.binding != s.binding ||
+		if current.fingerprint != s.fingerprint || current.binding != s.binding || !sameReviewedRange(current.reviewed, s.src.reviewed) ||
 			!sameReadIdentity(s.src.identity, current.identity) {
 			return api.Fail(409, messageSourceChanged)
 		}
@@ -315,12 +322,21 @@ func (v vodRoutes) checkSessionRows(scope *api.Scope, source sourceRef, target p
 		return err
 	}
 	if file == nil || !jsEqual(file["path"], source.rowPath) ||
-		!sameLibrary(file["library_id"], source.libraryID) || !jsEqual(file["title_id"], target.titleID) ||
-		file["episode_id"].JS() != target.episodeID {
+		!sameLibrary(file["library_id"], source.libraryID) || !jsEqual(file["title_id"], target.titleID) {
 		return api.Fail(409, messageSourceChanged)
 	}
 	if err := v.fileVisible(scope, file); err != nil {
 		return err
+	}
+	if source.reviewed != nil {
+		if err := versionMediaItem(scope, target.titleID, target.episodeID); err != nil {
+			return err
+		}
+		_, err := checkRangeRows(scope, source)
+		return err
+	}
+	if !vod.JSEqual(file["episode_id"].JS(), target.episodeID) {
+		return api.Fail(409, messageSourceChanged)
 	}
 	claimed, err := media.NewPointResolver(v.media, scope).FileClaimed(source.fileID)
 	if err != nil {

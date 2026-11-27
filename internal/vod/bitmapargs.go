@@ -134,12 +134,17 @@ func bitmapOverlayGraph(video, atlasInput int, overlays []BitmapOverlay, head, t
 		if len(overlays) > 1 {
 			input = "[a" + strconv.Itoa(i) + "]"
 		}
-		fmt.Fprintf(&out, "%scrop=%d:%d:0:%d[c%d];%s[c%d]overlay=x=%d:y=%d:eof_action=repeat:enable='gte(t,%s)*lt(t,%s)'[o%d];",
-			input, overlay.Width, overlay.Height, overlay.Row, i, previous, i, overlay.X, overlay.Y, threshold(overlay.From), threshold(overlay.To), i)
-		previous = "[o" + strconv.Itoa(i) + "]"
+		previous = writeBitmapOverlay(&out, input, previous, i, overlay, threshold)
 	}
 	out.WriteString(previous + strings.Join(tail, ",") + "[v]")
 	return out.String()
+}
+
+func writeBitmapOverlay(out *strings.Builder, input, previous string, index int, overlay BitmapOverlay, threshold func(float64) string) string {
+	result := "[o" + strconv.Itoa(index) + "]"
+	fmt.Fprintf(out, "%scrop=%d:%d:0:%d[c%d];%s[c%d]overlay=x=%d:y=%d:eof_action=repeat:enable='gte(t,%s)*lt(t,%s)'%s;",
+		input, overlay.Width, overlay.Height, overlay.Row, index, previous, index, overlay.X, overlay.Y, threshold(overlay.From), threshold(overlay.To), result)
+	return result
 }
 
 const bitmapInput = "pipe:0"

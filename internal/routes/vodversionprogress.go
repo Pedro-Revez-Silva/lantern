@@ -367,22 +367,11 @@ func reviewedProgressDuration(row media.Row, kind versionProgressKind) (float64,
 		return 0, api.ErrUnproven
 	}
 	if kind == rangeProgress {
-		timeline, err := vod.ReadReviewedTimeline([]byte(raw))
+		plan, err := readRangePlan(row)
 		if err != nil {
 			return 0, api.ErrUnproven
 		}
-		a, b := row["first_frame"].JS(), row["end_frame"].JS()
-		first, firstOK := a.(float64)
-		end, endOK := b.(float64)
-		if !firstOK || !endOK || first != math.Trunc(first) || end != math.Trunc(end) ||
-			first < 0 || end <= first || end > float64(timeline.Video.Frames) {
-			return 0, api.ErrUnproven
-		}
-		duration, err := timeline.DurationBetween(int(first), int(end))
-		if err != nil {
-			return 0, api.ErrUnproven
-		}
-		return duration, nil
+		return plan.Duration(), nil
 	}
 	value, err := jsjson.Parse(raw)
 	if err != nil {

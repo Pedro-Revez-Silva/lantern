@@ -203,6 +203,17 @@ func (r *Resolver) WholeFileAllowed(fileID, path string) (bool, error) {
 	return !involved, err
 }
 
+func (r *Resolver) ReviewedRangeAllowed(set Row, path string, stats syscall.Stat_t) (bool, error) {
+	identity := identityFrom(stats)
+	if set.text("path") != path || !identity.regular || !sameAttestation(identity, set) {
+		return false, nil
+	}
+	if involved, err := r.partsMemberInvolved(set.text("file_id"), path); err != nil || involved {
+		return false, err
+	}
+	return r.setValid(set)
+}
+
 func stringOrNull(value string) any {
 	if value == "" {
 		return nil
@@ -262,10 +273,14 @@ func (r *Resolver) attested(path string, row Row) (string, error) {
 	if err != nil || !now.regular {
 		return "missing", nil
 	}
-	if !samePhysical(now.device, row.text("device")) || !samePhysical(now.inode, row.text("inode")) || now.size != row.text("size") || now.mtime != row.text("mtime") {
+	if !sameAttestation(now, row) {
 		return "replaced", nil
 	}
 	return "", nil
+}
+
+func sameAttestation(now fileIdentity, row Row) bool {
+	return samePhysical(now.device, row.text("device")) && samePhysical(now.inode, row.text("inode")) && now.size == row.text("size") && now.mtime == row.text("mtime")
 }
 
 func (r *Resolver) setValid(set Row) (bool, error) {

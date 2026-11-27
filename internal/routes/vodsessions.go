@@ -59,6 +59,8 @@ type playbackSource struct {
 	binding     string
 	target      playbackTarget
 	identity    syscall.Stat_t
+	expected    *playbackExpectation
+	reviewed    *vodRangeSource
 }
 
 type vodSession struct {
@@ -125,6 +127,7 @@ type sessionDTO struct {
 	expiresAt      float64
 	ownership      string
 	capabilities   *jsjson.Object
+	reviewed       *jsjson.Object
 }
 
 func (d *sessionDTO) value() *jsjson.Object {
@@ -163,6 +166,12 @@ func (d *sessionDTO) value() *jsjson.Object {
 	ownership.Set("heartbeatSeconds", float64(heartbeatSeconds))
 	o.Set("mediaOwnership", ownership)
 	o.Set("capabilities", d.capabilities)
+	if d.reviewed != nil {
+		for _, key := range d.reviewed.Keys() {
+			value, _ := d.reviewed.Get(key)
+			o.Set(key, value)
+		}
+	}
 	return o
 }
 
@@ -206,20 +215,34 @@ func newVodManager() *vodManager {
 	return &vodManager{key: key, sessions: map[[sha256.Size]byte]*vodSession{}, pending: map[uint64]playbackTarget{}, draining: map[*vodOwner]playbackTarget{}}
 }
 
-func fingerprintOf(path string, info syscall.Stat_t) string {
+func fingerprintOf(path string, info syscall.Stat_t, binding ...string) string {
 	mtimeMs := float64(info.Mtim.Sec)*1e3 + float64(info.Mtim.Nsec)/1e6
 	text := path + "|" + jsjson.FormatNumber(float64(info.Dev)) + "|" + jsjson.FormatNumber(float64(info.Ino)) + "|" + jsjson.FormatNumber(float64(info.Size)) + "|" + jsjson.FormatNumber(mtimeMs)
+	for _, value := range binding {
+		text += "|" + value
+	}
 	sum := sha256.Sum256([]byte(text))
 	return hex.EncodeToString(sum[:])
 }
 
-func (v vodRoutes) source(s *api.Scope, fileID string) (playbackSource, error) {
+func (v vodRoutes) source(s *api.Scope, fileID string, expected *playbackExpectation) (playbackSource, error) {
 	file, err := presentFile(s, fileID)
 	if err != nil {
 		return playbackSource{}, err
 	}
 	if file == nil {
 		return playbackSource{}, api.Fail(404, messageThisFileGone)
+	}
+	if expected != nil {
+		if expected.segment != "" {
+			return v.rangeSource(s, file, fileID, *expected)
+		}
+		if !jsEqual(file["title_id"], expected.title) || !vod.JSEqual(file["episode_id"].JS(), expected.episode) {
+			return playbackSource{}, api.Fail(404, messageWrongItem)
+		}
+		if err := versionMediaItem(s, expected.title, expected.episode); err != nil {
+			return playbackSource{}, err
+		}
 	}
 	resolver := media.NewPointResolver(v.media, s)
 	if claimed, err := resolver.FileClaimed(api.JSString(file["id"].JS())); err != nil || claimed {
@@ -265,23 +288,27 @@ func (v vodRoutes) source(s *api.Scope, fileID string) (playbackSource, error) {
 		binding:     binding,
 		target:      playbackTarget{fileID: api.JSString(file["id"].JS()), path: path, titleID: api.JSString(file["title_id"].JS()), episodeID: episode},
 		identity:    info,
+		expected:    expected,
 	}, nil
 }
 
 func (src playbackSource) ref() sourceRef {
 	library, _ := src.file["library_id"].Text()
 	stored, _ := src.file["path"].Text()
-	return sourceRef{fileID: src.target.fileID, libraryID: library, rowPath: stored, path: src.path, identity: src.identity}
+	return sourceRef{fileID: src.target.fileID, libraryID: library, rowPath: stored, path: src.path, identity: src.identity,
+		expected: src.expected, reviewed: src.reviewed}
 }
 
 type startInput struct {
-	fileID     string
-	mode       string
-	audioTrack *int
-	startTime  *float64
-	cap        *float64
-	burnIn     *int
-	burnInMode *string
+	fileID        string
+	mode          string
+	audioTrack    *int
+	startTime     *float64
+	cap           *float64
+	burnIn        *int
+	burnInMode    *string
+	expected      *playbackExpectation
+	partsContract any
 }
 
 func finiteBetween(minimum, maximum float64) api.Check {
@@ -293,24 +320,30 @@ func finiteBetween(minimum, maximum float64) api.Check {
 
 func never(value any) (any, bool) { return nil, false }
 
-var startFields = []api.Field{
-	{Name: "fileId", Check: api.Text(api.Length(0, 100))},
+var playbackOptionFields = []api.Field{
 	{Name: "mode", Check: api.OneOf("auto", "direct", "remux"), Optional: true},
 	{Name: "audioTrack", Check: api.Integer(0, 127), Optional: true},
 	{Name: "startTime", Check: finiteBetween(0, 172800), Optional: true},
 	{Name: "cap", Check: api.Nullable(api.Integer(1, 2160)), Optional: true},
 	{Name: "burnInSubtitleTrack", Check: api.Nullable(api.Integer(0, 127)), Optional: true},
 	{Name: "burnInSubtitleMode", Check: api.Nullable(api.OneOf("all", "forced-only")), Optional: true},
-	{Name: "segmentId", Check: never, Optional: true},
-	{Name: "partsId", Check: never, Optional: true},
-	{Name: "partsContract", Check: never, Optional: true},
 }
+
+var startFields = append(append([]api.Field{{Name: "fileId", Check: api.Text(api.Length(0, 100))}}, playbackOptionFields...),
+	api.Field{Name: "segmentId", Check: never, Optional: true},
+	api.Field{Name: "partsId", Check: never, Optional: true},
+	api.Field{Name: "partsContract", Check: never, Optional: true},
+)
 
 func readStart(r *api.Request) (startInput, error) {
 	input, err := shaped(r, false, startFields)
 	if err != nil {
 		return startInput{}, err
 	}
+	return checkedStart(input.Object), nil
+}
+
+func checkedStart(input *jsjson.Object) startInput {
 	out := startInput{mode: "auto"}
 	value, _ := input.Get("fileId")
 	out.fileID, _ = value.(string)
@@ -339,7 +372,7 @@ func readStart(r *api.Request) (startInput, error) {
 		text := value.(string)
 		out.burnInMode = &text
 	}
-	return out, nil
+	return out
 }
 
 func (v vodRoutes) inspectStart(r *api.Request) (bool, error) {
@@ -379,11 +412,11 @@ func (v vodRoutes) live(r *api.Request, work func(*api.Scope) error) error {
 
 func (v vodRoutes) checkStart(r *api.Request, original playbackSource, claim *api.Claim) error {
 	return v.live(r, func(s *api.Scope) error {
-		held, err := v.source(s, original.target.fileID)
+		held, err := v.source(s, original.target.fileID, original.expected)
 		if err != nil {
 			return err
 		}
-		if held.fingerprint != original.fingerprint || held.binding != original.binding ||
+		if held.fingerprint != original.fingerprint || held.binding != original.binding || !sameReviewedRange(held.reviewed, original.reviewed) ||
 			!sameReadIdentity(original.identity, held.identity) {
 			return api.Fail(409, messageSourceReopen)
 		}
@@ -399,7 +432,23 @@ func (v vodRoutes) startPlayback(r *api.Request, input startInput) (*jsjson.Obje
 		return nil, api.Fail(499, messageServerStopping)
 	}
 	var original playbackSource
+	var ref sourceRef
 	err := v.live(r, func(s *api.Scope) error {
+		if input.expected != nil {
+			if err := versionMediaItem(s, input.expected.title, input.expected.episode); err != nil {
+				return err
+			}
+			if input.partsContract != nil {
+				return api.Fail(400, "Choose a joined episode to use its contract.")
+			}
+			row, err := firstRow(s, "SELECT file_id FROM episode_part_members WHERE file_id=?", input.fileID)
+			if err != nil {
+				return err
+			}
+			if row != nil {
+				return api.Fail(409, joinedVersionRequired)
+			}
+		}
 		if input.burnIn != nil && input.mode != "auto" {
 			return api.Fail(409, messageBurnInAuto)
 		}
@@ -407,7 +456,18 @@ func (v vodRoutes) startPlayback(r *api.Request, input startInput) (*jsjson.Obje
 			return api.Fail(400, messageBurnInModeTrack)
 		}
 		var err error
-		original, err = v.source(s, input.fileID)
+		original, err = v.source(s, input.fileID, input.expected)
+		if err != nil {
+			return err
+		}
+		ref = original.ref()
+		if original.reviewed == nil {
+			return nil
+		}
+		if input.mode != "auto" {
+			return api.Fail(409, messageRangeMode)
+		}
+		ref.sidecars, err = v.rangeSidecars(s, ref)
 		return err
 	})
 	if err != nil {
@@ -429,8 +489,7 @@ func (v vodRoutes) startPlayback(r *api.Request, input startInput) (*jsjson.Obje
 	defer cancel()
 	stop := context.AfterFunc(v.life, cancel)
 	defer stop()
-	ref := original.ref()
-	resources := []api.ClaimResource{ref.scope()}
+	resources := ref.ownerScope()
 	owner, err := v.ownership.openClaim(resources, func() (*api.Claim, error) {
 		return r.AcquireClaim(ctx, "playback", resources, func(scope *api.Scope) error {
 			return v.checkSessionRows(scope, ref, original.target)
@@ -514,6 +573,14 @@ func (v vodRoutes) openSession(r *api.Request, input startInput, original playba
 	sourceDuration := duration
 	audio := vod.Tracks(streams, "audio")
 	embedded := vod.Tracks(streams, "subtitle")
+	reviewed := original.reviewed
+	if reviewed != nil {
+		audio, err = reviewedTracks(reviewed, video, streams, audio)
+		if err != nil {
+			return nil, err
+		}
+		duration, frameRate = reviewed.plan.Duration(), reviewed.plan.Timeline.FPS()
+	}
 	var preferences, originalLanguage any
 	err = v.live(r, func(s *api.Scope) error {
 		row, err := firstRow(s, "SELECT preferences FROM profiles WHERE id=?", r.Profile.ID)
@@ -611,7 +678,7 @@ func (v vodRoutes) openSession(r *api.Request, input startInput, original playba
 		mode = "remux"
 	}
 	var clock *vod.Clock
-	if mode == "adaptive" {
+	if mode == "adaptive" && reviewed == nil {
 		measuredClock, err := v.videoClockContext(r.Context(), kernel, ref, original.fingerprint, metadata, video, true)
 		if err != nil {
 			return nil, err
@@ -643,7 +710,7 @@ func (v vodRoutes) openSession(r *api.Request, input startInput, original playba
 	hdr := vod.IsHDR(video)
 	var caption *vodCaptionChoice
 	if input.burnIn != nil {
-		caption, err = chooseVODCaption(input, streams, video, sourceDuration, vod.Optional(format, "start_time"))
+		caption, err = chooseVODCaption(input, streams, video, sourceDuration, vod.Optional(format, "start_time"), reviewed)
 		if err != nil {
 			return nil, err
 		}
@@ -652,6 +719,9 @@ func (v vodRoutes) openSession(r *api.Request, input startInput, original playba
 			return nil, err
 		}
 		check := checkVODCaption(lease.entry.track, *caption, video)
+		if check == nil && reviewed != nil && caption.selection == vod.BitmapForced && !lease.entry.track.RangeHasForced(reviewed.plan) {
+			check = api.Fail(409, messageRangeForced)
+		}
 		lease.release()
 		if err := v.checkStart(r, original, owner.claim); err != nil {
 			return nil, err
@@ -662,7 +732,7 @@ func (v vodRoutes) openSession(r *api.Request, input startInput, original playba
 	}
 	encoder := encoderChoice{}
 	if mode == "adaptive" {
-		if encoder, err = v.encoderFor(hdr, caption != nil, false); err != nil {
+		if encoder, err = v.encoderFor(hdr, caption != nil, reviewed != nil); err != nil {
 			return nil, err
 		}
 		if encoder.backend == "vaapi" {
@@ -725,7 +795,7 @@ func (v vodRoutes) openSession(r *api.Request, input startInput, original playba
 				break
 			}
 		}
-		entry.Set("burnIn", vod.BitmapCapability(stream, video, sourceDuration, vod.Optional(format, "start_time")).Value())
+		entry.Set("burnIn", reviewedBitmapCapability(stream, video, sourceDuration, vod.Optional(format, "start_time"), reviewed).Value())
 		dto.subtitles = append(dto.subtitles, entry)
 	}
 	videoIndex := int(api.Number(vod.Optional(video, "index")))
@@ -736,6 +806,12 @@ func (v vodRoutes) openSession(r *api.Request, input startInput, original playba
 	}
 	dto.capabilities = v.capabilities(mode, r.Profile.ID, input, original, vod.Optional(video, "index"), chosen, caption, encoder, frameRate, levels)
 	session := &vodSession{id: sessionID, device: r.Device, profile: r.Profile.ID, fileID: input.fileID, path: original.path, fingerprint: original.fingerprint, binding: original.binding, audio: audioIndex, video: videoIndex, clock: clock, caption: caption, mode: mode, target: original.target, encoder: encoder, offered: append([]vod.PlaybackLevel{}, levels...), owner: owner, src: ref, dto: dto, transport: vod.Transport(format), formatStart: formatStart}
+	if reviewed != nil {
+		dto.reviewed, err = v.rangeDTO(r, session)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return v.publish(r, session, original, reservation)
 }
 
@@ -796,12 +872,20 @@ func (v vodRoutes) capabilities(mode, profileID string, input startInput, origin
 	if caption != nil {
 		burnIn = float64(caption.stream)
 	}
-	binding := []any{vod.CapabilityContract, profileID, input.fileID, original.fingerprint, original.binding, videoIndex, chosenIndex, burnIn, nil, encoder.value(), vod.VAAPIContract, vod.PGSRenderer, segmentContract, frameRate}
+	var segment any
+	if original.reviewed != nil {
+		segment = original.reviewed.id
+	}
+	binding := []any{vod.CapabilityContract, profileID, input.fileID, original.fingerprint, original.binding, videoIndex, chosenIndex, burnIn, segment, encoder.value(), vod.VAAPIContract, vod.PGSRenderer, segmentContract, frameRate}
 	if caption != nil {
 		if caption.selection == vod.BitmapForced {
 			binding = append(binding, caption.format.Renderer(vod.BitmapForced))
 		}
-		binding = append(binding, vod.BitmapFrameRenderer)
+		if original.reviewed == nil {
+			binding = append(binding, vod.BitmapFrameRenderer)
+		} else {
+			binding = append(binding, vod.ReviewedRangeRenderer)
+		}
 		if caption.format != vod.BitmapPGS {
 			binding = append(binding, caption.format.Renderer(vod.BitmapAll))
 		}

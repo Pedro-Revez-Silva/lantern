@@ -80,6 +80,7 @@ func (v vodRoutes) sessionRoutes() []api.Route {
 		{Group: "vod", Method: http.MethodGet, Path: "playback/metrics", NotReady: vodNotReady, Withheld: withheld, Handle: v.recentMetrics},
 		{Group: "vod", Method: http.MethodGet, Path: "playback/status", NotReady: vodNotReady, Withheld: withheld, Handle: v.status},
 		{Group: "vod", Method: http.MethodPost, Path: "media-versions/:title/:action/*", Where: versionEndpoint("progress"), NotReady: vodNotReady, Withheld: withheld, Ready: versionProgressReady, ReadyReason: "Node creates the media version tables on the first version request", Inspect: v.inspectVersionProgress, Handle: v.saveVersionProgress},
+		{Group: "vod", Method: http.MethodPost, Path: "media-versions/:title/:action/*", Where: versionEndpoint("playback"), NotReady: vodNotReady, Withheld: withheld, Tables: startTables, Inspect: v.inspectVersionStart, Handle: v.startVersion},
 		{Group: "vod", Method: http.MethodPost, Path: "media-versions/*", Where: func(path string) bool { return strings.HasSuffix(path, "/playback") }, NotReady: vodNotReady, Count: playbackFamily.countDevice(nil)},
 		{Group: "vod", Method: http.MethodPost, Path: "playback/:session/...resource", Where: nodeVODSessionRoute("capabilities"), Count: capabilitiesFamily.countDevice(nil)},
 		{Group: "vod", Method: http.MethodPost, Path: "playback/:session/...resource", Where: nodeVODSessionRoute("ownership", "heartbeat"), Count: ownershipFamily.countWhen(func(r *api.Request) bool {

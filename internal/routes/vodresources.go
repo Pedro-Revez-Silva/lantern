@@ -30,6 +30,7 @@ var (
 	vodMediaPlaylist = regexp.MustCompile(`^level/([0-9]+)\.m3u8$`)
 	vodSegmentPath   = regexp.MustCompile(`^segment/([0-9]+)/([0-9]+)\.ts$`)
 	vodSubtitlePath  = regexp.MustCompile(`^subtitle/([0-9]+)\.vtt$`)
+	vodSidecarPath   = regexp.MustCompile(`^sidecar/([a-zA-Z0-9_-]{1,64})\.vtt$`)
 )
 
 func (v vodRoutes) resource(r *api.Request, path string) (api.Response, error) {
@@ -42,6 +43,8 @@ func (v vodRoutes) resource(r *api.Request, path string) (api.Response, error) {
 	err := v.withSession(r, func(s *vodSession, _ *[]func()) error {
 		session = s
 		switch {
+		case s.src.reviewed != nil && (path == "original" || path == "remux.mp4"):
+			return api.Fail(404, "Reviewed episode ranges play in Auto only.")
 		case s.mode == "adaptive" && path == "master.m3u8":
 			var err error
 			response, err = masterPlaylist(r, s)
@@ -63,7 +66,7 @@ func (v vodRoutes) resource(r *api.Request, path string) (api.Response, error) {
 			if s.mode != "adaptive" {
 				return api.Fail(404, "This playback mode cannot serve that resource.")
 			}
-		case vodSubtitlePath.MatchString(path):
+		case vodSubtitlePath.MatchString(path) || s.src.reviewed != nil && vodSidecarPath.MatchString(path):
 		default:
 			return api.Fail(404, "Playback resource unavailable.")
 		}
@@ -118,6 +121,9 @@ func (v vodRoutes) resource(r *api.Request, path string) (api.Response, error) {
 	default:
 		if match := vodSubtitlePath.FindStringSubmatch(path); match != nil {
 			response, err = v.embeddedSubtitle(r, session, admitted, match[1])
+		} else if match := vodSidecarPath.FindStringSubmatch(path); match != nil {
+			response, err = v.rangeSidecar(r, session, admitted, match[1])
+			return response, err
 		} else {
 			response, err = v.segment(r, session, admitted, level, int(index))
 		}
@@ -176,19 +182,36 @@ func mediaPlaylist(s *vodSession, id string) (api.Response, error) {
 	if _, err := findVodLevel(s, id); err != nil {
 		return api.Response{}, err
 	}
-	plan, err := vod.WholePlan(*s.clock, s.dto.frameRate)
-	if err != nil {
-		return api.Response{}, vodProcessError(err)
-	}
-	var text strings.Builder
-	fmt.Fprintf(&text, "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TARGETDURATION:%.0f\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-INDEPENDENT-SEGMENTS\n", plan.TargetDuration)
-	profile := mustEncode(s.profile)
-	for i := range plan.Count {
-		chunk, err := plan.Chunk(i)
+	var count int
+	var target float64
+	var chunkDuration func(int) (float64, error)
+	if s.src.reviewed != nil {
+		plan := s.src.reviewed.plan
+		count, target = plan.Count(), vod.ReviewedChunkSeconds
+		chunkDuration = func(i int) (float64, error) {
+			chunk, err := plan.Chunk(i)
+			return chunk.Duration, err
+		}
+	} else {
+		plan, err := vod.WholePlan(*s.clock, s.dto.frameRate)
 		if err != nil {
 			return api.Response{}, vodProcessError(err)
 		}
-		fmt.Fprintf(&text, "#EXTINF:%s,\n../segment/%s/%d.ts?profile=%s\n", toFixed6(chunk.Duration), id, i, profile)
+		count, target = plan.Count, plan.TargetDuration
+		chunkDuration = func(i int) (float64, error) {
+			chunk, err := plan.Chunk(i)
+			return chunk.Duration, err
+		}
+	}
+	var text strings.Builder
+	fmt.Fprintf(&text, "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TARGETDURATION:%.0f\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-INDEPENDENT-SEGMENTS\n", target)
+	profile := mustEncode(s.profile)
+	for i := range count {
+		duration, err := chunkDuration(i)
+		if err != nil {
+			return api.Response{}, vodProcessError(err)
+		}
+		fmt.Fprintf(&text, "#EXTINF:%s,\n../segment/%s/%d.ts?profile=%s\n", toFixed6(duration), id, i, profile)
 	}
 	text.WriteString("#EXT-X-ENDLIST\n")
 	return playlistResponse(text.String()), nil
@@ -265,6 +288,9 @@ func vodSegmentKey(s *vodSession, level string, i int, work vod.SegmentWork) str
 }
 
 func (v vodRoutes) segment(r *api.Request, s *vodSession, read *vodRead, level vod.PlaybackLevel, index int) (api.Response, error) {
+	if s.src.reviewed != nil {
+		return v.rangeSegment(r, s, read, level, index)
+	}
 	plan, err := vod.WholePlan(*s.clock, s.dto.frameRate)
 	if err != nil {
 		return api.Response{}, vodProcessError(err)
@@ -359,6 +385,10 @@ func (v vodRoutes) embeddedSubtitle(r *api.Request, s *vodSession, read *vodRead
 				return api.Response{}, vodProcessError(err)
 			}
 			key := "subtitle-v1|" + s.fingerprint + "|" + strconv.FormatInt(index, 10)
+			if s.src.reviewed != nil {
+				defer read.done()
+				return v.rangeEmbeddedSubtitle(r, s, read, key, args)
+			}
 			return v.derived(r, s, read, key, "vtt", "text/vtt; charset=utf-8", vodDerived{estimate: vod.SubtitleEstimate, tokens: args})
 		}
 	}
@@ -374,10 +404,6 @@ type vodDerived struct {
 }
 
 func (v vodRoutes) derived(r *api.Request, s *vodSession, read *vodRead, key, extension, contentType string, work vodDerived) (api.Response, error) {
-	args, err := vod.FFmpegArgs(vod.RenderArgs(work.tokens))
-	if err != nil {
-		return api.Response{}, vodProcessError(err)
-	}
 	ctx, cancel := context.WithCancel(r.Context())
 	forget := context.AfterFunc(read.ctx, cancel)
 	finish := func() {
@@ -385,52 +411,8 @@ func (v vodRoutes) derived(r *api.Request, s *vodSession, read *vodRead, key, ex
 		cancel()
 	}
 	current := func() error { return v.currentResource(r, read) }
-	hash := sha256.Sum256([]byte(key))
-	handle, err := v.cache.get(ctx, cacheRequest{
-		hash: hex.EncodeToString(hash[:]), extension: extension, estimate: work.estimate, check: current, pin: work.pin,
-		owner: &CacheSourceOwner{Resources: []api.ClaimResource{s.src.scope()}, Verify: func() error {
-			return v.kernel.BackgroundRead(v.life, func(scope *api.Background) error { return v.verifySource(scope, s.src) })
-		}},
-		build: func(ctx context.Context, slot *mediaproc.Slot, partial *os.File) error {
-			job := mediaproc.Job{Program: mediaproc.FFmpeg, Args: args,
-				Destination: &mediaproc.Destination{File: partial, Maximum: vod.RenderAllowance(work.estimate)}}
-			var atlas []byte
-			if work.compose != nil {
-				tokens, pixels, err := work.compose(ctx)
-				if err != nil {
-					return err
-				}
-				job.Args, err = vod.FFmpegArgs(vod.RenderArgs(tokens))
-				if err != nil {
-					return vodProcessError(err)
-				}
-				atlas = pixels
-				if err := v.kernel.BackgroundRead(ctx, func(scope *api.Background) error { return v.verifySource(scope, s.src) }); err != nil {
-					return err
-				}
-			}
-			file, err := v.openSource(v.kernel, s.src)
-			if err != nil {
-				return err
-			}
-			defer file.Close()
-			job.Inputs = []mediaproc.Input{mediaproc.Source(file)}
-			if atlas != nil {
-				job.Inputs = append(job.Inputs, mediaproc.Atlas(atlas))
-			}
-			_, err = v.runner.Run(ctx, slot, job)
-			if err == nil && work.verify != nil {
-				err = work.verify(ctx, slot, partial)
-			}
-			return err
-		},
-	})
+	handle, err := v.cachedVOD(ctx, s.src, key, extension, work, current)
 	if err != nil {
-		finish()
-		return api.Response{}, vodProcessError(err)
-	}
-	if err := current(); err != nil {
-		handle.Close()
 		finish()
 		return api.Response{}, err
 	}
@@ -447,6 +429,61 @@ func (v vodRoutes) derived(r *api.Request, s *vodSession, read *vodRead, key, ex
 			writeVodBody(ctx, w, body, read, current)
 		}
 	}}, nil
+}
+
+func (v vodRoutes) cachedVOD(ctx context.Context, ref sourceRef, key, extension string, work vodDerived, current func() error) (*cacheHandle, error) {
+	args, err := vod.FFmpegArgs(vod.RenderArgs(work.tokens))
+	if err != nil {
+		return nil, vodProcessError(err)
+	}
+	hash := sha256.Sum256([]byte(key))
+	handle, err := v.cache.get(ctx, cacheRequest{
+		hash: hex.EncodeToString(hash[:]), extension: extension, estimate: work.estimate, check: current, pin: work.pin,
+		owner: &CacheSourceOwner{Resources: []api.ClaimResource{ref.scope()}, Verify: func() error {
+			return v.kernel.BackgroundRead(v.life, func(scope *api.Background) error { return v.verifySource(scope, ref) })
+		}},
+		build: func(ctx context.Context, slot *mediaproc.Slot, partial *os.File) error {
+			job := mediaproc.Job{Program: mediaproc.FFmpeg, Args: args,
+				Destination: &mediaproc.Destination{File: partial, Maximum: vod.RenderAllowance(work.estimate)}}
+			var atlas []byte
+			if work.compose != nil {
+				tokens, pixels, err := work.compose(ctx)
+				if err != nil {
+					return err
+				}
+				job.Args, err = vod.FFmpegArgs(vod.RenderArgs(tokens))
+				if err != nil {
+					return vodProcessError(err)
+				}
+				atlas = pixels
+				if err := v.kernel.BackgroundRead(ctx, func(scope *api.Background) error { return v.verifySource(scope, ref) }); err != nil {
+					return err
+				}
+			}
+			file, err := v.openSource(v.kernel, ref)
+			if err != nil {
+				return err
+			}
+			defer file.Close()
+			job.Inputs = []mediaproc.Input{mediaproc.Source(file)}
+			if atlas != nil {
+				job.Inputs = append(job.Inputs, mediaproc.Atlas(atlas))
+			}
+			_, err = v.runner.Run(ctx, slot, job)
+			if err == nil && work.verify != nil {
+				err = work.verify(ctx, slot, partial)
+			}
+			return err
+		},
+	})
+	if err != nil {
+		return nil, vodProcessError(err)
+	}
+	if err := current(); err != nil {
+		handle.Close()
+		return nil, err
+	}
+	return handle, nil
 }
 
 func writeVodBody(ctx context.Context, w http.ResponseWriter, body *fileBody, read *vodRead, current func() error) {
