@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/url"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -313,7 +314,7 @@ func (s *Store) Read(ctx context.Context, work func(*ReadTx) error) error {
 		return err
 	}
 	defer conn.Close()
-	if err := s.control(ctx, conn, "BEGIN DEFERRED"); err != nil {
+	if err := s.begin(ctx, conn, "BEGIN DEFERRED"); err != nil {
 		return err
 	}
 	tx := &ReadTx{conn: conn}
@@ -353,7 +354,7 @@ func (s *Store) writeAs(ctx context.Context, class Durability, work func(*Tx) er
 			return err
 		}
 	}
-	if err := s.control(ctx, conn, "BEGIN IMMEDIATE"); err != nil {
+	if err := s.begin(ctx, conn, "BEGIN IMMEDIATE"); err != nil {
 		if IsBusy(err) {
 			return errors.Join(ErrLocked, err)
 		}
@@ -380,10 +381,24 @@ func (s *Store) writeAs(ctx context.Context, class Durability, work func(*Tx) er
 	return nil
 }
 
+func (s *Store) begin(ctx context.Context, conn *sql.Conn, statement string) error {
+	err := s.control(ctx, conn, statement)
+	if err != nil {
+		s.end(conn)
+	}
+	return err
+}
+
 func (s *Store) end(conn *sql.Conn) {
-	if err := s.control(context.Background(), conn, "ROLLBACK"); err != nil {
+	err := s.control(context.Background(), conn, "ROLLBACK")
+	if err != nil && !transactionStateError(err, "cannot rollback - no transaction is active (1)") {
 		s.discard(conn)
 	}
+}
+
+func transactionStateError(err error, message string) bool {
+	var sqliteErr *sqlite.Error
+	return errors.As(err, &sqliteErr) && sqliteErr.Code() == 1 && strings.HasSuffix(sqliteErr.Error(), message)
 }
 
 func (s *Store) acquire(ctx context.Context) error {
