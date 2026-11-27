@@ -70,6 +70,23 @@ func TestAPlaybackClaimIsStoredAsNodeStoresIt(t *testing.T) {
 	}
 }
 
+func TestKernelCloseCancelsActiveClaimRenewals(t *testing.T) {
+	f := claimFixture(t)
+	resources := []ClaimResource{RecordingScope("r1")}
+	claim, err := f.kernel.AcquireClaim(t.Context(), "playback", resources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.kernel.Close()
+	select {
+	case <-claim.Done():
+	default:
+		t.Fatal("a claim can still renew after the kernel closed")
+	}
+	_, err = f.kernel.AcquireClaim(t.Context(), "playback", resources)
+	refusedWith(t, err, 499, messageStopping)
+}
+
 func TestALifecycleClaimRefusesPlaybackAndPlaybackDoesNotRefusePlayback(t *testing.T) {
 	f := claimFixture(t)
 	first, err := f.kernel.AcquireClaim(context.Background(), "playback", []ClaimResource{RecordingScope("r1")})
