@@ -28,9 +28,15 @@ type vodOwner struct {
 }
 
 type vodFence struct {
-	claim     *api.Claim
-	holders   map[*vodOwner]bool
-	permanent bool
+	key         string
+	claim       *api.Claim
+	holders     map[*vodOwner]bool
+	provisional int
+	permanent   bool
+}
+
+func (f *vodFence) unused() bool {
+	return !f.permanent && len(f.holders) == 0 && f.provisional == 0
 }
 
 type vodRawRead struct {
@@ -55,7 +61,7 @@ type vodOwnership struct {
 type vodRead struct {
 	ctx       context.Context
 	check     func() error
-	delivered func() error
+	delivered func(ctx context.Context, recheck func() error) error
 	done      func()
 }
 
@@ -116,7 +122,7 @@ func (o *vodOwnership) isStrict() bool {
 	return o.strict
 }
 
-func (o *vodOwnership) fence(scope []api.ClaimResource) (*vodFence, error) {
+func (o *vodOwnership) provisionalFence(ctx context.Context, scope []api.ClaimResource) (*vodFence, error) {
 	o.fencing.Lock()
 	defer o.fencing.Unlock()
 	key := vodScopeKey(scope)
@@ -125,20 +131,46 @@ func (o *vodOwnership) fence(scope []api.ClaimResource) (*vodFence, error) {
 		o.mu.Unlock()
 		return nil, api.Fail(409, messageVodUntrackedRefused)
 	}
-	existing := o.fences[key]
-	o.mu.Unlock()
-	if existing != nil {
+	if existing := o.fences[key]; existing != nil {
+		existing.provisional++
+		o.mu.Unlock()
 		return existing, nil
 	}
-	claim, err := o.kernel.AcquireClaim(context.Background(), "playback", scope)
+	o.mu.Unlock()
+	claim, err := o.kernel.AcquireClaim(ctx, "playback", scope)
 	if err != nil {
 		return nil, err
 	}
-	created := &vodFence{claim: claim, holders: map[*vodOwner]bool{}}
+	created := &vodFence{key: key, claim: claim, holders: map[*vodOwner]bool{}, provisional: 1}
 	o.mu.Lock()
+	if o.strict {
+		o.mu.Unlock()
+		claim.Release()
+		return nil, api.Fail(409, messageVodUntrackedRefused)
+	}
 	o.fences[key] = created
 	o.mu.Unlock()
 	return created, nil
+}
+
+func (o *vodOwnership) retireLocked(f *vodFence) func() {
+	if !f.unused() || o.fences[f.key] != f {
+		return nil
+	}
+	delete(o.fences, f.key)
+	return func() { f.claim.Release() }
+}
+
+func (o *vodOwnership) abandonLocked(f *vodFence) func() {
+	f.provisional--
+	return o.retireLocked(f)
+}
+
+func (o *vodOwnership) abandon(f *vodFence) {
+	o.mu.Lock()
+	release := o.abandonLocked(f)
+	o.mu.Unlock()
+	run([]func(){release})
 }
 
 func (o *vodOwnership) settleLocked(owner *vodOwner) func() {
@@ -152,10 +184,7 @@ func (o *vodOwnership) settleLocked(owner *vodOwner) func() {
 		if !owner.explicit {
 			f.permanent = true
 		}
-		if !f.permanent && len(f.holders) == 0 {
-			delete(o.fences, owner.key)
-			releases = append(releases, func() { f.claim.Release() })
-		}
+		releases = append(releases, o.retireLocked(f))
 	}
 	delete(o.owners, owner)
 	return func() {
@@ -189,23 +218,23 @@ func (o *vodOwnership) end(owner *vodOwner, explicit bool) {
 	release()
 }
 
-func (o *vodOwnership) open(scope []api.ClaimResource) (*vodOwner, error) {
-	claim, err := o.kernel.AcquireClaim(context.Background(), "playback", scope)
+func (o *vodOwnership) open(ctx context.Context, scope []api.ClaimResource) (*vodOwner, error) {
+	claim, err := o.kernel.AcquireClaim(ctx, "playback", scope)
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	owner := &vodOwner{scope: scope, key: vodScopeKey(scope), claim: claim, ctx: ctx, cancel: cancel, settled: make(chan struct{})}
+	life, cancel := context.WithCancel(context.Background())
+	owner := &vodOwner{scope: scope, key: vodScopeKey(scope), claim: claim, ctx: life, cancel: cancel, settled: make(chan struct{})}
 	o.mu.Lock()
 	o.owners[owner] = true
 	o.mu.Unlock()
-	go func() {
+	o.drains.Go(func() {
 		select {
 		case <-claim.Done():
 			o.end(owner, false)
 		case <-owner.settled:
 		}
-	}()
+	})
 	return owner, nil
 }
 
@@ -224,7 +253,7 @@ func (o *vodOwnership) track(owner *vodOwner) error {
 	return nil
 }
 
-func (o *vodOwnership) admit(s *api.Scope, owner *vodOwner, head bool) (*vodRead, error) {
+func (o *vodOwnership) admit(live func(*api.Claim) error, owner *vodOwner, head bool) (*vodRead, error) {
 	o.mu.Lock()
 	if owner.closed {
 		o.mu.Unlock()
@@ -246,7 +275,7 @@ func (o *vodOwnership) admit(s *api.Scope, owner *vodOwner, head bool) (*vodRead
 			run([]func(){release})
 		})
 	}
-	if err := owner.claim.Check(s); err != nil {
+	if err := live(owner.claim); err != nil {
 		done()
 		return nil, err
 	}
@@ -261,7 +290,7 @@ func (o *vodOwnership) admit(s *api.Scope, owner *vodOwner, head bool) (*vodRead
 			}
 			return nil
 		},
-		delivered: func() error {
+		delivered: func(ctx context.Context, recheck func() error) error {
 			o.mu.Lock()
 			if head || owner.tracked || owner.delivered {
 				o.mu.Unlock()
@@ -272,15 +301,33 @@ func (o *vodOwnership) admit(s *api.Scope, owner *vodOwner, head bool) (*vodRead
 				return api.Fail(404, messageVodGone)
 			}
 			o.mu.Unlock()
-			f, err := o.fence(owner.scope)
+			f, err := o.provisionalFence(ctx, owner.scope)
 			if err != nil {
 				return err
 			}
+			if err := recheck(); err != nil {
+				o.abandon(f)
+				return err
+			}
 			o.mu.Lock()
-			f.holders[owner] = true
-			owner.delivered = true
+			var outcome error
+			switch {
+			case o.strict && !owner.tracked:
+				outcome = api.Fail(409, messageVodUntrackedRefused)
+			case owner.closed || owner.claim.Lost():
+				outcome = api.Fail(404, messageVodGone)
+			case owner.tracked || owner.delivered:
+			default:
+				f.provisional--
+				f.holders[owner] = true
+				owner.delivered = true
+				o.mu.Unlock()
+				return nil
+			}
+			release := o.abandonLocked(f)
 			o.mu.Unlock()
-			return nil
+			run([]func(){release})
+			return outcome
 		},
 		done: done,
 	}, nil
@@ -307,7 +354,7 @@ func (o *vodOwnership) rawRead(scope api.ClaimResource, head bool) (*vodRead, er
 			}
 			return nil
 		},
-		delivered: func() error {
+		delivered: func(request context.Context, recheck func() error) error {
 			if head {
 				return nil
 			}
@@ -316,11 +363,22 @@ func (o *vodOwnership) rawRead(scope api.ClaimResource, head bool) (*vodRead, er
 			if fenced {
 				return nil
 			}
-			f, err := o.fence([]api.ClaimResource{scope})
+			f, err := o.provisionalFence(request, []api.ClaimResource{scope})
 			if err != nil {
 				return err
 			}
+			if err := recheck(); err != nil {
+				o.abandon(f)
+				return err
+			}
 			o.mu.Lock()
+			if o.strict || ctx.Err() != nil || request.Err() != nil {
+				release := o.abandonLocked(f)
+				o.mu.Unlock()
+				run([]func(){release})
+				return api.Fail(409, messageVodUntrackedRefused)
+			}
+			f.provisional--
 			f.permanent = true
 			o.mu.Unlock()
 			fenced = true

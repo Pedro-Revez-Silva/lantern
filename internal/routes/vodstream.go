@@ -450,7 +450,12 @@ func (v vodRoutes) stream(r *api.Request) (api.Response, error) {
 	return api.Response{Status: status, ContentType: contentType, CacheControl: "private, no-store", Stream: func(w http.ResponseWriter, status int) {
 		defer read.done()
 		defer claim.Release()
-		defer body.file.Close()
+		closed := false
+		defer func() {
+			if !closed {
+				body.file.Close()
+			}
+		}()
 		headers(w.Header())
 		w.WriteHeader(status)
 		for body.position < body.end {
@@ -467,12 +472,16 @@ func (v vodRoutes) stream(r *api.Request) (api.Response, error) {
 			if err := r.Read(held); err != nil {
 				panic(http.ErrAbortHandler)
 			}
-			if err := read.delivered(); err != nil {
+			if err := read.delivered(r.Context(), func() error { return r.Read(held) }); err != nil {
 				panic(http.ErrAbortHandler)
 			}
 			if _, err := w.Write(chunk); err != nil {
 				panic(http.ErrAbortHandler)
 			}
+		}
+		closed = true
+		if err := body.file.Close(); err != nil {
+			panic(http.ErrAbortHandler)
 		}
 	}}, nil
 }
@@ -629,7 +638,12 @@ func (v vodRoutes) subtitle(r *api.Request) (api.Response, error) {
 	if err != nil {
 		return api.Response{}, err
 	}
-	defer body.file.Close()
+	closed := false
+	defer func() {
+		if !closed {
+			body.file.Close()
+		}
+	}()
 	var contents bytes.Buffer
 	for body.position < body.end {
 		if err := r.Read(held); err != nil {
@@ -643,6 +657,10 @@ func (v vodRoutes) subtitle(r *api.Request) (api.Response, error) {
 			return api.Response{}, err
 		}
 		contents.Write(chunk)
+	}
+	closed = true
+	if err := body.file.Close(); err != nil {
+		return api.Response{}, err
 	}
 	if err := r.Read(held); err != nil {
 		return api.Response{}, err
