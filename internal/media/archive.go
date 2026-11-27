@@ -55,6 +55,18 @@ func (o Options) configuredLibraryPaths() []string {
 	return paths
 }
 
+func (o Options) MediaRoots() []string {
+	roots := append(o.configuredLibraryPaths(), o.quarantinePaths()...)
+	if o.DownloadRoot != "" {
+		roots = append(roots, o.DownloadRoot)
+	}
+	return roots
+}
+
+func Inside(root, path string) bool {
+	return inside(root, path)
+}
+
 func (o Options) archiveSeparation() []string {
 	sources := append(o.configuredLibraryPaths(), o.quarantinePaths()...)
 	if o.DownloadRoot != "" {

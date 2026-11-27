@@ -186,6 +186,10 @@ func (c *Claim) Check(s *Scope) error {
 	return c.live(s.ctx, s.q)
 }
 
+func (c *Claim) CheckBackground(b *Background) error {
+	return c.live(b.ctx, b.q)
+}
+
 func (c *Claim) Renew(ctx context.Context) error {
 	err := c.renew(ctx)
 	if errors.Is(err, store.ErrOverloaded) || errors.Is(err, store.ErrLocked) {

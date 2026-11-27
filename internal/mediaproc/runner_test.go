@@ -227,6 +227,13 @@ func TestFailuresAnswerNodesMessages(t *testing.T) {
 	defer target.Close()
 	_, err = run(t, r, context.Background(), Job{Program: FFmpeg, Args: []string{helperFlag + "flood", "100000"}, Destination: &Destination{File: target, Maximum: 50000}})
 	failure(t, err, 503, MessageSegmentTooBig)
+	full, err := os.OpenFile("/dev/full", os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer full.Close()
+	_, err = run(t, r, context.Background(), Job{Program: FFmpeg, Args: []string{helperFlag + "flood", "100000"}, Destination: &Destination{File: full, Maximum: 1 << 20}})
+	failure(t, err, 503, MessageSegmentNoRoom)
 	if out, err := run(t, r, context.Background(), Job{Program: FFmpeg, Args: []string{helperFlag + "stdin"}, Stdin: []byte("atlas bytes")}); err != nil || out != "atlas bytes" {
 		t.Fatalf("stdin %q %v", out, err)
 	}
