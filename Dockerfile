@@ -15,6 +15,17 @@ RUN bun install --frozen-lockfile
 COPY . .
 RUN bun run build
 
+FROM golang:1.26.6-trixie AS go-build
+ENV CGO_ENABLED=0 GOTOOLCHAIN=local
+WORKDIR /build
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd/lanternd ./cmd/lanternd
+COPY internal ./internal
+COPY scripts/lantern-deploy-check ./scripts/lantern-deploy-check
+RUN go build -mod=readonly -trimpath -buildvcs=false -ldflags='-buildid=' \
+    -o /out/ ./cmd/lanternd ./scripts/lantern-deploy-check
+
 FROM node:24.22.3-bookworm-slim AS media-filesystem
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev linux-libc-dev \
     && rm -rf /var/lib/apt/lists/*
@@ -35,24 +46,27 @@ RUN if [ "$LANTERN_VAAPI_NONFREE" = true ]; then \
     fi \
     && apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certificates tini util-linux $LANTERN_VAAPI_PACKAGES \
     && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /data/db /data/recordings /data/recording-edit-work /data/cache/vod /data/cache/live /data/tmp /media /downloads \
+    && mkdir -p /data/db /data/recordings /data/recording-edit-work /data/cache/vod /data/cache/vod-lanternd /data/cache/live /data/tmp /media /downloads \
     && chown -R node:node /data /media /downloads \
-    && chmod 700 /data /data/db /data/recordings /data/recording-edit-work /data/cache /data/cache/vod /data/cache/live /data/tmp
+    && chmod 700 /data /data/db /data/recordings /data/recording-edit-work /data/cache /data/cache/vod /data/cache/vod-lanternd /data/cache/live /data/tmp
 WORKDIR /app
+COPY --from=go-build --chmod=755 /out/ /usr/local/bin/
 COPY --from=media-filesystem --chmod=755 /build/lantern-media-fs /usr/local/libexec/lantern-media-fs
 COPY --from=dependencies --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
 COPY --chown=node:node package.json ./
-COPY --chown=node:node scripts/serve.mjs scripts/operations.mts ./scripts/
+COPY --chown=node:node scripts/container-entrypoint.mjs scripts/serve.mjs scripts/operations.mts ./scripts/
 COPY --chown=node:node src/server/operations.ts src/server/recording-media.ts src/server/recording-archive-lock.ts src/server/recording-orphan-inventory.ts ./src/server/
-ENV NODE_ENV=production HOST=0.0.0.0 PORT=4317 TMPDIR=/data/tmp \
+ENV NODE_ENV=production HOST=127.0.0.1 PORT=4318 TMPDIR=/data/tmp \
+    LANTERN_LISTEN=0.0.0.0:4317 LANTERN_UPSTREAM=http://127.0.0.1:4318 LANTERN_NATIVE_ROUTES=none \
     LANTERN_DEMO=false LANTERN_ALLOW_SIGNUP=false LANTERN_DB=/data/db/lantern.sqlite \
     LANTERN_RECORDINGS_ROOT=/data/recordings \
     LANTERN_RECORDING_EDITS_ROOT=/data/recording-edit-work \
-    LANTERN_PLAYBACK_CACHE_ROOT=/data/cache/vod LANTERN_IPTV_CACHE_ROOT=/data/cache/live
+    LANTERN_PLAYBACK_CACHE_ROOT=/data/cache/vod LANTERN_IPTV_CACHE_ROOT=/data/cache/live \
+    LANTERN_NATIVE_PLAYBACK_CACHE_ROOT=/data/cache/vod-lanternd LANTERN_NOTIFICATION_DELIVERY_OWNER=node
 USER node
 EXPOSE 4317
-HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD node -e "fetch('http://127.0.0.1:4317/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+HEALTHCHECK --interval=30s --timeout=5s --start-period=70s --retries=3 \
+    CMD node -e "fetch('http://127.0.0.1:4317/lanternd/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 ENTRYPOINT ["tini", "--"]
-CMD ["node", "scripts/serve.mjs"]
+CMD ["node", "scripts/container-entrypoint.mjs"]

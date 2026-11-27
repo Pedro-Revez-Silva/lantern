@@ -1,0 +1,39 @@
+{
+	auto_https disable_redirects
+	default_bind {$LANTERN_EDGE_BIND:0.0.0.0}
+	servers {
+		strict_sni_host on
+	}
+}
+
+{$LANTERN_EDGE_SITE:lantern.example.org} {
+	request_body {
+		max_size 8MB
+	}
+	@nominatesProtected header_regexp Connection (?i)(^|,)\s*(origin|cookie|authorization|host|x-lantern-request|x-lantern-profile|content-length|forwarded|x-forwarded-[a-z0-9-]+|x-emby-authorization|x-emby-token|x-mediabrowser-token)\s*(,|$)
+	respond @nominatesProtected `{"error":"The Connection header lists a header that must reach Lantern."}` 400 {
+		close
+	}
+	reverse_proxy {$LANTERN_EDGE_UPSTREAM:100.64.0.10:4317} {
+		flush_interval -1
+		header_up -Forwarded
+		header_up -X-Real-IP
+		header_up -X-Forwarded-Port
+		header_up -X-Forwarded-Prefix
+		header_up -X-Forwarded-Server
+		header_up -X-Forwarded-Ssl
+		header_up -CF-Connecting-IP
+		header_up -True-Client-IP
+		header_up -X-Client-IP
+		header_up -X-Cluster-Client-IP
+		header_up -Fastly-Client-IP
+		header_up -Client-IP
+		header_up -X-Original-URL
+		header_up -X-Rewrite-URL
+		header_up -X-Original-Host
+		header_up -X-Host
+		header_up X-Forwarded-Proto https
+		header_up X-Forwarded-Host {host}
+		header_up X-Forwarded-For {remote_host}
+	}
+}

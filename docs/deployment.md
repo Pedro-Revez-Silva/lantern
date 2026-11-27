@@ -1,30 +1,169 @@
 # Container deployment and recovery
 
-The repository includes a multi-stage Docker image and Compose definition. Building the image or validating Compose does not start a service. No home server, firewall, certificate, tunnel or external provider is configured by these files.
+The image builds lanternd with Go 1.26.6 and the web application with Bun and Node 24.22.3. Tini runs as PID 1. The supervisor starts Node on container loopback at `127.0.0.1:4318` and waits for `/api/health` before starting lanternd on `0.0.0.0:4317`. Both processes run as `node` with one environment and one set of mounts. Either process exiting unexpectedly makes the container exit with an error so Compose can restart both.
 
-The build uses the [official Node image](https://github.com/nodejs/docker-node) and the [official Bun binary image](https://bun.com/docs/guides/ecosystem/docker). The lockfile is frozen. Node 24 runs the application; Bun is a build dependency. FFmpeg/FFprobe and CA certificates are installed in the runtime image. The application runs as the unprivileged `node` user under Tini. Container sources exclude local databases, media, credentials and Samsung signing material.
+Node owns the SQLite schema. Both processes use `/data/db/lantern.sqlite` and the same recording archive. Node uses `/data/cache/vod` for VOD and `/data/cache/live` for live TV. Native VOD uses `/data/cache/vod-lanternd` on the same volume. Keep the three directories separate and allow disk space for both playback caches during the port. Go uses durable SQLite commits by default. Only designated transient playback and grant state can lose its most recent updates after a power loss.
 
-## Start deliberately
+## Prepare the instance
 
-```sh
-docker compose --env-file deploy/container.env.example config --quiet
-docker compose --env-file deploy/container.env.example build
-docker compose --env-file deploy/container.env.example up -d
+Choose one profile below and save its environment block to `/srv/lantern/container.env`. Compose supplies the defaults in [the example environment](../deploy/container.env.example) for omitted values. The optional private runtime file supplies application settings such as `LANTERN_MEDIA_ROOT`, credentials and `LANTERN_SECURE_COOKIES`. Keep it outside the build context, or use the ignored `deploy/runtime.env` path. Set the front-door options in the Compose environment file. Compose's explicit service settings take precedence over the private runtime file.
+
+The `lantern-data` volume holds the database, recordings, caches and disk-backed scratch. The root filesystem is read-only and Linux capabilities are dropped. Run one container per database and archive. One container already includes both processes.
+
+The base configuration has no media mounts. For an existing library, preserve its in-container paths. For a new library, put `LANTERN_MEDIA_ROOT=/media` and, if applicable, `LANTERN_DOWNLOAD_ROOT=/downloads` in the private runtime file. The optional override below maps existing directories read-only. Give the `node` user read access and adjust the mount modes only for workflows that require writes.
+
+```yaml
+services:
+  lantern:
+    volumes:
+      - type: bind
+        source: /srv/media
+        target: /media
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /srv/downloads
+        target: /downloads
+        read_only: true
+        bind:
+          create_host_path: false
 ```
 
-The published port is **loopback only** by default: `127.0.0.1:4317`. A private TLS reverse proxy or deliberate network route is needed for other devices. Set `LANTERN_SECURE_COOKIES=true` in the private runtime environment for an HTTPS deployment; confirm proxy/origin behavior with the actual deployment before admitting users. No open public port is created by the Compose definition.
+When using the override, append `-f compose.yaml -f /srv/lantern/compose.media.yaml` after `docker compose` in the commands below. Preserve any existing additional mounts and project name when upgrading. Opt-in VAAPI remains available in [the hardware encoding override](hardware-encoding.md).
 
-Demo accounts and signup are disabled. On a fresh, locally accessible instance, enable signup temporarily with the Compose substitution `LANTERN_ALLOW_SIGNUP=true`, create the first native administrator through the UI, then recreate the service with signup disabled. Keep that bootstrap interval limited to the deliberately reachable local instance.
+For a new household, use the conservative loopback profile first. Temporarily set `LANTERN_ALLOW_SIGNUP=true`, create the first administrator in the web UI, then set it to `false` and recreate the service before exposing it to other devices. Demo is disabled. The startup commands for each profile are:
 
-All writable state lives in the `lantern-data` volume at `/data`: database, recording archive, derived caches and disk-backed scratch. The root filesystem is read-only and Linux capabilities are dropped. One server writer uses each database/archive. Container limits are starting bounds, not an encoding-capacity guarantee; assess simultaneous live encoders and recording loads on the actual host.
+```sh
+docker compose --env-file /srv/lantern/container.env config --quiet
+docker compose --env-file /srv/lantern/container.env build
+docker compose --env-file /srv/lantern/container.env up -d --no-build
+```
 
-Media and download payloads are **not** mounted by default. Add deliberate read-only bind mounts in a private Compose override, for example `/your/media:/media:ro` and `/your/downloads:/downloads:ro`, and configure the corresponding Lantern roots in the private runtime environment. Verify those mounts before scanning. Native import keeps payload locations and downloader seeding policy intact. Device/server access to physical media remains governed by the configured Lantern roots.
+### Tailnet only
 
-## Runtime configuration
+Replace `100.64.0.10` with the home server's Tailscale IPv4 address. Bind Docker's published port to that address and grant tailnet access to the household devices on TCP 4317. Keep router port forwarding and Tailscale Funnel disabled. Open `http://100.64.0.10:4317` on a tailnet device. For this HTTP profile, leave `LANTERN_SECURE_COOKIES` unset in the runtime file.
 
-`LANTERN_RUNTIME_ENV_FILE` may point to an operator-owned private environment file. It is read at container creation, excluded from the build context and never copied into the image. Supply only service variables the instance needs, such as metadata/IPTV/downloader connections and media roots. Do not put credentials into build arguments, image labels, committed files or Compose command lines. Compose's `LANTERN_ALLOW_SIGNUP` substitution controls that switch even when the runtime file contains another value. Opt-in VAAPI encoding uses the separate `compose.vaapi.yaml` override; the default image and Compose file stay software-only ([hardware encoding](hardware-encoding.md)).
+```dotenv
+LANTERN_IMAGE=lantern:local
+LANTERN_HOST_BIND=100.64.0.10
+LANTERN_HOST_PORT=4317
+LANTERN_PUBLIC_URL=http://100.64.0.10:4317
+LANTERN_TRUSTED_PROXIES=
+LANTERN_NATIVE_ROUTES=none
+LANTERN_ALLOW_SIGNUP=false
+LANTERN_RUNTIME_ENV_FILE=/srv/lantern/runtime.env
+```
 
-`docker compose ps` reports container health. `/api/health` checks process/service initialization; the native administrator's **Server status** panel adds database/queue/storage diagnostics. Use the operator status command for verified backup freshness and recording damage checks.
+For private HTTPS, use the host's full MagicDNS name and enable HTTPS certificates in the tailnet. Start from the configuration below. Run Caddy on the home host with access to the local Tailscale daemon and permission to obtain its HTTPS certificates. Replace `172.20.0.1` with the Docker bridge gateway address that lanternd sees when local Caddy dials the published loopback port. `docker network inspect <project>_default` lists the bridge gateway. Restrict access to that local listener and ensure other containers cannot reach it through the trusted gateway. In the private runtime file set `LANTERN_SECURE_COOKIES=true`.
+
+```dotenv
+LANTERN_IMAGE=lantern:local
+LANTERN_HOST_BIND=127.0.0.1
+LANTERN_HOST_PORT=4317
+LANTERN_PUBLIC_URL=https://lantern.example-tailnet.ts.net
+LANTERN_TRUSTED_PROXIES=172.20.0.1/32
+LANTERN_NATIVE_ROUTES=none
+LANTERN_ALLOW_SIGNUP=false
+LANTERN_RUNTIME_ENV_FILE=/srv/lantern/runtime.env
+```
+
+```sh
+LANTERN_EDGE_SITE=lantern.example-tailnet.ts.net \
+LANTERN_EDGE_BIND=100.64.0.10 \
+LANTERN_EDGE_UPSTREAM=127.0.0.1:4317 \
+caddy run --config deploy/Caddyfile.relay.example --adapter caddyfile
+```
+
+Caddy obtains a Tailscale-issued certificate for the `.ts.net` name and listens on the tailnet IP. Grant the household devices TCP 443 and use the HTTPS URL. To start Caddy as a service, configure the same environment and grant its service user certificate access through tailscaled's `TS_PERMIT_CERT_UID` setting.
+
+### Public HTTPS through a tailnet relay
+
+Use a public VPS running Caddy and Tailscale. Replace `lantern.example.org` with the public DNS name, `100.64.0.10` with the home server's tailnet IP, and `100.64.0.20` with the VPS's tailnet IP. On the tailnet, allow only the VPS to connect to the home listener on TCP 4317. Keep that listener bound to the home tailnet address and do not forward it on the router. Use Docker bridge publishing that preserves the remote source IP. If lanternd sees a NAT or proxy address in place of the VPS, fix the network path before exposing the service.
+
+On the home host, set `LANTERN_SECURE_COOKIES=true` in the private runtime file and use this Compose environment:
+
+```dotenv
+LANTERN_IMAGE=lantern:local
+LANTERN_HOST_BIND=100.64.0.10
+LANTERN_HOST_PORT=4317
+LANTERN_PUBLIC_URL=https://lantern.example.org
+LANTERN_TRUSTED_PROXIES=100.64.0.20/32
+LANTERN_NATIVE_ROUTES=none
+LANTERN_ALLOW_SIGNUP=false
+LANTERN_RUNTIME_ENV_FILE=/srv/lantern/runtime.env
+```
+
+Point public DNS to the VPS and permit TCP 443 and ACME validation on the VPS. Copy [the relay Caddyfile](../deploy/Caddyfile.relay.example) to `/etc/caddy/Caddyfile` on the VPS and supply these values in the Caddy service environment. For a foreground run:
+
+```sh
+LANTERN_EDGE_SITE=lantern.example.org \
+LANTERN_EDGE_UPSTREAM=100.64.0.10:4317 \
+caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+```
+
+The template listens on IPv4 by default. Configure the matching IPv6 bind before publishing an AAAA record. It serves the configured TLS name, sets forwarding headers, caps request bodies at 8 MB and streams responses. Use the HTTPS URL directly. The built-in front door limits connections and concurrent requests. Add request-rate limits and idle-connection controls at the public edge before admitting outside traffic. Verify an HTTPS sign-in returns a `Secure` session cookie and a same-origin write succeeds. Confirm that only the relay can reach the home listener and that the Node port is unpublished.
+
+OIDC sign-in stays on Node. For HTTPS, `LANTERN_OIDC_REDIRECT_URI` must match `LANTERN_PUBLIC_URL`'s origin. This version has a known 409 on OIDC start behind TLS, even with matching configuration. Use household-password sign-in for the HTTPS profiles. Setting `JELLYFIN_URL` for first sign-in with legacy Jellyfin credentials also keeps sign-in on Node.
+
+### Conservative loopback or staged route rollout
+
+This configuration publishes only to the home host. It also supplies the route baseline for both network profiles above. Leave `LANTERN_SECURE_COOKIES` unset for loopback HTTP.
+
+```dotenv
+LANTERN_IMAGE=lantern:local
+LANTERN_HOST_BIND=127.0.0.1
+LANTERN_HOST_PORT=4317
+LANTERN_PUBLIC_URL=
+LANTERN_TRUSTED_PROXIES=
+LANTERN_NATIVE_ROUTES=none
+LANTERN_ALLOW_SIGNUP=false
+LANTERN_RUNTIME_ENV_FILE=/srv/lantern/runtime.env
+```
+
+`none` sends application routes to Node through lanternd. To roll out one group, set `LANTERN_NATIVE_ROUTES=preferences`, then add more by name, for example `preferences,catalogue`. To hand back `catalogue`, remove it from the list. `all` enables every ready group. To hand back a group after using `all`, switch to an explicit list of the groups you want to keep. Explicitly naming an unfinished group opts into its incomplete implementation. Keep `LANTERN_NOTIFICATION_DELIVERY_OWNER=node` unless opting into `notification-delivery` and its Go worker together. Restore owner `node` before or at the same time as handing that group back.
+
+```sh
+docker compose --env-file /srv/lantern/container.env up -d --no-build --force-recreate
+```
+
+For Jellyfin apps, set `LANTERN_JELLYFIN_COMPAT=on` in the private runtime file and recreate the service. Give the app Lantern's base URL with `/jellyfin` appended. Preserve any existing compatibility server IDs and signing state on upgrade. The compatibility API stays on Node for this release. Its server info can report internal HTTP address and port values behind TLS, so configure clients with the public HTTPS address explicitly.
+
+### Pre-deployment and first-run checks
+
+Make a standalone SQLite copy with [the backup command](operations.md) and make it readable by the container's `node` user. Build the new image, then run this command using the intended environment and filesystem mounts:
+
+```sh
+docker compose --env-file /srv/lantern/container.env run --rm --no-deps \
+  --volume /srv/lantern/backup/lantern.sqlite:/check/lantern.sqlite:ro \
+  lantern lantern-deploy-check /check/lantern.sqlite
+```
+
+The checker reads the backup without creating or writing sidecars. It reports relative catalogue and subtitle paths that become unavailable, cache path problems, SSO and Jellyfin sign-in handback, and settings that lanternd would reject. A nonzero exit needs investigation. The checker does not start a listener or verify runtime access to external services.
+
+- `docker compose ps` should show `healthy`. `/lanternd/health` reports HTTP 200 only while Node answers its own health check successfully.
+- `docker compose logs lantern` should show Node starting before `lanternd listening`. With `none`, look for `native routes are off`. Otherwise, look for `native routes` with `groups`, `waiting` and `available`. Waiting groups proxy until Node creates the required state. Separate lines explain withheld groups, such as sign-in with SSO configured or notification delivery owned by Node, and unfinished groups excluded from `all`.
+- From an allowed client, sign in, open a catalogue page, play media and make a small write. Check the URL, HTTPS cookie and Jellyfin app separately if applicable. The administrator's **Server status** panel shows database, queue and storage diagnostics.
+
+### Upgrade from the Node-only image and roll back
+
+Before replacing the container, save the old Compose files and environment and tag the running image. Back up SQLite and the recording archive. For a deployment using the base Compose file:
+
+```sh
+docker image tag "$(docker inspect -f '{{.Image}}' "$(docker compose --env-file /srv/lantern/container.env ps -q lantern)")" lantern:node-only-backup
+cp compose.yaml compose.node-only.yaml
+cp /srv/lantern/container.env /srv/lantern/node-only.env
+```
+
+Use the same Compose project, `lantern-data` volume, media mounts, database path and private runtime settings. Remove any custom `HOST` and `PORT` overrides. The new Compose fixes Node on loopback and keeps the original container port for lanternd. Preserve the existing host port if consumers depend on it. Start with `LANTERN_NATIVE_ROUTES=none` and `LANTERN_NOTIFICATION_DELIVERY_OWNER=node`. Current images keep the schema with Node. Before upgrading from an older release, check whether Node-side migrations in the target release allow image-only rollback.
+
+To roll back, stop the new service before using the saved Compose files and image. If the previous deployment used overrides or different runtime settings, restore those too and return the proxy to its previous configuration. If the old image cannot read the upgraded schema, restore the verified pre-upgrade backup into a separate volume and use that volume. A backup restore omits writes made since the backup.
+
+```sh
+docker compose --env-file /srv/lantern/container.env stop lantern
+LANTERN_IMAGE=lantern:node-only-backup \
+  docker compose --env-file /srv/lantern/node-only.env -f compose.node-only.yaml up -d --no-build --force-recreate lantern
+```
 
 ## Back up and restore
 
