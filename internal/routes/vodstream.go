@@ -421,7 +421,7 @@ func (v vodRoutes) stream(r *api.Request) (api.Response, error) {
 		}
 	}
 	contentType := api.JSString(src.file["mime"].JS())
-	claim, err := r.Kernel().AcquireClaim(r.Context(), "playback", []api.ClaimResource{src.resource})
+	claim, err := r.Kernel().AcquireIOClaim(r.Context(), "playback", []api.ClaimResource{src.resource})
 	if err != nil {
 		return api.Response{}, err
 	}
@@ -620,7 +620,7 @@ func (v vodRoutes) subtitle(r *api.Request) (api.Response, error) {
 		return api.Response{}, err
 	}
 	library, _ := src.owner["library_id"].Text()
-	claim, err := r.Kernel().AcquireClaim(r.Context(), "playback", []api.ClaimResource{
+	claim, err := r.Kernel().AcquireIOClaim(r.Context(), "playback", []api.ClaimResource{
 		api.FileScope(api.JSString(src.subtitle["file_id"].JS()), library, uint64(src.ownerInfo.Dev), src.ownerInfo.Ino),
 		api.FileScope("subtitle:"+id, library, uint64(src.identity.Dev), src.identity.Ino),
 	})

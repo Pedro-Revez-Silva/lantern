@@ -123,9 +123,21 @@ func checkedResources(resources []ClaimResource) error {
 }
 
 func (k *Kernel) AcquireClaim(ctx context.Context, kind string, resources []ClaimResource) (*Claim, error) {
+	return k.acquireClaim(ctx, kind, resources, true)
+}
+
+func (k *Kernel) AcquireIOClaim(ctx context.Context, kind string, resources []ClaimResource) (*Claim, error) {
+	return k.acquireClaim(ctx, kind, resources, false)
+}
+
+func (k *Kernel) acquireClaim(ctx context.Context, kind string, resources []ClaimResource, releaseOnClose bool) (*Claim, error) {
 	if err := checkedResources(resources); err != nil {
 		return nil, err
 	}
+	if !k.startTask() {
+		return nil, Fail(499, messageStopping)
+	}
+	defer k.pending.Done()
 	c := &Claim{kernel: k, id: randomHex(), owner: randomHex(), leaseMs: ClaimLeaseMs}
 	err := k.store.WriteEphemeral(ctx, func(tx *store.Tx) error {
 		for _, r := range resources {
@@ -154,8 +166,14 @@ func (k *Kernel) AcquireClaim(ctx context.Context, kind string, resources []Clai
 	if err != nil {
 		return nil, err
 	}
-	c.ctx, c.cancel = context.WithCancel(context.Background())
-	go c.renewLoop()
+	c.ctx, c.cancel = context.WithCancel(k.life)
+	k.closing.Lock()
+	k.claims[c] = releaseOnClose
+	k.closing.Unlock()
+	if !k.Go(func(context.Context) { c.renewLoop() }) {
+		c.Release()
+		return nil, Fail(499, messageStopping)
+	}
 	return c, nil
 }
 
@@ -257,37 +275,54 @@ func (c *Claim) Release() bool {
 	}
 	c.mu.Unlock()
 	c.cancel()
-	err := c.remove()
+	k := c.kernel
+	k.closing.Lock()
+	if _, tracked := k.claims[c]; tracked {
+		k.claims[c] = true
+	}
+	if k.closed {
+		k.closing.Unlock()
+		return false
+	}
+	k.pending.Add(1)
+	k.closing.Unlock()
+	defer k.pending.Done()
+	err := c.remove(context.Background())
 	if errors.Is(err, store.ErrOverloaded) {
-		c.kernel.pending.Add(1)
-		go func() {
-			defer c.kernel.pending.Done()
-			c.releasePastTheLocalQueue()
-		}()
+		k.Go(c.releasePastTheLocalQueue)
 		return false
 	}
 	return err == nil
 }
 
-func (c *Claim) remove() error {
-	err := c.kernel.store.WriteEphemeral(context.Background(), func(tx *store.Tx) error {
-		_, err := tx.Exec(context.Background(), "DELETE FROM media_claims WHERE id=? AND owner=?", c.id, c.owner)
+func (c *Claim) remove(ctx context.Context) error {
+	err := c.kernel.store.WriteEphemeral(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(ctx, "DELETE FROM media_claims WHERE id=? AND owner=?", c.id, c.owner)
 		return err
 	})
 	if err == nil {
 		c.mu.Lock()
 		c.released = true
 		c.mu.Unlock()
+		c.kernel.closing.Lock()
+		delete(c.kernel.claims, c)
+		c.kernel.closing.Unlock()
 	}
 	return err
 }
 
-func (c *Claim) releasePastTheLocalQueue() {
+func (c *Claim) releasePastTheLocalQueue(ctx context.Context) {
 	wait := queueRetryFirst
 	for {
-		time.Sleep(wait)
-		if err := c.remove(); !errors.Is(err, store.ErrOverloaded) {
+		if err := c.remove(ctx); !errors.Is(err, store.ErrOverloaded) {
 			return
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
 		}
 		wait = min(2*wait, queueRetryLongest)
 	}

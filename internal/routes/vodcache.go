@@ -710,7 +710,7 @@ func (c *playbackCache) render(ctx context.Context, work *cacheWork, request cac
 	}()
 	var claim *api.Claim
 	if request.owner != nil {
-		if claim, err = c.kernel.AcquireClaim(ctx, "cache", request.owner.Resources); err != nil {
+		if claim, err = c.kernel.AcquireIOClaim(ctx, "cache", request.owner.Resources); err != nil {
 			return nil, 0, err
 		}
 		defer claim.Release()

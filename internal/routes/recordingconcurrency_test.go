@@ -62,7 +62,7 @@ func TestTheViewerRegistrySurvivesConcurrentStartsHeartbeatsStopsSweepsAndReads(
 					inner.Go(func() { send(http.MethodPost, base+"/viewer/"+viewer.ID+"/heartbeat", "{}") })
 					inner.Go(func() { send(http.MethodGet, base+"/master.m3u8?viewer="+viewer.ID, "") })
 					inner.Go(func() { send(http.MethodGet, base+"/asset/"+writeAsset+"?viewer="+viewer.ID, "") })
-					inner.Go(registry.sweep)
+					inner.Go(func() { registry.sweep(t.Context()) })
 				}
 				if worker%2 == 0 {
 					inner.Go(func() { send(http.MethodDelete, base+"/viewer/"+viewer.ID, "{}") })
@@ -74,7 +74,7 @@ func TestTheViewerRegistrySurvivesConcurrentStartsHeartbeatsStopsSweepsAndReads(
 	}
 	group.Wait()
 	registry.goStrict()
-	registry.sweep()
+	registry.sweep(t.Context())
 }
 
 func registryServer(t *testing.T, f *fixture, registry *viewerRegistry) func(method, path, body string) (int, string) {

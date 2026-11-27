@@ -103,20 +103,22 @@ func (v vodRoutes) openSource(kernel *api.Kernel, ref sourceRef) (*os.File, erro
 }
 
 func (v vodRoutes) metadataProcess(kernel *api.Kernel, ref sourceRef, args []string, maximum int) ([]byte, error) {
-	claim, err := kernel.AcquireClaim(v.life, "cache", []api.ClaimResource{ref.scope()})
+	claim, err := kernel.AcquireIOClaim(v.life, "cache", []api.ClaimResource{ref.scope()})
 	if err != nil {
 		return nil, err
 	}
 	defer claim.Release()
 	ctx, cancel := context.WithCancel(v.life)
 	defer cancel()
-	go func() {
+	if !kernel.Go(func(context.Context) {
 		select {
 		case <-claim.Done():
 			cancel()
 		case <-ctx.Done():
 		}
-	}()
+	}) {
+		return nil, api.Fail(499, "The server is stopping.")
+	}
 	slot, err := v.runner.Acquire(ctx)
 	if err != nil {
 		return nil, mapped(err)

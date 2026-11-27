@@ -39,10 +39,34 @@ type Kernel struct {
 	limits                  *RateLimiter
 	hasher                  *hasher
 	secureCookies           bool
+	life                    context.Context
+	cancel                  context.CancelFunc
 	closing                 sync.Mutex
 	closers                 []func()
 	closed                  bool
+	closeDone               chan struct{}
 	pending                 sync.WaitGroup
+	claims                  map[*Claim]bool
+}
+
+func (k *Kernel) startTask() bool {
+	k.closing.Lock()
+	defer k.closing.Unlock()
+	if k.closed {
+		return false
+	}
+	k.pending.Add(1)
+	return true
+}
+
+func (k *Kernel) Go(task func(context.Context)) bool {
+	k.closing.Lock()
+	defer k.closing.Unlock()
+	if k.closed {
+		return false
+	}
+	k.pending.Go(func() { task(k.life) })
+	return true
 }
 
 func (k *Kernel) OnClose(close func()) {
@@ -58,14 +82,30 @@ func (k *Kernel) OnClose(close func()) {
 
 func (k *Kernel) Close() {
 	k.closing.Lock()
+	if k.closed {
+		k.closing.Unlock()
+		<-k.closeDone
+		return
+	}
 	k.closed = true
 	closers := k.closers
 	k.closers = nil
 	k.closing.Unlock()
+	defer close(k.closeDone)
+	k.cancel()
 	for _, close := range closers {
 		close()
 	}
 	k.pending.Wait()
+	k.closing.Lock()
+	claims := k.claims
+	k.claims = nil
+	k.closing.Unlock()
+	for claim, release := range claims {
+		if release {
+			claim.releasePastTheLocalQueue(context.Background())
+		}
+	}
 }
 
 func NewKernel(options Options) *Kernel {
@@ -77,6 +117,7 @@ func NewKernel(options Options) *Kernel {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	life, cancel := context.WithCancel(context.Background())
 	return &Kernel{
 		store:                   options.Store,
 		demo:                    options.Demo,
@@ -88,6 +129,10 @@ func NewKernel(options Options) *Kernel {
 		limits:                  NewRateLimiter(clock),
 		hasher:                  newHasher(options.Hashes),
 		secureCookies:           options.SecureCookies,
+		life:                    life,
+		cancel:                  cancel,
+		closeDone:               make(chan struct{}),
+		claims:                  make(map[*Claim]bool),
 	}
 }
 

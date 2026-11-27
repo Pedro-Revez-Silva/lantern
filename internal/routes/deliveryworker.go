@@ -56,7 +56,7 @@ var (
 
 type DeliveryWorker struct {
 	mu      sync.Mutex
-	running bool
+	running chan struct{}
 	again   bool
 	ctx     context.Context
 	kernel  *api.Kernel
@@ -147,7 +147,9 @@ func (d *DeliveryWorker) Run(ctx context.Context) {
 	if !d.start(ctx) {
 		return
 	}
+	d.mu.Lock()
 	d.ctx = ctx
+	d.mu.Unlock()
 	activeDelivery.Lock()
 	activeDelivery.worker = d
 	activeDelivery.Unlock()
@@ -163,12 +165,11 @@ func (d *DeliveryWorker) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			d.mu.Lock()
-			for d.running {
-				d.mu.Unlock()
-				time.Sleep(10 * time.Millisecond)
-				d.mu.Lock()
-			}
+			running := d.running
 			d.mu.Unlock()
+			if running != nil {
+				<-running
+			}
 			return
 		case <-ticker.C:
 			d.Wake()
@@ -184,28 +185,36 @@ func (d *DeliveryWorker) Wake() {
 		d.mu.Unlock()
 		return
 	}
-	if d.running {
+	if d.running != nil {
 		d.again = true
 		d.mu.Unlock()
 		return
 	}
-	d.running = true
-	d.mu.Unlock()
-	finish := d.begin(d.ctx)
-	go func() {
-		err := finish()
-		if err != nil && d.ctx.Err() == nil {
+	ctx := d.ctx
+	finish := make(chan func() error, 1)
+	running := make(chan struct{})
+	d.running = running
+	if !d.kernel.Go(func(context.Context) {
+		err := (<-finish)()
+		if err != nil && ctx.Err() == nil {
 			d.logger.Warn("notification delivery pass failed", "error", err)
 		}
 		d.mu.Lock()
-		d.running = false
+		d.running = nil
 		again := d.again
 		d.again = false
+		close(running)
 		d.mu.Unlock()
 		if again {
 			d.Wake()
 		}
-	}()
+	}) {
+		d.running = nil
+		d.mu.Unlock()
+		return
+	}
+	d.mu.Unlock()
+	finish <- d.begin(ctx)
 }
 
 func (d *DeliveryWorker) begin(ctx context.Context) func() error {

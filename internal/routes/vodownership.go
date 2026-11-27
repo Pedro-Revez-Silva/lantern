@@ -137,7 +137,7 @@ func (o *vodOwnership) provisionalFence(ctx context.Context, scope []api.ClaimRe
 		return existing, nil
 	}
 	o.mu.Unlock()
-	claim, err := o.kernel.AcquireClaim(ctx, "playback", scope)
+	claim, err := o.kernel.AcquireIOClaim(ctx, "playback", scope)
 	if err != nil {
 		return nil, err
 	}
@@ -219,7 +219,7 @@ func (o *vodOwnership) end(owner *vodOwner, explicit bool) {
 }
 
 func (o *vodOwnership) open(ctx context.Context, scope []api.ClaimResource) (*vodOwner, error) {
-	claim, err := o.kernel.AcquireClaim(ctx, "playback", scope)
+	claim, err := o.kernel.AcquireIOClaim(ctx, "playback", scope)
 	if err != nil {
 		return nil, err
 	}

@@ -407,7 +407,7 @@ func (c recordingRoutes) asset(r *api.Request, row media.Row, key string) ([]byt
 	if !c.env.recordsConfig {
 		return nil, api.Fail(409, media.MessageArchiveUnconfigured)
 	}
-	claim, err := r.Kernel().AcquireClaim(r.Context(), "playback", []api.ClaimResource{api.AssetScope(key)})
+	claim, err := r.Kernel().AcquireIOClaim(r.Context(), "playback", []api.ClaimResource{api.AssetScope(key)})
 	if err != nil {
 		return nil, err
 	}

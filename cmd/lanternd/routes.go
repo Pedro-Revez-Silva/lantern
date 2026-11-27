@@ -76,13 +76,13 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 		}
 		logger.Warn("route group proxied to Node: the kernel's own tables are missing", "group", group.Group, "missing", strings.Join(group.Missing, ", "))
 	}
-	stopDelivery := func() {}
 	if deliveryHere {
-		stopDelivery = startDelivery(ctx, kernel, env, logger)
+		worker := routes.NewDeliveryWorker(kernel, env, logger, os.LookupEnv, delivery.Timing{})
+		kernel.Go(worker.Run)
 	}
 	version, _ := db.SQLiteVersion(ctx)
 	logger.Info("native routes", "groups", strings.Join(router.Enabled(), ","), "waiting", strings.Join(router.Waiting(), ","), "available", strings.Join(api.Groups(all), ","), "LANTERN_NATIVE_ROUTES", cfg.NativeRoutes.String(), "database", db.Path(), "sqlite", version, "demo", cfg.Demo, "write_wait", cfg.WriteWait, "write_queue", cfg.WriteQueue)
-	return router, func() { stopDelivery(); kernel.Close(); db.Close() }, nil
+	return router, func() { kernel.Close(); db.Close() }, nil
 }
 
 func logDeliveryOwner(logger *slog.Logger, env nodeenv.Options, chosen api.Selection) bool {
@@ -97,20 +97,6 @@ func logDeliveryOwner(logger *slog.Logger, env nodeenv.Options, chosen api.Selec
 		logger.Info("Node owns notification delivery", delivery.OwnerVariable, env.Notification.Owner)
 	}
 	return false
-}
-
-func startDelivery(ctx context.Context, kernel *api.Kernel, env nodeenv.Options, logger *slog.Logger) func() {
-	worker := routes.NewDeliveryWorker(kernel, env, logger, os.LookupEnv, delivery.Timing{})
-	runCtx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		worker.Run(runCtx)
-	}()
-	return func() {
-		cancel()
-		<-done
-	}
 }
 
 func usable(ctx context.Context, db *store.Store) (bool, string) {

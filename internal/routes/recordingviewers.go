@@ -61,20 +61,27 @@ func (v *viewerRegistry) start(kernel *api.Kernel) {
 		return
 	}
 	v.started, v.kernel = true, kernel
-	go func() {
-		for range time.Tick(500 * time.Millisecond) {
-			v.sweep()
+	kernel.Go(func(ctx context.Context) {
+		ticker := time.NewTicker(500 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				v.sweep(ctx)
+			}
 		}
-	}()
+	})
 }
 
 func (v *viewerRegistry) now() int64 {
 	return v.kernel.Now()
 }
 
-func (v *viewerRegistry) sweep() {
+func (v *viewerRegistry) sweep(ctx context.Context) {
 	if !v.isStrict() {
-		if strict, err := lifecycleCutover(v.kernel); err == nil && strict {
+		if strict, err := lifecycleCutover(ctx, v.kernel); err == nil && strict {
 			v.goStrict()
 		}
 	}
@@ -108,9 +115,9 @@ func (v *viewerRegistry) goStrict() {
 	run(releases)
 }
 
-func lifecycleCutover(kernel *api.Kernel) (bool, error) {
+func lifecycleCutover(ctx context.Context, kernel *api.Kernel) (bool, error) {
 	strict := false
-	err := kernel.BackgroundRead(context.Background(), func(b *api.Background) error {
+	err := kernel.BackgroundRead(ctx, func(b *api.Background) error {
 		for _, table := range []string{"recording_lifecycle_policy", "media_lifecycle_policy"} {
 			present, err := firstRow(b, "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", table)
 			if err != nil || present == nil {
@@ -169,7 +176,7 @@ func (v *viewerRegistry) create(r *api.Request, p api.Profile, device, recording
 	if legacy {
 		resource = api.ArchiveScope()
 	}
-	claim, err := r.Kernel().AcquireClaim(context.Background(), "playback", []api.ClaimResource{resource})
+	claim, err := r.Kernel().AcquireIOClaim(context.Background(), "playback", []api.ClaimResource{resource})
 	if err != nil {
 		return nil, err
 	}
@@ -178,7 +185,7 @@ func (v *viewerRegistry) create(r *api.Request, p api.Profile, device, recording
 	if legacy {
 		e.expires = viewerForever
 	}
-	go func() {
+	if !r.Kernel().Go(func(context.Context) {
 		select {
 		case <-claim.Done():
 			v.mu.Lock()
@@ -187,7 +194,11 @@ func (v *viewerRegistry) create(r *api.Request, p api.Profile, device, recording
 			run([]func(){release})
 		case <-e.settled:
 		}
-	}()
+	}) {
+		e.cancel()
+		claim.Release()
+		return nil, api.Fail(499, "The server is stopping.")
+	}
 	if legacy {
 		v.mu.Lock()
 		if v.strict {
