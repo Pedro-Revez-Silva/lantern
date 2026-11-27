@@ -60,10 +60,8 @@ func (v vodRoutes) partSegment(r *api.Request, s *vodSession, read *vodRead, lev
 		jsjson.FormatNumber(s.dto.frameRate)}, "|")
 	derived := vodDerived{tokens: work.Args, estimate: work.Estimate, verify: v.verifyPartCut(cut), session: s}
 	if fact := parts.bitmap(cut.Part); fact != nil {
-		ctx, cancel := context.WithCancel(r.Context())
+		ctx, cancel := r.Kernel().WithCancellation(r.Context(), read.ctx)
 		defer cancel()
-		stop := context.AfterFunc(read.ctx, cancel)
-		defer stop()
 		lease, err := v.readPartBitmap(ctx, member, fact, parts.selection)
 		if err != nil {
 			return api.Response{}, err

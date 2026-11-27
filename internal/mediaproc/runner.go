@@ -173,9 +173,9 @@ type Runner struct {
 	closed   bool
 	jobs     sync.WaitGroup
 
-	spawns  chan spawnRequest
-	stopped chan struct{}
-	started atomic.Int64
+	spawns      chan spawnRequest
+	spawnWorker sync.WaitGroup
+	started     atomic.Int64
 }
 
 type waiter struct {
@@ -199,7 +199,7 @@ func New(cfg Config) *Runner {
 	if lookup == nil {
 		lookup = os.LookupEnv
 	}
-	r := &Runner{programs: map[Program]pinned{}, missing: map[Program]error{}, directory: cfg.Directory, limit: max(1, min(4, cfg.Slots)), children: map[*child]bool{}, spawns: make(chan spawnRequest), stopped: make(chan struct{})}
+	r := &Runner{programs: map[Program]pinned{}, missing: map[Program]error{}, directory: cfg.Directory, limit: max(1, min(4, cfg.Slots)), children: map[*child]bool{}, spawns: make(chan spawnRequest)}
 	if cfg.Slots == 0 {
 		r.limit = DefaultSlots
 	}
@@ -220,7 +220,7 @@ func New(cfg Config) *Runner {
 		}
 		r.programs[program] = pinned{file: file, path: "/proc/self/fd/" + strconv.Itoa(int(file.Fd()))}
 	}
-	go r.spawner()
+	r.spawnWorker.Go(r.spawner)
 	return r
 }
 
@@ -265,7 +265,6 @@ func (r *Runner) Load() (active, queued int) {
 
 func (r *Runner) spawner() {
 	runtime.LockOSThread()
-	defer close(r.stopped)
 	for request := range r.spawns {
 		request.result <- request.cmd.Start()
 	}
@@ -673,28 +672,21 @@ func (r *Runner) run(ctx context.Context, slot *Slot, job Job, diagnostics *enco
 	stop := make(chan struct{})
 	var stopping sync.Once
 	halt := func() { stopping.Do(func() { close(stop) }) }
+	var workers sync.WaitGroup
+	defer workers.Wait()
 	if stdinWriter != nil {
-		go func() {
+		workers.Go(func() {
 			defer stdinWriter.Close()
-			done := make(chan struct{})
-			go func() {
-				select {
-				case <-stop:
-					stdinWriter.Close()
-				case <-done:
-				}
-			}()
 			_, _ = stdinWriter.Write(atlas)
-			close(done)
-		}()
+		})
 	}
 	output := make(chan error, 1)
 	var captured []byte
-	go func() {
+	workers.Go(func() {
 		output <- r.consume(reader, job, maxOutput, diagnostics != nil, &captured, &failure, killGroup, halt, stop)
-	}()
+	})
 	exited := make(chan struct{})
-	go func() {
+	workers.Go(func() {
 		var info unix.Siginfo
 		for {
 			err := unix.Waitid(unix.P_PID, pid, &info, unix.WEXITED|unix.WNOWAIT, nil)
@@ -703,7 +695,7 @@ func (r *Runner) run(ctx context.Context, slot *Slot, job Job, diagnostics *enco
 			}
 		}
 		close(exited)
-	}()
+	})
 	select {
 	case <-exited:
 	case <-ctx.Done():
@@ -720,6 +712,9 @@ func (r *Runner) run(ctx context.Context, slot *Slot, job Job, diagnostics *enco
 	}
 	killGroup()
 	halt()
+	if stdinWriter != nil {
+		stdinWriter.Close()
+	}
 	r.mu.Lock()
 	delete(r.children, running)
 	r.mu.Unlock()
@@ -843,7 +838,7 @@ func (r *Runner) Close() {
 	}
 	r.jobs.Wait()
 	close(r.spawns)
-	<-r.stopped
+	r.spawnWorker.Wait()
 	for _, p := range r.programs {
 		p.file.Close()
 	}

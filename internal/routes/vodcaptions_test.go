@@ -25,7 +25,7 @@ func captionIndexTest(t *testing.T) (*vodCaptionIndexes, *vod.BitmapTrack) {
 		stop()
 		workers.Wait()
 	})
-	return newVODCaptionIndexes(life, workers.Go), track
+	return newVODCaptionIndexes(life, func(task func()) bool { workers.Go(task); return true }), track
 }
 
 func TestVODCaptionIndexSharesLoadAfterOneCallerCancels(t *testing.T) {

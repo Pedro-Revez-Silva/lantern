@@ -12,9 +12,9 @@ import (
 	"lantern/internal/api"
 )
 
-func TestAPIAndRoutesUseTrackedGoroutines(t *testing.T) {
+func TestProductionTasksUseTrackedGoroutines(t *testing.T) {
 	files := token.NewFileSet()
-	for _, dir := range []string{".", "../api"} {
+	for _, dir := range []string{".", "../api", "../vod", "../mediaproc"} {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			t.Fatal(err)
@@ -30,6 +30,13 @@ func TestAPIAndRoutesUseTrackedGoroutines(t *testing.T) {
 			ast.Inspect(file, func(node ast.Node) bool {
 				if statement, ok := node.(*ast.GoStmt); ok {
 					t.Errorf("%s starts a goroutine outside task tracking", files.Position(statement.Pos()))
+				}
+				if dir == "." && strings.HasPrefix(entry.Name(), "vod") {
+					if call, ok := node.(*ast.CallExpr); ok {
+						if selector, ok := call.Fun.(*ast.SelectorExpr); ok && selector.Sel.Name == "AfterFunc" {
+							t.Errorf("%s starts a callback outside task tracking", files.Position(call.Pos()))
+						}
+					}
 				}
 				return true
 			})

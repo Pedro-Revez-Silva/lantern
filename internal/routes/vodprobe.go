@@ -118,9 +118,9 @@ func (v vodRoutes) verifySource(q media.DB, ref sourceRef) error {
 	return nil
 }
 
-func (v vodRoutes) openSource(kernel *api.Kernel, ref sourceRef) (*os.File, error) {
+func (v vodRoutes) openSource(ctx context.Context, kernel *api.Kernel, ref sourceRef) (*os.File, error) {
 	var file *os.File
-	err := kernel.BackgroundRead(context.Background(), func(b *api.Background) error {
+	err := kernel.BackgroundRead(ctx, func(b *api.Background) error {
 		opened, err := media.OpenForServing(v.media, b, media.LibraryFile(ref.rowPath))
 		if err != nil {
 			return api.Fail(409, messageSourceChanged)
@@ -129,6 +129,9 @@ func (v vodRoutes) openSource(kernel *api.Kernel, ref sourceRef) (*os.File, erro
 		return nil
 	})
 	if err != nil {
+		if file != nil {
+			file.Close()
+		}
 		return nil, err
 	}
 	var info syscall.Stat_t
@@ -144,26 +147,15 @@ func (v vodRoutes) metadataProcess(kernel *api.Kernel, ref sourceRef, args []str
 }
 
 func (v vodRoutes) metadataProcessContext(request context.Context, kernel *api.Kernel, ref sourceRef, args []string, maximum int) ([]byte, error) {
-	ctx, cancel := context.WithCancel(request)
+	ctx, cancel := kernel.WithCancellation(request, v.life)
 	defer cancel()
-	stop := context.AfterFunc(v.life, cancel)
-	defer stop()
 	claim, err := kernel.AcquireIOClaim(ctx, "cache", []api.ClaimResource{ref.scope()})
 	if err != nil {
 		return nil, err
 	}
 	defer claim.Release()
-	if !kernel.Go(func(life context.Context) {
-		select {
-		case <-claim.Done():
-			cancel()
-		case <-life.Done():
-			cancel()
-		case <-ctx.Done():
-		}
-	}) {
-		return nil, api.Fail(499, "The server is stopping.")
-	}
+	ctx, cancelProbe := kernel.WithCancellation(ctx, claim.Context())
+	defer cancelProbe()
 	slot, err := v.runner.Acquire(ctx)
 	if err != nil {
 		return nil, mapped(err)
@@ -177,7 +169,7 @@ func (v vodRoutes) metadataProcessContext(request context.Context, kernel *api.K
 	}); err != nil {
 		return nil, err
 	}
-	file, err := v.openSource(kernel, ref)
+	file, err := v.openSource(ctx, kernel, ref)
 	if err != nil {
 		return nil, err
 	}
@@ -200,13 +192,13 @@ type shared[T any] struct {
 }
 
 type sharedResults[T any] struct {
-	run     func(func())
+	run     func(func()) bool
 	mu      sync.Mutex
 	order   []string
 	results map[string]*shared[T]
 }
 
-func newSharedResults[T any](run func(func())) *sharedResults[T] {
+func newSharedResults[T any](run func(func()) bool) *sharedResults[T] {
 	return &sharedResults[T]{run: run, results: map[string]*shared[T]{}}
 }
 
@@ -225,7 +217,7 @@ func (s *sharedResults[T]) await(ctx context.Context, key string, compute func()
 		result = &shared[T]{done: make(chan struct{})}
 		s.results[key] = result
 		s.order = append(s.order, key)
-		s.run(func() {
+		if !s.run(func() {
 			result.value, result.err = compute()
 			if result.err != nil {
 				s.mu.Lock()
@@ -241,7 +233,13 @@ func (s *sharedResults[T]) await(ctx context.Context, key string, compute func()
 				s.mu.Unlock()
 			}
 			close(result.done)
-		})
+		}) {
+			delete(s.results, key)
+			s.order = s.order[:len(s.order)-1]
+			s.mu.Unlock()
+			var empty T
+			return empty, api.Fail(499, messageServerStopping)
+		}
 	}
 	s.mu.Unlock()
 	select {
@@ -258,7 +256,7 @@ type vodProbes struct {
 	clocks   *sharedResults[vod.Clock]
 }
 
-func newVodProbes(run func(func())) *vodProbes {
+func newVodProbes(run func(func()) bool) *vodProbes {
 	return &vodProbes{metadata: newSharedResults[any](run), clocks: newSharedResults[vod.Clock](run)}
 }
 

@@ -18,7 +18,6 @@ func newOwnershipFixture(t *testing.T) *ownershipFixture {
 	f := newVodFixture(t)
 	o := newVodOwnership()
 	o.start(f.kernel)
-	t.Cleanup(o.drains.Wait)
 	var info syscall.Stat_t
 	if err := syscall.Stat(f.moviePath, &info); err != nil {
 		t.Fatal(err)
@@ -111,7 +110,7 @@ func TestACutoverDuringTheFenceWaitRefusesTheDelivery(t *testing.T) {
 		t.Fatal("the owner was marked delivered after the cutover")
 	}
 	read.done()
-	f.o.drains.Wait()
+	f.o.tasks.Wait()
 	f.waitForNoClaims("the cutover left claims")
 }
 

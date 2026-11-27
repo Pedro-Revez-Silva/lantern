@@ -426,7 +426,7 @@ func TestVODCutoverCancelsAQueuedSegmentBeforeItCanRender(t *testing.T) {
 		t.Fatal("untracked playback completed a queued render during cutover")
 	}
 	<-s.owner.settled
-	f.v.ownership.drains.Wait()
+	f.v.ownership.tasks.Wait()
 	if stats := f.v.cache.stats(); stats.Renders != 0 || stats.Work != 0 {
 		t.Fatalf("cutover left a render: %+v", stats)
 	}

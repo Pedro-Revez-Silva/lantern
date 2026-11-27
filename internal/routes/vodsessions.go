@@ -1,7 +1,6 @@
 package routes
 
 import (
-	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -483,10 +482,8 @@ func (v vodRoutes) startPlayback(r *api.Request, input startInput) (*jsjson.Obje
 		delete(m.pending, reservation)
 		m.mu.Unlock()
 	}()
-	ctx, cancel := context.WithCancel(r.Context())
+	ctx, cancel := r.Kernel().WithCancellation(r.Context(), v.life)
 	defer cancel()
-	stop := context.AfterFunc(v.life, cancel)
-	defer stop()
 	resources := ref.ownerScope()
 	owner, err := v.ownership.openClaim(resources, func() (*api.Claim, error) {
 		return r.AcquireClaim(ctx, "playback", resources, func(scope *api.Scope) error {

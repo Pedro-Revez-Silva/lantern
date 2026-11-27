@@ -154,7 +154,11 @@ func (v vodRoutes) beginEncoderCheck(force bool) (*encoderCheck, error) {
 		e.status.State = "checking"
 		check = &encoderCheck{done: make(chan struct{})}
 		e.check = check
-		v.tasks.Go(func() { v.finishEncoderCheck(e, check, previous) })
+		if !v.tasks.Go(func() { v.finishEncoderCheck(e, check, previous) }) {
+			e.status.State = previous
+			e.check = nil
+			return nil, api.Fail(499, messageServerStopping)
+		}
 	}
 	return check, nil
 }

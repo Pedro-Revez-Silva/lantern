@@ -47,7 +47,7 @@ type vodRawRead struct {
 
 type vodOwnership struct {
 	draining sync.Mutex
-	drains   sync.WaitGroup
+	tasks    *api.Tasks
 	fencing  sync.Mutex
 	mu       sync.Mutex
 	kernel   *api.Kernel
@@ -96,6 +96,7 @@ func (o *vodOwnership) start(kernel *api.Kernel) {
 		return
 	}
 	o.started, o.kernel = true, kernel
+	o.tasks = kernel.Tasks()
 }
 
 func (o *vodOwnership) observe(q recordingQueries) error {
@@ -110,7 +111,7 @@ func (o *vodOwnership) observe(q recordingQueries) error {
 		for entry := range o.raw {
 			entry.cancel()
 		}
-		o.drains.Go(o.requireSourceOwnership)
+		o.tasks.Go(func() { o.requireSourceOwnership(o.kernel.Context()) })
 	}
 	o.mu.Unlock()
 	return nil
@@ -232,13 +233,16 @@ func (o *vodOwnership) openClaim(scope []api.ClaimResource, acquire func() (*api
 	o.mu.Lock()
 	o.owners[owner] = true
 	o.mu.Unlock()
-	o.drains.Go(func() {
+	if !o.tasks.Go(func() {
 		select {
 		case <-claim.Done():
 			o.end(owner, false)
 		case <-owner.settled:
 		}
-	})
+	}) {
+		o.end(owner, false)
+		return nil, api.Fail(499, messageServerStopping)
+	}
 	return owner, nil
 }
 
@@ -406,7 +410,7 @@ func (o *vodOwnership) rawRead(scope api.ClaimResource, head bool) (*vodRead, er
 	}, nil
 }
 
-func (o *vodOwnership) requireSourceOwnership() {
+func (o *vodOwnership) requireSourceOwnership(ctx context.Context) {
 	o.draining.Lock()
 	defer o.draining.Unlock()
 	o.mu.Lock()
@@ -431,10 +435,18 @@ func (o *vodOwnership) requireSourceOwnership() {
 		entry.cancel()
 	}
 	for _, owner := range owners {
-		<-owner.settled
+		select {
+		case <-owner.settled:
+		case <-ctx.Done():
+			return
+		}
 	}
 	for _, entry := range raws {
-		<-entry.settled
+		select {
+		case <-entry.settled:
+		case <-ctx.Done():
+			return
+		}
 	}
 	o.mu.Lock()
 	fences := o.fences

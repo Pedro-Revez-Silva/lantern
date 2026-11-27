@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 
 	"lantern/internal/api"
@@ -64,7 +63,7 @@ type vodRuntime struct {
 	kernel   *api.Kernel
 	life     context.Context
 	stop     context.CancelFunc
-	tasks    sync.WaitGroup
+	tasks    *api.Tasks
 	runner   *mediaproc.Runner
 	encoder  *vodEncoder
 	socket   *involvementListener
@@ -107,7 +106,7 @@ func (v vodRoutes) open(kernel *api.Kernel) string {
 		}
 	}
 	v.ownership.start(kernel)
-	if err := kernel.BackgroundRead(context.Background(), func(b *api.Background) error { return v.ownership.observe(b) }); err != nil {
+	if err := kernel.BackgroundRead(kernel.Context(), func(b *api.Background) error { return v.ownership.observe(b) }); err != nil {
 		if socket != nil {
 			socket.Close()
 			socket.release()
@@ -117,8 +116,9 @@ func (v vodRoutes) open(kernel *api.Kernel) string {
 		cache.release()
 		return "the library lifecycle policy could not be read: " + err.Error()
 	}
+	v.tasks = kernel.Tasks()
 	v.kernel, v.runner, v.cache, v.probes = kernel, runner, cache, newVodProbes(v.tasks.Go)
-	v.life, v.stop = context.WithCancel(context.Background())
+	v.life, v.stop = context.WithCancel(kernel.Context())
 	v.encoder = newVODEngine(v.playback)
 	if v.encoder.config.backend == "vaapi" {
 		_, _ = v.beginEncoderCheck(false)
@@ -126,8 +126,10 @@ func (v vodRoutes) open(kernel *api.Kernel) string {
 	v.socket = socket
 	v.captions = newVODCaptionIndexes(v.life, v.tasks.Go)
 	v.tasks.Go(v.sweep)
-	if socket != nil {
-		v.tasks.Go(func() { v.serveInvolvement(socket) })
+	if socket != nil && !v.tasks.Go(func() { v.serveInvolvement(socket) }) {
+		socket.Close()
+		socket.release()
+		v.socket = nil
 	}
 	kernel.OnClose(v.close)
 	return ""
@@ -145,7 +147,7 @@ func (v vodRoutes) close() {
 	v.cache.shutdown()
 	v.tasks.Wait()
 	v.runner.Close()
-	v.ownership.drains.Wait()
+	v.ownership.tasks.Wait()
 	v.cache.release()
 }
 

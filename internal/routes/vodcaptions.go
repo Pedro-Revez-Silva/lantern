@@ -42,7 +42,7 @@ type vodCaptionEntry struct {
 type vodCaptionIndexes struct {
 	mu       sync.Mutex
 	life     context.Context
-	run      func(func())
+	run      func(func()) bool
 	entries  map[string]*vodCaptionEntry
 	order    []*vodCaptionEntry
 	last     <-chan struct{}
@@ -52,7 +52,7 @@ type vodCaptionIndexes struct {
 	perTrack int
 }
 
-func newVODCaptionIndexes(life context.Context, run func(func())) *vodCaptionIndexes {
+func newVODCaptionIndexes(life context.Context, run func(func()) bool) *vodCaptionIndexes {
 	return &vodCaptionIndexes{life: life, run: run, entries: make(map[string]*vodCaptionEntry),
 		tracks: vodCaptionTracks, maximum: vodCaptionBytes, perTrack: vod.BitmapIndexBytes}
 }
@@ -169,10 +169,13 @@ func (c *vodCaptionIndexes) acquire(ctx context.Context, key string, load func(c
 		}
 		entry = &vodCaptionEntry{key: key, done: make(chan struct{})}
 		previous := c.last
+		if !c.run(func() { c.load(previous, entry, load) }) {
+			c.mu.Unlock()
+			return nil, api.Fail(499, messageServerStopping)
+		}
 		c.last = entry.done
 		c.entries[key] = entry
 		c.order = append(c.order, entry)
-		c.run(func() { c.load(previous, entry, load) })
 	} else {
 		i := slices.Index(c.order, entry)
 		c.order = append(slices.Delete(c.order, i, i+1), entry)
@@ -280,15 +283,13 @@ func (v vodRoutes) extractCaptions(ctx context.Context, ref sourceRef, fingerpri
 	}
 	prefix := choice.format.RefusalPrefix()
 	resources := []api.ClaimResource{ref.scope()}
-	claim, err := v.kernel.AcquireClaim(ctx, "cache", resources)
+	claim, err := v.kernel.AcquireIOClaim(ctx, "cache", resources)
 	if err != nil {
 		return nil, err
 	}
 	defer claim.Release()
-	readContext, cancel := context.WithCancel(ctx)
+	readContext, cancel := v.kernel.WithCancellation(ctx, claim.Context())
 	defer cancel()
-	untilClaim := context.AfterFunc(claim.Context(), cancel)
-	defer untilClaim()
 	verify := func() error {
 		return v.kernel.BackgroundRead(readContext, func(scope *api.Background) error {
 			if err := claim.CheckBackground(scope); err != nil {
@@ -305,7 +306,7 @@ func (v vodRoutes) extractCaptions(ctx context.Context, ref sourceRef, fingerpri
 			return v.kernel.BackgroundRead(ctx, func(scope *api.Background) error { return v.verifySource(scope, ref) })
 		}},
 		build: func(ctx context.Context, slot *mediaproc.Slot, partial *os.File) error {
-			source, err := v.openSource(v.kernel, ref)
+			source, err := v.openSource(ctx, v.kernel, ref)
 			if err != nil {
 				return err
 			}

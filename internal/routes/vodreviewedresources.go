@@ -29,10 +29,8 @@ func (v vodRoutes) rangeSegment(r *api.Request, s *vodSession, read *vodRead, le
 	key := rangeSegmentKey(s, level, index)
 	derived := vodDerived{tokens: work.Args, estimate: work.Estimate, session: s}
 	if choice := s.caption; choice != nil {
-		ctx, cancel := context.WithCancel(r.Context())
+		ctx, cancel := r.Kernel().WithCancellation(r.Context(), read.ctx)
 		defer cancel()
-		stop := context.AfterFunc(read.ctx, cancel)
-		defer stop()
 		lease, err := v.loadCaptions(ctx, s.src, s.fingerprint, *choice)
 		if err != nil {
 			return api.Response{}, err
@@ -84,10 +82,8 @@ func (v vodRoutes) rangeEmbeddedSubtitle(r *api.Request, s *vodSession, read *vo
 }
 
 func (v vodRoutes) readCachedSubtitle(r *api.Request, ref sourceRef, read *vodRead, key string, tokens []string) ([]byte, error) {
-	ctx, cancel := context.WithCancel(r.Context())
+	ctx, cancel := r.Kernel().WithCancellation(r.Context(), read.ctx)
 	defer cancel()
-	stop := context.AfterFunc(read.ctx, cancel)
-	defer stop()
 	current := func() error { return v.currentResource(r, read) }
 	handle, err := v.cachedVOD(ctx, ref, key, "vtt", vodDerived{estimate: vod.SubtitleEstimate, tokens: tokens}, current)
 	if err != nil {
@@ -184,10 +180,8 @@ func (v vodRoutes) readReviewedSidecar(r *api.Request, s *vodSession, ref source
 	}
 	claim := s.owner.claim
 	if !owned {
-		ctx, cancel := context.WithCancel(r.Context())
+		ctx, cancel := r.Kernel().WithCancellation(r.Context(), read.ctx)
 		defer cancel()
-		stop := context.AfterFunc(read.ctx, cancel)
-		defer stop()
 		resources := []api.ClaimResource{ref.scope(), ref.sidecarScope(id, caption.identity)}
 		claim, err = r.AcquireClaim(ctx, "playback", resources, func(scope *api.Scope) error {
 			if err := v.checkCurrentSessionRows(scope, s); err != nil {

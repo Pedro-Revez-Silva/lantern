@@ -1,7 +1,6 @@
 package routes
 
 import (
-	"context"
 	"regexp"
 	"strconv"
 
@@ -66,10 +65,8 @@ func (v vodRoutes) startParts(r *api.Request, input versionStartInput) (*jsjson.
 		delete(m.pending, reservation)
 		m.mu.Unlock()
 	}()
-	ctx, cancel := context.WithCancel(r.Context())
+	ctx, cancel := r.Kernel().WithCancellation(r.Context(), v.life)
 	defer cancel()
-	stop := context.AfterFunc(v.life, cancel)
-	defer stop()
 	owner, err := v.ownership.openClaim(resources, func() (*api.Claim, error) {
 		return r.AcquireClaim(ctx, "playback", resources, func(scope *api.Scope) error { return v.checkPartSessionRows(scope, parts) })
 	})

@@ -369,7 +369,7 @@ type playbackCache struct {
 	kernel     *api.Kernel
 	life       context.Context
 	stop       context.CancelFunc
-	builds     sync.WaitGroup
+	builds     *api.Tasks
 	allocating sync.Mutex
 
 	mu       sync.Mutex
@@ -389,8 +389,8 @@ func openPlaybackCache(options media.Options, maximum int64, runner *mediaproc.R
 	if maximum <= 0 {
 		maximum = defaultPlaybackCacheSize
 	}
-	life, stop := context.WithCancel(context.Background())
-	c := &playbackCache{dir: dir, maximum: max(65536, maximum), runner: runner, kernel: kernel, life: life, stop: stop, entries: map[string]*cacheEntry{}, work: map[string]*cacheWork{}}
+	life, stop := context.WithCancel(kernel.Context())
+	c := &playbackCache{dir: dir, maximum: max(65536, maximum), runner: runner, kernel: kernel, life: life, stop: stop, builds: kernel.Tasks(), entries: map[string]*cacheEntry{}, work: map[string]*cacheWork{}}
 	if err := c.scan(); err != nil {
 		stop()
 		dir.close()
@@ -580,7 +580,11 @@ func (c *playbackCache) get(ctx context.Context, request cacheRequest) (*cacheHa
 			checked = true
 			continue
 		}
-		work := c.startLocked(key, request)
+		work, err := c.startLocked(key, request)
+		if err != nil {
+			c.mu.Unlock()
+			return nil, err
+		}
 		subscriber := c.joinLocked(work, request)
 		c.mu.Unlock()
 		return c.wait(ctx, work, subscriber, request)
@@ -660,7 +664,7 @@ func (c *playbackCache) refusal(subscriber *cacheSubscriber) error {
 	}
 }
 
-func (c *playbackCache) startLocked(key string, request cacheRequest) *cacheWork {
+func (c *playbackCache) startLocked(key string, request cacheRequest) (*cacheWork, error) {
 	ctx, cancel := context.WithCancel(c.life)
 	work := &cacheWork{key: key, done: make(chan struct{}), cancel: cancel, subscribers: map[*cacheSubscriber]bool{}}
 	c.work[key] = work
@@ -668,7 +672,7 @@ func (c *playbackCache) startLocked(key string, request cacheRequest) *cacheWork
 	if request.pin != nil {
 		release = request.pin()
 	}
-	c.builds.Go(func() {
+	if !c.builds.Go(func() {
 		entry, reserved, err := c.render(ctx, work, request)
 		release()
 		c.mu.Lock()
@@ -685,25 +689,30 @@ func (c *playbackCache) startLocked(key string, request cacheRequest) *cacheWork
 		close(work.done)
 		c.mu.Unlock()
 		cancel()
-	})
-	return work
+	}) {
+		delete(c.work, key)
+		cancel()
+		release()
+		return nil, cacheFail(499, messageServerStopping)
+	}
+	return work, nil
 }
 
-func (c *playbackCache) checkedClaim(claim *api.Claim) error {
+func (c *playbackCache) checkedClaim(ctx context.Context, claim *api.Claim) error {
 	if claim == nil {
 		return nil
 	}
 	if claim.Lost() {
 		return api.Fail(409, "Media operation protection was lost. Nothing further may be committed.")
 	}
-	return c.kernel.BackgroundRead(context.Background(), claim.CheckBackground)
+	return c.kernel.BackgroundRead(ctx, claim.CheckBackground)
 }
 
 func (c *playbackCache) verifyOwner(ctx context.Context, request cacheRequest, claim *api.Claim) error {
 	if ctx.Err() != nil {
 		return cacheFail(499, messageRequestCancelled)
 	}
-	if err := c.checkedClaim(claim); err != nil {
+	if err := c.checkedClaim(ctx, claim); err != nil {
 		return err
 	}
 	if request.owner != nil {
@@ -724,13 +733,9 @@ func (c *playbackCache) render(ctx context.Context, work *cacheWork, request cac
 			return nil, 0, err
 		}
 		defer claim.Release()
-		c.builds.Go(func() {
-			select {
-			case <-claim.Done():
-				work.cancel()
-			case <-ctx.Done():
-			}
-		})
+		var cancel context.CancelFunc
+		ctx, cancel = c.kernel.WithCancellation(ctx, claim.Context())
+		defer cancel()
 	}
 	slot, err := c.runner.Acquire(ctx)
 	if err != nil {

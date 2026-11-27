@@ -171,22 +171,41 @@ func (l *involvementListener) release() {
 }
 
 func (v vodRoutes) serveInvolvement(listener *involvementListener) {
-	var workers sync.WaitGroup
+	workers := v.kernel.Tasks()
 	defer listener.release()
-	defer workers.Wait()
-	active := make(chan struct{}, involvementClients)
+	var mu sync.Mutex
+	active := make(map[*net.UnixConn]bool)
+	defer func() {
+		mu.Lock()
+		for conn := range active {
+			conn.Close()
+		}
+		mu.Unlock()
+		workers.Wait()
+	}()
+	remove := func(conn *net.UnixConn) {
+		mu.Lock()
+		delete(active, conn)
+		mu.Unlock()
+	}
 	for {
 		conn, err := listener.AcceptUnix()
 		if err != nil {
 			return
 		}
-		select {
-		case active <- struct{}{}:
-			workers.Go(func() {
-				defer func() { <-active }()
-				v.answerInvolvement(conn)
-			})
-		default:
+		mu.Lock()
+		if len(active) == involvementClients {
+			mu.Unlock()
+			conn.Close()
+			continue
+		}
+		active[conn] = true
+		mu.Unlock()
+		if !workers.Go(func() {
+			defer remove(conn)
+			v.answerInvolvement(conn)
+		}) {
+			remove(conn)
 			conn.Close()
 		}
 	}

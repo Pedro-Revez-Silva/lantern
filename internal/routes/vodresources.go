@@ -343,10 +343,8 @@ func (v vodRoutes) segment(r *api.Request, s *vodSession, read *vodRead, level v
 	}
 	derived := vodDerived{estimate: work.Estimate, tokens: work.Args, verify: verify, session: s}
 	if choice := s.caption; choice != nil {
-		ctx, cancel := context.WithCancel(r.Context())
+		ctx, cancel := r.Kernel().WithCancellation(r.Context(), read.ctx)
 		defer cancel()
-		stop := context.AfterFunc(read.ctx, cancel)
-		defer stop()
 		lease, err := v.loadCaptions(ctx, s.src, s.fingerprint, *choice)
 		if err != nil {
 			return api.Response{}, err
@@ -423,22 +421,17 @@ type vodDerived struct {
 }
 
 func (v vodRoutes) derived(r *api.Request, ref sourceRef, read *vodRead, key, extension, contentType string, work vodDerived) (api.Response, error) {
-	ctx, cancel := context.WithCancel(r.Context())
-	forget := context.AfterFunc(read.ctx, cancel)
-	finish := func() {
-		forget()
-		cancel()
-	}
+	ctx, cancel := r.Kernel().WithCancellation(r.Context(), read.ctx)
 	current := func() error { return v.currentResource(r, read) }
 	handle, err := v.cachedVOD(ctx, ref, key, extension, work, current)
 	if err != nil {
-		finish()
+		cancel()
 		return api.Response{}, err
 	}
 	body := handle.body()
 	return api.Response{Status: 200, CacheControl: vodPrivate, ContentType: contentType, Stream: func(w http.ResponseWriter, status int) {
 		defer read.done()
-		defer finish()
+		defer cancel()
 		defer handle.Close()
 		h := w.Header()
 		h.Set("Content-Length", strconv.FormatInt(body.end, 10))
@@ -484,7 +477,7 @@ func (v vodRoutes) cachedVOD(ctx context.Context, ref sourceRef, key, extension 
 					return err
 				}
 			}
-			file, err := v.openSource(v.kernel, ref)
+			file, err := v.openSource(ctx, v.kernel, ref)
 			if err != nil {
 				return err
 			}
@@ -540,20 +533,17 @@ func (v vodRoutes) remux(r *api.Request, s *vodSession, read *vodRead) (api.Resp
 	if err != nil {
 		return api.Response{}, vodProcessError(err)
 	}
-	ctx, cancel := context.WithCancel(r.Context())
-	forgetOwner := context.AfterFunc(read.ctx, cancel)
+	ctx, cancel := r.Kernel().WithCancellation(r.Context(), read.ctx)
 	claim, err := r.AcquireClaim(ctx, "cache", []api.ClaimResource{s.src.scope()}, func(scope *api.Scope) error {
 		return v.checkSessionRows(scope, s.src, s.target)
 	})
 	if err != nil {
-		forgetOwner()
 		cancel()
 		return api.Response{}, err
 	}
-	forgetClaim := context.AfterFunc(claim.Context(), cancel)
+	ctx, cancelClaim := r.Kernel().WithCancellation(ctx, claim.Context())
 	finish := func() {
-		forgetOwner()
-		forgetClaim()
+		cancelClaim()
 		cancel()
 		claim.Release()
 	}
@@ -568,7 +558,7 @@ func (v vodRoutes) remux(r *api.Request, s *vodSession, read *vodRead) (api.Resp
 		}
 		return v.live(r, claim.Check)
 	}
-	file, err := v.openSource(v.kernel, s.src)
+	file, err := v.openSource(ctx, v.kernel, s.src)
 	if err == nil {
 		err = current()
 	}
@@ -588,10 +578,12 @@ func (v vodRoutes) remux(r *api.Request, s *vodSession, read *vodRead) (api.Resp
 		defer file.Close()
 		chunks := make(chan []byte)
 		done := make(chan error, 1)
-		go func() {
+		if !v.tasks.Go(func() {
 			_, err := v.runner.Run(ctx, slot, mediaproc.Job{Program: mediaproc.FFmpeg, Args: processArgs, Inputs: []mediaproc.Input{mediaproc.Source(file)}, Stream: chunks, Timeout: timeout})
 			done <- err
-		}()
+		}) {
+			panic(http.ErrAbortHandler)
+		}
 		defer func() {
 			cancel()
 			if err := <-done; err != nil {
