@@ -27,13 +27,13 @@ type personalTaste struct {
 	RecommendationSignal any  `json:"recommendationSignal"`
 }
 
-func tasteOf(w *api.Writing, titleID string) (personalTaste, bool, error) {
-	favourite, err := exists(w, "SELECT 1 FROM favorites WHERE profile_id=? AND title_id=?", w.Profile.ID, titleID)
+func tasteOf(s *api.Scope, titleID string) (personalTaste, bool, error) {
+	favourite, err := present(s.QueryRow("SELECT 1 FROM favorites WHERE profile_id=? AND title_id=?", s.Profile.ID, titleID))
 	if err != nil {
 		return personalTaste{}, false, err
 	}
 	var signal store.Value
-	err = w.QueryRow("SELECT signal FROM recommendation_feedback WHERE profile_id=? AND title_id=?", w.Profile.ID, titleID).Scan(&signal)
+	err = s.QueryRow("SELECT signal FROM recommendation_feedback WHERE profile_id=? AND title_id=?", s.Profile.ID, titleID).Scan(&signal)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return personalTaste{}, false, err
 	}
@@ -93,16 +93,19 @@ func saveTaste(r *api.Request) (api.Response, error) {
 	}
 	taste := input.text("taste")
 	titleID := r.Param("title")
-	var after personalTaste
 	err = r.Write(func(w *api.Writing) error {
 		if _, err := w.TitleRow(titleID); err != nil {
 			return err
 		}
-		if err := applyTaste(w, titleID, func(personalTaste) string { return taste }); err != nil {
-			return err
-		}
+		return applyTaste(w, titleID, func(personalTaste) string { return taste })
+	})
+	if err != nil {
+		return api.Response{}, err
+	}
+	var after personalTaste
+	err = r.Read(func(s *api.Scope) error {
 		var err error
-		after, _, err = tasteOf(w, titleID)
+		after, _, err = tasteOf(s, titleID)
 		return err
 	})
 	if err != nil {
@@ -112,7 +115,7 @@ func saveTaste(r *api.Request) (api.Response, error) {
 }
 
 func applyTaste(w *api.Writing, titleID string, choice func(personalTaste) string) error {
-	current, favourite, err := tasteOf(w, titleID)
+	current, favourite, err := tasteOf(&w.Scope, titleID)
 	if err != nil {
 		return err
 	}

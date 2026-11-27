@@ -483,10 +483,21 @@ func (e recordingEnv) dto(q recordingQueries, p api.Profile, r media.Row) (recor
 	if err != nil {
 		return recordingDTO{}, err
 	}
+	return e.dtoForAge(q, p, r, age)
+}
+
+func recordingText(row media.Row) error {
 	for _, column := range []string{"title", "description"} {
-		if _, ok := r[column].Text(); !ok {
-			return recordingDTO{}, api.ErrUnproven
+		if _, ok := row[column].Text(); !ok {
+			return api.ErrUnproven
 		}
+	}
+	return nil
+}
+
+func (e recordingEnv) dtoForAge(q recordingQueries, p api.Profile, r media.Row, age any) (recordingDTO, error) {
+	if err := recordingText(r); err != nil {
+		return recordingDTO{}, err
 	}
 	permitted := recordingAllowed(p, age)
 	progress, err := firstRow(q, "SELECT * FROM dvr_progress WHERE recording_id=? AND profile_id=?", r["id"].JS(), p.ID)
@@ -573,5 +584,5 @@ func (e recordingEnv) details(q recordingQueries, p api.Profile, recording strin
 			return recordingDTO{}, api.Fail(404, messageRecordingGone)
 		}
 	}
-	return e.dto(q, p, r)
+	return e.dtoForAge(q, p, r, age)
 }

@@ -232,6 +232,25 @@ func (c recordingRoutes) inspectOne(r *api.Request) (bool, error) {
 	return toNode, err
 }
 
+func (c recordingRoutes) inspectProgress(r *api.Request) (bool, error) {
+	toNode := false
+	err := r.Read(func(s *api.Scope) error {
+		row, err := firstRow(s, "SELECT * FROM dvr_recordings WHERE id=?", r.Param("recording"))
+		if err != nil || row == nil {
+			return err
+		}
+		if _, err = c.env.classification(s, row); err == nil {
+			err = recordingText(row)
+		}
+		if err == nil {
+			_, err = recordingDuration(s, row["id"].JS())
+		}
+		toNode = errorsIsUnproven(err)
+		return nil
+	})
+	return toNode, err
+}
+
 func (c recordingRoutes) details(r *api.Request) (api.Response, error) {
 	var out recordingDTO
 	err := r.Read(func(s *api.Scope) error {
@@ -251,6 +270,8 @@ func (c recordingRoutes) progress(r *api.Request) (api.Response, error) {
 		return api.Response{}, err
 	}
 	recording := r.Param("recording")
+	requested, _ := input.Get("position")
+	completedInput, hasCompleted := input.Get("completed")
 	err = r.WriteEphemeral(func(w *api.Writing) error {
 		p := w.Profile
 		if p.AccountID == "demo-household" {
@@ -267,23 +288,20 @@ func (c recordingRoutes) progress(r *api.Request) (api.Response, error) {
 		if !recordingAllowed(p, age) {
 			return api.Fail(404, messageRecordingGone)
 		}
-		dto, err := c.env.dto(&w.Scope, p, row)
+		storedDuration, err := recordingDuration(&w.Scope, row["id"].JS())
 		if err != nil {
 			return err
 		}
-		duration := api.Number(dto.Duration)
+		duration := api.Number(storedDuration)
 		if duration == 0 || math.IsNaN(duration) {
 			return api.Fail(409, messageRecordingNoMedia)
 		}
-		requested, _ := input.Get("position")
 		position := math.Min(duration, math.Max(0, requested.(float64)))
-		completed := false
-		if value, present := input.Get("completed"); present {
-			completed = value.(bool)
-		} else {
-			completed = recordingTerminal(row["state"]) && position >= duration*0.95
+		completed := recordingTerminal(row["state"]) && position >= duration*0.95
+		if hasCompleted {
+			completed = completedInput.(bool)
 		}
-		_, err = w.Exec("INSERT INTO dvr_progress VALUES (?,?,?,?,?,?) ON CONFLICT(recording_id,profile_id) DO UPDATE SET position=excluded.position,duration=excluded.duration,completed=excluded.completed,updated_at=excluded.updated_at", recording, p.ID, position, dto.Duration, flag(completed), w.Now())
+		_, err = w.Exec("INSERT INTO dvr_progress VALUES (?,?,?,?,?,?) ON CONFLICT(recording_id,profile_id) DO UPDATE SET position=excluded.position,duration=excluded.duration,completed=excluded.completed,updated_at=excluded.updated_at", recording, p.ID, position, storedDuration, flag(completed), w.Now())
 		return err
 	})
 	if err != nil {
@@ -457,7 +475,7 @@ func (c recordingRoutes) routes(env recordingEnv) []api.Route {
 	routes := []api.Route{
 		{Group: "recordings", Method: http.MethodGet, Path: "recordings", Tables: recordingTables, Withheld: withheld, Inspect: c.inspectList, Handle: c.list},
 		{Group: "recordings", Method: http.MethodGet, Path: "recordings/:recording", Except: []string{"recordings/plan"}, Tables: recordingTables, Withheld: withheld, Inspect: c.inspectOne, Handle: c.details},
-		{Group: "recordings", Method: http.MethodPost, Path: "recordings/:recording/progress", Tables: recordingTables, Withheld: withheld, Inspect: c.inspectOne, Handle: c.progress},
+		{Group: "recordings", Method: http.MethodPost, Path: "recordings/:recording/progress", Tables: recordingTables, Withheld: withheld, Inspect: c.inspectProgress, Handle: c.progress},
 	}
 	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
 		for _, path := range []string{"recordings/:recording/viewer", "recordings/:recording/viewer/:viewer", "recordings/:recording/viewer/:viewer/heartbeat"} {

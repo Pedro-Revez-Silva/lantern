@@ -26,13 +26,8 @@ type watchLater struct {
 	Saved bool `json:"saved"`
 }
 
-func saved(w *api.Writing, titleID string) (bool, error) {
-	var found any
-	err := w.QueryRow("SELECT title_id FROM watchlist WHERE profile_id=? AND title_id=?", w.Profile.ID, titleID).Scan(&found)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	return err == nil, err
+func saved(s *api.Scope, titleID string) (bool, error) {
+	return present(s.QueryRow("SELECT title_id FROM watchlist WHERE profile_id=? AND title_id=?", s.Profile.ID, titleID))
 }
 
 func tablePresent(w *api.Writing, name string) (bool, error) {
@@ -89,7 +84,7 @@ func toggleWatchlist(r *api.Request) (api.Response, error) {
 		if _, err := w.TitleRow(titleID); err != nil {
 			return err
 		}
-		present, err := saved(w, titleID)
+		present, err := saved(&w.Scope, titleID)
 		if err != nil {
 			return err
 		}
@@ -120,7 +115,6 @@ func setWatchLater(r *api.Request) (api.Response, error) {
 	value, _ := input.Get("saved")
 	keep := value.(bool)
 	titleID := r.Param("title")
-	var result watchLater
 	err = r.Write(func(w *api.Writing) error {
 		if _, err := w.TitleRow(titleID); err != nil {
 			return err
@@ -132,10 +126,15 @@ func setWatchLater(r *api.Request) (api.Response, error) {
 		if _, err := w.Exec(statement, w.Profile.ID, titleID); err != nil {
 			return err
 		}
-		if err := recordWatchLater(w, titleID, keep); err != nil {
-			return err
-		}
-		result.Saved, err = saved(w, titleID)
+		return recordWatchLater(w, titleID, keep)
+	})
+	if err != nil {
+		return api.Response{}, err
+	}
+	var result watchLater
+	err = r.Read(func(s *api.Scope) error {
+		var err error
+		result.Saved, err = saved(s, titleID)
 		return err
 	})
 	if err != nil {

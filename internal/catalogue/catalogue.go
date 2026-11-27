@@ -825,6 +825,14 @@ func jsString(value any) string {
 }
 
 func (m *Model) TitleByID(titleID string) (*Title, error) {
+	row, err := m.visibleTitle(titleID)
+	if err != nil {
+		return nil, err
+	}
+	return m.Title(row)
+}
+
+func (m *Model) visibleTitle(titleID string) (media.Row, error) {
 	row, err := m.one("SELECT * FROM titles WHERE id=?", titleID)
 	if err != nil {
 		return nil, err
@@ -839,7 +847,7 @@ func (m *Model) TitleByID(titleID string) (*Title, error) {
 	if !shown {
 		return nil, api.Fail(404, api.MessageTitleUnavailable)
 	}
-	return m.Title(row)
+	return row, nil
 }
 
 func (m *Model) Administrator() (bool, error) {

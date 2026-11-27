@@ -374,12 +374,10 @@ func positionOf(state media.Row) any {
 	return js(state, "position")
 }
 
-func (m *Model) Title(row media.Row) (*Title, error) {
-	titleID := js(row, "id")
-	series := text(row, "kind") == "series"
+func (m *Model) playbackFiles(titleID any, series bool) ([]media.Row, map[string][]media.Playable, error) {
 	files, err := m.presentFiles(titleID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var readable []media.Row
 	for _, f := range files {
@@ -390,14 +388,14 @@ func (m *Model) Title(row media.Row) (*Title, error) {
 	var playables map[string][]media.Playable
 	if series {
 		if playables, err = m.media.EpisodePlayables(api.JSString(titleID), readable); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for episode, list := range playables {
 			var kept []media.Playable
 			for _, p := range list {
 				ok, err := m.playableAllowed(titleID, p)
 				if err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 				if ok {
 					kept = append(kept, p)
@@ -410,13 +408,83 @@ func (m *Model) Title(row media.Row) (*Title, error) {
 	for _, f := range readable {
 		allowed, err := m.media.WholeFileAllowed(text(f, "id"), text(f, "path"))
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if allowed {
 			whole = append(whole, f)
 		}
 	}
 	if whole, err = m.promote(titleID, whole, playables); err != nil {
+		return nil, nil, err
+	}
+	return whole, playables, nil
+}
+
+func episodeWithMedia(ep media.Row, whole []media.Row, playables map[string][]media.Playable) Episode {
+	id := js(ep, "id")
+	file := episodeOf(whole, id)
+	key, _ := ep["id"].Text()
+	playable := playableOf(playables[key])
+	var duration any = float64(0)
+	switch {
+	case playable != nil:
+		duration = playable.Duration
+	case file != nil && !file["duration"].IsNull():
+		duration = js(file, "duration")
+	}
+	return Episode{
+		ID: id, Name: js(ep, "name"), Season: js(ep, "season"), Number: js(ep, "number"),
+		FileID: js(file, "id"), Playable: playable, Duration: duration,
+	}
+}
+
+func featureFile(files []media.Row) media.Row {
+	for _, file := range files {
+		if !truthy(js(file, "episode_id")) {
+			return file
+		}
+	}
+	return nil
+}
+
+func featureDuration(row, file media.Row) any {
+	if duration := js(file, "duration"); truthy(duration) {
+		return duration
+	}
+	return js(row, "duration")
+}
+
+func (m *Model) WatchedTitle(titleID string) (*Title, error) {
+	row, err := m.visibleTitle(titleID)
+	if err != nil {
+		return nil, err
+	}
+	series := text(row, "kind") == "series"
+	whole, playables, err := m.playbackFiles(js(row, "id"), series)
+	if err != nil {
+		return nil, err
+	}
+	out := &Title{ID: js(row, "id"), Kind: js(row, "kind")}
+	rows, err := m.titleEpisodes(out.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		out.Episodes = append(out.Episodes, episodeWithMedia(row, whole, playables))
+	}
+	if series {
+		out.Seasons, err = m.seasons(out.ID, out.Episodes)
+	} else {
+		out.Duration = featureDuration(row, featureFile(whole))
+	}
+	return out, err
+}
+
+func (m *Model) Title(row media.Row) (*Title, error) {
+	titleID := js(row, "id")
+	series := text(row, "kind") == "series"
+	whole, playables, err := m.playbackFiles(titleID, series)
+	if err != nil {
 		return nil, err
 	}
 	states, err := m.progressStates(titleID)
@@ -429,30 +497,15 @@ func (m *Model) Title(row media.Row) (*Title, error) {
 	}
 	episodes := []Episode{}
 	for _, ep := range episodeRows {
-		id := js(ep, "id")
-		file := episodeOf(whole, id)
-		state := itemState(states, id)
-		key, _ := ep["id"].Text()
-		playable := playableOf(playables[key])
-		var duration any = float64(0)
-		switch {
-		case playable != nil:
-			duration = playable.Duration
-		case file != nil && !file["duration"].IsNull():
-			duration = js(file, "duration")
-		}
-		var fileID any
-		if file != nil {
-			fileID = js(file, "id")
-		}
-		subtitles, err := m.captions(titleID, fileID)
+		episode := episodeWithMedia(ep, whole, playables)
+		state := itemState(states, episode.ID)
+		episode.Position = positionOf(state)
+		episode.Completed = state != nil && truthy(js(state, "completed"))
+		episode.Subtitles, err = m.captions(titleID, episode.FileID)
 		if err != nil {
 			return nil, err
 		}
-		episodes = append(episodes, Episode{
-			ID: id, Name: js(ep, "name"), Season: js(ep, "season"), Number: js(ep, "number"), FileID: fileID, Playable: playable,
-			Duration: duration, Position: positionOf(state), Completed: state != nil && truthy(js(state, "completed")), Subtitles: subtitles,
-		})
+		episodes = append(episodes, episode)
 	}
 	seasons, err := m.seasons(titleID, episodes)
 	if err != nil {
@@ -503,12 +556,7 @@ func (m *Model) Title(row media.Row) (*Title, error) {
 			file, state = episodeOf(whole, next.ID), itemState(states, next.ID)
 		}
 	} else {
-		for _, f := range whole {
-			if !truthy(js(f, "episode_id")) {
-				file = f
-				break
-			}
-		}
+		file = featureFile(whole)
 		state = itemState(states, titleID)
 	}
 	var playable *PlayableDTO
@@ -528,10 +576,7 @@ func (m *Model) Title(row media.Row) (*Title, error) {
 		duration = playable.Duration
 	}
 	if !truthy(duration) {
-		duration = js(file, "duration")
-		if !truthy(duration) {
-			duration = js(row, "duration")
-		}
+		duration = featureDuration(row, file)
 	}
 	available := file != nil
 	if series {

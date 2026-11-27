@@ -71,21 +71,31 @@ func (wr watchedRoutes) mark(r *api.Request) (api.Response, error) {
 			reviewed = append(reviewed, item.(string))
 		}
 	}
-	err = r.Write(func(w *api.Writing) error {
-		if input.present("reviewedEpisodeIds") {
-			seen := map[string]bool{}
-			for _, id := range reviewed {
-				seen[id] = true
-			}
-			if episodeID != "" || len(seen) != len(reviewed) {
-				return api.Fail(400, messageReviewedOnce)
-			}
+	if input.present("reviewedEpisodeIds") {
+		seen := map[string]bool{}
+		for _, id := range reviewed {
+			seen[id] = true
 		}
+		if episodeID != "" || len(seen) != len(reviewed) {
+			return api.Response{}, api.Fail(400, messageReviewedOnce)
+		}
+	}
+	if err := r.Read(func(s *api.Scope) error {
+		m, err := catalogue.NewModel(s, wr.media)
+		if err != nil {
+			return err
+		}
+		_, err = m.TitleByID(titleID)
+		return err
+	}); err != nil {
+		return api.Response{}, err
+	}
+	err = r.Write(func(w *api.Writing) error {
 		m, err := catalogue.NewModel(&w.Scope, wr.media)
 		if err != nil {
 			return err
 		}
-		title, err := m.TitleByID(titleID)
+		title, err := m.WatchedTitle(titleID)
 		if err != nil {
 			return err
 		}

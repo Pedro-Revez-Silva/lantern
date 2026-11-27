@@ -116,3 +116,14 @@ func TestEphemeralRecordingRoutesWriteOnlyTheirListedTables(t *testing.T) {
 		t.Fatalf("an ordinary write ran as %v, want durable", got)
 	}
 }
+
+func TestProgressCommitsBeforeReadingResponseEvents(t *testing.T) {
+	f := recordingFixture(t)
+	storetest.Exec(t, f.raw, "DROP TABLE dvr_events")
+	status, body := f.send(http.MethodPost, "/api/recordings/"+writeRecording+"/progress", ownerToken, `{"position":10}`)
+	expect(t, status, body, 500, failedRequest)
+	var position, duration float64
+	if err := f.raw.QueryRow("SELECT position,duration FROM dvr_progress WHERE recording_id=?", writeRecording).Scan(&position, &duration); err != nil || position != 6 || duration != 6 {
+		t.Fatalf("progress after the failed event lookup: position=%v duration=%v, error=%v", position, duration, err)
+	}
+}

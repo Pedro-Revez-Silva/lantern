@@ -87,6 +87,17 @@ func issueRow(s *api.Scope, issueID string) (issueRecord, error) {
 	var row issueRecord
 	err := s.QueryRow(`SELECT i.id,i.profile_id,i.title_id,i.episode_id,i.category,i.state,i.description,i.created_at,i.updated_at,t.name,t.age_rating,p.name,a.name,e.name FROM issues i JOIN titles t ON t.id=i.title_id JOIN profiles p ON p.id=i.profile_id JOIN accounts a ON a.id=p.account_id LEFT JOIN episodes e ON e.id=i.episode_id WHERE i.id=?`, issueID).
 		Scan(&row.id, &row.profileID, &row.titleID, &row.episodeID, &row.category, &row.state, &row.description, &row.createdAt, &row.updatedAt, &row.titleName, &row.ageRating, &row.reporter, &row.household, &row.episodeName)
+	return checkedIssue(s, row, err)
+}
+
+func issueForComment(s *api.Scope, issueID string) (issueRecord, error) {
+	var row issueRecord
+	err := s.QueryRow(`SELECT i.id,i.profile_id,i.title_id,i.state,t.age_rating FROM issues i JOIN titles t ON t.id=i.title_id JOIN profiles p ON p.id=i.profile_id JOIN accounts a ON a.id=p.account_id WHERE i.id=?`, issueID).
+		Scan(&row.id, &row.profileID, &row.titleID, &row.state, &row.ageRating)
+	return checkedIssue(s, row, err)
+}
+
+func checkedIssue(s *api.Scope, row issueRecord, err error) (issueRecord, error) {
 	unavailable := api.Fail(404, "This report is not available for this profile.")
 	if errors.Is(err, sql.ErrNoRows) {
 		return issueRecord{}, unavailable
@@ -250,7 +261,7 @@ func reportIssue(r *api.Request) (api.Response, error) {
 	category, _ := input.Get("category")
 	description, _ := input.Get("description")
 	episodeID, _ := input.Get("episodeId")
-	var issue mediaIssue
+	issueID := newID()
 	err = r.Write(func(w *api.Writing) error {
 		if _, err := w.TitleRow(titleID.(string)); err != nil {
 			return err
@@ -273,7 +284,6 @@ func reportIssue(r *api.Request) (api.Response, error) {
 		if today >= 40 {
 			return api.Fail(429, "This profile has reached its daily report limit.")
 		}
-		issueID := newID()
 		var storedEpisode any
 		if episode != "" {
 			storedEpisode = episode
@@ -282,16 +292,12 @@ func reportIssue(r *api.Request) (api.Response, error) {
 			issueID, w.Profile.ID, titleID, storedEpisode, category, description); err != nil {
 			return err
 		}
-		if err := notifyAdministrators(w, titleID, "issue:"+issueID, "A new media problem was reported.", issueID); err != nil {
-			return err
-		}
-		issue, err = loadIssue(&w.Scope, issueID)
-		return err
+		return notifyAdministrators(w, titleID, "issue:"+issueID, "A new media problem was reported.", issueID)
 	})
 	if err != nil {
 		return api.Response{}, err
 	}
-	return api.Response{Status: http.StatusCreated, Body: issue}, nil
+	return issueResponse(r, issueID, http.StatusCreated)
 }
 
 func commentIssue(r *api.Request) (api.Response, error) {
@@ -308,9 +314,8 @@ func commentIssue(r *api.Request) (api.Response, error) {
 	stateValue, hasState := input.Get("state")
 	requested, _ := stateValue.(string)
 	issueID := r.Param("issue")
-	var issue mediaIssue
 	err = r.Write(func(w *api.Writing) error {
-		row, err := issueRow(&w.Scope, issueID)
+		row, err := issueForComment(&w.Scope, issueID)
 		if err != nil {
 			return err
 		}
@@ -354,13 +359,25 @@ func commentIssue(r *api.Request) (api.Response, error) {
 		} else if err := notifyAdministrators(w, row.titleID.JS(), event, "A media report has a new reply.", issueID); err != nil {
 			return err
 		}
-		issue, err = loadIssue(&w.Scope, issueID)
+		return nil
+	})
+	if err != nil {
+		return api.Response{}, err
+	}
+	return issueResponse(r, issueID, http.StatusOK)
+}
+
+func issueResponse(r *api.Request, issueID string, status int) (api.Response, error) {
+	var issue mediaIssue
+	err := r.Read(func(s *api.Scope) error {
+		var err error
+		issue, err = loadIssue(s, issueID)
 		return err
 	})
 	if err != nil {
 		return api.Response{}, err
 	}
-	return api.JSON(issue), nil
+	return api.Response{Status: status, Body: issue}, nil
 }
 
 func loadIssues(s *api.Scope, ids []string) ([]mediaIssue, error) {

@@ -231,16 +231,7 @@ func (d deliveryRoutes) change(apply func(*api.Request) error, wake bool) api.Ha
 		if wake {
 			wakeDelivery()
 		}
-		var out deliveryStatus
-		err := r.Write(func(w *api.Writing) error {
-			var err error
-			out, err = deliveryStatusOf(&w.Scope, d.config)
-			return err
-		})
-		if err != nil {
-			return api.Response{}, err
-		}
-		return api.JSON(out), nil
+		return d.status(r)
 	}
 }
 
@@ -292,14 +283,14 @@ func (d deliveryRoutes) optIn(r *api.Request) error {
 		return d.notReady()
 	}
 	enabled := false
-	err := r.Write(func(w *api.Writing) error {
-		if _, live, err := w.LiveProfile(w.Profile.ID); err != nil || !live {
+	err := r.Read(func(s *api.Scope) error {
+		if _, live, err := s.LiveProfile(s.Profile.ID); err != nil || !live {
 			if err == nil {
 				err = api.Fail(403, "This profile cannot send alerts.")
 			}
 			return err
 		}
-		pref, err := deliveryPreference(&w.Scope, w.Profile.ID)
+		pref, err := deliveryPreference(s, s.Profile.ID)
 		enabled = pref.found && pref.enabled.Truthy()
 		return err
 	})
