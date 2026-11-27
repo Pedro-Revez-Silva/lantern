@@ -384,7 +384,12 @@ async function handleApiRequest(store: Store, request: Request): Promise<Respons
         accountId = 'demo-household'
       } else if (path === 'auth/login') {
         const input = await body(request, z.object({ username, password }))
-        rateLimit(`login:${input.username.normalize('NFKC').trim().toLowerCase()}`)
+        const storedUsername = input.username
+          .normalize('NFKC')
+          .trim()
+          .toLowerCase()
+          .replace(/\p{Cs}/gu, '\uFFFD')
+        rateLimit(`login:${storedUsername}`)
         const authenticated = await authenticate(store, input.username, input.password)
         accountId = authenticated.accountId
         credential = authenticated.credential
