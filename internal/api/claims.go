@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"regexp"
+	"strconv"
 	"sync"
 	"time"
 
@@ -25,7 +26,10 @@ const (
 	queueRetryLongest     = time.Second
 )
 
-var claimID = regexp.MustCompile(`^[a-zA-Z0-9._:-]{1,200}$`)
+var (
+	claimID     = regexp.MustCompile(`^[a-zA-Z0-9._:-]{1,200}$`)
+	claimScopes = map[string]bool{"file": true, "library": true, "recording": true, "asset": true}
+)
 
 var ClaimTables = []store.Table{
 	{Name: "media_claims", Columns: []string{"id", "owner", "kind", "lease_until", "created_at"}},
@@ -36,6 +40,14 @@ type ClaimResource struct {
 	Scope     string
 	ID        string
 	LibraryID string
+	Device    string
+	Inode     string
+}
+
+var physicalNumber = regexp.MustCompile(`^(0|[1-9][0-9]{0,19})$`)
+
+func FileScope(fileID, libraryID string, device, inode uint64) ClaimResource {
+	return ClaimResource{Scope: "file", ID: fileID, LibraryID: libraryID, Device: strconv.FormatUint(device, 10), Inode: strconv.FormatUint(inode, 10)}
 }
 
 func ArchiveScope() ClaimResource {
@@ -84,7 +96,7 @@ func claimConflict(ctx context.Context, q store.Querier, kind string, r ClaimRes
        OR (?='library' AND (r.library_id=? OR (
          ?=? AND r.library_id IS NULL AND r.scope IN ('recording','asset')
        )))
-     ) LIMIT 1`, kind, r.Scope, r.ID, nil, nil, nil, nullable(r.LibraryID), nullable(r.LibraryID), r.Scope, r.ID, r.ID, ArchiveScopeID).Scan(&found)
+     ) LIMIT 1`, kind, r.Scope, r.ID, nullable(r.Device), nullable(r.Device), nullable(r.Inode), nullable(r.LibraryID), nullable(r.LibraryID), r.Scope, r.ID, r.ID, ArchiveScopeID).Scan(&found)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -97,7 +109,9 @@ func checkedResources(resources []ClaimResource) error {
 	}
 	seen := map[ClaimResource]bool{}
 	for _, r := range resources {
-		if !claimID.MatchString(r.ID) || (r.LibraryID != "" && !claimID.MatchString(r.LibraryID)) || (r.Scope == "library" && r.LibraryID != r.ID) {
+		physical := r.Device != "" || r.Inode != ""
+		if !claimScopes[r.Scope] || !claimID.MatchString(r.ID) || (r.LibraryID != "" && !claimID.MatchString(r.LibraryID)) || (r.Scope == "library" && r.LibraryID != r.ID) ||
+			(physical && (!physicalNumber.MatchString(r.Device) || !physicalNumber.MatchString(r.Inode))) {
 			return Fail(500, messageClaimScope)
 		}
 		if seen[r] {
@@ -128,7 +142,7 @@ func (k *Kernel) AcquireClaim(ctx context.Context, kind string, resources []Clai
 			return err
 		}
 		for i, r := range resources {
-			if _, err := tx.Exec(ctx, "INSERT INTO media_claim_resources VALUES (?,?,?,?,?,?,?)", c.id, i, r.Scope, r.ID, nullable(r.LibraryID), nil, nil); err != nil {
+			if _, err := tx.Exec(ctx, "INSERT INTO media_claim_resources VALUES (?,?,?,?,?,?,?)", c.id, i, r.Scope, r.ID, nullable(r.LibraryID), nullable(r.Device), nullable(r.Inode)); err != nil {
 				return err
 			}
 		}

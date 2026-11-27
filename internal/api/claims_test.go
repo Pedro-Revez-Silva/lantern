@@ -366,3 +366,27 @@ func count(t *testing.T, f *fixture, query string) int {
 	}
 	return n
 }
+
+func TestAFileClaimConflictsThroughItsPhysicalIdentityAsNodesDoes(t *testing.T) {
+	f := claimFixture(t)
+	playing, err := f.kernel.AcquireClaim(context.Background(), "playback", []ClaimResource{FileScope("file-a", "films", 2049, 18446744073709551615)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer playing.Release()
+	var device, inode string
+	if err := f.raw.QueryRow("SELECT device,inode FROM media_claim_resources").Scan(&device, &inode); err != nil || device != "2049" || inode != "18446744073709551615" {
+		t.Fatalf("stored %q %q (%v)", device, inode, err)
+	}
+	_, err = f.kernel.AcquireClaim(context.Background(), "lifecycle", []ClaimResource{FileScope("file-b", "shows", 2049, 18446744073709551615)})
+	refusedWith(t, err, 409, messageClaimConflict)
+	other, err := f.kernel.AcquireClaim(context.Background(), "lifecycle", []ClaimResource{FileScope("file-c", "shows", 2049, 7)})
+	if err != nil {
+		t.Fatalf("a different inode conflicted: %v", err)
+	}
+	other.Release()
+	for _, bad := range []ClaimResource{{Scope: "file", ID: "x", Device: "1"}, {Scope: "file", ID: "x", Device: "01", Inode: "2"}, {Scope: "file", ID: "x", Device: "-1", Inode: "2"}, {Scope: "title", ID: "x"}} {
+		_, err := f.kernel.AcquireClaim(context.Background(), "playback", []ClaimResource{bad})
+		refusedWith(t, err, 500, messageClaimScope)
+	}
+}
