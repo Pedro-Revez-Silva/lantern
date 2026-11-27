@@ -27,7 +27,7 @@ const (
 	DefaultWriteQueue           = 64
 	DefaultNativeHashes         = 4
 	DefaultWriteWindowMs        = 25
-	DefaultWriteBurst           = 8
+	DefaultWriteBurst           = 4
 	DefaultWriteBurstHeldUs     = 5000
 )
 

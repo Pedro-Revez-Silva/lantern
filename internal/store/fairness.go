@@ -11,7 +11,7 @@ type Fairness struct {
 	BurstHeld   time.Duration
 }
 
-var DefaultFairness = Fairness{Window: ReleaseGap, BurstWrites: 8, BurstHeld: 5 * time.Millisecond}
+var DefaultFairness = Fairness{Window: ReleaseGap, BurstWrites: 4, BurstHeld: 5 * time.Millisecond}
 
 func (f Fairness) validate() error {
 	if f.Window <= 0 || f.BurstWrites < 1 || f.BurstHeld <= 0 {
