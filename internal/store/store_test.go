@@ -435,7 +435,63 @@ func TestBackToBackGoWritesLeaveRoomForAnotherProcess(t *testing.T) {
 	writers.Wait()
 }
 
-func TestWritesAreSpacedByTheReleaseGap(t *testing.T) {
+func TestQueuedWritesRunAsBurstsInArrivalOrderWithAWindowBetween(t *testing.T) {
+	path := storetest.NewDatabase(t)
+	fairness := Fairness{Window: 25 * time.Millisecond, BurstWrites: 4, BurstHeld: time.Second}
+	s, err := OpenWith(path, Limits{WriteWait: 5 * time.Second, WriteQueue: 64, Fairness: fairness})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	ctx := context.Background()
+	hold, held := make(chan struct{}), make(chan struct{})
+	go s.Write(ctx, func(*Tx) error {
+		close(held)
+		<-hold
+		return nil
+	})
+	<-held
+	const queued = 8
+	var mu sync.Mutex
+	var order []int
+	var starts []time.Time
+	var writers sync.WaitGroup
+	for i := range queued {
+		writers.Add(1)
+		go func() {
+			defer writers.Done()
+			s.Write(ctx, func(*Tx) error {
+				mu.Lock()
+				order = append(order, i)
+				starts = append(starts, time.Now())
+				mu.Unlock()
+				return nil
+			})
+		}()
+		for s.waiting.Load() != int64(i+1) {
+			time.Sleep(time.Millisecond)
+		}
+	}
+	close(hold)
+	writers.Wait()
+	for i, got := range order {
+		if got != i {
+			t.Fatalf("writers ran in order %v; a later arrival overtook a waiting one", order)
+		}
+	}
+	for i := 1; i < queued; i++ {
+		gap := starts[i].Sub(starts[i-1])
+		window := i%fairness.BurstWrites == fairness.BurstWrites-1
+		if window && gap < fairness.Window {
+			t.Fatalf("write %d followed a full burst after %s, within the %s window", i+1, gap, fairness.Window)
+		}
+		if !window && gap >= fairness.Window {
+			t.Fatalf("write %d inside a burst waited %s", i+1, gap)
+		}
+	}
+}
+
+func TestAWriteThatNobodyQueuedBehindIsFollowedByTheWholeWindow(t *testing.T) {
 	s, _ := openTest(t)
 	ctx := context.Background()
 	var commits []time.Time
@@ -533,7 +589,7 @@ func TestReadSeesOneSnapshot(t *testing.T) {
 
 func TestTheWriteQueueIsBounded(t *testing.T) {
 	path := storetest.NewDatabase(t)
-	s, err := OpenWith(path, Limits{WriteWait: 300 * time.Millisecond, WriteQueue: 2})
+	s, err := OpenWith(path, Limits{WriteWait: 300 * time.Millisecond, WriteQueue: 2, Fairness: DefaultFairness})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -568,7 +568,7 @@ func TestPathPatternsFollowNodeDispatch(t *testing.T) {
 
 func TestAFullWriteQueueAnswers503WithoutTouchingSQLite(t *testing.T) {
 	f := newFixture(t)
-	limited, err := store.OpenWith(f.store.Path(), store.Limits{WriteWait: 300 * time.Millisecond, WriteQueue: 1})
+	limited, err := store.OpenWith(f.store.Path(), store.Limits{WriteWait: 300 * time.Millisecond, WriteQueue: 1, Fairness: store.DefaultFairness})
 	if err != nil {
 		t.Fatal(err)
 	}

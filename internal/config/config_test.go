@@ -20,7 +20,8 @@ func TestDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cfg.Listen != "127.0.0.1:4317" || cfg.Upstream.String() != "http://127.0.0.1:4318" || !cfg.PublicOrigin.IsZero() || cfg.TrustedProxies != nil || cfg.MaxBodyBytes != 1<<20 ||
-		!cfg.NativeRoutes.All || cfg.Database != ".data/lantern.sqlite" || !cfg.Demo || cfg.WriteWait != 5*time.Second || cfg.WriteQueue != 64 || cfg.Hashes != 4 {
+		!cfg.NativeRoutes.All || cfg.Database != ".data/lantern.sqlite" || !cfg.Demo || cfg.WriteWait != 5*time.Second || cfg.WriteQueue != 64 || cfg.Hashes != 4 ||
+		cfg.WriteWindow != 25*time.Millisecond || cfg.WriteBurst != DefaultWriteBurst || cfg.WriteBurstHeld != DefaultWriteBurstHeldUs*time.Microsecond {
 		t.Fatalf("defaults: %+v", cfg)
 	}
 }
@@ -31,19 +32,22 @@ func loopbackResolver(host string) ([]string, error) {
 
 func TestFullConfiguration(t *testing.T) {
 	cfg, err := LoadWith(lookup(map[string]string{
-		"LANTERN_LISTEN":               ":8080",
-		"LANTERN_UPSTREAM":             "http://127.0.0.1:4400/",
-		"LANTERN_PUBLIC_URL":           "https://Lantern.Example.org:443/",
-		"LANTERN_TRUSTED_PROXIES":      "127.0.0.1/32, 172.16.0.0/12,::1/128",
-		"LANTERN_MAX_BODY_BYTES":       "2097152",
-		"LANTERN_NATIVE_ROUTES":        " preferences, household ",
-		"LANTERN_DB":                   "/srv/lantern/lantern.sqlite",
-		"LANTERN_DEMO":                 "false",
-		"LANTERN_MAX_CONNECTIONS":      "2048",
-		"LANTERN_NATIVE_WRITE_WAIT_MS": "1500",
-		"LANTERN_NATIVE_WRITE_QUEUE":   "8",
-		"LANTERN_NATIVE_HASHES":        "2",
-		"LANTERN_OIDC_REDIRECT_URI":    "https://lantern.example.org/api/auth/oidc/callback",
+		"LANTERN_LISTEN":                     ":8080",
+		"LANTERN_UPSTREAM":                   "http://127.0.0.1:4400/",
+		"LANTERN_PUBLIC_URL":                 "https://Lantern.Example.org:443/",
+		"LANTERN_TRUSTED_PROXIES":            "127.0.0.1/32, 172.16.0.0/12,::1/128",
+		"LANTERN_MAX_BODY_BYTES":             "2097152",
+		"LANTERN_NATIVE_ROUTES":              " preferences, household ",
+		"LANTERN_DB":                         "/srv/lantern/lantern.sqlite",
+		"LANTERN_DEMO":                       "false",
+		"LANTERN_MAX_CONNECTIONS":            "2048",
+		"LANTERN_NATIVE_WRITE_WAIT_MS":       "1500",
+		"LANTERN_NATIVE_WRITE_QUEUE":         "8",
+		"LANTERN_NATIVE_WRITE_WINDOW_MS":     "30",
+		"LANTERN_NATIVE_WRITE_BURST":         "4",
+		"LANTERN_NATIVE_WRITE_BURST_HELD_US": "2500",
+		"LANTERN_NATIVE_HASHES":              "2",
+		"LANTERN_OIDC_REDIRECT_URI":          "https://lantern.example.org/api/auth/oidc/callback",
 	}), loopbackResolver)
 	if err != nil {
 		t.Fatal(err)
@@ -63,6 +67,9 @@ func TestFullConfiguration(t *testing.T) {
 		SingleSignOnOrigin:   origin.Origin{Scheme: "https", Host: "lantern.example.org"},
 		WriteWait:            1500 * time.Millisecond,
 		WriteQueue:           8,
+		WriteWindow:          30 * time.Millisecond,
+		WriteBurst:           4,
+		WriteBurstHeld:       2500 * time.Microsecond,
 		Hashes:               2,
 		NativeRoutes:         NativeRoutes{Groups: []string{"preferences", "household"}},
 		Database:             "/srv/lantern/lantern.sqlite",
@@ -98,6 +105,9 @@ func TestInvalidValuesAreRefusedWithTheirName(t *testing.T) {
 		"LANTERN_MAX_BODY_BYTES: \"1MiB\" must be a whole number of bytes":                        {"LANTERN_MAX_BODY_BYTES": "1MiB"},
 		"LANTERN_MAX_BODY_BYTES: \"-5\" must be a whole number of bytes":                          {"LANTERN_MAX_BODY_BYTES": "-5"},
 		"LANTERN_MAX_BODY_BYTES: \"0\" must be at least 1":                                        {"LANTERN_MAX_BODY_BYTES": "0"},
+		"LANTERN_NATIVE_WRITE_WINDOW_MS: \"0\" must be from 1 to 1000":                            {"LANTERN_NATIVE_WRITE_WINDOW_MS": "0"},
+		"LANTERN_NATIVE_WRITE_BURST: \"0\" must be from 1 to 1000":                                {"LANTERN_NATIVE_WRITE_BURST": "0"},
+		"LANTERN_NATIVE_WRITE_BURST_HELD_US: \"5ms\" must be a whole number of microseconds":      {"LANTERN_NATIVE_WRITE_BURST_HELD_US": "5ms"},
 		"LANTERN_NATIVE_ROUTES: \"Preferences\" must be all, none, or":                            {"LANTERN_NATIVE_ROUTES": "Preferences"},
 		"LANTERN_NATIVE_ROUTES: \"all,household\" must be all, none, or":                          {"LANTERN_NATIVE_ROUTES": "all,household"},
 		"LANTERN_NATIVE_ROUTES: \"preferences,,household\" must be all, none, or":                 {"LANTERN_NATIVE_ROUTES": "preferences,,household"},

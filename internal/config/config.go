@@ -26,6 +26,9 @@ const (
 	DefaultWriteWaitMs          = 5000
 	DefaultWriteQueue           = 64
 	DefaultNativeHashes         = 4
+	DefaultWriteWindowMs        = 25
+	DefaultWriteBurst           = 8
+	DefaultWriteBurstHeldUs     = 5000
 )
 
 type Config struct {
@@ -39,9 +42,12 @@ type Config struct {
 	MaxRequestsPerClient int
 	SingleSignOnOrigin   origin.Origin
 
-	WriteWait  time.Duration
-	WriteQueue int
-	Hashes     int
+	WriteWait      time.Duration
+	WriteQueue     int
+	WriteWindow    time.Duration
+	WriteBurst     int
+	WriteBurstHeld time.Duration
+	Hashes         int
 
 	NativeRoutes NativeRoutes
 	Database     string
@@ -116,6 +122,20 @@ func LoadWith(lookup func(string) string, resolve Resolver) (Config, error) {
 	})
 	read("LANTERN_NATIVE_WRITE_QUEUE", strconv.Itoa(DefaultWriteQueue), func(v string) (err error) {
 		cfg.WriteQueue, err = boundedCount(v, "waiting writes", 1, 4096)
+		return err
+	})
+	read("LANTERN_NATIVE_WRITE_WINDOW_MS", strconv.Itoa(DefaultWriteWindowMs), func(v string) error {
+		milliseconds, err := boundedCount(v, "milliseconds", 1, 1000)
+		cfg.WriteWindow = time.Duration(milliseconds) * time.Millisecond
+		return err
+	})
+	read("LANTERN_NATIVE_WRITE_BURST", strconv.Itoa(DefaultWriteBurst), func(v string) (err error) {
+		cfg.WriteBurst, err = boundedCount(v, "writes", 1, 1000)
+		return err
+	})
+	read("LANTERN_NATIVE_WRITE_BURST_HELD_US", strconv.Itoa(DefaultWriteBurstHeldUs), func(v string) error {
+		microseconds, err := boundedCount(v, "microseconds", 1, 1000000)
+		cfg.WriteBurstHeld = time.Duration(microseconds) * time.Microsecond
 		return err
 	})
 	read("LANTERN_NATIVE_HASHES", strconv.Itoa(DefaultNativeHashes), func(v string) (err error) {

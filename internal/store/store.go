@@ -25,9 +25,10 @@ const (
 type Limits struct {
 	WriteWait  time.Duration
 	WriteQueue int
+	Fairness   Fairness
 }
 
-var DefaultLimits = Limits{WriteWait: BusyTimeoutMillis * time.Millisecond, WriteQueue: 64}
+var DefaultLimits = Limits{WriteWait: BusyTimeoutMillis * time.Millisecond, WriteQueue: 64, Fairness: DefaultFairness}
 
 var (
 	ErrBusy       = errors.New("store: the database is locked by another writer")
@@ -44,7 +45,7 @@ type Store struct {
 	observed    atomic.Pointer[observer]
 	slot        chan struct{}
 	waiting     atomic.Int64
-	released    time.Time
+	budget      budget
 }
 
 func Open(path string) (*Store, error) {
@@ -55,12 +56,15 @@ func OpenWith(path string, limits Limits) (*Store, error) {
 	if limits.WriteWait <= 0 || limits.WriteQueue < 1 {
 		return nil, fmt.Errorf("store: the write wait must be positive and the write queue at least 1 (got %s, %d)", limits.WriteWait, limits.WriteQueue)
 	}
+	if err := limits.Fairness.validate(); err != nil {
+		return nil, err
+	}
 	absolute, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
 	}
 	dsn := (&url.URL{Scheme: "file", Path: absolute, RawQuery: "mode=rw"}).String()
-	s := &Store{path: absolute, limits: limits, slot: make(chan struct{}, 1)}
+	s := &Store{path: absolute, limits: limits, slot: make(chan struct{}, 1), budget: budget{fairness: limits.Fairness}}
 	s.read = sql.OpenDB(connector{driver: s.newDriver(true), dsn: dsn})
 	s.read.SetMaxOpenConns(readConnections)
 	s.read.SetMaxIdleConns(readConnections)
@@ -289,7 +293,7 @@ func (s *Store) Write(ctx context.Context, work func(*Tx) error) error {
 	if err := s.acquire(ctx); err != nil {
 		return err
 	}
-	defer s.release(true)
+	defer s.release()
 	if err := s.letOthersIn(ctx); err != nil {
 		return err
 	}
@@ -304,6 +308,8 @@ func (s *Store) Write(ctx context.Context, work func(*Tx) error) error {
 		}
 		return err
 	}
+	began := time.Now()
+	defer func() { s.budget.record(began, time.Now(), s.waiting.Load() > 0) }()
 	tx := &Tx{ReadTx{conn: conn}}
 	open := true
 	defer func() {
@@ -352,25 +358,23 @@ func (s *Store) acquire(ctx context.Context) error {
 	}
 }
 
-func (s *Store) release(wrote bool) {
-	if wrote {
-		s.released = time.Now()
-	}
+func (s *Store) release() {
 	<-s.slot
 }
 
 func (s *Store) letOthersIn(ctx context.Context) error {
-	wait := ReleaseGap - time.Since(s.released)
-	if wait <= 0 {
-		return nil
-	}
-	timer := time.NewTimer(wait)
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
+	for {
+		wait := s.budget.delay(time.Now())
+		if wait <= 0 {
+			return nil
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		}
 	}
 }
 
@@ -383,9 +387,8 @@ func (s *Store) ExecWithoutWaiting(ctx context.Context, query string, args ...an
 	default:
 		return ErrBusy
 	}
-	wrote := false
-	defer func() { s.release(wrote) }()
-	if time.Since(s.released) < ReleaseGap {
+	defer s.release()
+	if s.budget.delay(time.Now()) > 0 {
 		return ErrBusy
 	}
 	conn, err := s.write.Conn(ctx)
@@ -397,11 +400,14 @@ func (s *Store) ExecWithoutWaiting(ctx context.Context, query string, args ...an
 	if err := s.control(ctx, conn, "PRAGMA busy_timeout = 0"); err != nil {
 		return err
 	}
+	began := time.Now()
 	_, err = conn.ExecContext(ctx, query, bindable(args)...)
 	if IsBusy(err) {
 		return errors.Join(ErrBusy, err)
 	}
-	wrote = err == nil
+	if err == nil {
+		s.budget.record(began, time.Now(), s.waiting.Load() > 0)
+	}
 	return err
 }
 
