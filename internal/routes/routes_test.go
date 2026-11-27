@@ -36,6 +36,7 @@ type fixture struct {
 	router *api.Router
 	kernel *api.Kernel
 	store  *store.Store
+	env    nodeenv.Options
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -51,7 +52,7 @@ func newFixtureWith(t *testing.T, env nodeenv.Options) *fixture {
 	}
 	env.Notification.Owner = delivery.OwnerLanternd
 	path := storetest.NewDatabase(t)
-	f := &fixture{t: t, raw: storetest.Raw(t, path)}
+	f := &fixture{t: t, raw: storetest.Raw(t, path), env: env}
 	storetest.CreateFirstUseTables(t, f.raw)
 	seed, err := f.raw.Begin()
 	if err != nil {

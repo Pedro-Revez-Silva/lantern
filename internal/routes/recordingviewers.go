@@ -245,12 +245,12 @@ type viewerDTO struct {
 	MasterURL        string `json:"masterUrl"`
 }
 
-func (e *viewerEntry) dto() (viewerDTO, error) {
+func (e *viewerEntry) dto(expires int64) (viewerDTO, error) {
 	recording, err := encodeURIComponent(e.recording)
 	if err != nil {
 		return viewerDTO{}, err
 	}
-	return viewerDTO{Protocol: 1, ID: e.id, RecordingID: e.recording, ProfileID: e.profile, ExpiresAt: e.expires, HeartbeatSeconds: 15, MasterURL: "/api/recordings/" + recording + "/master.m3u8?" + formEncode([][2]string{{"profile", e.profile}, {"viewer", e.id}})}, nil
+	return viewerDTO{Protocol: 1, ID: e.id, RecordingID: e.recording, ProfileID: e.profile, ExpiresAt: expires, HeartbeatSeconds: 15, MasterURL: "/api/recordings/" + recording + "/master.m3u8?" + formEncode([][2]string{{"profile", e.profile}, {"viewer", e.id}})}, nil
 }
 
 func (v *viewerRegistry) open(r *api.Request, recording string, verify func(*api.Scope) error) (viewerDTO, error) {
@@ -317,8 +317,9 @@ func (v *viewerRegistry) open(r *api.Request, recording string, verify func(*api
 	}
 	v.mu.Lock()
 	v.entries[e.id] = e
+	expires := e.expires
 	v.mu.Unlock()
-	return e.dto()
+	return e.dto(expires)
 }
 
 func (v *viewerRegistry) renew(r *api.Request, recording, token string, verify func(*api.Scope) error) (viewerDTO, error) {
@@ -341,9 +342,14 @@ func (v *viewerRegistry) renew(r *api.Request, recording, token string, verify f
 		return viewerDTO{}, err
 	}
 	v.mu.Lock()
+	if e.closed {
+		v.mu.Unlock()
+		return viewerDTO{}, api.Fail(410, messageViewerExpired)
+	}
 	e.expires = v.now() + viewerTTL
+	expires := e.expires
 	v.mu.Unlock()
-	return e.dto()
+	return e.dto(expires)
 }
 
 func (v *viewerRegistry) close(r *api.Request, p api.Profile, recording, token string) {

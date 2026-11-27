@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 
 	"lantern/internal/store"
@@ -179,6 +180,27 @@ func TestEphemeralWritesAreOnlyTheReviewedOnes(t *testing.T) {
 	for _, write := range EphemeralWrites {
 		if reasons[write.Name] == "" || len(write.Tables) == 0 {
 			t.Errorf("%q is ephemeral without a reviewed reason or tables", write.Name)
+		}
+	}
+}
+
+func TestAClaimSurvivesConcurrentRenewsChecksLossAndRelease(t *testing.T) {
+	f := claimFixture(t)
+	for range 4 {
+		claim, err := f.kernel.AcquireClaim(context.Background(), "playback", []ClaimResource{RecordingScope("r1")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var group sync.WaitGroup
+		for range 8 {
+			group.Go(func() { _ = claim.Renew(context.Background()) })
+			group.Go(func() { _ = claim.live(context.Background(), f.store) })
+			group.Go(func() { _ = claim.Lost() })
+			group.Go(func() { claim.Release() })
+		}
+		group.Wait()
+		if !claim.Lost() {
+			t.Fatal("a released claim is not lost")
 		}
 	}
 }
