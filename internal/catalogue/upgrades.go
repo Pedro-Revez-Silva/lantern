@@ -239,7 +239,11 @@ func (m *Model) upgradeResume(titleID, itemID any, ordinary media.Row, rows []me
 			continue
 		}
 		for _, r := range rows {
-			if versionKey(js(r, "file_id")) == from {
+			key, known := r["version_key"].Text()
+			if !known {
+				key = versionKey(js(r, "file_id"))
+			}
+			if key == from {
 				if api.Number(js(r, "progress_order")) <= api.Number(js(p, "boundary_order")) && (truthy(js(r, "completed")) || !(api.Number(js(r, "position")) > 0)) {
 					released[api.JSString(from)] = true
 				}
@@ -248,4 +252,36 @@ func (m *Model) upgradeResume(titleID, itemID any, ordinary media.Row, rows []me
 		}
 	}
 	return legacyKey, released, nil
+}
+
+func (m *Model) VersionOrder(titleID string, episodeID any, list []media.Playable) ([]media.Playable, error) {
+	present, err := m.table("media_default_promotions")
+	if err != nil || !present {
+		return list, err
+	}
+	promotions, err := m.titlePromotions(titleID)
+	if err != nil {
+		return nil, err
+	}
+	for _, promotion := range promotions {
+		if !same(js(promotion, "episode_id"), episodeID) {
+			continue
+		}
+		for index, version := range list {
+			if version.Kind == "file" && same(version.FileID, js(promotion, "to_file_id")) {
+				ordered := []media.Playable{version}
+				ordered = append(ordered, list[:index]...)
+				return append(ordered, list[index+1:]...), nil
+			}
+		}
+	}
+	return list, nil
+}
+
+func (m *Model) VersionResume(titleID, itemID string, ordinary media.Row, rows []media.Row, legacy bool) (string, map[string]bool, error) {
+	promotions, err := m.itemPromotions(titleID, itemID)
+	if err != nil || len(promotions) == 0 {
+		return "", nil, err
+	}
+	return m.upgradeResume(titleID, itemID, ordinary, rows, legacy, promotions)
 }
