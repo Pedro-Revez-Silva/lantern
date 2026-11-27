@@ -41,6 +41,15 @@ func All(env nodeenv.Options) []api.Route {
 	if signInWithheld == "" && env.JellyfinMigration {
 		signInWithheld = migrationWithheld
 	}
+	managementCount := manageFamily.countDevice(nil)
+	createProfileCount := manageFamily.countDevice(func(r *api.Request) error {
+		_, _, err := profileCreationInput(r)
+		return err
+	})
+	protectProfileCount := manageFamily.countDevice(func(r *api.Request) error {
+		_, _, _, err := protectedProfileInput(r)
+		return err
+	})
 	signIn := signInReady(env)
 	catalogue := catalogueRoutes{media: env.Media, acquisition: env.AcquisitionReady}
 	return handBackUnprovenDates(append([]api.Route{
@@ -66,15 +75,15 @@ func All(env nodeenv.Options) []api.Route {
 		{Group: "session", Method: http.MethodPost, Path: "auth/logout", Access: api.SessionAccess, Tables: identityTables, Ready: ready, ReadyReason: serverIDPending, Withheld: withheld, Handle: h.logout},
 		{Group: "sign-in", Method: http.MethodPost, Path: "auth/login", Access: api.SessionAccess, Tables: identityTables, Ready: signIn, ReadyReason: pendingActivations, Withheld: signInWithheld, Inspect: h.inspectLogin, Handle: h.login},
 		{Group: "sign-in", Method: http.MethodPost, Path: "auth/register", Access: api.SessionAccess, Tables: identityTables, Ready: signIn, ReadyReason: pendingActivations, Withheld: signInWithheld, Inspect: h.inspectRegistration, Handle: h.register},
-		{Group: "household-management", Method: http.MethodPost, Path: "profiles/create", Access: api.DeviceAccess, Tables: managementTables, Ready: ready, ReadyReason: serverIDPending, Withheld: withheld, Handle: h.createProfile},
-		{Group: "household-management", Method: http.MethodPost, Path: "profiles/protect", Access: api.DeviceAccess, Tables: managementTables, Ready: ready, ReadyReason: serverIDPending, Withheld: withheld, Handle: h.protectProfile},
-		{Group: "household-management", Method: http.MethodPost, Path: "profiles/edit", Access: api.DeviceAccess, Tables: managementTables, Ready: ready, ReadyReason: serverIDPending, Withheld: withheld, Handle: h.editProfile},
-		{Group: "household-management", Method: http.MethodPost, Path: "household/password", Tables: managementTables, Ready: ready, ReadyReason: serverIDPending, Withheld: withheld, Handle: h.changePassword},
-		{Group: "household-management", Method: http.MethodPost, Path: "household/devices", Tables: managementTables, Ready: ready, ReadyReason: serverIDPending, Withheld: withheld, Handle: h.deviceAction},
-		{Group: "household-management", Method: http.MethodPost, Path: "manage/accounts", Tables: managementTables, Ready: ready, ReadyReason: serverIDPending, Withheld: withheld, Inspect: h.inspectNewHousehold, Handle: h.createHousehold},
-		{Group: "household-management", Method: http.MethodPost, Path: "manage/accounts/:account", Where: householdKey.MatchString, Tables: managementTables, Ready: ready, ReadyReason: serverIDPending, Withheld: withheld, Handle: h.editHousehold},
-		{Group: "household-management", Method: http.MethodPost, Path: "manage/accounts/:account/password", Where: resetKey.MatchString, Tables: managementTables, Ready: ready, ReadyReason: serverIDPending, Withheld: withheld, Handle: h.resetHouseholdPassword},
-		{Group: "household-management", Method: http.MethodPost, Path: "media-versions/*", Where: labelsCounted, Tables: managementTables, Ready: ready, ReadyReason: serverIDPending, Withheld: withheld, Count: manageFamily.count(func(r *api.Request) string { return r.Device })},
+		{Group: "household-management", Method: http.MethodPost, Path: "profiles/create", Access: api.DeviceAccess, Tables: managementTables, Ready: ready, ReadyReason: serverIDPending, Withheld: withheld, ProxyCount: createProfileCount, Handle: h.createProfile},
+		{Group: "household-management", Method: http.MethodPost, Path: "profiles/protect", Access: api.DeviceAccess, Tables: managementTables, Ready: ready, ReadyReason: serverIDPending, Withheld: withheld, ProxyCount: protectProfileCount, Handle: h.protectProfile},
+		{Group: "household-management", Method: http.MethodPost, Path: "profiles/edit", Access: api.DeviceAccess, Tables: managementTables, Ready: ready, ReadyReason: serverIDPending, Withheld: withheld, ProxyCount: managementCount, Handle: h.editProfile},
+		{Group: "household-management", Method: http.MethodPost, Path: "household/password", Tables: managementTables, Ready: ready, ReadyReason: serverIDPending, Withheld: withheld, ProxyCount: managementCount, Handle: h.changePassword},
+		{Group: "household-management", Method: http.MethodPost, Path: "household/devices", Tables: managementTables, Ready: ready, ReadyReason: serverIDPending, Withheld: withheld, ProxyCount: managementCount, Handle: h.deviceAction},
+		{Group: "household-management", Method: http.MethodPost, Path: "manage/accounts", Tables: managementTables, Ready: ready, ReadyReason: serverIDPending, Withheld: withheld, Inspect: h.inspectNewHousehold, ProxyCount: managementCount, Handle: h.createHousehold},
+		{Group: "household-management", Method: http.MethodPost, Path: "manage/accounts/:account", Where: householdKey.MatchString, Tables: managementTables, Ready: ready, ReadyReason: serverIDPending, Withheld: withheld, ProxyCount: managementCount, Handle: h.editHousehold},
+		{Group: "household-management", Method: http.MethodPost, Path: "manage/accounts/:account/password", Where: resetKey.MatchString, Tables: managementTables, Ready: ready, ReadyReason: serverIDPending, Withheld: withheld, ProxyCount: managementCount, Handle: h.resetHouseholdPassword},
+		{Group: "household-management", Method: http.MethodPost, Path: "media-versions/*", Where: labelsCounted, Tables: managementTables, Ready: ready, ReadyReason: serverIDPending, Withheld: withheld, Count: managementCount},
 		{Group: "tv-pairing", Method: http.MethodPost, Path: "tv-pairing", Access: api.PairingAccess, Tables: tvPairingTables, Handle: startPairing},
 		{Group: "tv-pairing", Method: http.MethodGet, Path: "tv-pairing/status", Access: api.OpenAccess, Tables: tvPairingTables, Handle: pairingStatus},
 		{Group: "tv-pairing", Method: http.MethodPost, Path: "tv-pairing/approve", Tables: tvPairingTables, Handle: approvePairing},

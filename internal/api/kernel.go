@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"lantern/internal/frontdoor"
 	"lantern/internal/jsjson"
 	"lantern/internal/nodepath"
 	"lantern/internal/origin"
@@ -237,18 +238,21 @@ func (k *Kernel) admit(r *http.Request, access Access, params map[string]string)
 	return request, nil
 }
 
-func (k *Kernel) counted(r *http.Request, access Access, count *Count) (http.Handler, bool) {
-	request, err := k.admit(r, access, nil)
-	var known *Error
-	if errors.As(err, &known) && known.Status < 500 {
-		return nil, false
-	}
+func (k *Kernel) counted(r *http.Request, access Access, params map[string]string, count *Count) (http.Handler, bool) {
+	request, err := k.admit(r, access, params)
 	if err != nil {
 		return k.refuse(err), true
 	}
-	if err := k.limits.Hit(count.Key(request), count.Limit); err != nil {
+	if count.Before != nil {
+		if err := count.Before(request); err != nil {
+			return k.refuse(err), true
+		}
+	}
+	if err := request.RateLimit(count.Key(request), count.Limit); err != nil {
 		return k.refuse(err), true
 	}
+	request.restoreBody()
+	frontdoor.MarkRateLimitCounted(r, request.countedFamily)
 	return nil, false
 }
 
@@ -263,6 +267,7 @@ func (k *Kernel) inspected(r *http.Request, access Access, params map[string]str
 	}
 	if toNode {
 		request.restoreBody()
+		frontdoor.MarkRateLimitCounted(r, request.countedFamily)
 		return nil, false
 	}
 	return k.proceed(request, handle), true

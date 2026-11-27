@@ -1,9 +1,20 @@
 package frontdoor
 
 import (
+	"context"
 	"net/http"
 	"strings"
 )
+
+const countedRateLimitHeader = "X-Lantern-Counted-Rate-Limit"
+
+type countedRateLimitKey struct{}
+
+func MarkRateLimitCounted(r *http.Request, family string) {
+	if family != "" {
+		*r = *r.WithContext(context.WithValue(r.Context(), countedRateLimitKey{}, family))
+	}
+}
 
 var protectedFromHopByHop = map[string]bool{
 	"Origin":               true,
@@ -51,6 +62,8 @@ var replayKeys = []string{"Idempotency-Key", "X-Idempotency-Key"}
 
 func cleanRequest(r *http.Request, plan requestPlan) {
 	header := r.Header
+	header.Del(countedRateLimitHeader)
+	r.Trailer.Del(countedRateLimitHeader)
 	if plan.verifiedOrigin(header) {
 		header.Del("Origin")
 	}

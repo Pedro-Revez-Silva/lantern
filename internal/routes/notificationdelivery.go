@@ -72,8 +72,13 @@ func deliveryWithheld(env nodeenv.Options) string {
 
 func (d deliveryRoutes) routes(env nodeenv.Options) []api.Route {
 	withheld := deliveryWithheld(env)
+	count := deliveryFamily.countDevice(nil)
 	route := func(method, path string, handle api.Handler) api.Route {
-		return api.Route{Group: deliveryGroup, Method: method, Path: path, Tables: deliveryTables, Withheld: withheld, Handle: handle}
+		out := api.Route{Group: deliveryGroup, Method: method, Path: path, Tables: deliveryTables, Withheld: withheld, Handle: handle}
+		if method == http.MethodPost {
+			out.ProxyCount = count
+		}
+		return out
 	}
 	routes := []api.Route{
 		route(http.MethodGet, "notification-delivery", d.status),
@@ -86,7 +91,7 @@ func (d deliveryRoutes) routes(env nodeenv.Options) []api.Route {
 	for _, method := range []string{http.MethodPost, http.MethodDelete, http.MethodPatch, http.MethodHead} {
 		for _, path := range []string{"notification-delivery", "notification-delivery/...rest"} {
 			routes = append(routes, api.Route{Group: deliveryGroup, Method: method, Path: path, Tables: deliveryTables, Withheld: withheld,
-				Count: deliveryFamily.count(func(r *api.Request) string { return r.Device })})
+				Count: count})
 		}
 	}
 	return routes

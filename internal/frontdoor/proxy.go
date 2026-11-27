@@ -140,6 +140,9 @@ func rewrite(pr *httputil.ProxyRequest, upstream *url.URL) {
 	pr.Out.URL.RawQuery = pr.In.URL.RawQuery
 	pr.Out.Trailer = pr.In.Trailer
 	pr.Out.Header.Del("Expect")
+	if family, ok := pr.In.Context().Value(countedRateLimitKey{}).(string); ok {
+		pr.Out.Header.Set(countedRateLimitHeader, family)
+	}
 	for _, name := range forwardingHeaders {
 		if values := pr.In.Header.Values(name); len(values) > 0 {
 			pr.Out.Header[name] = append([]string(nil), values...)

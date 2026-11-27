@@ -68,15 +68,18 @@ func TestCountedRoutesShareTheFamilyBucketAndProxyUntouched(t *testing.T) {
 	for _, path := range []string{"/api/elsewhere/x/skip", "/api/elsewhere/other", "/api/elsewhere/x/counted/y/skip"} {
 		claimOrProxy(t, router, &proxy, "POST", path, "", signed)
 	}
-	unauthenticated := []map[string]string{
-		{"Cookie": signedIn(cookieToken)},
-		{"X-Lantern-Request": "1"},
-		{"X-Lantern-Request": "1", "Cookie": signedIn(choosyToken)},
-		{"X-Lantern-Request": "1", "Cookie": signedIn(cookieToken), "X-Lantern-Profile": member},
+	refused := []struct {
+		headers map[string]string
+		status  int
+	}{
+		{map[string]string{"Cookie": signedIn(cookieToken)}, 403},
+		{map[string]string{"X-Lantern-Request": "1"}, 401},
+		{map[string]string{"X-Lantern-Request": "1", "Cookie": signedIn(choosyToken)}, 401},
+		{map[string]string{"X-Lantern-Request": "1", "Cookie": signedIn(cookieToken), "X-Lantern-Profile": member}, 409},
 	}
-	for _, headers := range unauthenticated {
-		if status, _ := claimOrProxy(t, router, &proxy, "POST", "/api/elsewhere/x/counted/y", "", headers); status != 0 {
-			t.Fatalf("a request Node refuses before counting was answered %d", status)
+	for _, tc := range refused {
+		if status, _ := claimOrProxy(t, router, &proxy, "POST", "/api/elsewhere/x/counted/y", "", tc.headers); status != tc.status {
+			t.Fatalf("a request refused before counting was answered %d, want %d", status, tc.status)
 		}
 	}
 	if status, _ := claimOrProxy(t, router, &proxy, "POST", "/api/elsewhere/x/counted/y", "", signed); status != 0 {
@@ -89,8 +92,8 @@ func TestCountedRoutesShareTheFamilyBucketAndProxyUntouched(t *testing.T) {
 	if status, _ := claimOrProxy(t, router, &proxy, "POST", "/api/native", "", signed); status != 429 {
 		t.Fatalf("the native route ignored the counted requests: %d", status)
 	}
-	if proxy.hits != 9 {
-		t.Fatalf("%d requests reached Node, want 9", proxy.hits)
+	if proxy.hits != 5 {
+		t.Fatalf("%d requests reached Node, want 5", proxy.hits)
 	}
 	f.now.Add(60001)
 	if status, _ := claimOrProxy(t, router, &proxy, "POST", "/api/elsewhere/x/counted/y", "", signed); status != 0 {
@@ -113,6 +116,38 @@ func TestCountingStopsWhenTheGroupIsHandedBack(t *testing.T) {
 	}
 	if f.kernel.limits.size() != 0 {
 		t.Fatal("a bucket was created for a handed-back family")
+	}
+}
+
+func TestAWaitingFamilyKeepsItsCountWhenItGoesNative(t *testing.T) {
+	f := newFixture(t)
+	routes := familyRoutes()
+	ready := false
+	routes[0].Ready = func(context.Context, store.Querier) (bool, error) { return ready, nil }
+	count := *routes[1].Count
+	count.Before = func(r *Request) error {
+		_, err := r.ReadJSON()
+		return err
+	}
+	routes[0].ProxyCount = &count
+	router, _, err := NewRouter(t.Context(), f.kernel, routes, Selection{All: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var proxy proxied
+	headers := map[string]string{"X-Lantern-Request": "1", "Cookie": signedIn(cookieToken)}
+	if status, _ := claimOrProxy(t, router, &proxy, "POST", "/api/native", "{", headers); status != 400 {
+		t.Fatalf("invalid body while waiting returned %d, want 400", status)
+	}
+	for range 3 {
+		const raw = `{"keep":"me"}`
+		if status, _ := claimOrProxy(t, router, &proxy, "POST", "/api/native", raw, headers); status != 0 || proxy.bodies[proxy.hits-1] != raw {
+			t.Fatalf("request while waiting returned %d or did not preserve the body (%q)", status, proxy.bodies)
+		}
+	}
+	ready = true
+	if status, _ := claimOrProxy(t, router, &proxy, "POST", "/api/native", "", headers); status != 429 {
+		t.Fatalf("native admission forgot counts from while the route was waiting: %d", status)
 	}
 }
 

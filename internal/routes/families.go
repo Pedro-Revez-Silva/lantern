@@ -28,8 +28,8 @@ func (f *rateFamily) hit(r *api.Request, suffix string) error {
 	return r.RateLimit(f.Bucket+suffix, f.Limit)
 }
 
-func (f *rateFamily) count(suffix func(*api.Request) string) *api.Count {
-	return &api.Count{Key: func(r *api.Request) string { return f.Bucket + suffix(r) }, Limit: f.Limit}
+func (f *rateFamily) countDevice(before func(*api.Request) error) *api.Count {
+	return &api.Count{Key: func(r *api.Request) string { return f.Bucket + r.Device }, Limit: f.Limit, Before: before}
 }
 
 var pairingFamily = rateFamily{Bucket: "tv-pairing", Limit: 10, Group: "tv-pairing", Members: []familyMember{

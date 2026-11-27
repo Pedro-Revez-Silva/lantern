@@ -338,10 +338,10 @@ type profileCreated struct {
 	Name string `json:"name"`
 }
 
-func (h sessions) createProfile(r *api.Request) (api.Response, error) {
+func profileCreationInput(r *api.Request) (fields, householdRow, error) {
 	input, err := shaped(r, false, createFields)
 	if err != nil {
-		return api.Response{}, err
+		return fields{}, householdRow{}, err
 	}
 	accountID := input.text("accountId")
 	var account householdRow
@@ -349,8 +349,17 @@ func (h sessions) createProfile(r *api.Request) (api.Response, error) {
 		account, err = attachedHousehold(s, r.Device, accountID)
 		return err
 	}); err != nil {
+		return fields{}, householdRow{}, err
+	}
+	return input, account, nil
+}
+
+func (h sessions) createProfile(r *api.Request) (api.Response, error) {
+	input, account, err := profileCreationInput(r)
+	if err != nil {
 		return api.Response{}, err
 	}
+	accountID := input.text("accountId")
 	if err := manageFamily.hit(r, r.Device); err != nil {
 		return api.Response{}, err
 	}
@@ -422,10 +431,10 @@ func (h sessions) createProfile(r *api.Request) (api.Response, error) {
 	})
 }
 
-func (h sessions) protectProfile(r *api.Request) (api.Response, error) {
+func protectedProfileInput(r *api.Request) (fields, api.Profile, string, error) {
 	input, err := shaped(r, false, protectFields)
 	if err != nil {
-		return api.Response{}, err
+		return fields{}, api.Profile{}, "", err
 	}
 	profileID := input.text("profileId")
 	var target api.Profile
@@ -452,6 +461,14 @@ func (h sessions) protectProfile(r *api.Request) (api.Response, error) {
 		password, _ = stored.Text()
 		return nil
 	})
+	if err != nil {
+		return fields{}, api.Profile{}, "", err
+	}
+	return input, target, password, nil
+}
+
+func (h sessions) protectProfile(r *api.Request) (api.Response, error) {
+	input, target, password, err := protectedProfileInput(r)
 	if err != nil {
 		return api.Response{}, err
 	}

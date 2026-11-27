@@ -18,13 +18,14 @@ import (
 const MaxBodyBytes = 16384
 
 type Request struct {
-	HTTP     *http.Request
-	Device   string
-	Profile  Profile
-	params   map[string]string
-	kernel   *Kernel
-	body     []byte
-	bodyRead bool
+	HTTP          *http.Request
+	Device        string
+	Profile       Profile
+	params        map[string]string
+	kernel        *Kernel
+	body          []byte
+	bodyRead      bool
+	countedFamily string
 }
 
 func (r *Request) Param(name string) string {
@@ -72,7 +73,13 @@ func (r *Request) Header(name string) (string, bool) {
 }
 
 func (r *Request) RateLimit(key string, maximum int) error {
-	return r.kernel.limits.Hit(key, maximum)
+	if err := r.kernel.limits.Hit(key, maximum); err != nil {
+		return err
+	}
+	if family, _, ok := strings.Cut(key, ":"); ok {
+		r.countedFamily = family
+	}
+	return nil
 }
 
 type Scope struct {
