@@ -167,12 +167,12 @@ func TestTheStatementGuardAdmitsOnlyOneDataStatement(t *testing.T) {
 		}
 		time.Sleep(ReleaseGap)
 		attempts := map[string]error{
-			"Query":              func() error { rows, err := s.Query(ctx, statement); closeRows(rows); return err }(),
-			"QueryRow":           s.QueryRow(ctx, statement).Scan(new(any)),
-			"ExecWithoutWaiting": s.ExecWithoutWaiting(ctx, statement),
-			"ReadTx.QueryRow":    inRead,
-			"Tx.Exec":            inWrite,
-			"Tx.QueryRow":        inWriteQuery,
+			"Query":                       func() error { rows, err := s.Query(ctx, statement); closeRows(rows); return err }(),
+			"QueryRow":                    s.QueryRow(ctx, statement).Scan(new(any)),
+			"ExecEphemeralWithoutWaiting": s.ExecEphemeralWithoutWaiting(ctx, statement),
+			"ReadTx.QueryRow":             inRead,
+			"Tx.Exec":                     inWrite,
+			"Tx.QueryRow":                 inWriteQuery,
 		}
 		for path, err := range attempts {
 			if !errors.Is(err, ErrRefusedStatement) {
@@ -324,7 +324,7 @@ func TestWriteRollsBackWhenTheWorkFails(t *testing.T) {
 	}
 }
 
-func TestExecWithoutWaitingNeverWaitsForAnotherWriter(t *testing.T) {
+func TestExecEphemeralWithoutWaitingNeverWaitsForAnotherWriter(t *testing.T) {
 	s, raw := openTest(t)
 	ctx := context.Background()
 	other, err := raw.Conn(ctx)
@@ -334,7 +334,7 @@ func TestExecWithoutWaitingNeverWaitsForAnotherWriter(t *testing.T) {
 	defer other.Close()
 	storetest.ExecConn(t, other, "BEGIN IMMEDIATE")
 	started := time.Now()
-	err = s.ExecWithoutWaiting(ctx, "UPDATE settings SET value='x' WHERE key='none'")
+	err = s.ExecEphemeralWithoutWaiting(ctx, "UPDATE settings SET value='x' WHERE key='none'")
 	if !errors.Is(err, ErrBusy) {
 		t.Fatalf("got %v, want ErrBusy", err)
 	}
@@ -345,17 +345,17 @@ func TestExecWithoutWaitingNeverWaitsForAnotherWriter(t *testing.T) {
 	if busy := setting(t, s, s.write, "busy_timeout"); busy != BusyTimeoutMillis {
 		t.Fatalf("busy_timeout was not restored: %d", busy)
 	}
-	if err := s.ExecWithoutWaiting(ctx, "UPDATE settings SET value='x' WHERE key='none'"); err != nil {
+	if err := s.ExecEphemeralWithoutWaiting(ctx, "UPDATE settings SET value='x' WHERE key='none'"); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestExecWithoutWaitingSkipsWhileAGoWriteRuns(t *testing.T) {
+func TestExecEphemeralWithoutWaitingSkipsWhileAGoWriteRuns(t *testing.T) {
 	s, _ := openTest(t)
 	ctx := context.Background()
 	err := s.Write(ctx, func(*Tx) error {
-		if err := s.ExecWithoutWaiting(ctx, "UPDATE settings SET value='x' WHERE key='none'"); !errors.Is(err, ErrBusy) {
-			return errors.Join(errors.New("ExecWithoutWaiting ran during a Go write"), err)
+		if err := s.ExecEphemeralWithoutWaiting(ctx, "UPDATE settings SET value='x' WHERE key='none'"); !errors.Is(err, ErrBusy) {
+			return errors.Join(errors.New("ExecEphemeralWithoutWaiting ran during a Go write"), err)
 		}
 		return nil
 	})
@@ -557,7 +557,7 @@ func TestACancelledActivityTouchStillRestoresTheBusyTimeout(t *testing.T) {
 		}
 	})
 	s.observed.Store(&watch)
-	err := s.ExecWithoutWaiting(ctx, "UPDATE settings SET value='x' WHERE key='none'")
+	err := s.ExecEphemeralWithoutWaiting(ctx, "UPDATE settings SET value='x' WHERE key='none'")
 	s.observed.Store(nil)
 	if err == nil {
 		t.Fatal("the cancelled touch reported success")

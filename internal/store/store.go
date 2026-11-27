@@ -46,6 +46,8 @@ type Store struct {
 	slot        chan struct{}
 	waiting     atomic.Int64
 	budget      budget
+	class       atomic.Int32
+	writes      atomic.Pointer[WriteWatch]
 }
 
 func Open(path string) (*Store, error) {
@@ -128,7 +130,7 @@ func (s *Store) newDriver(readOnly bool) *sqlite.Driver {
 		if !ok {
 			return errors.New("the SQLite driver cannot install an authorizer")
 		}
-		state := &connection{observed: &s.observed}
+		state := &connection{observed: &s.observed, store: s}
 		s.connections.Store(conn, state)
 		return registerer.RegisterAuthorizer(state.authorize)
 	})
@@ -290,6 +292,14 @@ func (s *Store) Read(ctx context.Context, work func(*ReadTx) error) error {
 }
 
 func (s *Store) Write(ctx context.Context, work func(*Tx) error) error {
+	return s.writeAs(ctx, Durable, work)
+}
+
+func (s *Store) WriteEphemeral(ctx context.Context, work func(*Tx) error) error {
+	return s.writeAs(ctx, Ephemeral, work)
+}
+
+func (s *Store) writeAs(ctx context.Context, class Durability, work func(*Tx) error) error {
 	if err := s.acquire(ctx); err != nil {
 		return err
 	}
@@ -302,6 +312,14 @@ func (s *Store) Write(ctx context.Context, work func(*Tx) error) error {
 		return err
 	}
 	defer conn.Close()
+	s.class.Store(int32(class))
+	defer s.class.Store(int32(Durable))
+	if class == Ephemeral {
+		defer s.restoreSynchronous(conn)
+		if err := s.control(ctx, conn, "PRAGMA synchronous = NORMAL"); err != nil {
+			return err
+		}
+	}
 	if err := s.control(ctx, conn, "BEGIN IMMEDIATE"); err != nil {
 		if IsBusy(err) {
 			return errors.Join(ErrLocked, err)
@@ -378,7 +396,7 @@ func (s *Store) letOthersIn(ctx context.Context) error {
 	}
 }
 
-func (s *Store) ExecWithoutWaiting(ctx context.Context, query string, args ...any) error {
+func (s *Store) ExecEphemeralWithoutWaiting(ctx context.Context, query string, args ...any) error {
 	if err := checkStatement(query); err != nil {
 		return err
 	}
@@ -396,8 +414,14 @@ func (s *Store) ExecWithoutWaiting(ctx context.Context, query string, args ...an
 		return err
 	}
 	defer conn.Close()
+	s.class.Store(int32(Ephemeral))
+	defer s.class.Store(int32(Durable))
+	defer s.restoreSynchronous(conn)
 	defer s.restoreBusyTimeout(conn)
 	if err := s.control(ctx, conn, "PRAGMA busy_timeout = 0"); err != nil {
+		return err
+	}
+	if err := s.control(ctx, conn, "PRAGMA synchronous = NORMAL"); err != nil {
 		return err
 	}
 	began := time.Now()
@@ -409,6 +433,17 @@ func (s *Store) ExecWithoutWaiting(ctx context.Context, query string, args ...an
 		s.budget.record(began, time.Now(), s.waiting.Load() > 0)
 	}
 	return err
+}
+
+func (s *Store) restoreSynchronous(conn *sql.Conn) {
+	background := context.Background()
+	if s.control(background, conn, "PRAGMA synchronous = FULL") == nil {
+		rows, err := s.controlRows(background, conn, "PRAGMA synchronous")
+		if err == nil && len(rows) == 1 && rows[0][0] == int64(synchronousFull) {
+			return
+		}
+	}
+	s.discard(conn)
 }
 
 func (s *Store) restoreBusyTimeout(conn *sql.Conn) {

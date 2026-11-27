@@ -103,6 +103,7 @@ var controlPragmas = map[string]func(argument string) bool{
 	"query_only":   func(argument string) bool { return argument == "" },
 	"journal_mode": func(argument string) bool { return argument == "" },
 	"table_info":   func(string) bool { return true },
+	"synchronous":  func(argument string) bool { return argument == "" || argument == "NORMAL" || argument == "FULL" },
 }
 
 type observer func(action sqlite.AuthorizerActionCode, first, second string)
@@ -110,11 +111,15 @@ type observer func(action sqlite.AuthorizerActionCode, first, second string)
 type connection struct {
 	control  atomic.Bool
 	observed *atomic.Pointer[observer]
+	store    *Store
 }
 
 func (c *connection) authorize(action sqlite.AuthorizerActionCode, first, second, _, _ string) sqlite.AuthorizerReturnCode {
 	if watch := c.observed.Load(); watch != nil {
 		(*watch)(action, first, second)
+	}
+	if watch := c.store.writes.Load(); watch != nil && (action == sqlite.AuthInsert || action == sqlite.AuthUpdate || action == sqlite.AuthDelete) {
+		(*watch)(Durability(c.store.class.Load()), first)
 	}
 	switch action {
 	case sqlite.AuthRead, sqlite.AuthSelect, sqlite.AuthInsert, sqlite.AuthUpdate, sqlite.AuthDelete,
