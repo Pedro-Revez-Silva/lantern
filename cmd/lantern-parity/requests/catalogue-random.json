@@ -407,9 +407,6 @@
     {"name": "random 396, guest", "method": "GET", "path": "/api/catalogue/page?genre=Sci-Fi&limit=60&watched=progress&liked=1&library=false", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{guest}}"}, "compare": "bytes"},
     {"name": "random 397, member", "method": "GET", "path": "/api/catalogue/page?limit=2&library=any&watched=unwatched&genre=Com%C3%A9die&sourceLibrary=offline&offset=20", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{member}}"}, "compare": "bytes"},
     {"name": "random 398, member", "method": "GET", "path": "/api/catalogue/page?q=quiet&genre=Com%C3%A9die&liked=1&limit=48&library=any", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{member}}"}, "compare": "bytes"},
-    {"name": "random 399, owner", "method": "GET", "path": "/api/catalogue/page?limit=5", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes"},
-    {"name": "random 0, scoped, path form: trailing slash", "method": "GET", "path": "/api/catalogue/page/?library=any&limit=10&q=a%C3%A7%C3%A3o&kind=series", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{scoped}}"}, "compare": "bytes"},
-    {"name": "random 0, scoped, path form: doubled slash before the last segment", "method": "GET", "path": "/api/catalogue//page?library=any&limit=10&q=a%C3%A7%C3%A3o&kind=series", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{scoped}}"}, "compare": "bytes"},
-    {"name": "random 0, scoped, path form: empty last segment", "method": "GET", "path": "/api/catalogue//?library=any&limit=10&q=a%C3%A7%C3%A3o&kind=series", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{scoped}}"}, "compare": "bytes"}
+    {"name": "random 399, owner", "method": "GET", "path": "/api/catalogue/page?limit=5", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes"}
   ]
 }

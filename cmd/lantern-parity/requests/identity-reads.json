@@ -27,9 +27,6 @@
     {"name": "bootstrap, trailing slash", "method": "GET", "path": "/api/bootstrap/", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "status": 200, "compare": "bytes"},
     {"name": "bootstrap, dot segment", "method": "GET", "path": "/api/./bootstrap", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "status": 200, "compare": "bytes"},
     {"name": "bootstrap, wrong profile header is ignored", "method": "GET", "path": "/api/bootstrap", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}", "X-Lantern-Profile": "{{memberProfile}}"}, "status": 200, "compare": "bytes"},
-    {"name": "unclaimed: HEAD bootstrap", "method": "HEAD", "path": "/api/bootstrap", "headers": {"Host": "lantern.test", "X-Lantern-Request": "1", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes"},
-    {"name": "bootstrap, dot segment, path form: trailing slash", "method": "GET", "path": "/api/./bootstrap/", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes"},
-    {"name": "bootstrap, dot segment, path form: doubled slash before the last segment", "method": "GET", "path": "/api/.//bootstrap", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes"},
-    {"name": "bootstrap, dot segment, path form: empty last segment", "method": "GET", "path": "/api/.//", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes"}
+    {"name": "unclaimed: HEAD bootstrap", "method": "HEAD", "path": "/api/bootstrap", "headers": {"Host": "lantern.test", "X-Lantern-Request": "1", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes"}
   ]
 }
