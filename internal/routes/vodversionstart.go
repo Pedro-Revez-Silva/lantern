@@ -49,16 +49,30 @@ func (v vodRoutes) inspectVersionStart(r *api.Request) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if input.partsID != "" || input.expected.segment == "" && input.mode == "auto" && input.burnIn == nil && jsstring.Trim(v.playback.Encoder) == "vaapi" {
+	if input.partsID == "" && input.expected.segment == "" && input.mode == "auto" && input.burnIn == nil && jsstring.Trim(v.playback.Encoder) == "vaapi" {
 		return true, nil
 	}
 	var ready int
 	err = r.Read(func(s *api.Scope) error {
 		if err := s.QueryRow(`SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name IN
-			('media_version_progress','episode_file_segments','combined_episode_sets','episode_part_members','episode_segment_grants')`).Scan(&ready); err != nil {
+			('media_version_progress','episode_file_segments','combined_episode_sets','episode_part_members','episode_part_sets','episode_segment_grants','episode_part_grants')`).Scan(&ready); err != nil {
 			return err
 		}
-		if ready != 5 || input.expected.segment == "" {
+		if ready != 7 {
+			return nil
+		}
+		if input.partsID != "" {
+			if input.expected.segment != "" || input.partsContract != float64(1) || input.mode != "auto" {
+				return nil
+			}
+			row, err := lookupParts(s, input.partsID, *input.expected)
+			if err != nil || row == nil {
+				return err
+			}
+			_, _, _, err = readParts(row)
+			return err
+		}
+		if input.expected.segment == "" {
 			return nil
 		}
 		row, err := rangeRows(s, input.fileID, *input.expected)
@@ -71,13 +85,17 @@ func (v vodRoutes) inspectVersionStart(r *api.Request) (bool, error) {
 	if errors.Is(err, api.ErrUnproven) {
 		return true, nil
 	}
-	return ready != 5, err
+	return ready != 7, err
 }
 
 func (v vodRoutes) startVersion(r *api.Request) (api.Response, error) {
 	input, err := readVersionStart(r)
 	if err != nil {
 		return api.Response{}, err
+	}
+	if input.partsID != "" {
+		dto, err := v.startParts(r, input)
+		return api.JSON(dto), err
 	}
 	dto, err := v.startPlayback(r, input.startInput)
 	return api.JSON(dto), err

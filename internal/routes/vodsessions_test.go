@@ -357,9 +357,11 @@ func TestVODPendingStartIsVisibleBeforeTheWriteAndRechecksTheBinding(t *testing.
 	observeVODState(t, func() bool {
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		for _, target := range m.pending {
-			if target.fileID == "movie" && target.titleID == "film" {
-				return true
+		for _, targets := range m.pending {
+			for _, target := range targets {
+				if target.fileID == "movie" && target.titleID == "film" {
+					return true
+				}
 			}
 		}
 		return false

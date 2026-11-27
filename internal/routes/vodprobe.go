@@ -30,6 +30,7 @@ type sourceRef struct {
 	identity  syscall.Stat_t
 	expected  *playbackExpectation
 	reviewed  *vodRangeSource
+	part      *partBinding
 	sidecars  []ownedSidecar
 }
 
@@ -87,7 +88,16 @@ func (v vodRoutes) verifySource(q media.DB, ref sourceRef) error {
 		return api.Fail(409, messageSourceChanged)
 	}
 	var allowed bool
-	if ref.reviewed != nil {
+	if ref.part != nil {
+		set, member, err := checkPartRef(q, ref)
+		if err != nil {
+			return err
+		}
+		allowed, err = resolver.ReviewedPartAllowed(set, member, now)
+		if err != nil {
+			return err
+		}
+	} else if ref.reviewed != nil {
 		row, err := checkRangeRows(q, ref)
 		if err != nil {
 			return err

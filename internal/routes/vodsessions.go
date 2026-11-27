@@ -84,6 +84,7 @@ type vodSession struct {
 	negotiated  bool
 	owner       *vodOwner
 	src         sourceRef
+	parts       *vodPartsSource
 	dto         *sessionDTO
 	transport   bool
 	formatStart float64
@@ -203,8 +204,8 @@ type vodManager struct {
 	starts   sync.WaitGroup
 	key      []byte
 	sessions map[[sha256.Size]byte]*vodSession
-	pending  map[uint64]playbackTarget
-	draining map[*vodOwner]playbackTarget
+	pending  map[uint64][]playbackTarget
+	draining map[*vodOwner][]playbackTarget
 	stopping bool
 	sequence uint64
 }
@@ -212,7 +213,7 @@ type vodManager struct {
 func newVodManager() *vodManager {
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
-	return &vodManager{key: key, sessions: map[[sha256.Size]byte]*vodSession{}, pending: map[uint64]playbackTarget{}, draining: map[*vodOwner]playbackTarget{}}
+	return &vodManager{key: key, sessions: map[[sha256.Size]byte]*vodSession{}, pending: map[uint64][]playbackTarget{}, draining: map[*vodOwner][]playbackTarget{}}
 }
 
 func fingerprintOf(path string, info syscall.Stat_t, binding ...string) string {
@@ -476,7 +477,7 @@ func (v vodRoutes) startPlayback(r *api.Request, input startInput) (*jsjson.Obje
 	}
 	m.sequence++
 	reservation := m.sequence
-	m.pending[reservation] = original.target
+	m.pending[reservation] = []playbackTarget{original.target}
 	m.starts.Add(1)
 	defer m.starts.Done()
 	m.mu.Unlock()
@@ -732,7 +733,7 @@ func (v vodRoutes) openSession(r *api.Request, input startInput, original playba
 	}
 	encoder := encoderChoice{}
 	if mode == "adaptive" {
-		if encoder, err = v.encoderFor(hdr, caption != nil, reviewed != nil); err != nil {
+		if encoder, err = v.encoderFor(hdr, caption != nil, reviewed != nil, false); err != nil {
 			return nil, err
 		}
 		if encoder.backend == "vaapi" {
@@ -832,7 +833,7 @@ var renderNode = regexp.MustCompile(`^/dev/dri/renderD\d{1,4}$`)
 
 const messageInvalidEncoder = "Auto playback is unavailable because the server video encoder setting is invalid. Ask the administrator to check Server status."
 
-func (v vodRoutes) encoderFor(hdr, burnIn, segment bool) (encoderChoice, error) {
+func (v vodRoutes) encoderFor(hdr, burnIn, segment, parts bool) (encoderChoice, error) {
 	setting := jsstring.Trim(v.playback.Encoder)
 	if setting == "" || setting == "software" {
 		return encoderChoice{backend: "software"}, nil
@@ -845,6 +846,8 @@ func (v vodRoutes) encoderFor(hdr, burnIn, segment bool) (encoderChoice, error) 
 		return encoderChoice{}, api.Fail(503, messageInvalidEncoder)
 	}
 	switch {
+	case parts:
+		return encoderChoice{backend: "software", reason: "parts"}, nil
 	case segment:
 		return encoderChoice{backend: "software", reason: "range"}, nil
 	case burnIn:
@@ -890,6 +893,12 @@ func (v vodRoutes) capabilities(mode, profileID string, input startInput, origin
 			binding = append(binding, caption.format.Renderer(vod.BitmapAll))
 		}
 	}
+	return v.adaptiveCapabilities(binding, chosen != nil, frameRate, levels)
+}
+
+func (v vodRoutes) adaptiveCapabilities(binding []any, audioSelected bool, frameRate float64, levels []vod.PlaybackLevel) *jsjson.Object {
+	o := jsjson.NewObject()
+	o.Set("contract", vod.CapabilityContract)
 	encoded, _ := jsjson.Marshal(binding)
 	mac := hmac.New(sha256.New, v.manager.key)
 	mac.Write(encoded)
@@ -897,7 +906,7 @@ func (v vodRoutes) capabilities(mode, profileID string, input startInput, origin
 	o.Set("state", "offered")
 	o.Set("container", "mpegts")
 	o.Set("binding", hex.EncodeToString(mac.Sum(nil))[:32])
-	if chosen != nil {
+	if audioSelected {
 		audio := jsjson.NewObject()
 		audio.Set("codec", vod.AutoAudio.Codec)
 		audio.Set("sampleRate", float64(vod.AutoAudio.SampleRate))
@@ -909,7 +918,7 @@ func (v vodRoutes) capabilities(mode, profileID string, input startInput, origin
 	}
 	facts := []any{}
 	for _, level := range levels {
-		facts = append(facts, factsValue(vod.AutoLevelFacts(level, frameRate, vod.H264Codec(int(level.Height), frameRate, "6400"), chosen != nil)))
+		facts = append(facts, factsValue(vod.AutoLevelFacts(level, frameRate, vod.H264Codec(int(level.Height), frameRate, "6400"), audioSelected)))
 	}
 	o.Set("levels", facts)
 	o.Set("decision", nil)

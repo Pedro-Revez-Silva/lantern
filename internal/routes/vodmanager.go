@@ -3,6 +3,7 @@ package routes
 import (
 	"crypto/sha256"
 	"crypto/subtle"
+	"errors"
 	"math"
 	"slices"
 	"time"
@@ -15,7 +16,12 @@ import (
 
 func (m *vodManager) removeLocked(s *vodSession) {
 	delete(m.sessions, sha256.Sum256([]byte(s.id)))
-	m.draining[s.owner] = s.target
+	if s.parts != nil {
+		_, targets := s.parts.ownerResources()
+		m.draining[s.owner] = targets
+	} else {
+		m.draining[s.owner] = []playbackTarget{s.target}
+	}
 }
 
 func (m *vodManager) reapDrainingLocked() {
@@ -86,7 +92,12 @@ func (v vodRoutes) publish(r *api.Request, s *vodSession, original playbackSourc
 		run(releases)
 	}()
 	own := make([]*vodSession, 0, deviceSessionLimit)
+	count := 0
 	for _, current := range m.sessions {
+		if (current.parts != nil) != (s.parts != nil) {
+			continue
+		}
+		count++
 		if current.device == s.device {
 			own = append(own, current)
 		}
@@ -104,19 +115,31 @@ func (v vodRoutes) publish(r *api.Request, s *vodSession, original playbackSourc
 	for len(own) >= deviceSessionLimit {
 		releases = append(releases, v.retireLocked(own[0], false))
 		own = own[1:]
+		count--
 	}
-	if len(m.sessions) >= serverSessionLimit {
+	limit := serverSessionLimit
+	if s.parts != nil {
+		limit = partsServerLimit
+	}
+	if count >= limit {
 		return nil, api.Fail(503, messageSessionLimit)
 	}
-	if err := v.checkStart(r, original, s.owner.claim); err != nil {
+	check := func() error { return v.checkStart(r, original, s.owner.claim) }
+	if s.parts != nil {
+		check = func() error { return v.checkParts(r, s.parts, s.owner.claim) }
+	}
+	if err := check(); err != nil {
 		return nil, err
 	}
-	if s.src.reviewed != nil {
-		grant, err := v.issueRangeGrant(r, s)
+	if s.src.reviewed != nil || s.parts != nil {
+		grant, err := v.issueReviewedGrant(r, s)
 		if err != nil {
 			return nil, err
 		}
 		s.dto.reviewed.Set("progressGrant", grant)
+		if err := check(); err != nil {
+			return nil, err
+		}
 	}
 	v.ownership.mu.Lock()
 	defer v.ownership.mu.Unlock()
@@ -154,6 +177,9 @@ func (v vodRoutes) sessionLocked(r *api.Request) (*vodSession, error) {
 }
 
 func (v vodRoutes) validateSession(r *api.Request, s *vodSession, claim *api.Claim) error {
+	if s.parts != nil {
+		return v.checkParts(r, s.parts, s.owner.claim)
+	}
 	return v.live(r, func(scope *api.Scope) error {
 		current, err := v.source(scope, s.fileID, s.src.expected)
 		if err != nil {
@@ -190,6 +216,10 @@ func (v vodRoutes) withSession(r *api.Request, work func(*vodSession, *[]func())
 		return api.Fail(404, messageVodGone)
 	}
 	if err := v.validateSession(r, s, nil); err != nil {
+		var gone *api.Error
+		if s.parts != nil && errors.As(err, &gone) && gone.Status == 404 && gone.Message == messageVodGone {
+			releases = append(releases, v.retireLocked(s, false))
+		}
 		return err
 	}
 	v.ownership.mu.Lock()
@@ -220,7 +250,7 @@ func (v vodRoutes) ownershipResponse(r *api.Request, heartbeat bool) (*jsjson.Ob
 			return nil
 		}
 		err := r.RenewClaim(s.owner.claim, func(scope *api.Scope) error {
-			return v.checkSessionRows(scope, s.src, s.target)
+			return v.checkCurrentSessionRows(scope, s)
 		})
 		if err != nil {
 			*releases = append(*releases, v.retireLocked(s, false))
@@ -299,7 +329,7 @@ func (v vodRoutes) recordMetrics(r *api.Request, metrics *jsjson.Object) error {
 	return v.withSession(r, func(s *vodSession, _ *[]func()) error {
 		get := func(key string) any { value, _ := metrics.Get(key); return value }
 		return r.WriteEphemeral(func(w *api.Writing) error {
-			if err := v.checkSessionRows(&w.Scope, s.src, s.target); err != nil {
+			if err := v.checkCurrentSessionRows(&w.Scope, s); err != nil {
 				return err
 			}
 			if err := s.owner.claim.Check(&w.Scope); err != nil {
@@ -308,12 +338,23 @@ func (v vodRoutes) recordMetrics(r *api.Request, metrics *jsjson.Object) error {
 			if s.dto.expiresAt < float64(w.Now()) {
 				return api.Fail(404, messageVodGone)
 			}
+			mode := s.mode
+			if s.parts != nil {
+				mode = "adaptive-parts"
+			}
 			_, err := w.Exec(`INSERT INTO playback_metrics (session_id,profile_id,title_id,file_id,mode,first_frame_ms,stalls,bandwidth,buffer_seconds,quality,dropped_frames,position) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(session_id) DO UPDATE SET first_frame_ms=COALESCE(playback_metrics.first_frame_ms,excluded.first_frame_ms),stalls=MAX(playback_metrics.stalls,excluded.stalls),bandwidth=excluded.bandwidth,buffer_seconds=excluded.buffer_seconds,quality=excluded.quality,dropped_frames=MAX(playback_metrics.dropped_frames,excluded.dropped_frames),position=excluded.position,updated_at=CURRENT_TIMESTAMP`,
-				s.id, s.profile, s.target.titleID, s.fileID, s.mode, get("firstFrameMs"), get("stalls"), get("bandwidth"), get("buffer"), get("quality"), get("droppedFrames"), math.Min(get("position").(float64), s.dto.duration))
+				s.id, s.profile, s.target.titleID, s.fileID, mode, get("firstFrameMs"), get("stalls"), get("bandwidth"), get("buffer"), get("quality"), get("droppedFrames"), math.Min(get("position").(float64), s.dto.duration))
 			return err
 		})
 	})
+}
+
+func (v vodRoutes) checkCurrentSessionRows(scope *api.Scope, s *vodSession) error {
+	if s.parts != nil {
+		return v.checkPartSessionRows(scope, s.parts)
+	}
+	return v.checkSessionRows(scope, s.src, s.target)
 }
 
 func (v vodRoutes) checkSessionRows(scope *api.Scope, source sourceRef, target playbackTarget) error {
@@ -337,6 +378,19 @@ func (v vodRoutes) checkSessionRows(scope *api.Scope, source sourceRef, target p
 	}
 	if !vod.JSEqual(file["episode_id"].JS(), target.episodeID) {
 		return api.Fail(409, messageSourceChanged)
+	}
+	if source.part != nil {
+		_, member, err := checkPartRef(scope, source)
+		if err != nil {
+			return err
+		}
+		if played, err := firstRow(scope, "SELECT rowid file_rowid FROM files WHERE id=?", source.fileID); err != nil || !vod.JSEqual(played["file_rowid"].JS(), member["file_rowid"].JS()) {
+			if err != nil {
+				return err
+			}
+			return api.Fail(409, messageSourceChanged)
+		}
+		return nil
 	}
 	claimed, err := media.NewPointResolver(v.media, scope).FileClaimed(source.fileID)
 	if err != nil {

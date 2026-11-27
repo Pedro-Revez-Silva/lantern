@@ -491,6 +491,14 @@ func (r *Resolver) memberValid(set, member Row) (bool, error) {
 	return err == nil && reason == "", err
 }
 
+func (r *Resolver) ReviewedPartAllowed(set, member Row, stats syscall.Stat_t) (bool, error) {
+	identity := identityFrom(stats)
+	if !identity.regular || !sameAttestation(identity, member) {
+		return false, nil
+	}
+	return r.memberValid(set, member)
+}
+
 type partsSource struct {
 	set      Row
 	members  []Row

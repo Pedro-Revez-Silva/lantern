@@ -111,15 +111,29 @@ func parseTextCaptions(text string, srt bool) ([]string, []captionCue, error) {
 	return header, cues, nil
 }
 
-func ClipTextCaptions(data []byte, srt, sidecar bool, start, end float64) ([]byte, error) {
+func textCaptions(data []byte, srt, sidecar bool) ([]string, []captionCue, error) {
 	text, err := unicode.UTF8.NewDecoder().String(string(data))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if sidecar {
 		text = strings.TrimPrefix(text, "\ufeff")
 	}
-	header, cues, err := parseTextCaptions(text, srt)
+	return parseTextCaptions(text, srt)
+}
+
+func appendCaption(lines []string, cue captionCue, from, to float64) []string {
+	timing := captionStamp(from) + " --> " + captionStamp(to)
+	if cue.settings != "" {
+		timing += " " + cue.settings
+	}
+	lines = append(lines, timing)
+	lines = append(lines, cue.lines...)
+	return append(lines, "")
+}
+
+func ClipTextCaptions(data []byte, srt, sidecar bool, start, end float64) ([]byte, error) {
+	header, cues, err := textCaptions(data, srt, sidecar)
 	if err != nil {
 		return nil, err
 	}
@@ -129,13 +143,40 @@ func ClipTextCaptions(data []byte, srt, sidecar bool, start, end float64) ([]byt
 		if Round(to*1000) <= Round(from*1000) {
 			continue
 		}
-		timing := captionStamp(from) + " --> " + captionStamp(to)
-		if cue.settings != "" {
-			timing += " " + cue.settings
+		lines = appendCaption(lines, cue, from, to)
+	}
+	return []byte(strings.Join(lines, "\n") + "\n"), nil
+}
+
+type PartText struct {
+	Start, Duration float64
+	Data            []byte
+	SRT, Sidecar    bool
+}
+
+func MergePartText(pieces []PartText) ([]byte, error) {
+	lines := []string{"WEBVTT", ""}
+	hasHeader := false
+	for _, piece := range pieces {
+		header, cues, err := textCaptions(piece.Data, piece.SRT, piece.Sidecar)
+		if err != nil {
+			return nil, err
 		}
-		lines = append(lines, timing)
-		lines = append(lines, cue.lines...)
-		lines = append(lines, "")
+		if !hasHeader && len(header) > 0 {
+			lines = append(lines, header...)
+			hasHeader = true
+		}
+		lastMillis := math.Floor((piece.Start+piece.Duration)*1000) / 1000
+		for _, cue := range cues {
+			from, to := math.Max(0, cue.start), math.Min(piece.Duration, cue.end)
+			if Round(to*1000) <= Round(from*1000) {
+				continue
+			}
+			a, b := piece.Start+from, math.Min(piece.Start+to, lastMillis)
+			if Round(b*1000) > Round(a*1000) {
+				lines = appendCaption(lines, cue, a, b)
+			}
+		}
 	}
 	return []byte(strings.Join(lines, "\n") + "\n"), nil
 }

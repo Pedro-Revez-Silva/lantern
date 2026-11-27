@@ -72,28 +72,36 @@ func (v vodRoutes) rangeSegment(r *api.Request, s *vodSession, read *vodRead, le
 			}
 		}
 	}
-	return v.derived(r, s, read, key, "ts", "video/mp2t", derived)
+	return v.derived(r, s.src, read, key, "ts", "video/mp2t", derived)
 }
 
 func (v vodRoutes) rangeEmbeddedSubtitle(r *api.Request, s *vodSession, read *vodRead, key string, tokens []string) (api.Response, error) {
+	data, err := v.readCachedSubtitle(r, s.src, read, key, tokens)
+	if err != nil {
+		return api.Response{}, err
+	}
+	return v.rangeText(r, s, read, data, false, false)
+}
+
+func (v vodRoutes) readCachedSubtitle(r *api.Request, ref sourceRef, read *vodRead, key string, tokens []string) ([]byte, error) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	stop := context.AfterFunc(read.ctx, cancel)
 	defer stop()
 	current := func() error { return v.currentResource(r, read) }
-	handle, err := v.cachedVOD(ctx, s.src, key, "vtt", vodDerived{estimate: vod.SubtitleEstimate, tokens: tokens}, current)
+	handle, err := v.cachedVOD(ctx, ref, key, "vtt", vodDerived{estimate: vod.SubtitleEstimate, tokens: tokens}, current)
 	if err != nil {
-		return api.Response{}, err
+		return nil, err
 	}
 	defer handle.Close()
 	data, err := io.ReadAll(io.LimitReader(handle.file, int64(vod.SubtitleEstimate)+1))
 	if err != nil {
-		return api.Response{}, err
+		return nil, err
 	}
 	if int64(len(data)) > int64(vod.SubtitleEstimate) {
-		return api.Response{}, api.Fail(409, "This caption file is too large to show safely.")
+		return nil, api.Fail(409, "This caption file is too large to show safely.")
 	}
-	return v.rangeText(r, s, read, data, false, false)
+	return data, current()
 }
 
 func (v vodRoutes) rangeText(r *api.Request, s *vodSession, read *vodRead, data []byte, srt, sidecar bool) (api.Response, error) {
@@ -117,15 +125,24 @@ func (v vodRoutes) rangeText(r *api.Request, s *vodSession, read *vodRead, data 
 
 func (v vodRoutes) rangeSidecar(r *api.Request, s *vodSession, read *vodRead, id string) (api.Response, error) {
 	defer read.done()
+	data, srt, err := v.readReviewedSidecar(r, s, s.src, read, id, api.Fail(404, "This caption is unavailable."),
+		api.Fail(409, "This caption file changed. Reopen playback."))
+	if err != nil {
+		return api.Response{}, err
+	}
+	return v.rangeText(r, s, read, data, srt, true)
+}
+
+func (v vodRoutes) readReviewedSidecar(r *api.Request, s *vodSession, ref sourceRef, read *vodRead, id string, missing, changed error) ([]byte, bool, error) {
 	var caption ownedSidecar
 	var path string
 	err := v.live(r, func(scope *api.Scope) error {
-		row, err := firstRow(scope, "SELECT path FROM subtitles WHERE id=? AND file_id=?", id, s.fileID)
+		row, err := firstRow(scope, "SELECT path FROM subtitles WHERE id=? AND file_id=?", id, ref.fileID)
 		if err != nil {
 			return err
 		}
 		if row == nil {
-			return api.Fail(404, "This caption is unavailable.")
+			return missing
 		}
 		stored, _ := row["path"].Text()
 		path, err = media.NewPointResolver(v.media, scope).MediaPath(stored)
@@ -134,7 +151,7 @@ func (v vodRoutes) rangeSidecar(r *api.Request, s *vodSession, read *vodRead, id
 		}
 		info, err := statPath(path)
 		if err != nil || info.Mode&syscall.S_IFMT != syscall.S_IFREG {
-			return api.Fail(404, "This caption is unavailable.")
+			return missing
 		}
 		if info.Size > subtitleLimit {
 			return api.Fail(409, "This caption file is too large to show safely.")
@@ -143,23 +160,23 @@ func (v vodRoutes) rangeSidecar(r *api.Request, s *vodSession, read *vodRead, id
 		return nil
 	})
 	if err != nil {
-		return api.Response{}, err
+		return nil, false, err
 	}
 	if err := v.currentResource(r, read); err != nil {
-		return api.Response{}, err
+		return nil, false, err
 	}
 	checkRow := func(scope *api.Scope) error {
-		row, err := firstRow(scope, "SELECT path FROM subtitles WHERE id=? AND file_id=?", caption.id, s.fileID)
+		row, err := firstRow(scope, "SELECT path FROM subtitles WHERE id=? AND file_id=?", caption.id, ref.fileID)
 		if err != nil {
 			return err
 		}
 		if row == nil || !jsEqual(row["path"], caption.path) {
-			return api.Fail(409, "This caption file changed. Reopen playback.")
+			return changed
 		}
 		return nil
 	}
 	owned := false
-	for _, resource := range s.src.sidecars {
+	for _, resource := range ref.sidecars {
 		if resource.id == id && resource.identity.Dev == caption.identity.Dev && resource.identity.Ino == caption.identity.Ino {
 			owned = true
 			break
@@ -171,9 +188,9 @@ func (v vodRoutes) rangeSidecar(r *api.Request, s *vodSession, read *vodRead, id
 		defer cancel()
 		stop := context.AfterFunc(read.ctx, cancel)
 		defer stop()
-		resources := []api.ClaimResource{s.src.scope(), s.src.sidecarScope(id, caption.identity)}
+		resources := []api.ClaimResource{ref.scope(), ref.sidecarScope(id, caption.identity)}
 		claim, err = r.AcquireClaim(ctx, "playback", resources, func(scope *api.Scope) error {
-			if err := v.checkSessionRows(scope, s.src, s.target); err != nil {
+			if err := v.checkCurrentSessionRows(scope, s); err != nil {
 				return err
 			}
 			if err := s.owner.claim.Check(scope); err != nil {
@@ -182,7 +199,7 @@ func (v vodRoutes) rangeSidecar(r *api.Request, s *vodSession, read *vodRead, id
 			return checkRow(scope)
 		})
 		if err != nil {
-			return api.Response{}, err
+			return nil, false, err
 		}
 		defer claim.Release()
 	}
@@ -198,22 +215,22 @@ func (v vodRoutes) rangeSidecar(r *api.Request, s *vodSession, read *vodRead, id
 		return refusal(err)
 	})
 	if err != nil {
-		return api.Response{}, err
+		return nil, false, err
 	}
 	defer file.Close()
 	var identity syscall.Stat_t
 	if err := syscall.Fstat(int(file.Fd()), &identity); err != nil || !sameReadIdentity(caption.identity, identity) {
-		return api.Response{}, api.Fail(409, "This caption file changed. Reopen playback.")
+		return nil, false, changed
 	}
 	data, err := io.ReadAll(io.LimitReader(file, subtitleLimit+1))
 	if err != nil {
-		return api.Response{}, err
+		return nil, false, err
 	}
 	if len(data) > subtitleLimit {
-		return api.Response{}, api.Fail(409, "This caption file is too large to show safely.")
+		return nil, false, api.Fail(409, "This caption file is too large to show safely.")
 	}
 	if err := syscall.Fstat(int(file.Fd()), &identity); err != nil || !sameReadIdentity(caption.identity, identity) {
-		return api.Response{}, api.Fail(409, "This caption file changed. Reopen playback.")
+		return nil, false, changed
 	}
 	if err := v.live(r, func(scope *api.Scope) error {
 		if err := claim.Check(scope); err != nil {
@@ -221,7 +238,7 @@ func (v vodRoutes) rangeSidecar(r *api.Request, s *vodSession, read *vodRead, id
 		}
 		return checkRow(scope)
 	}); err != nil {
-		return api.Response{}, err
+		return nil, false, err
 	}
-	return v.rangeText(r, s, read, data, strings.HasSuffix(strings.ToLower(path), ".srt"), true)
+	return data, strings.HasSuffix(strings.ToLower(path), ".srt"), nil
 }

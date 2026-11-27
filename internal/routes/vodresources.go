@@ -45,6 +45,8 @@ func (v vodRoutes) resource(r *api.Request, path string) (api.Response, error) {
 		switch {
 		case s.src.reviewed != nil && (path == "original" || path == "remux.mp4"):
 			return api.Fail(404, "Reviewed episode ranges play in Auto only.")
+		case s.parts != nil && (path == "original" || path == "remux.mp4" || strings.HasPrefix(path, "sidecar/")):
+			return api.Fail(404, "Episodes joined from separate files play in Auto only.")
 		case s.mode == "adaptive" && path == "master.m3u8":
 			var err error
 			response, err = masterPlaylist(r, s)
@@ -185,7 +187,11 @@ func mediaPlaylist(s *vodSession, id string) (api.Response, error) {
 	var count int
 	var target float64
 	var chunkDuration func(int) (float64, error)
-	if s.src.reviewed != nil {
+	if s.parts != nil {
+		plan := s.parts.plan
+		count, target = plan.Count, plan.TargetDuration
+		chunkDuration = plan.ChunkDuration
+	} else if s.src.reviewed != nil {
 		plan := s.src.reviewed.plan
 		count, target = plan.Count(), vod.ReviewedChunkSeconds
 		chunkDuration = func(i int) (float64, error) {
@@ -288,6 +294,9 @@ func vodSegmentKey(s *vodSession, level string, i int, work vod.SegmentWork) str
 }
 
 func (v vodRoutes) segment(r *api.Request, s *vodSession, read *vodRead, level vod.PlaybackLevel, index int) (api.Response, error) {
+	if s.parts != nil {
+		return v.partSegment(r, s, read, level, index)
+	}
 	if s.src.reviewed != nil {
 		return v.rangeSegment(r, s, read, level, index)
 	}
@@ -367,13 +376,17 @@ func (v vodRoutes) segment(r *api.Request, s *vodSession, read *vodRead, level v
 			}
 		}
 	}
-	return v.derived(r, s, read, key, "ts", "video/mp2t", derived)
+	return v.derived(r, s.src, read, key, "ts", "video/mp2t", derived)
 }
 
 func (v vodRoutes) embeddedSubtitle(r *api.Request, s *vodSession, read *vodRead, digits string) (api.Response, error) {
 	index, ok := jsSafeInteger(digits)
 	if !ok {
 		return api.Response{}, api.Fail(404, "This subtitle format requires a different renderer.")
+	}
+	if s.parts != nil {
+		defer read.done()
+		return v.partSubtitles(r, s, read, int(index))
 	}
 	for _, track := range s.dto.subtitles {
 		record := track.(*jsjson.Object)
@@ -389,7 +402,7 @@ func (v vodRoutes) embeddedSubtitle(r *api.Request, s *vodSession, read *vodRead
 				defer read.done()
 				return v.rangeEmbeddedSubtitle(r, s, read, key, args)
 			}
-			return v.derived(r, s, read, key, "vtt", "text/vtt; charset=utf-8", vodDerived{estimate: vod.SubtitleEstimate, tokens: args})
+			return v.derived(r, s.src, read, key, "vtt", "text/vtt; charset=utf-8", vodDerived{estimate: vod.SubtitleEstimate, tokens: args})
 		}
 	}
 	return api.Response{}, api.Fail(404, "This subtitle format requires a different renderer.")
@@ -403,7 +416,7 @@ type vodDerived struct {
 	verify   func(context.Context, *mediaproc.Slot, *os.File) error
 }
 
-func (v vodRoutes) derived(r *api.Request, s *vodSession, read *vodRead, key, extension, contentType string, work vodDerived) (api.Response, error) {
+func (v vodRoutes) derived(r *api.Request, ref sourceRef, read *vodRead, key, extension, contentType string, work vodDerived) (api.Response, error) {
 	ctx, cancel := context.WithCancel(r.Context())
 	forget := context.AfterFunc(read.ctx, cancel)
 	finish := func() {
@@ -411,7 +424,7 @@ func (v vodRoutes) derived(r *api.Request, s *vodSession, read *vodRead, key, ex
 		cancel()
 	}
 	current := func() error { return v.currentResource(r, read) }
-	handle, err := v.cachedVOD(ctx, s.src, key, extension, work, current)
+	handle, err := v.cachedVOD(ctx, ref, key, extension, work, current)
 	if err != nil {
 		finish()
 		return api.Response{}, err

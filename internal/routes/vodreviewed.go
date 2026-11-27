@@ -251,23 +251,32 @@ func (v vodRoutes) rangeDTO(r *api.Request, s *vodSession) (*jsjson.Object, erro
 	return details, err
 }
 
-func (v vodRoutes) issueRangeGrant(r *api.Request, s *vodSession) (string, error) {
+func (v vodRoutes) issueReviewedGrant(r *api.Request, s *vodSession) (string, error) {
 	var random [24]byte
 	_, _ = rand.Read(random[:])
 	token := hex.EncodeToString(random[:])
 	now := r.Now()
+	name := "episode_segment_grants"
+	if s.parts != nil {
+		name = "episode_part_grants"
+	}
 	err := r.Write(func(w *api.Writing) error {
-		if err := v.checkSessionRows(&w.Scope, s.src, s.target); err != nil {
+		if err := v.checkCurrentSessionRows(&w.Scope, s); err != nil {
 			return err
 		}
 		if err := s.owner.claim.Check(&w.Scope); err != nil {
 			return err
 		}
-		if _, err := w.Exec("DELETE FROM episode_segment_grants WHERE expires_at<?", now); err != nil {
+		if _, err := w.Exec("DELETE FROM "+name+" WHERE expires_at<?", now); err != nil {
 			return err
 		}
-		if _, err := w.Exec(`DELETE FROM episode_segment_grants WHERE profile_id=? AND token_hash NOT IN
-			(SELECT token_hash FROM episode_segment_grants WHERE profile_id=? ORDER BY created_at DESC,rowid DESC LIMIT 63)`, w.Profile.ID, w.Profile.ID); err != nil {
+		if _, err := w.Exec("DELETE FROM "+name+` WHERE profile_id=? AND token_hash NOT IN
+			(SELECT token_hash FROM `+name+` WHERE profile_id=? ORDER BY created_at DESC,rowid DESC LIMIT 63)`, w.Profile.ID, w.Profile.ID); err != nil {
+			return err
+		}
+		if s.parts != nil {
+			_, err := w.Exec(`INSERT INTO episode_part_grants (token_hash,profile_id,device,set_id,title_id,item_id,timeline_digest,created_at,expires_at)
+				VALUES (?,?,?,?,?,?,?,?,?)`, api.Digest(token), w.Profile.ID, w.Device, s.parts.id, s.parts.title, s.parts.episode, s.parts.digest, now, now+reviewedGrantTTL)
 			return err
 		}
 		_, err := w.Exec(`INSERT INTO episode_segment_grants (token_hash,profile_id,device,segment_id,file_id,title_id,item_id,timeline_digest,created_at,expires_at)
