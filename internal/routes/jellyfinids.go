@@ -169,28 +169,49 @@ func (ids *jellyfinAliases) loadTitleIDs(s *api.Scope, titles []media.Row) error
 }
 
 func (ids *jellyfinAliases) flush(r *api.Request, device, profile string) error {
-	for batch := range slices.Chunk(ids.pending, 128) {
-		err := r.WriteOpen(func(s *api.Session) error {
-			identity, err := jellyfinDeviceScope(s, device)
-			if err != nil {
-				return err
-			}
-			if identity.scope.Profile.ID != profile {
-				return api.Fail(401, jellyfinInvalidSession)
-			}
-			args := make([]any, 0, len(batch)*3)
-			for _, alias := range batch {
-				args = append(args, alias.id, alias.ref.kind, alias.ref.native)
-			}
-			values := strings.TrimSuffix(strings.Repeat("(?,?,?),", len(batch)), ",")
-			_, err = s.Exec("INSERT OR IGNORE INTO jellyfin_compat_aliases (alias,kind,native_id) VALUES "+values, args...)
-			return err
-		})
+	if len(ids.pending) == 0 {
+		return nil
+	}
+	batch, err := ids.encodePending()
+	if err != nil {
+		return err
+	}
+	return r.WriteOpen(func(s *api.Session) error {
+		identity, err := jellyfinDeviceScope(s, device)
 		if err != nil {
 			return err
 		}
+		if identity.scope.Profile.ID != profile {
+			return api.Fail(401, jellyfinInvalidSession)
+		}
+		return insertJellyfinAliases(s, batch)
+	})
+}
+
+func (ids *jellyfinAliases) encodePending() (string, error) {
+	batch := make([][3]string, len(ids.pending))
+	for i, alias := range ids.pending {
+		batch[i] = [3]string{alias.id, alias.ref.kind, alias.ref.native}
 	}
-	return nil
+	data, err := jsjson.Marshal(batch)
+	return string(data), err
+}
+
+func (ids *jellyfinAliases) insertPending(s *api.Session) error {
+	if len(ids.pending) == 0 {
+		return nil
+	}
+	batch, err := ids.encodePending()
+	if err != nil {
+		return err
+	}
+	return insertJellyfinAliases(s, batch)
+}
+
+func insertJellyfinAliases(s *api.Session, batch string) error {
+	_, err := s.Exec(`INSERT OR IGNORE INTO jellyfin_compat_aliases (alias,kind,native_id)
+		SELECT value->>0,value->>1,value->>2 FROM json_each(?)`, batch)
+	return err
 }
 
 func (ids *jellyfinAliases) resolve(s *api.Scope, value string, kinds ...string) (jellyfinRef, error) {

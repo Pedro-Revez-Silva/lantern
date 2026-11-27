@@ -92,7 +92,7 @@ func jellyfinDeviceScope(s *api.Session, device string) (jellyfinIdentity, error
 		return jellyfinIdentity{}, err
 	}
 	if scope.Profile.AccountID != row.accountID {
-		return jellyfinIdentity{}, api.ErrUnproven
+		return jellyfinIdentity{}, api.Fail(401, jellyfinInvalidSession)
 	}
 	return jellyfinIdentity{scope: scope, device: row}, nil
 }
@@ -132,39 +132,64 @@ func (h jellyfinRoutes) authenticated(c *jellyfinCall) (jellyfinResponse, error)
 	if !c.hasNativeRead() {
 		return jellyfinResponse{}, api.ErrUnproven
 	}
+	return c.authenticatedRead(c.hasCatalogueRead(),
+		func(s *api.Session) (jellyfinIdentity, error) { return jellyfinAuthenticate(s, c.token()) },
+		func(identity jellyfinIdentity) (jellyfinResponse, error) {
+			if err := c.requireRequestUser(identity.scope); err != nil {
+				return jellyfinResponse{}, err
+			}
+			return h.readAuthenticated(c, identity)
+		})
+}
+
+func (c *jellyfinCall) authenticatedRead(
+	content bool,
+	identify func(*api.Session) (jellyfinIdentity, error),
+	render func(jellyfinIdentity) (jellyfinResponse, error),
+) (jellyfinResponse, error) {
 	var answer jellyfinResponse
 	var device, profile string
-	var protectEpisodeScope bool
+	var refresh bool
 	c.aliases = newJellyfinAliases(c.config)
 	err := c.request.ReadOpen(func(s *api.Session) error {
-		identity, err := jellyfinAuthenticate(s, c.token())
+		identity, err := identify(s)
 		if err != nil {
+			if errors.Is(err, api.ErrUnproven) {
+				return api.Busy()
+			}
 			return err
 		}
-		protectEpisodeScope, err = c.protectEpisodeScope(identity.scope)
-		if err != nil {
-			return err
-		}
-		if identity.needsAuthRefresh(s.Now()) && !protectEpisodeScope {
-			return api.ErrUnproven
+		scope := identity.scope
+		privateContent := false
+		if content {
+			restricted, _, err := scope.LibraryAccess()
+			if err != nil {
+				return err
+			}
+			privateContent = restricted || scope.Profile.AgeLimit != nil
 		}
 		c.deviceKey = identity.device.key
-		device, profile = identity.scope.Device, identity.scope.Profile.ID
-		if err := c.requireRequestUser(identity.scope); err != nil {
+		device, profile = scope.Device, scope.Profile.ID
+		answer, err = render(identity)
+		if errors.Is(err, api.ErrUnproven) && content && (privateContent || !c.visibleTarget) {
+			return api.Busy()
+		}
+		if err != nil {
 			return err
 		}
-		answer, err = h.readAuthenticated(c, identity)
-		return err
+		refresh = !content && identity.needsAuthRefresh(s.Now())
+		return nil
 	})
-	if protectEpisodeScope && errors.Is(err, api.ErrUnproven) {
-		return jellyfinResponse{}, api.Busy()
+	if err != nil {
+		return jellyfinResponse{}, err
 	}
-	if !errors.Is(err, api.ErrUnproven) {
-		if writeErr := c.aliases.flush(c.request, device, profile); writeErr != nil {
-			return jellyfinResponse{}, writeErr
-		}
+	if err := answer.encode(); err != nil {
+		return jellyfinResponse{}, err
 	}
-	return answer, err
+	if refresh {
+		return jellyfinResponse{}, api.ErrUnproven
+	}
+	return answer, c.aliases.flush(c.request, device, profile)
 }
 
 func (c *jellyfinCall) hasNativeRead() bool {

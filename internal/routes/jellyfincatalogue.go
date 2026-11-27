@@ -39,42 +39,6 @@ func (c *jellyfinCall) hasCatalogueRead() bool {
 		jellyfinResumePath.MatchString(c.path) || c.path == "shows/nextup"
 }
 
-func (c *jellyfinCall) protectEpisodeScope(s *api.Scope) (bool, error) {
-	var ids []string
-	if jellyfinItemList.MatchString(c.path) {
-		ids = c.query.list("ids")
-		if len(ids) > 200 {
-			return false, nil
-		}
-	} else if path := jellyfinItemDetail.FindStringSubmatch(c.path); path != nil {
-		ids = []string{path[1]}
-	}
-	if len(ids) == 0 {
-		return false, nil
-	}
-	restricted, _, err := s.LibraryAccess()
-	if err != nil || !restricted {
-		return false, err
-	}
-	for _, id := range ids {
-		ref, err := c.aliases.resolve(s, id, "library", "movie", "series", "season", "episode", "view", "playlist", "collection")
-		if err != nil {
-			return true, err
-		}
-		if ref.kind != "episode" {
-			continue
-		}
-		if _, err := jellyfinEpisodeTitle(s, ref.native); err != nil {
-			var known *api.Error
-			if errors.As(err, &known) && known.Status == 404 {
-				return true, nil
-			}
-			return true, err
-		}
-	}
-	return false, nil
-}
-
 func jellyfinPage(items []any, total int64, start float64) map[string]any {
 	if items == nil {
 		items = []any{}
@@ -428,7 +392,7 @@ func (h jellyfinRoutes) titleListing(c *jellyfinCall, s *api.Scope, library stri
 	if err := s.QueryRow("SELECT COUNT(*) FROM titles t WHERE "+clause, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	order, orderArgs := jellyfinSort(q, s.Profile.ID)
+	order, orderArgs := jellyfinSort(q, s.Profile.ID, fileScope, fileArgs)
 	var rows []media.Row
 	if page.limit > 0 {
 		if page.start != math.Trunc(page.start) {
@@ -461,6 +425,14 @@ func (h jellyfinRoutes) titleListing(c *jellyfinCall, s *api.Scope, library stri
 	return items, total, err
 }
 
+func jellyfinScopedProgress(fileScope string) string {
+	if fileScope == "1" {
+		return "1"
+	}
+	return `(p.item_id=t.id OR EXISTS (SELECT 1 FROM files f WHERE f.title_id=t.id
+		AND f.episode_id=p.item_id AND f.present=1 AND ` + fileScope + "))"
+}
+
 func jellyfinFilters(q jellyfinQuery, profile, fileScope string, fileArgs []any, where []string, args []any) ([]string, []any) {
 	add := func(clause string, values ...any) {
 		where = append(where, clause)
@@ -484,7 +456,8 @@ func jellyfinFilters(q jellyfinQuery, profile, fileScope string, fileArgs []any,
 		add("NOT "+played, append(append([]any{profile}, fileArgs...), profile)...)
 	}
 	if slices.Contains(filters, "isresumable") {
-		add("EXISTS (SELECT 1 FROM progress p WHERE p.profile_id=? AND p.title_id=t.id AND p.completed=0 AND p.position>0)", profile)
+		add(`EXISTS (SELECT 1 FROM progress p WHERE p.profile_id=? AND p.title_id=t.id AND p.completed=0 AND p.position>0 AND `+jellyfinScopedProgress(fileScope)+")",
+			append([]any{profile}, fileArgs...)...)
 	}
 	var years []any
 	for _, value := range q.list("years") {
@@ -501,7 +474,7 @@ func jellyfinFilters(q jellyfinQuery, profile, fileScope string, fileArgs []any,
 	return where, args
 }
 
-func jellyfinSort(q jellyfinQuery, profile string) (string, []any) {
+func jellyfinSort(q jellyfinQuery, profile, fileScope string, fileArgs []any) (string, []any) {
 	fields, directions := q.lowerList("sortBy"), q.lowerList("sortOrder")
 	var order []string
 	var args []any
@@ -515,8 +488,9 @@ func jellyfinSort(q jellyfinQuery, profile string) (string, []any) {
 		case "runtime":
 			column = "t.duration"
 		case "dateplayed":
-			column = "(SELECT MAX(p.activity_order) FROM progress p WHERE p.profile_id=? AND p.title_id=t.id)"
+			column = "(SELECT MAX(p.activity_order) FROM progress p WHERE p.profile_id=? AND p.title_id=t.id AND " + jellyfinScopedProgress(fileScope) + ")"
 			args = append(args, profile)
+			args = append(args, fileArgs...)
 		case "random":
 			column = "RANDOM()"
 		}

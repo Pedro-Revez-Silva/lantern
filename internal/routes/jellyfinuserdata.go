@@ -6,6 +6,7 @@ import (
 	"regexp"
 
 	"lantern/internal/api"
+	"lantern/internal/media"
 )
 
 var jellyfinFavoritePath = regexp.MustCompile(`^(?:userfavoriteitems|users/[^/]+/favoriteitems)/([^/]+)$`)
@@ -23,9 +24,6 @@ func (h jellyfinRoutes) writeFavorite(c *jellyfinCall, id string) (jellyfinRespo
 		if err != nil {
 			return err
 		}
-		if identity.needsAuthRefresh(s.Now()) {
-			return api.ErrUnproven
-		}
 		scope = identity.scope
 		c.aliases = newJellyfinAliases(c.config)
 		c.deviceKey = identity.device.key
@@ -39,18 +37,24 @@ func (h jellyfinRoutes) writeFavorite(c *jellyfinCall, id string) (jellyfinRespo
 		if ref.kind != "movie" && ref.kind != "series" {
 			return api.Fail(400, "Lantern favourites apply to movies and series only.")
 		}
+		if _, err := h.itemFor(c, scope, ref); err != nil {
+			return err
+		}
 		if exists, err := jellyfinTableExists(scope, "taste_choice_events"); err != nil {
 			return err
 		} else if !exists {
-			return api.ErrUnproven
+			return api.Busy()
 		}
-		_, err = h.itemFor(c, scope, ref)
-		return err
+		return nil
 	})
+	if errors.Is(err, api.ErrUnproven) {
+		return jellyfinResponse{}, api.Busy()
+	}
 	if err != nil {
 		return jellyfinResponse{}, err
 	}
 	hadProfile := scope.Profile.ID
+	var answer jellyfinResponse
 	err = r.WriteOpen(func(s *api.Session) error {
 		identity, err := jellyfinAuthenticate(s, token)
 		if err != nil {
@@ -77,7 +81,7 @@ func (h jellyfinRoutes) writeFavorite(c *jellyfinCall, id string) (jellyfinRespo
 		if _, err := w.TitleRow(ref.native); err != nil {
 			return err
 		}
-		return applyTaste(w, ref.native, func(taste personalTaste) string {
+		if err := applyTaste(w, ref.native, func(taste personalTaste) string {
 			if value {
 				return "like"
 			}
@@ -92,38 +96,38 @@ func (h jellyfinRoutes) writeFavorite(c *jellyfinCall, id string) (jellyfinRespo
 			default:
 				return "none"
 			}
-		})
-	})
-	if err != nil {
-		return jellyfinResponse{}, err
-	}
-	var data any
-	c.aliases = newJellyfinAliases(c.config)
-	err = r.ReadOpen(func(s *api.Session) error {
-		identity, err := jellyfinAuthenticate(s, token)
+		}); err != nil {
+			return err
+		}
+		id, err := c.aliases.id(&w.Scope, ref.kind, ref.native)
 		if err != nil {
 			return err
 		}
-		if identity.scope.Profile.ID != hadProfile {
-			return api.Fail(401, jellyfinInvalidSession)
+		var states map[string]media.Row
+		if ref.kind == "movie" {
+			states, err = jellyfinProgress(&w.Scope, []string{ref.native})
+			if err != nil {
+				return err
+			}
 		}
-		c.deviceKey = identity.device.key
-		item, err := h.itemFor(c, identity.scope, ref)
-		if err == nil {
-			data = item.(jellyfinRow)["UserData"]
+		favorites, err := jellyfinFavorites(&w.Scope, []string{ref.native})
+		if err != nil {
+			return err
 		}
-		return err
+		data, err := jellyfinUserData(id, states[ref.native], favorites[ref.native])
+		if err != nil {
+			return err
+		}
+		answer = jellyfinJSON(data)
+		if err := answer.encode(); err != nil {
+			return err
+		}
+		return c.aliases.insertPending(s)
 	})
 	if errors.Is(err, api.ErrUnproven) {
 		return jellyfinResponse{}, api.Busy()
 	}
-	if err != nil {
-		return jellyfinResponse{}, err
-	}
-	if err := c.aliases.flush(r, scope.Device, hadProfile); err != nil {
-		return jellyfinResponse{}, err
-	}
-	return jellyfinJSON(data), nil
+	return answer, err
 }
 
 func (c *jellyfinCall) favoriteMutation() string {

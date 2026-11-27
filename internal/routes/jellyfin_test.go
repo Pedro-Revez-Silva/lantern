@@ -134,6 +134,90 @@ func TestJellyfinNamedSelectionAndVerifiedOrigin(t *testing.T) {
 	}
 }
 
+func TestJellyfinScopedContentDoesNotHandBackOnStaleOrRenewingSessions(t *testing.T) {
+	f := newCompatFixture(t)
+	storetest.Exec(t, f.db, `INSERT INTO library_access_scopes(subject,subject_id,libraries,origin,revision,updated_at)
+		VALUES ('profile','viewer','["kids"]','native',1,1)`)
+	storetest.Exec(t, f.db, "INSERT INTO titles(id,name,kind,age_rating) VALUES ('show','Mixed series','series',10)")
+	storetest.Exec(t, f.db, "INSERT INTO episodes VALUES ('visible','show',1,1,'Visible'),('hidden','show',1,2,'Hidden')")
+	storetest.Exec(t, f.db, `INSERT INTO files(id,title_id,episode_id,path,mime,library_id) VALUES
+		('safe','show','visible','/fixture/safe','video/mp4','kids'),
+		('blocked','show','hidden','/fixture/blocked','video/mp4','movies')`)
+	storetest.Exec(t, f.db, `INSERT INTO progress(profile_id,item_id,title_id,position,duration,completed,activity_order,updated_at)
+		VALUES ('viewer','hidden','show',3,10,0,2,'2026-11-26 15:30:00')`)
+	hidden := jellyfinTestAlias(t, f, "episode", "hidden")
+	blocked := jellyfinTestAlias(t, f, "media-source", "blocked")
+	user := jellyfinTestAlias(t, f, "user", "viewer")
+	unknownVersion := jellyfinTestAlias(t, f, "media-version", "parts:unknown")
+	for _, session := range []struct {
+		kind         string
+		seen, expiry int64
+	}{
+		{"session", now, now + sessionDuration},
+		{"session", 0, now + sessionDuration},
+		{"api-key", now, now + 1000},
+	} {
+		storetest.Exec(t, f.db, "UPDATE jellyfin_compat_devices SET kind=?,last_seen_at=?", session.kind, session.seen)
+		storetest.Exec(t, f.db, "UPDATE devices SET expires_at=?", session.expiry)
+		storetest.Exec(t, f.db, "UPDATE account_sessions SET expires_at=?", session.expiry)
+		for _, path := range []string{
+			"/Items/" + hidden, "/Jellyfin/Users/" + user + "/Items/" + hidden,
+			"/Items/" + hidden + "/Intros", "/Items/" + hidden + "/LocalTrailers",
+			"/Items/" + hidden + "/SpecialFeatures", "/MediaSegments/" + hidden,
+			"/Items/" + hidden + "/Images/Primary", "/Items/" + blocked,
+		} {
+			if got := f.send("GET", path, jellyfinTestToken, ""); got.Code != 404 {
+				t.Fatalf("%s (%+v) status %d: %s", path, session, got.Code, got.Body.String())
+			}
+		}
+		for _, path := range []string{
+			"/Items?Ids=" + hidden, "/Items?Recursive=true&Filters=IsResumable",
+			"/UserItems/Resume", "/Shows/NextUp",
+		} {
+			got := f.send("GET", path, jellyfinTestToken, "")
+			if got.Code != 200 || !strings.Contains(got.Body.String(), `"TotalRecordCount":0`) {
+				t.Fatalf("%s (%+v) status %d: %s", path, session, got.Code, got.Body.String())
+			}
+		}
+		if got := f.send("GET", "/Items/"+unknownVersion, jellyfinTestToken, ""); got.Code != 503 {
+			t.Fatalf("unproven version: %d %s", got.Code, got.Body.String())
+		}
+	}
+}
+
+func TestJellyfinRefusalsAndRenderingFailuresLeaveIdentityUnchanged(t *testing.T) {
+	f := newCompatFixture(t)
+	token := api.Digest(jellyfinTestToken)
+	storetest.Exec(t, f.db, "UPDATE profiles SET preferences='null' WHERE id='viewer'")
+	storetest.Exec(t, f.db, "UPDATE jellyfin_compat_devices SET last_seen_at=0")
+	storetest.Exec(t, f.db, "UPDATE account_sessions SET last_seen_at=0")
+	for _, call := range []struct {
+		method, path, body string
+		status             int
+	}{
+		{"GET", "/System/Info?UserId=" + strings.Repeat("f", 32), "", 403},
+		{"GET", "/Users/Me", "", 500},
+		{"POST", "/Users/AuthenticateByName", `{"Username":"home","Pw":"invented jellyfin password"}`, 500},
+	} {
+		got := f.send(call.method, call.path, jellyfinTestToken, call.body)
+		if got.Code != call.status {
+			t.Fatalf("%s status %d: %s", call.path, got.Code, got.Body.String())
+		}
+	}
+	for _, statement := range []string{
+		"SELECT COUNT(*)=1 FROM devices WHERE token='" + token + "'",
+		"SELECT COUNT(*)=1 AND MAX(last_seen_at)=0 FROM jellyfin_compat_devices",
+		"SELECT COUNT(*)=1 AND MAX(last_seen_at)=0 FROM account_sessions",
+		"SELECT COUNT(*)=0 FROM jellyfin_compat_aliases",
+		"SELECT COUNT(*)=0 FROM identity_events",
+	} {
+		var ok bool
+		if err := f.db.QueryRow(statement).Scan(&ok); err != nil || !ok {
+			t.Fatalf("identity changed: %s: %v %v", statement, ok, err)
+		}
+	}
+}
+
 func TestJellyfinDoesNotTakeOverExistingLoginBucketsWhenTablesAppear(t *testing.T) {
 	f := newCompatFixture(t)
 	storetest.Exec(t, f.db, "ALTER TABLE jellyfin_compat_aliases RENAME TO pending_aliases")

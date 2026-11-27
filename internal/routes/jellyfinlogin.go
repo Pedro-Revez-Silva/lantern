@@ -119,6 +119,8 @@ func (h jellyfinRoutes) login(c *jellyfinCall) (jellyfinResponse, error) {
 	client := c.client()
 	token := randomHex(16)
 	device := api.Digest(token)
+	c.aliases = newJellyfinAliases(c.config)
+	var answer jellyfinResponse
 	err = r.WriteOpen(func(s *api.Session) error {
 		if err := jellyfinCheckCredential(s, account); err != nil {
 			return err
@@ -130,21 +132,14 @@ func (h jellyfinRoutes) login(c *jellyfinCall) (jellyfinResponse, error) {
 		if client.id == "" {
 			return api.Fail(400, "The client did not identify its device.")
 		}
-		return jellyfinIssueDevice(s, device, account.id, profile, client)
-	})
-	if err != nil {
-		return jellyfinResponse{}, err
-	}
-	c.aliases = newJellyfinAliases(c.config)
-	var answer jellyfinRow
-	var profile string
-	err = r.ReadOpen(func(s *api.Session) error {
+		if err := jellyfinIssueDevice(s, device, account.id, profile, client); err != nil {
+			return err
+		}
 		identity, err := jellyfinDeviceScope(s, device)
 		if err != nil {
 			return err
 		}
 		scope := identity.scope
-		profile = scope.Profile.ID
 		user, err := c.userDTO(scope, scope.Profile, r.Now())
 		if err != nil {
 			return err
@@ -153,19 +148,16 @@ func (h jellyfinRoutes) login(c *jellyfinCall) (jellyfinResponse, error) {
 		if err != nil {
 			return err
 		}
-		answer = jellyfinRow{"User": user, "SessionInfo": session, "AccessToken": token, "ServerId": c.config.id}
-		return nil
+		answer = jellyfinJSON(jellyfinRow{"User": user, "SessionInfo": session, "AccessToken": token, "ServerId": c.config.id})
+		if err := answer.encode(); err != nil {
+			return err
+		}
+		return c.aliases.insertPending(s)
 	})
 	if errors.Is(err, api.ErrUnproven) {
 		return jellyfinResponse{}, api.Busy()
 	}
-	if err != nil {
-		return jellyfinResponse{}, err
-	}
-	if err := c.aliases.flush(r, device, profile); err != nil {
-		return jellyfinResponse{}, err
-	}
-	return jellyfinJSON(answer), nil
+	return answer, err
 }
 
 func jellyfinLookupAccount(r *api.Request, handle, key string) (storedAccount, error) {

@@ -30,72 +30,52 @@ func (c *jellyfinCall) image(match []string) (jellyfinResponse, error) {
 	default:
 		return jellyfinResponse{}, api.Fail(404, jellyfinImageNotFound)
 	}
-	var answer jellyfinResponse
-	var device, profile string
-	c.aliases = newJellyfinAliases(c.config)
-	err := c.request.ReadOpen(func(s *api.Session) error {
-		tag := c.query.text("tag")
-		identity, err := c.imageIdentity(s, tag)
-		if err != nil {
-			return err
-		}
-		scope := identity.scope
-		device, profile = scope.Device, scope.Profile.ID
-		c.deviceKey = identity.device.key
-		ref, err := c.requireRef(scope, match[1], "movie", "series", "episode", "person")
-		if err != nil {
-			return err
-		}
-		if c.token() != "" && identity.needsAuthRefresh(s.Now()) {
-			if ref.kind == "episode" {
-				if _, err := jellyfinEpisodeTitle(scope, ref.native); err != nil {
-					return err
+	tag := c.query.text("tag")
+	return c.authenticatedRead(true,
+		func(s *api.Session) (jellyfinIdentity, error) { return c.imageIdentity(s, tag) },
+		func(identity jellyfinIdentity) (jellyfinResponse, error) {
+			scope := identity.scope
+			ref, err := c.requireRef(scope, match[1], "movie", "series", "episode", "person")
+			if err != nil {
+				return jellyfinResponse{}, err
+			}
+			var art jellyfinArtwork
+			if ref.kind == "episode" || ref.kind == "person" {
+				if slot != "poster" {
+					return jellyfinResponse{}, api.Fail(404, jellyfinImageNotFound)
+				}
+				if ref.kind == "person" {
+					art, err = jellyfinPersonArtwork(scope, ref.native)
+					slot = "person"
+				} else {
+					art, err = c.episodeArtwork(scope, ref.native)
+					slot = "still"
+				}
+			} else {
+				art, err = jellyfinOwnedArtwork(scope, ref.native, slot)
+			}
+			if err != nil {
+				return jellyfinResponse{}, err
+			}
+			if tag != "" {
+				id, err := c.aliases.id(scope, ref.kind, ref.native)
+				if err != nil {
+					return jellyfinResponse{}, err
+				}
+				sha := art.sha
+				if slot == "still" || slot == "person" {
+					sha = jellyfinClip(sha, 32)
+				}
+				expected, err := c.imageTag(scope, id, slot, sha)
+				if err != nil {
+					return jellyfinResponse{}, err
+				}
+				if subtle.ConstantTimeCompare([]byte(tag), []byte(expected)) != 1 {
+					return jellyfinResponse{}, api.Fail(404, jellyfinImageNotFound)
 				}
 			}
-			return api.ErrUnproven
-		}
-		var art jellyfinArtwork
-		if ref.kind == "episode" || ref.kind == "person" {
-			if slot != "poster" {
-				return api.Fail(404, jellyfinImageNotFound)
-			}
-			if ref.kind == "person" {
-				art, err = jellyfinPersonArtwork(scope, ref.native)
-				slot = "person"
-			} else {
-				art, err = c.episodeArtwork(scope, ref.native)
-				slot = "still"
-			}
-		} else {
-			art, err = jellyfinOwnedArtwork(scope, ref.native, slot)
-		}
-		if err != nil {
-			return err
-		}
-		if tag != "" {
-			id, err := c.aliases.id(scope, ref.kind, ref.native)
-			if err != nil {
-				return err
-			}
-			sha := art.sha
-			if slot == "still" || slot == "person" {
-				sha = jellyfinClip(sha, 32)
-			}
-			expected, err := c.imageTag(scope, id, slot, sha)
-			if err != nil {
-				return err
-			}
-			if subtle.ConstantTimeCompare([]byte(tag), []byte(expected)) != 1 {
-				return api.Fail(404, jellyfinImageNotFound)
-			}
-		}
-		answer = c.imageResponse(art)
-		return nil
-	})
-	if err == nil {
-		err = c.aliases.flush(c.request, device, profile)
-	}
-	return answer, err
+			return c.imageResponse(art), nil
+		})
 }
 
 func (c *jellyfinCall) imageIdentity(s *api.Session, tag string) (jellyfinIdentity, error) {

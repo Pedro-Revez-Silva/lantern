@@ -1,8 +1,10 @@
 package routes
 
 import (
+	"bytes"
 	"database/sql"
 	"errors"
+	"io"
 	"regexp"
 	"strings"
 
@@ -61,23 +63,19 @@ func (c *jellyfinCall) writeDevice() (jellyfinResponse, error) {
 	prefs := jellyfinPreferencePath.MatchString(c.path)
 	c.aliases = newJellyfinAliases(c.config)
 	var identity jellyfinIdentity
+	var needsSchema bool
 	err := r.ReadOpen(func(s *api.Session) error {
 		current, err := jellyfinAuthenticate(s, token)
 		if err != nil {
 			return err
 		}
 		identity = current
-		if identity.needsAuthRefresh(s.Now()) {
-			return api.ErrUnproven
-		}
 		if err := c.requireRequestUser(identity.scope); err != nil {
 			return err
 		}
 		if prefs {
 			exists, err := jellyfinTableExists(identity.scope, "jellyfin_compat_display_preferences")
-			if err == nil && !exists {
-				err = api.ErrUnproven
-			}
+			needsSchema = !exists
 			return err
 		}
 		return nil
@@ -86,11 +84,19 @@ func (c *jellyfinCall) writeDevice() (jellyfinResponse, error) {
 		return jellyfinResponse{}, err
 	}
 	body := jsjson.NewObject()
+	var raw []byte
 	if prefs || strings.HasSuffix(c.path, "/full") {
-		body, _, err = jellyfinReadBody(r)
+		body, raw, err = jellyfinReadBody(r)
 		if err != nil {
 			return jellyfinResponse{}, err
 		}
+	}
+	if needsSchema {
+		if _, err := c.encodePreferences(identity, body); err != nil {
+			return jellyfinResponse{}, err
+		}
+		r.HTTP.Body = io.NopCloser(bytes.NewReader(raw))
+		return jellyfinResponse{}, api.ErrUnproven
 	}
 	var encoded []byte
 	if !prefs {
@@ -113,17 +119,18 @@ func (c *jellyfinCall) writeDevice() (jellyfinResponse, error) {
 		}
 		if !prefs {
 			_, err := s.Exec("UPDATE jellyfin_compat_devices SET capabilities=? WHERE device_token=?", string(encoded), current.scope.Device)
+			if err != nil {
+				return err
+			}
+		} else if err := c.savePreferences(s, current, body); err != nil {
 			return err
 		}
-		return c.savePreferences(s, current, body)
+		return c.aliases.insertPending(s)
 	})
 	if errors.Is(err, api.ErrUnproven) {
 		return jellyfinResponse{}, api.Busy()
 	}
-	if err != nil {
-		return jellyfinResponse{}, err
-	}
-	return jellyfinEmpty(), c.aliases.flush(r, identity.scope.Device, identity.scope.Profile.ID)
+	return jellyfinEmpty(), err
 }
 
 func (c *jellyfinCall) capabilities(body *jsjson.Object) ([]byte, error) {
@@ -194,17 +201,25 @@ func jellyfinDeviceProfile(value any) (*jsjson.Object, error) {
 	return profile, nil
 }
 
-func (c *jellyfinCall) savePreferences(s *api.Session, identity jellyfinIdentity, body *jsjson.Object) error {
-	id, client := c.parts[1], c.preferenceClient(identity.device.client)
-	body.Set("Id", id)
-	body.Set("Client", client)
+func (c *jellyfinCall) encodePreferences(identity jellyfinIdentity, body *jsjson.Object) ([]byte, error) {
+	body.Set("Id", c.parts[1])
+	body.Set("Client", c.preferenceClient(identity.device.client))
 	encoded, err := jsjson.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	if jsstring.Length(string(encoded)) > 65536 {
+		return nil, api.Fail(413, api.MessageTooLarge)
+	}
+	return encoded, nil
+}
+
+func (c *jellyfinCall) savePreferences(s *api.Session, identity jellyfinIdentity, body *jsjson.Object) error {
+	encoded, err := c.encodePreferences(identity, body)
 	if err != nil {
 		return err
 	}
-	if jsstring.Length(string(encoded)) > 65536 {
-		return api.Fail(413, api.MessageTooLarge)
-	}
+	id, client := c.parts[1], c.preferenceClient(identity.device.client)
 	_, err = s.Exec(`INSERT INTO jellyfin_compat_display_preferences (profile_id,preference_id,client,value,updated_at)
 		VALUES (?,?,?,?,?) ON CONFLICT(profile_id,preference_id,client) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`,
 		identity.scope.Profile.ID, jellyfinClip(id, 100), jellyfinClip(client, 100), string(encoded), s.Now())

@@ -256,6 +256,18 @@ func jellyfinProblem(err error) jellyfinResponse {
 	return response
 }
 
+func (response *jellyfinResponse) encode() error {
+	if response.body == nil {
+		return nil
+	}
+	raw, err := jsjson.Marshal(jellyfinWireValue(response.body))
+	if err != nil {
+		return err
+	}
+	response.raw, response.body = raw, nil
+	return nil
+}
+
 func (response jellyfinResponse) serve(w http.ResponseWriter, r *http.Request) {
 	raw := response.raw
 	if response.body != nil && r.Method != http.MethodHead {
@@ -315,18 +327,19 @@ func jellyfinWireValue(value any) any {
 }
 
 type jellyfinCall struct {
-	request      *api.Request
-	config       jellyfinConfig
-	query        jellyfinQuery
-	method       string
-	base         string
-	parts        []string
-	path         string
-	aliases      *jellyfinAliases
-	deviceKey    string
-	signingKey   string
-	mediaOptions media.Options
-	episodeFacts map[jellyfinEpisodeSeason]map[string]jellyfinEpisodeFact
+	request       *api.Request
+	config        jellyfinConfig
+	query         jellyfinQuery
+	method        string
+	base          string
+	parts         []string
+	path          string
+	aliases       *jellyfinAliases
+	deviceKey     string
+	signingKey    string
+	mediaOptions  media.Options
+	episodeFacts  map[jellyfinEpisodeSeason]map[string]jellyfinEpisodeFact
+	visibleTarget bool
 }
 
 func (h jellyfinRoutes) claim(r *api.Request) (http.Handler, bool) {

@@ -399,6 +399,12 @@ func (h jellyfinRoutes) itemDetail(c *jellyfinCall, s *api.Scope, value string) 
 		if other, err := c.aliases.resolve(s, value, "media-source", "media-version"); err != nil {
 			return nil, err
 		} else if other.kind != "" {
+			if other.kind == "media-source" {
+				if err := jellyfinVisibleMediaSource(s, other.native); err != nil {
+					return nil, err
+				}
+				c.visibleTarget = true
+			}
 			return nil, api.ErrUnproven
 		}
 		return nil, api.Fail(404, "Item not found.")
@@ -414,6 +420,7 @@ func (h jellyfinRoutes) itemDetail(c *jellyfinCall, s *api.Scope, value string) 
 	if err != nil {
 		return nil, err
 	}
+	c.visibleTarget = true
 	fields := c.query.lowerList("fields")
 	if (ref.kind == "movie" || ref.kind == "episode") && (len(fields) == 0 || slices.Contains(fields, "mediasources")) {
 		if err := c.addMediaSources(s, item.(jellyfinRow), ref); err != nil {
@@ -426,6 +433,24 @@ func (h jellyfinRoutes) itemDetail(c *jellyfinCall, s *api.Scope, value string) 
 		}
 	}
 	return item, nil
+}
+
+func jellyfinVisibleMediaSource(s *api.Scope, id string) error {
+	fileScope, args, err := jellyfinFileScope(s)
+	if err != nil {
+		return err
+	}
+	var title string
+	err = s.QueryRow("SELECT f.title_id FROM files f WHERE f.id=? AND f.present=1 AND "+fileScope,
+		append([]any{id}, args...)...).Scan(&title)
+	if errors.Is(err, sql.ErrNoRows) {
+		return api.Fail(404, "Item not found.")
+	}
+	if err != nil {
+		return err
+	}
+	_, err = s.TitleRow(title)
+	return err
 }
 
 func (h jellyfinRoutes) item(c *jellyfinCall, s *api.Scope, id string, kinds []string) (any, error) {
