@@ -97,24 +97,27 @@ func (ids *jellyfinAliases) id(s *api.Scope, kind, native string) (string, error
 }
 
 func (ids *jellyfinAliases) flush(r *api.Request, device, profile string) error {
-	if len(ids.pending) == 0 {
-		return nil
-	}
-	return r.WriteOpen(func(s *api.Session) error {
-		identity, err := jellyfinDeviceScope(s, device)
+	for batch := range slices.Chunk(ids.pending, 128) {
+		err := r.WriteOpen(func(s *api.Session) error {
+			identity, err := jellyfinDeviceScope(s, device)
+			if err != nil {
+				return err
+			}
+			if identity.scope.Profile.ID != profile {
+				return api.Fail(401, jellyfinInvalidSession)
+			}
+			for _, alias := range batch {
+				if _, err := s.Exec("INSERT OR IGNORE INTO jellyfin_compat_aliases (alias,kind,native_id) VALUES (?,?,?)", alias.id, alias.ref.kind, alias.ref.native); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
 		if err != nil {
 			return err
 		}
-		if identity.scope.Profile.ID != profile {
-			return api.Fail(401, jellyfinInvalidSession)
-		}
-		for _, alias := range ids.pending {
-			if _, err := s.Exec("INSERT OR IGNORE INTO jellyfin_compat_aliases (alias,kind,native_id) VALUES (?,?,?)", alias.id, alias.ref.kind, alias.ref.native); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	}
+	return nil
 }
 
 func (ids *jellyfinAliases) resolve(s *api.Scope, value string, kinds ...string) (jellyfinRef, error) {
