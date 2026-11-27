@@ -27,7 +27,7 @@ func (v vodRoutes) rangeSegment(r *api.Request, s *vodSession, read *vodRead, le
 		return api.Response{}, vodProcessError(err)
 	}
 	key := rangeSegmentKey(s, level, index)
-	derived := vodDerived{tokens: work.Args, estimate: work.Estimate}
+	derived := vodDerived{tokens: work.Args, estimate: work.Estimate, session: s}
 	if choice := s.caption; choice != nil {
 		ctx, cancel := context.WithCancel(r.Context())
 		defer cancel()

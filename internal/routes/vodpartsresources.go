@@ -58,7 +58,7 @@ func (v vodRoutes) partSegment(r *api.Request, s *vodSession, read *vodRead, lev
 	key := strings.Join([]string{"episode-parts-cut", strconv.Itoa(vod.PartsContract), vod.PartsClockVersion, vod.PartsRenderVersion,
 		container, parts.id, parts.digest, member.fingerprint, strconv.Itoa(cut.Part), strconv.Itoa(index), audio, levelKey, geometry,
 		jsjson.FormatNumber(s.dto.frameRate)}, "|")
-	derived := vodDerived{tokens: work.Args, estimate: work.Estimate, verify: v.verifyPartCut(cut)}
+	derived := vodDerived{tokens: work.Args, estimate: work.Estimate, verify: v.verifyPartCut(cut), session: s}
 	if fact := parts.bitmap(cut.Part); fact != nil {
 		ctx, cancel := context.WithCancel(r.Context())
 		defer cancel()

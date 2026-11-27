@@ -76,9 +76,11 @@ func (v vodRoutes) sessionRoutes() []api.Route {
 		metricsTable,
 	}
 	routes := []api.Route{
-		{Group: "vod", Method: http.MethodPost, Path: "playback", NotReady: vodNotReady, Withheld: withheld, Tables: startTables, Inspect: v.inspectStart, Handle: v.start},
+		{Group: "vod", Method: http.MethodPost, Path: "playback", NotReady: vodNotReady, Withheld: withheld, Tables: startTables, Handle: v.start},
 		{Group: "vod", Method: http.MethodGet, Path: "playback/metrics", NotReady: vodNotReady, Withheld: withheld, Handle: v.recentMetrics},
 		{Group: "vod", Method: http.MethodGet, Path: "playback/status", NotReady: vodNotReady, Withheld: withheld, Handle: v.status},
+		{Group: "vod", Method: http.MethodGet, Path: "manage/encoder", NotReady: vodNotReady, Withheld: withheld, Handle: v.manageEncoder},
+		{Group: "vod", Method: http.MethodPost, Path: "manage/encoder/check", NotReady: vodNotReady, Withheld: withheld, Handle: v.manageEncoder},
 		{Group: "vod", Method: http.MethodGet, Path: "media-versions/:title/*", Where: versionListPath, NotReady: vodNotReady, Withheld: withheld, Ready: versionListReady, ReadyReason: "Node creates the media version tables on the first version request", Inspect: v.inspectVersionList, Handle: v.listVersions},
 		{Group: "vod", Method: http.MethodPost, Path: "media-versions/:title/:action/*", Where: versionEndpoint("progress"), NotReady: vodNotReady, Withheld: withheld, Ready: versionProgressReady, ReadyReason: "Node creates the media version tables on the first version request", Inspect: v.inspectVersionProgress, Handle: v.saveVersionProgress},
 		{Group: "vod", Method: http.MethodPost, Path: "media-versions/:title/:action/*", Where: versionEndpoint("playback"), NotReady: vodNotReady, Withheld: withheld, Tables: startTables, Inspect: v.inspectVersionStart, Handle: v.startVersion},

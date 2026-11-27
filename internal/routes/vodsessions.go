@@ -7,13 +7,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"math"
-	"regexp"
 	"sync"
 	"syscall"
 
 	"lantern/internal/api"
 	"lantern/internal/jsjson"
-	"lantern/internal/jsstring"
 	"lantern/internal/media"
 	"lantern/internal/vod"
 )
@@ -95,6 +93,14 @@ type encoderChoice struct {
 	backend string
 	reason  any
 	device  string
+	prefix  string
+}
+
+func (e encoderChoice) codecPrefix() string {
+	if e.backend == "vaapi" {
+		return e.prefix
+	}
+	return "6400"
 }
 
 func (e encoderChoice) value() any {
@@ -378,21 +384,10 @@ func checkedStart(input *jsjson.Object) startInput {
 	return out
 }
 
-func (v vodRoutes) inspectStart(r *api.Request) (bool, error) {
-	if err := playbackFamily.hit(r, r.Device); err != nil {
-		return false, err
-	}
-	input, err := readStart(r)
-	if err != nil {
-		return false, err
-	}
-	if input.mode != "auto" {
-		return false, nil
-	}
-	return input.burnIn == nil && jsstring.Trim(v.playback.Encoder) == "vaapi", nil
-}
-
 func (v vodRoutes) start(r *api.Request) (api.Response, error) {
+	if err := playbackFamily.hit(r, r.Device); err != nil {
+		return api.Response{}, err
+	}
 	input, err := readStart(r)
 	if err != nil {
 		return api.Response{}, err
@@ -739,7 +734,16 @@ func (v vodRoutes) openSession(r *api.Request, input startInput, original playba
 			return nil, err
 		}
 		if encoder.backend == "vaapi" {
-			return nil, api.ErrUnproven
+			if err := v.ensureEncoder(r.Context(), false); err != nil {
+				return nil, err
+			}
+			if err := v.checkStart(r, original, owner.claim); err != nil {
+				return nil, err
+			}
+			encoder.prefix, err = v.encoder.codec(encoder.device)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	var startTime float64
@@ -831,20 +835,14 @@ func mustEncode(text string) string {
 	return encoded
 }
 
-var renderNode = regexp.MustCompile(`^/dev/dri/renderD\d{1,4}$`)
-
 const messageInvalidEncoder = "Auto playback is unavailable because the server video encoder setting is invalid. Ask the administrator to check Server status."
 
 func (v vodRoutes) encoderFor(hdr, burnIn, segment, parts bool) (encoderChoice, error) {
-	setting := jsstring.Trim(v.playback.Encoder)
-	if setting == "" || setting == "software" {
+	config := playbackEncoderConfig(v.playback)
+	if config.backend == "software" {
 		return encoderChoice{backend: "software"}, nil
 	}
-	device := jsstring.Trim(v.playback.VAAPIDevice)
-	if device == "" {
-		device = "/dev/dri/renderD128"
-	}
-	if setting != "vaapi" || !renderNode.MatchString(device) {
+	if config.backend == "invalid" {
 		return encoderChoice{}, api.Fail(503, messageInvalidEncoder)
 	}
 	switch {
@@ -857,7 +855,7 @@ func (v vodRoutes) encoderFor(hdr, burnIn, segment, parts bool) (encoderChoice, 
 	case hdr:
 		return encoderChoice{backend: "software", reason: "hdr"}, nil
 	}
-	return encoderChoice{backend: "vaapi", device: device}, nil
+	return encoderChoice{backend: "vaapi", device: config.device}, nil
 }
 
 func (v vodRoutes) capabilities(mode, profileID string, input startInput, original playbackSource, videoIndex any, chosen *vod.Track, caption *vodCaptionChoice, encoder encoderChoice, frameRate float64, levels []vod.PlaybackLevel) *jsjson.Object {
@@ -895,10 +893,10 @@ func (v vodRoutes) capabilities(mode, profileID string, input startInput, origin
 			binding = append(binding, caption.format.Renderer(vod.BitmapAll))
 		}
 	}
-	return v.adaptiveCapabilities(binding, chosen != nil, frameRate, levels)
+	return v.adaptiveCapabilities(binding, chosen != nil, frameRate, levels, encoder.codecPrefix())
 }
 
-func (v vodRoutes) adaptiveCapabilities(binding []any, audioSelected bool, frameRate float64, levels []vod.PlaybackLevel) *jsjson.Object {
+func (v vodRoutes) adaptiveCapabilities(binding []any, audioSelected bool, frameRate float64, levels []vod.PlaybackLevel, codecPrefix string) *jsjson.Object {
 	o := jsjson.NewObject()
 	o.Set("contract", vod.CapabilityContract)
 	encoded, _ := jsjson.Marshal(binding)
@@ -920,7 +918,7 @@ func (v vodRoutes) adaptiveCapabilities(binding []any, audioSelected bool, frame
 	}
 	facts := []any{}
 	for _, level := range levels {
-		facts = append(facts, factsValue(vod.AutoLevelFacts(level, frameRate, vod.H264Codec(int(level.Height), frameRate, "6400"), audioSelected)))
+		facts = append(facts, factsValue(vod.AutoLevelFacts(level, frameRate, vod.H264Codec(int(level.Height), frameRate, codecPrefix), audioSelected)))
 	}
 	o.Set("levels", facts)
 	o.Set("decision", nil)

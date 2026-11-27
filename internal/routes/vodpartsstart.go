@@ -209,7 +209,7 @@ func (v vodRoutes) openPartsSession(r *api.Request, input startInput, parts *vod
 	}
 	binding := []any{vod.CapabilityContract, "episode-parts", vod.PartsContract, r.Profile.ID, parts.id, parts.digest, fingerprints,
 		dto.selectedAudio, dto.burnInTrack, dto.burnInMode, encoder.value(), vod.PartsRenderVersion, dto.frameRate}
-	dto.capabilities = v.adaptiveCapabilities(binding, chosen != nil, dto.frameRate, levels)
+	dto.capabilities = v.adaptiveCapabilities(binding, chosen != nil, dto.frameRate, levels, encoder.codecPrefix())
 	dto.reviewed = partsDTO(parts)
 	return &vodSession{id: sessionID, device: r.Device, profile: r.Profile.ID, fileID: input.fileID,
 		audio: chosen, mode: "adaptive", target: parts.target(0), encoder: encoder, offered: append([]vod.PlaybackLevel{}, levels...),

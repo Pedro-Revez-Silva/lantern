@@ -66,6 +66,7 @@ type vodRuntime struct {
 	stop     context.CancelFunc
 	tasks    sync.WaitGroup
 	runner   *mediaproc.Runner
+	encoder  *vodEncoder
 	cache    *playbackCache
 	probes   *vodProbes
 	captions *vodCaptionIndexes
@@ -103,6 +104,10 @@ func (v vodRoutes) open(kernel *api.Kernel) string {
 	}
 	v.kernel, v.runner, v.cache, v.probes = kernel, runner, cache, newVodProbes(v.tasks.Go)
 	v.life, v.stop = context.WithCancel(context.Background())
+	v.encoder = newVODEngine(v.playback)
+	if v.encoder.config.backend == "vaapi" {
+		_, _ = v.beginEncoderCheck(false)
+	}
 	v.captions = newVODCaptionIndexes(v.life, v.tasks.Go)
 	v.tasks.Go(v.sweep)
 	kernel.OnClose(v.close)
@@ -110,6 +115,9 @@ func (v vodRoutes) open(kernel *api.Kernel) string {
 }
 
 func (v vodRoutes) close() {
+	v.encoder.mu.Lock()
+	v.encoder.closed = true
+	v.encoder.mu.Unlock()
 	v.stop()
 	v.closeSessions()
 	v.cache.shutdown()

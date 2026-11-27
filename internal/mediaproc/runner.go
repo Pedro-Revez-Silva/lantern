@@ -1,12 +1,14 @@
 package mediaproc
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -27,13 +29,14 @@ const (
 )
 
 const (
-	LocalMediaFormats = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mpegts,avi"
-	FilePipe          = "file,pipe"
-	QueueLimit        = 16
-	DefaultSlots      = 2
-	readChunk         = 64 * 1024
-	drainBound        = 2 * time.Second
-	atlasMaximum      = 256 * 1024 * 1024
+	LocalMediaFormats  = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mpegts,avi"
+	FilePipe           = "file,pipe"
+	QueueLimit         = 16
+	DefaultSlots       = 2
+	readChunk          = 64 * 1024
+	drainBound         = 2 * time.Second
+	atlasMaximum       = 256 * 1024 * 1024
+	EncoderSampleLimit = 4 * 1024 * 1024
 
 	MessageCancelled      = "Playback was cancelled."
 	MessageQueueCancelled = "Playback request was cancelled."
@@ -50,6 +53,8 @@ var (
 	reservedTokens    = map[string]bool{"-i": true, "-format_whitelist": true, "-protocol_whitelist": true, "pipe:0": true}
 	ErrSlot           = errors.New("mediaproc: a process runs only inside a live processing slot of its runner, one job at a time")
 	ErrArgs           = errors.New("mediaproc: inputs and their whitelists are written by the runner, never by a builder")
+	ErrEncoderMissing = errors.New("mediaproc: the configured encoder is missing")
+	missingEncoder    = regexp.MustCompile("(?i)unknown encoder|encoder not found|encoder[^\\r\\n]*not found")
 )
 
 type Failure struct {
@@ -75,6 +80,7 @@ const (
 	sourceInput inputKind = iota
 	atlasInput
 	syntheticInput
+	encoderSampleInput
 )
 
 type Input struct {
@@ -91,6 +97,8 @@ func Atlas(atlas []byte) Input { return Input{kind: atlasInput, atlas: atlas} }
 var syntheticSpecs = map[string]bool{"testsrc2=size=320x240:rate=24:duration=1": true}
 
 func Synthetic(spec string) Input { return Input{kind: syntheticInput, spec: spec} }
+
+func EncoderSample(data []byte) Input { return Input{kind: encoderSampleInput, atlas: data} }
 
 type inputPolicy int
 
@@ -418,7 +426,13 @@ func (r *Runner) render(job Job) ([]string, []*os.File, []byte, error) {
 			if !syntheticSpecs[in.spec] {
 				return "", "", "", ErrArgs
 			}
-			return in.spec, "", "", nil
+			return in.spec, "lavfi", "pipe", nil
+		case encoderSampleInput:
+			if job.Program != FFprobe || stdin != nil || len(in.atlas) == 0 || len(in.atlas) > EncoderSampleLimit {
+				return "", "", "", ErrArgs
+			}
+			stdin = in.atlas
+			return "pipe:0", "mpegts", "pipe", nil
 		}
 		return "", "", "", ErrArgs
 	}
@@ -434,6 +448,25 @@ func (r *Runner) render(job Job) ([]string, []*os.File, []byte, error) {
 		inputs++
 	}
 	if job.Program == FFprobe {
+		if len(job.Inputs) == 1 && job.Inputs[0].kind == encoderSampleInput {
+			if inputs != 1 {
+				return nil, nil, nil, ErrArgs
+			}
+			for _, arg := range job.Args {
+				if arg.isInput {
+					name, formats, protocols, err := path(arg.input)
+					if err != nil {
+						return nil, nil, nil, err
+					}
+					argv = append(argv, "-format_whitelist", formats, "-protocol_whitelist", protocols, "-i", name)
+				} else if arg.policy == noPolicy {
+					argv = append(argv, arg.text)
+				} else {
+					return nil, nil, nil, ErrArgs
+				}
+			}
+			return argv, files, stdin, nil
+		}
 		if inputs != 1 || len(job.Args) == 0 || !job.Args[len(job.Args)-1].isInput {
 			return nil, nil, nil, ErrArgs
 		}
@@ -519,6 +552,21 @@ func (r *Runner) render(job Job) ([]string, []*os.File, []byte, error) {
 }
 
 func (r *Runner) Run(ctx context.Context, slot *Slot, job Job) (string, error) {
+	return r.run(ctx, slot, job, nil)
+}
+
+type encoderLog struct{ output bytes.Buffer }
+
+func (log *encoderLog) Write(data []byte) (int, error) {
+	_, _ = log.output.Write(data[:min(len(data), 8192-log.output.Len())])
+	return len(data), nil
+}
+
+func (r *Runner) RunEncoderCheck(ctx context.Context, slot *Slot, job Job) (string, error) {
+	return r.run(ctx, slot, job, &encoderLog{})
+}
+
+func (r *Runner) run(ctx context.Context, slot *Slot, job Job, diagnostics *encoderLog) (string, error) {
 	if slot == nil || !slot.begin(r) {
 		return "", ErrSlot
 	}
@@ -570,6 +618,9 @@ func (r *Runner) Run(ctx context.Context, slot *Slot, job Job) (string, error) {
 	}
 	if stdinReader != nil {
 		cmd.Stdin = stdinReader
+	}
+	if diagnostics != nil {
+		cmd.Stderr = diagnostics
 	}
 	cleanupPipes := func() {
 		writer.Close()
@@ -640,7 +691,7 @@ func (r *Runner) Run(ctx context.Context, slot *Slot, job Job) (string, error) {
 	output := make(chan error, 1)
 	var captured []byte
 	go func() {
-		output <- r.consume(reader, job, maxOutput, &captured, &failure, killGroup, halt, stop)
+		output <- r.consume(reader, job, maxOutput, diagnostics != nil, &captured, &failure, killGroup, halt, stop)
 	}()
 	exited := make(chan struct{})
 	go func() {
@@ -687,12 +738,15 @@ func (r *Runner) Run(ctx context.Context, slot *Slot, job Job) (string, error) {
 		return "", err
 	}
 	if exit != nil {
+		if diagnostics != nil && missingEncoder.Match(diagnostics.output.Bytes()) {
+			return "", ErrEncoderMissing
+		}
 		return "", fail(503, MessageNotConverted)
 	}
 	return string(captured), nil
 }
 
-func (r *Runner) consume(reader *os.File, job Job, maxOutput int, captured *[]byte, failure *failures, kill func(), halt func(), stop <-chan struct{}) error {
+func (r *Runner) consume(reader *os.File, job Job, maxOutput int, raw bool, captured *[]byte, failure *failures, kill func(), halt func(), stop <-chan struct{}) error {
 	buffer := make([]byte, readChunk)
 	var written int64
 	units := 0
@@ -733,18 +787,22 @@ func (r *Runner) consume(reader *os.File, job Job, maxOutput int, captured *[]by
 					break
 				}
 				*captured = append(*captured, chunk...)
-				pending = append(pending, chunk...)
-				for len(pending) > 0 {
-					r, size := utf8.DecodeRune(pending)
-					if r == utf8.RuneError && size <= 1 && !utf8.FullRune(pending) {
-						break
+				if raw {
+					units += n
+				} else {
+					pending = append(pending, chunk...)
+					for len(pending) > 0 {
+						r, size := utf8.DecodeRune(pending)
+						if r == utf8.RuneError && size <= 1 && !utf8.FullRune(pending) {
+							break
+						}
+						if r > 0xFFFF {
+							units += 2
+						} else {
+							units++
+						}
+						pending = pending[size:]
 					}
-					if r > 0xFFFF {
-						units += 2
-					} else {
-						units++
-					}
-					pending = pending[size:]
 				}
 				if units > maxOutput {
 					full = true

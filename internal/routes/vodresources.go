@@ -88,6 +88,9 @@ func (v vodRoutes) resource(r *api.Request, path string) (api.Response, error) {
 			return err
 		}
 		if match := vodSegmentPath.FindStringSubmatch(path); match != nil {
+			if err := v.checkEncoder(s); err != nil {
+				return err
+			}
 			level, err = findVodLevel(s, match[1])
 			if err != nil {
 				return err
@@ -155,7 +158,7 @@ func masterPlaylist(r *api.Request, s *vodSession) (api.Response, error) {
 			continue
 		}
 		count++
-		facts := vod.AutoLevelFacts(level, s.dto.frameRate, vod.H264Codec(int(level.Height), s.dto.frameRate, "6400"), s.audio != nil)
+		facts := vod.AutoLevelFacts(level, s.dto.frameRate, vod.H264Codec(int(level.Height), s.dto.frameRate, s.encoder.codecPrefix()), s.audio != nil)
 		bitrate := level.Bitrate
 		codecs := facts.VideoCodec
 		if s.audio != nil {
@@ -308,7 +311,7 @@ func (v vodRoutes) segment(r *api.Request, s *vodSession, read *vodRead, level v
 	}
 	segment := vod.Segment{
 		Clock: s.clock, Transport: s.transport, FormatStart: s.formatStart, FrameRate: s.dto.frameRate, Duration: s.dto.duration,
-		Index: index, Video: s.video, Audio: s.audio, HDR: s.dto.hdr,
+		Index: index, Video: s.video, Audio: s.audio, HDR: s.dto.hdr, VAAPI: s.encoder.device,
 		Level: vod.Level{Width: int(level.Width), Height: int(level.Height), VideoHeight: int(level.VideoHeight), Bitrate: int(level.Bitrate)},
 	}
 	work, err := vod.SegmentArgs(segment)
@@ -335,7 +338,10 @@ func (v vodRoutes) segment(r *api.Request, s *vodSession, read *vodRead, level v
 		}
 	}
 	key := vodSegmentKey(s, level.ID, index, work)
-	derived := vodDerived{estimate: work.Estimate, tokens: work.Args, verify: verify}
+	if segment.VAAPI != "" {
+		key += "|" + vod.VAAPIContract + ":" + segment.VAAPI
+	}
+	derived := vodDerived{estimate: work.Estimate, tokens: work.Args, verify: verify, session: s}
 	if choice := s.caption; choice != nil {
 		ctx, cancel := context.WithCancel(r.Context())
 		defer cancel()
@@ -410,6 +416,7 @@ func (v vodRoutes) embeddedSubtitle(r *api.Request, s *vodSession, read *vodRead
 type vodDerived struct {
 	estimate float64
 	tokens   []string
+	session  *vodSession
 	pin      func() func()
 	compose  func(context.Context) ([]string, []byte, error)
 	verify   func(context.Context, *mediaproc.Slot, *os.File) error
@@ -455,6 +462,11 @@ func (v vodRoutes) cachedVOD(ctx context.Context, ref sourceRef, key, extension 
 			return v.kernel.BackgroundRead(v.life, func(scope *api.Background) error { return v.verifySource(scope, ref) })
 		}},
 		build: func(ctx context.Context, slot *mediaproc.Slot, partial *os.File) error {
+			if work.session != nil {
+				if err := v.checkEncoder(work.session); err != nil {
+					return err
+				}
+			}
 			job := mediaproc.Job{Program: mediaproc.FFmpeg, Args: args,
 				Destination: &mediaproc.Destination{File: partial, Maximum: vod.RenderAllowance(work.estimate)}}
 			var atlas []byte
@@ -482,6 +494,9 @@ func (v vodRoutes) cachedVOD(ctx context.Context, ref sourceRef, key, extension 
 				job.Inputs = append(job.Inputs, mediaproc.Atlas(atlas))
 			}
 			_, err = v.runner.Run(ctx, slot, job)
+			if work.session != nil && work.session.encoder.backend == "vaapi" {
+				err = v.encoder.renderResult(work.session.encoder.device, err, v.kernel.Now())
+			}
 			if err == nil && work.verify != nil {
 				err = work.verify(ctx, slot, partial)
 			}

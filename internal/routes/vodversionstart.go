@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"lantern/internal/api"
-	"lantern/internal/jsstring"
 	"lantern/internal/nodepath"
 )
 
@@ -48,9 +47,6 @@ func (v vodRoutes) inspectVersionStart(r *api.Request) (bool, error) {
 	input, err := readVersionStart(r)
 	if err != nil {
 		return false, err
-	}
-	if input.partsID == "" && input.expected.segment == "" && input.mode == "auto" && input.burnIn == nil && jsstring.Trim(v.playback.Encoder) == "vaapi" {
-		return true, nil
 	}
 	var ready int
 	err = r.Read(func(s *api.Scope) error {

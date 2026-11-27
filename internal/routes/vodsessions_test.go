@@ -20,6 +20,7 @@ import (
 	"lantern/internal/api"
 	"lantern/internal/config"
 	"lantern/internal/frontdoor"
+	"lantern/internal/nodeenv"
 	"lantern/internal/store"
 	"lantern/internal/store/storetest"
 	"lantern/internal/vod"
@@ -184,12 +185,17 @@ type sessionControl struct {
 
 func newSessionControl(t *testing.T) sessionControl {
 	t.Helper()
+	return newSessionControlWithPlayback(t, nodeenv.Playback{})
+}
+
+func newSessionControlWithPlayback(t *testing.T, playback nodeenv.Playback) sessionControl {
+	t.Helper()
 	f := newVodFixture(t)
 	realMovie(t, f.moviePath)
 	media := f.env.Media
 	media.NativeCacheRoot = filepath.Join(t.TempDir(), "native")
 	v := vodRoutes{media: media, ownership: newVodOwnership(), manager: newVodManager(),
-		vodRuntime: &vodRuntime{media: media}}
+		vodRuntime: &vodRuntime{media: media, playback: playback}}
 	routes := v.sessionRoutes()
 	routes[0].Start = v.open
 	routes[0].Tables = append(routes[0].Tables, vodTables...)
