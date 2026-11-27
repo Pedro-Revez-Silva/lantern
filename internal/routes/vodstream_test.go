@@ -144,10 +144,9 @@ func TestARawStreamServesWholeFilesAndRangesWithNodesHeaders(t *testing.T) {
 		t.Fatalf("unknown file: %d %s", response.StatusCode, body)
 	}
 	response, headBody := f.get("HEAD", "/api/stream/nothing")
-	if response.StatusCode != 404 || len(headBody) != 0 {
-		t.Fatalf("HEAD of an unknown file: %d %q", response.StatusCode, headBody)
+	if response.StatusCode != 404 || len(headBody) != 0 || response.Header.Values("Content-Length") != nil || response.TransferEncoding != nil {
+		t.Fatalf("HEAD of an unknown file: %d %q %v %v; Node 24.22.3 behind scripts/serve.mjs sends neither a length nor chunking", response.StatusCode, headBody, response.Header.Values("Content-Length"), response.TransferEncoding)
 	}
-	wantHeaders(t, "HEAD of an unknown file", response, map[string]string{"Content-Length": strconv.Itoa(len(body)), "Content-Type": "application/json"})
 }
 
 func TestDeliveredRawBytesLeaveAPermanentFenceAndStrictOwnershipRefusesRawReads(t *testing.T) {

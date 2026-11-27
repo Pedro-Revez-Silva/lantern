@@ -303,7 +303,9 @@ func (k *Kernel) write(w http.ResponseWriter, response Response, cors, head bool
 		h.Set("Content-Disposition", response.Disposition)
 	}
 	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Content-Length", strconv.Itoa(len(payload)))
+	if !head {
+		h.Set("Content-Length", strconv.Itoa(len(payload)))
+	}
 	if response.RetryAfter > 0 {
 		h.Set("Retry-After", strconv.Itoa(response.RetryAfter))
 	}
