@@ -2007,6 +2007,9 @@
     {"name": "random 1996, little", "method": "GET", "path": "/api/catalogue/page?offset=100&favorite=false&limit=60", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{little}}"}, "compare": "bytes"},
     {"name": "random 1997, little", "method": "GET", "path": "/api/catalogue/page?sort=newest", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{little}}"}, "compare": "bytes"},
     {"name": "random 1998, little", "method": "GET", "path": "/api/catalogue/page?kind=all&limit=10&offset=0&sort=bogus&available=TRUE", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{little}}"}, "compare": "bytes"},
-    {"name": "random 1999, member", "method": "GET", "path": "/api/catalogue/page?offset=40&sort=bogus&library=missing", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{member}}"}, "compare": "bytes"}
+    {"name": "random 1999, member", "method": "GET", "path": "/api/catalogue/page?offset=40&sort=bogus&library=missing", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{member}}"}, "compare": "bytes"},
+    {"name": "random 0, guest, path form: trailing slash", "method": "GET", "path": "/api/catalogue/page/?limit=48&offset=20", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{guest}}"}, "compare": "bytes"},
+    {"name": "random 0, guest, path form: doubled slash before the last segment", "method": "GET", "path": "/api/catalogue//page?limit=48&offset=20", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{guest}}"}, "compare": "bytes"},
+    {"name": "random 0, guest, path form: empty last segment", "method": "GET", "path": "/api/catalogue//?limit=48&offset=20", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{guest}}"}, "compare": "bytes"}
   ]
 }
