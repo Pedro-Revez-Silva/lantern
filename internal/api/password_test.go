@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -153,5 +154,47 @@ func TestNewHashesUseNodeFormatAndVerify(t *testing.T) {
 		if got, err := h.verify(context.Background(), secret, encoded); err != nil || got != want {
 			t.Fatalf("verify %q: %v %v", secret, got, err)
 		}
+	}
+}
+
+func TestStoredRecordsAreReadAsNodeReadsThem(t *testing.T) {
+	raw, err := os.ReadFile("testdata/node-password-records.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var data struct {
+		Node  string
+		Cases []struct {
+			Name     string
+			Encoded  []uint16
+			Secret   []uint16
+			Accepted bool
+		}
+		Hex []struct {
+			Input []uint16
+			Bytes []byte
+		}
+	}
+	if err := json.Unmarshal(raw, &data); err != nil || data.Node != "v24.22.3" || len(data.Cases) < 300 {
+		t.Fatalf("%v %s %d", err, data.Node, len(data.Cases))
+	}
+	for _, c := range data.Hex {
+		if got := nodeHex(jsstring.FromUnits(c.Input)); !bytes.Equal(got, c.Bytes) {
+			t.Errorf("hex %x: %x, Node %x", c.Input, got, c.Bytes)
+		}
+	}
+	h := newHasher(HashLimits{Concurrent: 8, Queue: 400, Wait: time.Minute})
+	accepted := 0
+	for _, c := range data.Cases {
+		got, err := h.verify(context.Background(), jsstring.FromUnits(c.Secret), jsstring.FromUnits(c.Encoded))
+		if err != nil || got != c.Accepted {
+			t.Errorf("%s with secret %x: accepted %v %v, Node %v", c.Name, c.Secret, got, err, c.Accepted)
+		}
+		if got {
+			accepted++
+		}
+	}
+	if accepted < 20 {
+		t.Fatalf("only %d records accepted; the cases do not cover acceptance", accepted)
 	}
 }

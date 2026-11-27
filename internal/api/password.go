@@ -84,7 +84,7 @@ func (h *hasher) key(ctx context.Context, secret, salt string) ([]byte, error) {
 	}
 	defer func() { <-h.slots }()
 	h.derived.Add(1)
-	return h.derive([]byte(jsstring.WellFormed(secret)), []byte(salt))
+	return h.derive([]byte(jsstring.WellFormed(secret)), []byte(jsstring.WellFormed(salt)))
 }
 
 func (h *hasher) verify(ctx context.Context, secret, encoded string) (bool, error) {
@@ -122,12 +122,14 @@ func (h *hasher) hash(ctx context.Context, secret string) (string, error) {
 }
 
 func nodeHex(text string) []byte {
-	decoded := make([]byte, 0, len(text)/2)
-	for i := 0; i+1 < len(text); i += 2 {
-		if !isHex(text[i]) || !isHex(text[i+1]) {
+	units := jsstring.Units(text)
+	decoded := make([]byte, 0, len(units)/2)
+	for i := 0; i+1 < len(units); i += 2 {
+		high, low := byte(units[i]), byte(units[i+1])
+		if !isHex(high) || !isHex(low) {
 			break
 		}
-		decoded = append(decoded, unhex(text[i])<<4|unhex(text[i+1]))
+		decoded = append(decoded, unhex(high)<<4|unhex(low))
 	}
 	return decoded
 }
