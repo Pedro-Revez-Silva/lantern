@@ -27,19 +27,22 @@ type bitmapOutcome struct {
 	Error                        string
 }
 
-type pgsCorpus struct {
+type bitmapCase struct {
+	Seed, Size, Maximum, Expected int
+	Writes                        [][2]int
+	Declared                      *BitmapSize
+}
+
+type bitmapCorpus struct {
 	Seeds    [][]byte
 	Windows  [][2]float64
 	Outcomes []bitmapOutcome
-	Cases    []struct {
-		Seed, Size, Maximum, Expected int
-		Writes                        [][2]int
-	}
+	Cases    []bitmapCase
 }
 
-func loadPGSCorpus(t testing.TB) pgsCorpus {
+func loadBitmapCorpus(t testing.TB, format string) bitmapCorpus {
 	t.Helper()
-	file, err := os.Open("testdata/node-pgs.json.gz")
+	file, err := os.Open("testdata/node-" + format + ".json.gz")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +52,7 @@ func loadPGSCorpus(t testing.TB) pgsCorpus {
 		t.Fatal(err)
 	}
 	defer reader.Close()
-	var corpus pgsCorpus
+	var corpus bitmapCorpus
 	if err := json.NewDecoder(reader).Decode(&corpus); err != nil {
 		t.Fatal(err)
 	}
@@ -57,8 +60,15 @@ func loadPGSCorpus(t testing.TB) pgsCorpus {
 }
 
 func TestPGSMatchesNodesFixturesAndMutations(t *testing.T) {
-	corpus := loadPGSCorpus(t)
-	if len(corpus.Cases) != 1301 {
+	compareBitmapCorpus(t, "pgs", 1301, func(input []byte, c bitmapCase) (*BitmapTrack, error) {
+		return IndexPGS(t.Context(), input, c.Maximum)
+	})
+}
+
+func compareBitmapCorpus(t *testing.T, format string, count int, parse func([]byte, bitmapCase) (*BitmapTrack, error)) {
+	t.Helper()
+	corpus := loadBitmapCorpus(t, format)
+	if len(corpus.Cases) != count {
 		t.Fatalf("got %d cases", len(corpus.Cases))
 	}
 	for i, c := range corpus.Cases {
@@ -66,7 +76,7 @@ func TestPGSMatchesNodesFixturesAndMutations(t *testing.T) {
 		for _, write := range c.Writes {
 			input[write[0]] = byte(write[1])
 		}
-		track, err := IndexPGS(t.Context(), input, c.Maximum)
+		track, err := parse(input, c)
 		want := corpus.Outcomes[c.Expected]
 		if want.Error != "" {
 			if err == nil || err.Error() != want.Error {
@@ -116,7 +126,7 @@ func compareAtlas(t *testing.T, i int, selection BitmapSelection, window [2]floa
 }
 
 func TestPGSParsingAndRenderingAcceptCancellation(t *testing.T) {
-	data := loadPGSCorpus(t).Seeds[0]
+	data := loadBitmapCorpus(t, "pgs").Seeds[0]
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, err := IndexPGS(ctx, data, BitmapIndexBytes); !errors.Is(err, context.Canceled) {
@@ -132,7 +142,7 @@ func TestPGSParsingAndRenderingAcceptCancellation(t *testing.T) {
 }
 
 func FuzzPGSIndexAndAtlas(f *testing.F) {
-	for _, data := range loadPGSCorpus(f).Seeds {
+	for _, data := range loadBitmapCorpus(f, "pgs").Seeds {
 		f.Add(data, 0.0, false)
 		f.Add(data[:len(data)/2], 8.0, true)
 	}
