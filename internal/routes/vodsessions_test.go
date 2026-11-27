@@ -142,6 +142,16 @@ func TestVODSessionRoutingKeepsForgottenIDsAndProxiesOnlyNodeIDs(t *testing.T) {
 	}
 }
 
+func TestVODCountedNodeRoutesKeepAdmissionRefusalsInGo(t *testing.T) {
+	f := newVodFixture(t)
+	nodeID := strings.Repeat("0", 32)
+	path := "/api/playback/" + nodeID + "/ownership"
+	response := recorderVOD(routeForTest(f.router), "POST", path, "", "{}")
+	if response.Code != 401 {
+		t.Fatalf("the refused Node-owned request returned %d: %s", response.Code, response.Body.String())
+	}
+}
+
 func TestVODSessionBindingRefusesEveryResourceFromAnotherDeviceOrProfile(t *testing.T) {
 	f := newVodFixture(t)
 	realMovie(t, f.moviePath)
