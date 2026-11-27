@@ -205,5 +205,5 @@ func (r *Resolver) lifecycleUnavailable(path, device, inode string) (bool, error
 	if _, err := r.lifecycleRows(); err != nil {
 		return false, err
 	}
-	return r.batch.lifePaths[path] || r.batch.lifeIdentities[device+"\x00"+inode], nil
+	return r.batch.lifePaths[path] || r.batch.lifeIdentities[identityKey(device, inode)], nil
 }

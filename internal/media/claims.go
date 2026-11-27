@@ -249,7 +249,7 @@ func (r *Resolver) attested(path string, row Row) (string, error) {
 	if err != nil || !now.regular {
 		return "missing", nil
 	}
-	if now.device != row.text("device") || now.inode != row.text("inode") || now.size != row.text("size") || now.mtime != row.text("mtime") {
+	if !samePhysical(now.device, row.text("device")) || !samePhysical(now.inode, row.text("inode")) || now.size != row.text("size") || now.mtime != row.text("mtime") {
 		return "replaced", nil
 	}
 	return "", nil

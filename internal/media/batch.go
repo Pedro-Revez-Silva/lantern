@@ -87,7 +87,7 @@ func (r *Resolver) Prepare(titleIDs []string) {
 }
 
 func identityKey(device, inode string) string {
-	return device + "\x00" + inode
+	return CanonicalPhysical(device) + "\x00" + CanonicalPhysical(inode)
 }
 
 func textOf(row Row, key string) (string, bool) {
@@ -319,7 +319,7 @@ func (r *Resolver) lifecycleRows() ([]lifecycleRow, error) {
 			r.batch.lifePaths[entry.path] = true
 		}
 		if !entry.purged && entry.identity {
-			r.batch.lifeIdentities[entry.device+"\x00"+entry.inode] = true
+			r.batch.lifeIdentities[identityKey(entry.device, entry.inode)] = true
 		}
 	}
 	r.batch.lifeLoaded = true
