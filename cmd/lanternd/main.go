@@ -4,17 +4,68 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"syscall"
 
 	"lantern/internal/config"
 	"lantern/internal/frontdoor"
 )
 
+const usage = `Usage: lanternd [-h | --help | --version]
+
+lanternd is Lantern's front door: it serves the routes it owns natively and
+proxies every other request to Node. It takes no other arguments; it is
+configured through environment variables, starting with LANTERN_LISTEN,
+LANTERN_UPSTREAM, LANTERN_DB and LANTERN_NATIVE_ROUTES.
+`
+
+func version() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return "unknown"
+	}
+	revision, modified := "", false
+	for _, setting := range info.Settings {
+		switch setting.Key {
+		case "vcs.revision":
+			revision = setting.Value
+		case "vcs.modified":
+			modified = setting.Value == "true"
+		}
+	}
+	if revision == "" {
+		return info.Main.Version + " " + info.GoVersion
+	}
+	if modified {
+		revision += " with uncommitted changes"
+	}
+	return revision + " " + info.GoVersion
+}
+
+func commandLine(args []string, out, problems io.Writer) (int, bool) {
+	switch {
+	case len(args) == 0:
+		return 0, false
+	case len(args) == 1 && (args[0] == "-h" || args[0] == "--help"):
+		fmt.Fprint(out, usage)
+		return 0, true
+	case len(args) == 1 && args[0] == "--version":
+		fmt.Fprintln(out, "lanternd", version())
+		return 0, true
+	}
+	fmt.Fprintf(problems, "lanternd: unexpected argument %q\n\n%s", args[0], usage)
+	return 2, true
+}
+
 func main() {
+	if code, done := commandLine(os.Args[1:], os.Stdout, os.Stderr); done {
+		os.Exit(code)
+	}
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	if err := run(logger); err != nil {
 		logger.Error("lanternd stopped", "error", err)
