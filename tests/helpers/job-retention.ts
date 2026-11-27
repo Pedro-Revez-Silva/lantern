@@ -54,7 +54,7 @@ export function job(
     extra.kind ?? 'acquire',
     extra.target ?? `target-${++sequence}-${jobId.slice(0, 6)}`,
     state,
-    NOW + 365 * DAY,
+    Math.max(NOW, Date.now()) + 365 * DAY,
     extra.leaseUntil ?? 0,
     extra.leaseUntil ? 'lease-owner' : null,
     NOW - 400 * DAY,
