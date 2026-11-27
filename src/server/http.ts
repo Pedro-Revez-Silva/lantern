@@ -245,7 +245,7 @@ const accountPolicy = {
 }
 const tokenName = 'lantern_device'
 const rateLimits = new Map<string, { count: number; expires: number }>()
-function rateLimit(key: string, maximum = 10) {
+function hitRateLimit(key: string, maximum = 10) {
   const now = Date.now()
   if (rateLimits.size > 5000)
     for (const [k, v] of rateLimits) if (v.expires < now) rateLimits.delete(k)
@@ -297,7 +297,11 @@ const json = (value: unknown, status = 200, headers?: HeadersInit) =>
     headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers },
   })
 
-export async function handleRequest(store: Store, request: Request): Promise<Response> {
+export async function handleRequest(
+  store: Store,
+  request: Request,
+  countedRateFamily?: string,
+): Promise<Response> {
   const pair =
     new URL(request.url).pathname === '/api/tv-pairing' ||
     new URL(request.url).pathname === '/api/tv-pairing/status'
@@ -306,7 +310,7 @@ export async function handleRequest(store: Store, request: Request): Promise<Res
   const response =
     request.method === 'OPTIONS'
       ? new Response(null, { status: 204 })
-      : await handleApiRequest(store, request)
+      : await handleApiRequest(store, request, countedRateFamily)
   if (cors) {
     // Packaged TV apps have a local/null origin. They authenticate with a newly
     // paired bearer credential; ambient browser cookies are never enabled by CORS.
@@ -320,7 +324,16 @@ export async function handleRequest(store: Store, request: Request): Promise<Res
   }
   return response
 }
-async function handleApiRequest(store: Store, request: Request): Promise<Response> {
+async function handleApiRequest(
+  store: Store,
+  request: Request,
+  countedRateFamily?: string,
+): Promise<Response> {
+  const rateLimit = countedRateFamily
+    ? (key: string, maximum?: number) => {
+        if (!key.startsWith(`${countedRateFamily}:`)) hitRateLimit(key, maximum)
+      }
+    : hitRateLimit
   try {
     if (new URL(request.url).pathname === '/api/health' && request.method === 'GET')
       return json({ ok: true })

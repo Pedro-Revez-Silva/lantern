@@ -678,3 +678,23 @@ test('production handler serves the export with the standard session and profile
   assert.ok([404, 405].includes(post.status))
   assert.ok(profiles(f.store, f.deviceOf(f.owner)).length >= 1)
 })
+
+test('a trusted gateway count skips exactly one Node family', async (t) => {
+  const f = await fixture(t)
+  const request = (family: string | undefined, path = 'history-export') =>
+    handleRequest(
+      f.store,
+      new Request(`http://lantern.local/api/${path}`, {
+        headers: {
+          Cookie: `lantern_device=${f.devices.get(f.owner)!.raw}`,
+          'X-Lantern-Counted-Rate-Limit': 'history-export',
+        },
+      }),
+      family,
+    )
+  for (let i = 0; i < 8; i++) assert.equal((await request('history-export')).status, 200)
+  for (let i = 0; i < 6; i++) assert.equal((await request(undefined)).status, 200)
+  assert.equal((await request(undefined)).status, 429)
+  assert.equal((await request('manage')).status, 429)
+  assert.equal((await request('history-export')).status, 200)
+})

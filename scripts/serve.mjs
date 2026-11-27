@@ -38,7 +38,7 @@ const server = serve(
   {
     hostname: process.env.HOST || '127.0.0.1',
     port: Number(process.env.PORT || 4317),
-    fetch: async (request) => {
+    fetch: async (request, { incoming }) => {
       const url = new URL(request.url)
       let path
       try {
@@ -69,7 +69,14 @@ const server = serve(
           },
         )
       }
-      return handler.fetch(jellyfinLibraryRequest(request, url))
+      const peer = incoming.socket.remoteAddress
+      const loopback = peer === '::1' || peer?.startsWith('127.') || peer?.startsWith('::ffff:127.')
+      const marker = loopback ? request.headers.get('X-Lantern-Counted-Rate-Limit') : null
+      const countedRateFamily =
+        marker === 'history-export' || marker === 'notification-delivery' || marker === 'manage'
+          ? marker
+          : undefined
+      return handler.fetch(jellyfinLibraryRequest(request, url), { context: { countedRateFamily } })
     },
   },
   (info) => console.log(`Lantern is running at http://127.0.0.1:${info.port}`),
