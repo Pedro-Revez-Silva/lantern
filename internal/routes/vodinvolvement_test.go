@@ -77,3 +77,35 @@ func TestVODInvolvementSocketReportsPendingLiveAndDrainingWork(t *testing.T) {
 		t.Fatalf("socket survived kernel shutdown: %v", err)
 	}
 }
+
+func TestVODInvolvementSocketOnlyReplacesAStaleListener(t *testing.T) {
+	root, err := os.MkdirTemp("", "vod-sock-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(root) })
+	path := filepath.Join(root, "involves")
+	previous, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer previous.Close()
+	previous.SetUnlinkOnClose(false)
+	if replacement, err := listenForInvolvement(path); err == nil {
+		replacement.Close()
+		replacement.release()
+		t.Fatal("the live listener was replaced")
+	}
+	if err := previous.Close(); err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := listenForInvolvement(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement.Close()
+	replacement.release()
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Fatalf("closed listener did not remove its own socket: %v", err)
+	}
+}

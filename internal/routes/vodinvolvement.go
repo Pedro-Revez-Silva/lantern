@@ -87,8 +87,9 @@ func (m *vodManager) involves(now int64, query involvementQuery) bool {
 
 type involvementListener struct {
 	*net.UnixListener
-	dir  *os.File
-	name string
+	dir      *os.File
+	name     string
+	identity unix.Stat_t
 }
 
 func listenForInvolvement(path string) (*involvementListener, error) {
@@ -121,10 +122,19 @@ func listenForInvolvement(path string) (*involvementListener, error) {
 		return nil, err
 	}
 	name := filepath.Base(path)
+	anchored := "/proc/self/fd/" + strconv.Itoa(fd) + "/" + name
 	switch err := unix.Fstatat(fd, name, &stat, unix.AT_SYMLINK_NOFOLLOW); {
 	case err == nil:
 		if stat.Uid != uint32(os.Geteuid()) || stat.Mode&unix.S_IFMT != unix.S_IFSOCK {
 			return nil, errors.New("the configured playback involvement path is not a socket owned by lanternd")
+		}
+		active, err := net.DialTimeout("unix", anchored, involvementDeadline)
+		if err == nil {
+			active.Close()
+			return nil, errors.New("a listener is already using the playback involvement socket path")
+		}
+		if !errors.Is(err, unix.ECONNREFUSED) {
+			return nil, err
 		}
 		if err := unix.Unlinkat(fd, name, 0); err != nil {
 			return nil, err
@@ -132,7 +142,6 @@ func listenForInvolvement(path string) (*involvementListener, error) {
 	case !errors.Is(err, unix.ENOENT):
 		return nil, err
 	}
-	anchored := "/proc/self/fd/" + strconv.Itoa(fd) + "/" + name
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: anchored, Net: "unix"})
 	if err != nil {
 		return nil, err
@@ -143,12 +152,21 @@ func listenForInvolvement(path string) (*involvementListener, error) {
 		unix.Unlinkat(fd, name, 0)
 		return nil, err
 	}
+	if err := unix.Fstatat(fd, name, &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		listener.Close()
+		return nil, err
+	}
 	succeeded = true
-	return &involvementListener{listener, dir, name}, nil
+	return &involvementListener{listener, dir, name, stat}, nil
 }
 
 func (l *involvementListener) release() {
-	unix.Unlinkat(int(l.dir.Fd()), l.name, 0)
+	fd := int(l.dir.Fd())
+	var stat unix.Stat_t
+	if unix.Fstatat(fd, l.name, &stat, unix.AT_SYMLINK_NOFOLLOW) == nil &&
+		stat.Dev == l.identity.Dev && stat.Ino == l.identity.Ino && stat.Mode&unix.S_IFMT == unix.S_IFSOCK {
+		unix.Unlinkat(fd, l.name, 0)
+	}
 	l.dir.Close()
 }
 
