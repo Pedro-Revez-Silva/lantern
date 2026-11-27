@@ -1,479 +1,479 @@
 [
- {
-  "name": "a published asset is read whole",
-  "steps": [
-   {
-    "mkdir": "archive/assets"
-   },
-   {
-    "mkdir": "archive/staging"
-   },
-   {
-    "write": "archive/.owner",
-    "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
-   },
-   {
-    "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
-    "data": "WEBVTT\n\nfixture asset bytes"
-   }
-  ],
-  "identity": "0123456789abcdef0123456789abcdef",
-  "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "outcome": {
-   "status": 200,
-   "length": 27,
-   "head": "V0VCVlRUCgpmaXh0dXJlIA=="
+  {
+    "name": "a published asset is read whole",
+    "steps": [
+      {
+        "mkdir": "archive/assets"
+      },
+      {
+        "mkdir": "archive/staging"
+      },
+      {
+        "write": "archive/.owner",
+        "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
+      },
+      {
+        "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+        "data": "WEBVTT\n\nfixture asset bytes"
+      }
+    ],
+    "identity": "0123456789abcdef0123456789abcdef",
+    "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "outcome": {
+      "status": 200,
+      "length": 27,
+      "head": "V0VCVlRUCgpmaXh0dXJlIA=="
+    },
+    "nodeWrote": false
   },
-  "nodeWrote": false
- },
- {
-  "name": "a missing asset",
-  "steps": [
-   {
-    "mkdir": "archive/assets"
-   },
-   {
-    "mkdir": "archive/staging"
-   },
-   {
-    "write": "archive/.owner",
-    "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
-   }
-  ],
-  "identity": "0123456789abcdef0123456789abcdef",
-  "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "outcome": {
-   "status": 404,
-   "message": "Recording media is missing. Its history is retained."
+  {
+    "name": "a missing asset",
+    "steps": [
+      {
+        "mkdir": "archive/assets"
+      },
+      {
+        "mkdir": "archive/staging"
+      },
+      {
+        "write": "archive/.owner",
+        "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
+      }
+    ],
+    "identity": "0123456789abcdef0123456789abcdef",
+    "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "outcome": {
+      "status": 404,
+      "message": "Recording media is missing. Its history is retained."
+    },
+    "nodeWrote": false
   },
-  "nodeWrote": false
- },
- {
-  "name": "an asset that is a symlink",
-  "steps": [
-   {
-    "mkdir": "archive/assets"
-   },
-   {
-    "mkdir": "archive/staging"
-   },
-   {
-    "write": "archive/.owner",
-    "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
-   },
-   {
-    "write": "elsewhere.bin",
-    "data": "x"
-   },
-   {
-    "symlink": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
-    "target": "$ROOT/elsewhere.bin"
-   }
-  ],
-  "identity": "0123456789abcdef0123456789abcdef",
-  "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "outcome": {
-   "status": 404,
-   "message": "Recording media is missing. Its history is retained."
+  {
+    "name": "an asset that is a symlink",
+    "steps": [
+      {
+        "mkdir": "archive/assets"
+      },
+      {
+        "mkdir": "archive/staging"
+      },
+      {
+        "write": "archive/.owner",
+        "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
+      },
+      {
+        "write": "elsewhere.bin",
+        "data": "x"
+      },
+      {
+        "symlink": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+        "target": "$ROOT/elsewhere.bin"
+      }
+    ],
+    "identity": "0123456789abcdef0123456789abcdef",
+    "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "outcome": {
+      "status": 404,
+      "message": "Recording media is missing. Its history is retained."
+    },
+    "nodeWrote": false
   },
-  "nodeWrote": false
- },
- {
-  "name": "an asset that is a directory",
-  "steps": [
-   {
-    "mkdir": "archive/assets"
-   },
-   {
-    "mkdir": "archive/staging"
-   },
-   {
-    "write": "archive/.owner",
-    "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
-   },
-   {
-    "mkdir": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin"
-   }
-  ],
-  "identity": "0123456789abcdef0123456789abcdef",
-  "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "outcome": {
-   "status": 503,
-   "message": "Recording asset is invalid."
+  {
+    "name": "an asset that is a directory",
+    "steps": [
+      {
+        "mkdir": "archive/assets"
+      },
+      {
+        "mkdir": "archive/staging"
+      },
+      {
+        "write": "archive/.owner",
+        "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
+      },
+      {
+        "mkdir": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin"
+      }
+    ],
+    "identity": "0123456789abcdef0123456789abcdef",
+    "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "outcome": {
+      "status": 503,
+      "message": "Recording asset is invalid."
+    },
+    "nodeWrote": false
   },
-  "nodeWrote": false
- },
- {
-  "name": "an asset over 24 MB",
-  "steps": [
-   {
-    "mkdir": "archive/assets"
-   },
-   {
-    "mkdir": "archive/staging"
-   },
-   {
-    "write": "archive/.owner",
-    "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
-   },
-   {
-    "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
-    "data": ""
-   },
-   {
-    "truncate": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
-    "size": 25165825
-   }
-  ],
-  "identity": "0123456789abcdef0123456789abcdef",
-  "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "outcome": {
-   "status": 503,
-   "message": "Recording asset is invalid."
+  {
+    "name": "an asset over 24 MB",
+    "steps": [
+      {
+        "mkdir": "archive/assets"
+      },
+      {
+        "mkdir": "archive/staging"
+      },
+      {
+        "write": "archive/.owner",
+        "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
+      },
+      {
+        "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+        "data": ""
+      },
+      {
+        "truncate": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+        "size": 25165825
+      }
+    ],
+    "identity": "0123456789abcdef0123456789abcdef",
+    "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "outcome": {
+      "status": 503,
+      "message": "Recording asset is invalid."
+    },
+    "nodeWrote": false
   },
-  "nodeWrote": false
- },
- {
-  "name": "an asset of exactly 24 MB",
-  "steps": [
-   {
-    "mkdir": "archive/assets"
-   },
-   {
-    "mkdir": "archive/staging"
-   },
-   {
-    "write": "archive/.owner",
-    "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
-   },
-   {
-    "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
-    "data": ""
-   },
-   {
-    "truncate": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
-    "size": 25165824
-   }
-  ],
-  "identity": "0123456789abcdef0123456789abcdef",
-  "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "outcome": {
-   "status": 200,
-   "length": 25165824,
-   "head": "AAAAAAAAAAAAAAAAAAAAAA=="
+  {
+    "name": "an asset of exactly 24 MB",
+    "steps": [
+      {
+        "mkdir": "archive/assets"
+      },
+      {
+        "mkdir": "archive/staging"
+      },
+      {
+        "write": "archive/.owner",
+        "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
+      },
+      {
+        "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+        "data": ""
+      },
+      {
+        "truncate": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+        "size": 25165824
+      }
+    ],
+    "identity": "0123456789abcdef0123456789abcdef",
+    "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "outcome": {
+      "status": 200,
+      "length": 25165824,
+      "head": "AAAAAAAAAAAAAAAAAAAAAA=="
+    },
+    "nodeWrote": false
   },
-  "nodeWrote": false
- },
- {
-  "name": "a foreign file in the archive",
-  "steps": [
-   {
-    "mkdir": "archive/assets"
-   },
-   {
-    "mkdir": "archive/staging"
-   },
-   {
-    "write": "archive/.owner",
-    "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
-   },
-   {
-    "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
-    "data": "WEBVTT\n\nfixture asset bytes"
-   },
-   {
-    "write": "archive/notes.txt",
-    "data": "x"
-   }
-  ],
-  "identity": "0123456789abcdef0123456789abcdef",
-  "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "outcome": {
-   "status": 503,
-   "message": "The recording archive contains foreign files."
+  {
+    "name": "a foreign file in the archive",
+    "steps": [
+      {
+        "mkdir": "archive/assets"
+      },
+      {
+        "mkdir": "archive/staging"
+      },
+      {
+        "write": "archive/.owner",
+        "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
+      },
+      {
+        "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+        "data": "WEBVTT\n\nfixture asset bytes"
+      },
+      {
+        "write": "archive/notes.txt",
+        "data": "x"
+      }
+    ],
+    "identity": "0123456789abcdef0123456789abcdef",
+    "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "outcome": {
+      "status": 503,
+      "message": "The recording archive contains foreign files."
+    },
+    "nodeWrote": false
   },
-  "nodeWrote": false
- },
- {
-  "name": "a marker from another database",
-  "steps": [
-   {
-    "mkdir": "archive/assets"
-   },
-   {
-    "mkdir": "archive/staging"
-   },
-   {
-    "write": "archive/.owner",
-    "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"ffffffffffffffffffffffffffffffff\"}\n"
-   },
-   {
-    "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
-    "data": "WEBVTT\n\nfixture asset bytes"
-   }
-  ],
-  "identity": "0123456789abcdef0123456789abcdef",
-  "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "outcome": {
-   "status": 503,
-   "message": "This recording archive belongs to another database or has unknown ownership."
+  {
+    "name": "a marker from another database",
+    "steps": [
+      {
+        "mkdir": "archive/assets"
+      },
+      {
+        "mkdir": "archive/staging"
+      },
+      {
+        "write": "archive/.owner",
+        "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"ffffffffffffffffffffffffffffffff\"}\n"
+      },
+      {
+        "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+        "data": "WEBVTT\n\nfixture asset bytes"
+      }
+    ],
+    "identity": "0123456789abcdef0123456789abcdef",
+    "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "outcome": {
+      "status": 503,
+      "message": "This recording archive belongs to another database or has unknown ownership."
+    },
+    "nodeWrote": false
   },
-  "nodeWrote": false
- },
- {
-  "name": "a marker that is a symlink",
-  "steps": [
-   {
-    "mkdir": "archive/assets"
-   },
-   {
-    "mkdir": "archive/staging"
-   },
-   {
-    "write": "marker",
-    "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
-   },
-   {
-    "symlink": "archive/.owner",
-    "target": "$ROOT/marker"
-   },
-   {
-    "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
-    "data": "WEBVTT\n\nfixture asset bytes"
-   }
-  ],
-  "identity": "0123456789abcdef0123456789abcdef",
-  "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "outcome": {
-   "status": 503,
-   "message": "This recording archive belongs to another database or has unknown ownership."
+  {
+    "name": "a marker that is a symlink",
+    "steps": [
+      {
+        "mkdir": "archive/assets"
+      },
+      {
+        "mkdir": "archive/staging"
+      },
+      {
+        "write": "marker",
+        "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
+      },
+      {
+        "symlink": "archive/.owner",
+        "target": "$ROOT/marker"
+      },
+      {
+        "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+        "data": "WEBVTT\n\nfixture asset bytes"
+      }
+    ],
+    "identity": "0123456789abcdef0123456789abcdef",
+    "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "outcome": {
+      "status": 503,
+      "message": "This recording archive belongs to another database or has unknown ownership."
+    },
+    "nodeWrote": false
   },
-  "nodeWrote": false
- },
- {
-  "name": "a lifecycle directory others can read",
-  "steps": [
-   {
-    "mkdir": "archive/assets"
-   },
-   {
-    "mkdir": "archive/staging"
-   },
-   {
-    "write": "archive/.owner",
-    "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
-   },
-   {
-    "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
-    "data": "WEBVTT\n\nfixture asset bytes"
-   },
-   {
-    "mkdir": "archive/lifecycle",
-    "mode": 493
-   }
-  ],
-  "identity": "0123456789abcdef0123456789abcdef",
-  "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "outcome": {
-   "status": 503,
-   "message": "The recording archive contains foreign files."
+  {
+    "name": "a lifecycle directory others can read",
+    "steps": [
+      {
+        "mkdir": "archive/assets"
+      },
+      {
+        "mkdir": "archive/staging"
+      },
+      {
+        "write": "archive/.owner",
+        "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
+      },
+      {
+        "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+        "data": "WEBVTT\n\nfixture asset bytes"
+      },
+      {
+        "mkdir": "archive/lifecycle",
+        "mode": 493
+      }
+    ],
+    "identity": "0123456789abcdef0123456789abcdef",
+    "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "outcome": {
+      "status": 503,
+      "message": "The recording archive contains foreign files."
+    },
+    "nodeWrote": false
   },
-  "nodeWrote": false
- },
- {
-  "name": "a private lifecycle directory",
-  "steps": [
-   {
-    "mkdir": "archive/assets"
-   },
-   {
-    "mkdir": "archive/staging"
-   },
-   {
-    "write": "archive/.owner",
-    "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
-   },
-   {
-    "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
-    "data": "WEBVTT\n\nfixture asset bytes"
-   },
-   {
-    "mkdir": "archive/lifecycle",
-    "mode": 448
-   }
-  ],
-  "identity": "0123456789abcdef0123456789abcdef",
-  "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "outcome": {
-   "status": 200,
-   "length": 27,
-   "head": "V0VCVlRUCgpmaXh0dXJlIA=="
+  {
+    "name": "a private lifecycle directory",
+    "steps": [
+      {
+        "mkdir": "archive/assets"
+      },
+      {
+        "mkdir": "archive/staging"
+      },
+      {
+        "write": "archive/.owner",
+        "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
+      },
+      {
+        "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+        "data": "WEBVTT\n\nfixture asset bytes"
+      },
+      {
+        "mkdir": "archive/lifecycle",
+        "mode": 448
+      }
+    ],
+    "identity": "0123456789abcdef0123456789abcdef",
+    "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "outcome": {
+      "status": 200,
+      "length": 27,
+      "head": "V0VCVlRUCgpmaXh0dXJlIA=="
+    },
+    "nodeWrote": false
   },
-  "nodeWrote": false
- },
- {
-  "name": "an assets directory that is a symlink",
-  "steps": [
-   {
-    "mkdir": "real-assets"
-   },
-   {
-    "symlink": "archive/assets",
-    "target": "$ROOT/real-assets"
-   },
-   {
-    "mkdir": "archive/staging"
-   },
-   {
-    "write": "archive/.owner",
-    "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
-   },
-   {
-    "write": "real-assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
-    "data": "x"
-   }
-  ],
-  "identity": "0123456789abcdef0123456789abcdef",
-  "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "outcome": {
-   "status": 503,
-   "message": "Recording storage directories must not be symlinks."
+  {
+    "name": "an assets directory that is a symlink",
+    "steps": [
+      {
+        "mkdir": "real-assets"
+      },
+      {
+        "symlink": "archive/assets",
+        "target": "$ROOT/real-assets"
+      },
+      {
+        "mkdir": "archive/staging"
+      },
+      {
+        "write": "archive/.owner",
+        "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
+      },
+      {
+        "write": "real-assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+        "data": "x"
+      }
+    ],
+    "identity": "0123456789abcdef0123456789abcdef",
+    "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "outcome": {
+      "status": 503,
+      "message": "Recording storage directories must not be symlinks."
+    },
+    "nodeWrote": false
   },
-  "nodeWrote": false
- },
- {
-  "name": "an archive inside a library",
-  "libraryInside": true,
-  "steps": [
-   {
-    "mkdir": "archive/assets"
-   },
-   {
-    "mkdir": "archive/staging"
-   },
-   {
-    "write": "archive/.owner",
-    "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
-   },
-   {
-    "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
-    "data": "WEBVTT\n\nfixture asset bytes"
-   }
-  ],
-  "identity": "0123456789abcdef0123456789abcdef",
-  "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "outcome": {
-   "status": 503,
-   "message": "Recordings must be separate from the library, payloads and playback caches."
+  {
+    "name": "an archive inside a library",
+    "libraryInside": true,
+    "steps": [
+      {
+        "mkdir": "archive/assets"
+      },
+      {
+        "mkdir": "archive/staging"
+      },
+      {
+        "write": "archive/.owner",
+        "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
+      },
+      {
+        "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+        "data": "WEBVTT\n\nfixture asset bytes"
+      }
+    ],
+    "identity": "0123456789abcdef0123456789abcdef",
+    "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "outcome": {
+      "status": 503,
+      "message": "Recordings must be separate from the library, payloads and playback caches."
+    },
+    "nodeWrote": false
   },
-  "nodeWrote": false
- },
- {
-  "name": "an archive that is not initialised yet",
-  "steps": [
-   {
-    "mkdir": "archive"
-   }
-  ],
-  "identity": "0123456789abcdef0123456789abcdef",
-  "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "outcome": {
-   "status": 404,
-   "message": "Recording media is missing. Its history is retained."
+  {
+    "name": "an archive that is not initialised yet",
+    "steps": [
+      {
+        "mkdir": "archive"
+      }
+    ],
+    "identity": "0123456789abcdef0123456789abcdef",
+    "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "outcome": {
+      "status": 404,
+      "message": "Recording media is missing. Its history is retained."
+    },
+    "nodeWrote": true
   },
-  "nodeWrote": true
- },
- {
-  "name": "a non-empty archive without a marker",
-  "steps": [
-   {
-    "mkdir": "archive/assets"
-   }
-  ],
-  "identity": "0123456789abcdef0123456789abcdef",
-  "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "outcome": {
-   "status": 503,
-   "message": "Choose an empty directory for recording storage."
+  {
+    "name": "a non-empty archive without a marker",
+    "steps": [
+      {
+        "mkdir": "archive/assets"
+      }
+    ],
+    "identity": "0123456789abcdef0123456789abcdef",
+    "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "outcome": {
+      "status": 503,
+      "message": "Choose an empty directory for recording storage."
+    },
+    "nodeWrote": false
   },
-  "nodeWrote": false
- },
- {
-  "name": "an archive without a staging directory",
-  "steps": [
-   {
-    "mkdir": "archive/assets"
-   },
-   {
-    "write": "archive/.owner",
-    "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
-   },
-   {
-    "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
-    "data": "WEBVTT\n\nfixture asset bytes"
-   }
-  ],
-  "identity": "0123456789abcdef0123456789abcdef",
-  "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "outcome": {
-   "status": 200,
-   "length": 27,
-   "head": "V0VCVlRUCgpmaXh0dXJlIA=="
+  {
+    "name": "an archive without a staging directory",
+    "steps": [
+      {
+        "mkdir": "archive/assets"
+      },
+      {
+        "write": "archive/.owner",
+        "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
+      },
+      {
+        "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+        "data": "WEBVTT\n\nfixture asset bytes"
+      }
+    ],
+    "identity": "0123456789abcdef0123456789abcdef",
+    "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "outcome": {
+      "status": 200,
+      "length": 27,
+      "head": "V0VCVlRUCgpmaXh0dXJlIA=="
+    },
+    "nodeWrote": true
   },
-  "nodeWrote": true
- },
- {
-  "name": "an asset name that is not a hash",
-  "hash": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-  "steps": [
-   {
-    "mkdir": "archive/assets"
-   },
-   {
-    "mkdir": "archive/staging"
-   },
-   {
-    "write": "archive/.owner",
-    "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
-   },
-   {
-    "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
-    "data": "WEBVTT\n\nfixture asset bytes"
-   }
-  ],
-  "identity": "0123456789abcdef0123456789abcdef",
-  "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "outcome": {
-   "status": 404,
-   "message": "Recording asset unavailable."
+  {
+    "name": "an asset name that is not a hash",
+    "hash": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "steps": [
+      {
+        "mkdir": "archive/assets"
+      },
+      {
+        "mkdir": "archive/staging"
+      },
+      {
+        "write": "archive/.owner",
+        "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
+      },
+      {
+        "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+        "data": "WEBVTT\n\nfixture asset bytes"
+      }
+    ],
+    "identity": "0123456789abcdef0123456789abcdef",
+    "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "outcome": {
+      "status": 404,
+      "message": "Recording asset unavailable."
+    },
+    "nodeWrote": false
   },
-  "nodeWrote": false
- },
- {
-  "name": "an archive without its identity setting",
-  "noIdentity": true,
-  "steps": [
-   {
-    "mkdir": "archive/assets"
-   },
-   {
-    "mkdir": "archive/staging"
-   },
-   {
-    "write": "archive/.owner",
-    "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
-   },
-   {
-    "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
-    "data": "WEBVTT\n\nfixture asset bytes"
-   }
-  ],
-  "identity": "0123456789abcdef0123456789abcdef",
-  "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "outcome": {
-   "status": 503,
-   "message": "This recording archive belongs to another database or has unknown ownership."
-  },
-  "nodeWrote": true
- }
+  {
+    "name": "an archive without its identity setting",
+    "noIdentity": true,
+    "steps": [
+      {
+        "mkdir": "archive/assets"
+      },
+      {
+        "mkdir": "archive/staging"
+      },
+      {
+        "write": "archive/.owner",
+        "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
+      },
+      {
+        "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+        "data": "WEBVTT\n\nfixture asset bytes"
+      }
+    ],
+    "identity": "0123456789abcdef0123456789abcdef",
+    "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "outcome": {
+      "status": 503,
+      "message": "This recording archive belongs to another database or has unknown ownership."
+    },
+    "nodeWrote": true
+  }
 ]
