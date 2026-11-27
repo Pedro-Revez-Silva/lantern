@@ -48,11 +48,11 @@ func safeInteger(x float64) bool {
 }
 
 type Clock struct {
-	Phase     float64
-	End       float64
-	Slack     float64
-	VideoEnd  *float64
-	LastFrame *float64
+	Phase     float64  `json:"phase"`
+	End       float64  `json:"end"`
+	VideoEnd  *float64 `json:"videoEnd,omitempty"`
+	Slack     float64  `json:"slack"`
+	LastFrame *float64 `json:"lastFrame,omitempty"`
 }
 
 func (c Clock) videoEnd() float64 {

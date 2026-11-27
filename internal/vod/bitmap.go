@@ -20,7 +20,10 @@ const (
 	BitmapForced BitmapSelection = "forced-only"
 )
 
-type BitmapSize struct{ Width, Height int }
+type BitmapSize struct {
+	Width  int `json:"width"`
+	Height int `json:"height"`
+}
 
 type bitmapPoint struct{ x, y int }
 
