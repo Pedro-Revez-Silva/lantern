@@ -152,7 +152,8 @@ func TestMalformedRowsNodesRequestMapperParsesFailTheInboxAndWriteNothing(t *tes
 		"a live import hold whose source statuses are not JSON": {"INSERT INTO request_import_holds (interest_id, source, instance_id, migration_id, requested_at, decision_state, decision_seasons, decision_updated_at, quality, source_statuses, created_at, allowed_at) VALUES ('i', 'seerr', 'x', 'y', '2026-11-01 00:00:00', 'approved', 'null', '2026-11-01 00:00:00', 'standard', '{', 1, 1)"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := newFixtureWith(t, nodeenv.Options{Media: media.Options{MediaRoot: root, PlaybackCacheRoot: root + "/cache/vod", LiveCacheRoot: root + "/cache/live"}})
+			caches := t.TempDir()
+			f := newFixtureWith(t, nodeenv.Options{Media: media.Options{MediaRoot: root, PlaybackCacheRoot: caches + "/vod", LiveCacheRoot: caches + "/live"}})
 			storetest.Exec(t, f.raw, "INSERT INTO titles (id, kind, name, genres, age_rating) VALUES ('film', 'movie', 'Film', '[]', 10)")
 			storetest.Exec(t, f.raw, "INSERT INTO files (id, title_id, path, mime) VALUES ('file', 'film', ?, 'video/mp4')", film)
 			storetest.Exec(t, f.raw, "INSERT INTO interests (id, profile_id, title_id, requested_at) VALUES ('i', 'owner', 'film', '2026-11-01 00:00:00')")

@@ -119,6 +119,32 @@ func TestANotReadyGroupIsLeftOutOfAllAndRunsOnlyWhenNamed(t *testing.T) {
 	}
 }
 
+func TestAGroupStartsOnlyWhenSelectedAndIsWithheldWhenItsStartRefuses(t *testing.T) {
+	f := newFixture(t)
+	starts := 0
+	reason := ""
+	routes := append(probeRoutes(), Route{Group: "owned", Method: http.MethodGet, Path: "owned", Access: OpenAccess, NotReady: "waits", Start: func(k *Kernel) string {
+		if k != f.kernel {
+			t.Error("the start hook did not get the router's kernel")
+		}
+		starts++
+		return reason
+	}, Handle: func(*Request) (Response, error) { return JSON("native"), nil }})
+	if _, _, err := NewRouter(t.Context(), f.kernel, routes, Selection{All: true}); err != nil || starts != 0 {
+		t.Fatalf("an unselected group started %d times: %v", starts, err)
+	}
+	router, disabled, err := NewRouter(t.Context(), f.kernel, routes, Selection{Groups: []string{"owned"}})
+	if err != nil || starts != 1 || len(disabled) != 0 || !slices.Contains(router.Enabled(), "owned") {
+		t.Fatalf("starts %d, disabled %+v, err %v", starts, disabled, err)
+	}
+	reason = "the directory is locked by another process"
+	router, disabled, err = NewRouter(t.Context(), f.kernel, routes, Selection{Groups: []string{"owned"}})
+	request, _ := http.NewRequest(http.MethodGet, "http://lantern.test/api/owned", nil)
+	if _, claimed := router.Claim(request); err != nil || claimed || len(disabled) != 1 || disabled[0].Reason != reason || disabled[0].Waiting {
+		t.Fatalf("a refused start: claimed %v, disabled %+v, err %v", claimed, disabled, err)
+	}
+}
+
 func TestReadSessionsCannotWrite(t *testing.T) {
 	f := newFixture(t)
 	request := &Request{HTTP: httptest.NewRequest(http.MethodGet, "http://lantern.test/api/bootstrap", nil), kernel: f.kernel}

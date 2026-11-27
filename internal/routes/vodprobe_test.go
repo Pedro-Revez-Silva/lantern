@@ -24,9 +24,11 @@ func realMovie(t *testing.T, path string) {
 func TestProbesAreSharedHoldACacheClaimAndRefuseAChangedSource(t *testing.T) {
 	f := newVodFixture(t)
 	realMovie(t, f.moviePath)
-	v := vodRoutes{media: f.env.Media, ownership: newVodOwnership(), vodRuntime: &vodRuntime{media: f.env.Media}}
-	v.vodRuntime.start(f.kernel)
-	defer v.runner.Close()
+	options := nativeOptions(f.fixture, filepath.Join(t.TempDir(), "native"))
+	v := vodRoutes{media: options, ownership: newVodOwnership(), vodRuntime: &vodRuntime{media: options}}
+	if reason := v.open(f.kernel); reason != "" {
+		t.Fatal(reason)
+	}
 	actual, _ := filepath.EvalSymlinks(f.moviePath)
 	identity, err := statPath(actual)
 	if err != nil {

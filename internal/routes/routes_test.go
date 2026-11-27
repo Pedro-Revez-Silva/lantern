@@ -110,6 +110,7 @@ func newFixtureWith(t *testing.T, env nodeenv.Options) *fixture {
 		Origin: func(*http.Request) origin.Origin { return origin.Origin{Scheme: "http", Host: "lantern.test"} },
 	})
 	f.kernel = kernel
+	t.Cleanup(kernel.Close)
 	router, disabled, err := api.NewRouter(t.Context(), kernel, All(env), api.Selection{All: true, Groups: []string{"vod"}})
 	if err != nil || len(disabled) != 0 {
 		t.Fatal(err, disabled)

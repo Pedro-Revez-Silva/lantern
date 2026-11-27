@@ -53,6 +53,7 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 	router, disabled, err := api.NewRouter(ctx, kernel, all, chosen)
 	if err != nil {
 		logger.Warn("native routes are off: the schema cannot be checked, so every request is proxied to Node", "database", db.Path(), "error", err)
+		kernel.Close()
 		db.Close()
 		return nil, func() {}, nil
 	}

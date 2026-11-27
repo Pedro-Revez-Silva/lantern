@@ -103,12 +103,12 @@ func (v vodRoutes) openSource(kernel *api.Kernel, ref sourceRef) (*os.File, erro
 }
 
 func (v vodRoutes) metadataProcess(kernel *api.Kernel, ref sourceRef, args []string, maximum int) ([]byte, error) {
-	claim, err := kernel.AcquireClaim(context.Background(), "cache", []api.ClaimResource{ref.scope()})
+	claim, err := kernel.AcquireClaim(v.life, "cache", []api.ClaimResource{ref.scope()})
 	if err != nil {
 		return nil, err
 	}
 	defer claim.Release()
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(v.life)
 	defer cancel()
 	go func() {
 		select {
@@ -153,13 +153,14 @@ type shared[T any] struct {
 }
 
 type sharedResults[T any] struct {
+	run     func(func())
 	mu      sync.Mutex
 	order   []string
 	results map[string]*shared[T]
 }
 
-func newSharedResults[T any]() *sharedResults[T] {
-	return &sharedResults[T]{results: map[string]*shared[T]{}}
+func newSharedResults[T any](run func(func())) *sharedResults[T] {
+	return &sharedResults[T]{run: run, results: map[string]*shared[T]{}}
 }
 
 func (s *sharedResults[T]) get(key string, compute func() (T, error)) (T, error) {
@@ -173,7 +174,7 @@ func (s *sharedResults[T]) get(key string, compute func() (T, error)) (T, error)
 		result = &shared[T]{done: make(chan struct{})}
 		s.results[key] = result
 		s.order = append(s.order, key)
-		go func() {
+		s.run(func() {
 			result.value, result.err = compute()
 			if result.err != nil {
 				s.mu.Lock()
@@ -189,7 +190,7 @@ func (s *sharedResults[T]) get(key string, compute func() (T, error)) (T, error)
 				s.mu.Unlock()
 			}
 			close(result.done)
-		}()
+		})
 	}
 	s.mu.Unlock()
 	<-result.done
@@ -201,8 +202,8 @@ type vodProbes struct {
 	clocks   *sharedResults[vod.Clock]
 }
 
-func newVodProbes() *vodProbes {
-	return &vodProbes{metadata: newSharedResults[any](), clocks: newSharedResults[vod.Clock]()}
+func newVodProbes(run func(func())) *vodProbes {
+	return &vodProbes{metadata: newSharedResults[any](run), clocks: newSharedResults[vod.Clock](run)}
 }
 
 func (v vodRoutes) probe(kernel *api.Kernel, ref sourceRef, key string) (any, error) {

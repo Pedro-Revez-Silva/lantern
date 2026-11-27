@@ -36,6 +36,7 @@ type Route struct {
 	ReadyReason string
 	Withheld    string
 	NotReady    string
+	Start       func(*Kernel) string
 	Count       *Count
 	Inspect     func(*Request) (bool, error)
 	Handle      Handler
@@ -177,6 +178,10 @@ func NewRouter(ctx context.Context, kernel *Kernel, routes []Route, selection Se
 			disabled = append(disabled, Disabled{Group: group, Reason: reason})
 			continue
 		}
+		if reason := started(kernel, routes, group); reason != "" {
+			disabled = append(disabled, Disabled{Group: group, Reason: reason})
+			continue
+		}
 		g := &gate{store: kernel.store}
 		for _, route := range routes {
 			if route.Group == group {
@@ -229,6 +234,15 @@ func notReady(routes []Route, group string) string {
 	for _, route := range routes {
 		if route.Group == group && route.NotReady != "" {
 			return route.NotReady
+		}
+	}
+	return ""
+}
+
+func started(kernel *Kernel, routes []Route, group string) string {
+	for _, route := range routes {
+		if route.Group == group && route.Start != nil {
+			return route.Start(kernel)
 		}
 	}
 	return ""

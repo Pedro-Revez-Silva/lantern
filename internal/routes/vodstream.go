@@ -2,6 +2,7 @@ package routes
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"math"
@@ -57,9 +58,12 @@ type vodRoutes struct {
 }
 
 type vodRuntime struct {
-	once     sync.Once
 	playback nodeenv.Playback
 	media    media.Options
+	kernel   *api.Kernel
+	life     context.Context
+	stop     context.CancelFunc
+	tasks    sync.WaitGroup
 	runner   *mediaproc.Runner
 	cache    *playbackCache
 	probes   *vodProbes
@@ -81,14 +85,33 @@ func playbackCacheBytes(configured string) int64 {
 	return 0
 }
 
-func (v *vodRuntime) start(kernel *api.Kernel) {
-	v.once.Do(func() {
-		v.runner = mediaproc.New(mediaproc.Config{Slots: playbackSlotLimit(v.playback.Concurrency)})
-		v.cache = newPlaybackCache(v.media, playbackCacheBytes(v.playback.CacheMB), v.runner)
-		v.cache.attach(kernel)
-		v.probes = newVodProbes()
-		kernel.OnClose(v.runner.Close)
-	})
+func (v vodRoutes) open(kernel *api.Kernel) string {
+	runner := mediaproc.New(mediaproc.Config{Slots: playbackSlotLimit(v.playback.Concurrency)})
+	cache, err := openPlaybackCache(v.media, playbackCacheBytes(v.playback.CacheMB), runner, kernel)
+	if err != nil {
+		runner.Close()
+		return err.Error()
+	}
+	v.ownership.start(kernel)
+	if err := kernel.BackgroundRead(context.Background(), func(b *api.Background) error { return v.ownership.observe(b) }); err != nil {
+		cache.shutdown()
+		runner.Close()
+		cache.release()
+		return "the library lifecycle policy could not be read: " + err.Error()
+	}
+	v.kernel, v.runner, v.cache, v.probes = kernel, runner, cache, newVodProbes(v.tasks.Go)
+	v.life, v.stop = context.WithCancel(context.Background())
+	kernel.OnClose(v.close)
+	return ""
+}
+
+func (v vodRoutes) close() {
+	v.cache.shutdown()
+	v.stop()
+	v.tasks.Wait()
+	v.runner.Close()
+	v.ownership.drains.Wait()
+	v.cache.release()
 }
 
 type streamSource struct {
@@ -337,8 +360,6 @@ func (v vodRoutes) openBody(r *api.Request, target string, identity syscall.Stat
 }
 
 func (v vodRoutes) stream(r *api.Request) (api.Response, error) {
-	v.ownership.start(r.Kernel())
-	v.vodRuntime.start(r.Kernel())
 	head := r.HTTP.Method == http.MethodHead
 	var src streamSource
 	if err := r.Read(func(s *api.Scope) error {
@@ -647,7 +668,7 @@ func vodGroup(env mediaEnv) []api.Route {
 	withheld := env.media.NodeRelative()
 	var routes []api.Route
 	for _, method := range []string{http.MethodGet, http.MethodHead} {
-		routes = append(routes, api.Route{Group: "vod", Method: method, Path: "stream/:file/*", Tables: vodTables, Withheld: withheld, NotReady: vodNotReady, Handle: v.stream})
+		routes = append(routes, api.Route{Group: "vod", Method: method, Path: "stream/:file/*", Tables: vodTables, Withheld: withheld, NotReady: vodNotReady, Start: v.open, Handle: v.stream})
 	}
 	routes = append(routes, api.Route{Group: "vod", Method: http.MethodGet, Path: "subtitles/:subtitle/*", Tables: vodTables, Withheld: withheld, NotReady: vodNotReady, Inspect: v.inspectSubtitle, Handle: v.subtitle})
 	return routes
