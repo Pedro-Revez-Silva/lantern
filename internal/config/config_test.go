@@ -3,6 +3,7 @@ package config
 import (
 	"net/netip"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -109,7 +110,7 @@ func TestInvalidValuesAreRefusedWithTheirName(t *testing.T) {
 		"LANTERN_NATIVE_WRITE_BURST: \"0\" must be from 1 to 1000":                                {"LANTERN_NATIVE_WRITE_BURST": "0"},
 		"LANTERN_NATIVE_WRITE_BURST_HELD_US: \"5ms\" must be a whole number of microseconds":      {"LANTERN_NATIVE_WRITE_BURST_HELD_US": "5ms"},
 		"LANTERN_NATIVE_ROUTES: \"Preferences\" must be all, none, or":                            {"LANTERN_NATIVE_ROUTES": "Preferences"},
-		"LANTERN_NATIVE_ROUTES: \"all,household\" must be all, none, or":                          {"LANTERN_NATIVE_ROUTES": "all,household"},
+		"LANTERN_NATIVE_ROUTES: \"all,household,all\" must be all, none, or":                      {"LANTERN_NATIVE_ROUTES": "all,household,all"},
 		"LANTERN_NATIVE_ROUTES: \"preferences,,household\" must be all, none, or":                 {"LANTERN_NATIVE_ROUTES": "preferences,,household"},
 		"LANTERN_NATIVE_ROUTES: \"household,household\" names household twice":                    {"LANTERN_NATIVE_ROUTES": "household,household"},
 	}
@@ -218,5 +219,27 @@ func TestNativeRoutesNoneAndDemoFollowNode(t *testing.T) {
 	}
 	if !cfg.Demo {
 		t.Fatal("Node turns the demo off only for the exact value false")
+	}
+}
+
+func TestNativeRoutesCanAddNotReadyGroupsToAll(t *testing.T) {
+	for value, want := range map[string]NativeRoutes{
+		"all":              {All: true},
+		"all,vod":          {All: true, Groups: []string{"vod"}},
+		"vod, all":         {All: true, Groups: []string{"vod"}},
+		"all,vod,playback": {All: true, Groups: []string{"vod", "playback"}},
+	} {
+		got, err := nativeRoutes(value)
+		if err != nil || got.All != want.All || !slices.Equal(got.Groups, want.Groups) {
+			t.Errorf("%q: %+v %v, want %+v", value, got, err, want)
+		}
+		if again, _ := nativeRoutes(got.String()); again.All != got.All || !slices.Equal(again.Groups, got.Groups) {
+			t.Errorf("%q does not survive String(): %q", value, got.String())
+		}
+	}
+	for _, value := range []string{"all,all", "all,none", "all,", "none,vod"} {
+		if _, err := nativeRoutes(value); err == nil {
+			t.Errorf("%q was accepted", value)
+		}
 	}
 }

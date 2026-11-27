@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"lantern/internal/origin"
@@ -88,6 +89,33 @@ func TestWithheldAndUnreadyGroupsAreProxied(t *testing.T) {
 	ready = true
 	if !claims("/api/gated") {
 		t.Fatal("the group was not claimed once ready")
+	}
+}
+
+func TestANotReadyGroupIsLeftOutOfAllAndRunsOnlyWhenNamed(t *testing.T) {
+	f := newFixture(t)
+	routes := append(probeRoutes(), Route{Group: "unfinished", Method: http.MethodGet, Path: "unfinished", Access: OpenAccess, NotReady: "waits for slice 9", Handle: func(*Request) (Response, error) { return JSON("native"), nil }})
+	claims := func(router *Router) bool {
+		request, _ := http.NewRequest(http.MethodGet, "http://lantern.test/api/unfinished", nil)
+		_, ok := router.Claim(request)
+		return ok
+	}
+	all, disabled, err := NewRouter(t.Context(), f.kernel, routes, Selection{All: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claims(all) || slices.Contains(all.Enabled(), "unfinished") || len(disabled) != 1 || disabled[0].Group != "unfinished" || disabled[0].NotReady != "waits for slice 9" || disabled[0].Waiting || disabled[0].Reason != "" {
+		t.Fatalf("all enabled %v, disabled %+v", all.Enabled(), disabled)
+	}
+	for _, chosen := range []Selection{{Groups: []string{"unfinished"}}, {All: true, Groups: []string{"unfinished"}}} {
+		named, disabled, err := NewRouter(t.Context(), f.kernel, routes, chosen)
+		if err != nil || len(disabled) != 0 || !claims(named) {
+			t.Fatalf("%+v: claimed %v, disabled %+v, err %v", chosen, claims(named), disabled, err)
+		}
+	}
+	other, disabled, err := NewRouter(t.Context(), f.kernel, routes, Selection{Groups: []string{"probe"}})
+	if err != nil || len(disabled) != 0 || claims(other) {
+		t.Fatalf("a selection naming other groups: claimed %v, disabled %+v", claims(other), disabled)
 	}
 }
 

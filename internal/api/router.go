@@ -35,6 +35,7 @@ type Route struct {
 	Ready       func(context.Context, store.Querier) (bool, error)
 	ReadyReason string
 	Withheld    string
+	NotReady    string
 	Count       *Count
 	Inspect     func(*Request) (bool, error)
 	Handle      Handler
@@ -82,8 +83,8 @@ func (s Selection) Validate(routes []Route) error {
 	return nil
 }
 
-func (s Selection) includes(group string) bool {
-	return s.All || slices.Contains(s.Groups, group)
+func (s Selection) includes(group, notReady string) bool {
+	return slices.Contains(s.Groups, group) || (s.All && notReady == "")
 }
 
 type Router struct {
@@ -143,10 +144,11 @@ func (g *gate) open(ctx context.Context) bool {
 }
 
 type Disabled struct {
-	Group   string
-	Missing []string
-	Waiting bool
-	Reason  string
+	Group    string
+	Missing  []string
+	Waiting  bool
+	Reason   string
+	NotReady string
 }
 
 func NewRouter(ctx context.Context, kernel *Kernel, routes []Route, selection Selection) (*Router, []Disabled, error) {
@@ -160,7 +162,11 @@ func NewRouter(ctx context.Context, kernel *Kernel, routes []Route, selection Se
 		return nil, nil, err
 	}
 	for _, group := range Groups(routes) {
-		if !selection.includes(group) {
+		unfinished := notReady(routes, group)
+		if !selection.includes(group, unfinished) {
+			if selection.All && unfinished != "" {
+				disabled = append(disabled, Disabled{Group: group, NotReady: unfinished})
+			}
 			continue
 		}
 		if len(kernelMissing) > 0 {
@@ -217,6 +223,15 @@ func readiness(ctx context.Context, q store.Querier, routes []Route, group strin
 		return "", true
 	}
 	return "", true
+}
+
+func notReady(routes []Route, group string) string {
+	for _, route := range routes {
+		if route.Group == group && route.NotReady != "" {
+			return route.NotReady
+		}
+	}
+	return ""
 }
 
 func withheld(routes []Route, group string) string {

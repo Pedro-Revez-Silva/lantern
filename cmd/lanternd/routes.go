@@ -57,6 +57,10 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 		return nil, func() {}, nil
 	}
 	for _, group := range disabled {
+		if group.NotReady != "" {
+			logger.Info("route group left to Node: it is not ready, so \"all\" does not include it; name it in LANTERN_NATIVE_ROUTES to run it", "group", group.Group, "reason", group.NotReady)
+			continue
+		}
 		if group.Waiting && group.Reason != "" {
 			logger.Info("route group proxied to Node for now; it goes native without a restart", "group", group.Group, "reason", group.Reason)
 			continue

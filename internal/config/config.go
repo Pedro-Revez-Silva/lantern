@@ -61,8 +61,10 @@ type NativeRoutes struct {
 
 func (n NativeRoutes) String() string {
 	switch {
-	case n.All:
+	case n.All && len(n.Groups) == 0:
 		return "all"
+	case n.All:
+		return "all," + strings.Join(n.Groups, ",")
 	case len(n.Groups) == 0:
 		return "none"
 	}
@@ -177,17 +179,22 @@ func nativeRoutes(value string) (NativeRoutes, error) {
 		return NativeRoutes{}, nil
 	}
 	var groups []string
+	all := false
 	for _, entry := range strings.Split(value, ",") {
 		entry = strings.TrimSpace(entry)
+		if entry == "all" && !all {
+			all = true
+			continue
+		}
 		if !groupName.MatchString(entry) || entry == "all" || entry == "none" {
-			return NativeRoutes{}, fmt.Errorf("%q must be all, none, or a comma-separated list of route group names such as preferences,household", value)
+			return NativeRoutes{}, fmt.Errorf("%q must be all, none, or a comma-separated list of route group names such as preferences,household, optionally with all to add groups that are not ready to the ready ones", value)
 		}
 		if slices.Contains(groups, entry) {
 			return NativeRoutes{}, fmt.Errorf("%q names %s twice", value, entry)
 		}
 		groups = append(groups, entry)
 	}
-	return NativeRoutes{Groups: groups}, nil
+	return NativeRoutes{All: all, Groups: groups}, nil
 }
 
 func listenAddress(value string) (string, error) {
