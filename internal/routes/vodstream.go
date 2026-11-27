@@ -255,7 +255,7 @@ func parseRange(values []string, size int64) (*byteRange, bool) {
 		end = size - 1
 		if match[2] != "" {
 			last, err := strconv.ParseFloat(match[2], 64)
-			if err != nil {
+			if err != nil && !math.IsInf(last, 1) {
 				return nil, false
 			}
 			last = math.Min(last, float64(size-1))
