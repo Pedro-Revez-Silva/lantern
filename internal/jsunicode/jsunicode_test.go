@@ -135,3 +135,18 @@ func TestToUpperFollowsNodes17Mapping(t *testing.T) {
 		t.Fatalf("the table has %d entries; Node 24.22.3 with Unicode 17.0 has 1580", len(upperTable))
 	}
 }
+
+func TestToUpperKeepsLoneSurrogatesAsNodeDoes(t *testing.T) {
+	for _, units := range [][]uint16{{0x61, 0xD800}, {0xDC00, 0x63, 0x0327}, {0x77, 0xD800, 0x6B}} {
+		upper := make([]uint16, len(units))
+		for i, u := range units {
+			upper[i] = u
+			if u >= 'a' && u <= 'z' {
+				upper[i] = u - 32
+			}
+		}
+		if got, want := ToUpper(jsstring.FromUnits(units)), jsstring.FromUnits(upper); got != want {
+			t.Errorf("%x: %x, Node %x", units, jsstring.Units(got), upper)
+		}
+	}
+}

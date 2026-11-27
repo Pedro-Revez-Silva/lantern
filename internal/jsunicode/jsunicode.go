@@ -117,12 +117,15 @@ func caseIgnorable(r rune) bool {
 
 func ToUpper(s string) string {
 	var out strings.Builder
-	for _, r := range s {
+	out.Grow(len(s))
+	for i := 0; i < len(s); {
+		r, size := jsstring.DecodeRune(s[i:])
 		if upper, ok := upperTable[r]; ok {
 			out.WriteString(upper)
 		} else {
-			out.WriteRune(r)
+			out.WriteString(s[i : i+size])
 		}
+		i += size
 	}
 	return out.String()
 }
