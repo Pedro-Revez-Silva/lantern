@@ -273,32 +273,7 @@ func unreadCount(s *api.Scope) (any, error) {
 }
 
 func scanAll(s *api.Scope, query string, args ...any) ([]media.Row, error) {
-	rows, err := s.Query(query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	columns, err := rows.Columns()
-	if err != nil {
-		return nil, err
-	}
-	var out []media.Row
-	for rows.Next() {
-		values := make([]store.Value, len(columns))
-		targets := make([]any, len(columns))
-		for i := range values {
-			targets[i] = &values[i]
-		}
-		if err := rows.Scan(targets...); err != nil {
-			return nil, err
-		}
-		row := make(media.Row, len(columns))
-		for i, column := range columns {
-			row[column] = values[i]
-		}
-		out = append(out, row)
-	}
-	return out, rows.Err()
+	return scanRows(s, query, args...)
 }
 
 func notifyKind(w *api.Writing, profileID, titleID any, key, kind, message string) error {

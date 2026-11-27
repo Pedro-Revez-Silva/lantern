@@ -20,6 +20,16 @@ type Options struct {
 	Compat               Compat
 	Media                media.Options
 	Notification         delivery.Env
+	TV                   TV
+}
+
+type TV struct {
+	Playlist          string
+	PlaylistDefined   bool
+	Guide             string
+	GuideDefined      bool
+	ProgramSelections string
+	RecordingsMB      string
 }
 
 type Compat struct {
@@ -52,6 +62,7 @@ func Load(lookup func(string) (string, bool)) Options {
 		SingleSignOnDefined:  singleSignOn,
 		Media:                media.LoadOptions(lookup),
 		Notification:         delivery.LoadEnv(lookup),
+		TV:                   loadTV(lookup),
 		Compat: Compat{
 			Defined:        compat,
 			Enabled:        enabled,
@@ -61,6 +72,14 @@ func Load(lookup func(string) (string, bool)) Options {
 			QuickDefined:   quickDefined,
 		},
 	}
+}
+
+func loadTV(lookup func(string) (string, bool)) TV {
+	playlist, playlistDefined := lookup("LANTERN_IPTV_PLAYLIST")
+	guide, guideDefined := lookup("LANTERN_IPTV_GUIDE")
+	selections, _ := lookup("LANTERN_IPTV_PROGRAM_SELECTIONS")
+	megabytes, _ := lookup("LANTERN_RECORDINGS_MB")
+	return TV{Playlist: playlist, PlaylistDefined: playlistDefined, Guide: guide, GuideDefined: guideDefined, ProgramSelections: selections, RecordingsMB: megabytes}
 }
 
 func downloader(value string) string {
