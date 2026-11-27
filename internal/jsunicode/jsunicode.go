@@ -4,8 +4,6 @@ import (
 	"strings"
 	"unicode"
 
-	"golang.org/x/text/unicode/norm"
-
 	"lantern/internal/jsstring"
 )
 
@@ -25,7 +23,7 @@ func NFKC(s string) string {
 		}
 		i += size
 	}
-	return norm.NFKC.String(substituted.String())
+	return normalizedNFKC(substituted.String())
 }
 
 func ToLower(s string) string {

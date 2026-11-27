@@ -41,7 +41,7 @@ func latinBase(r rune) (string, bool) {
 	if _, ok := nameDecompositions[r]; ok || isMark(r) || norm.NFKD.PropertiesString(string(r)).CCC() != 0 {
 		return "", false
 	}
-	decomposed := norm.NFKD.String(string(r))
+	decomposed := jsunicode.NFKD(string(r))
 	for _, x := range decomposed {
 		if !isMark(x) && norm.NFKD.PropertiesString(string(x)).CCC() != 0 {
 			return "", false
@@ -94,12 +94,12 @@ func overridden(name string) bool {
 
 func decompose(name string) string {
 	if !overridden(name) {
-		return norm.NFKD.String(name)
+		return jsunicode.NFKD(name)
 	}
 	var decomposed strings.Builder
 	segment := strings.Builder{}
 	flush := func() {
-		decomposed.WriteString(norm.NFKD.String(segment.String()))
+		decomposed.WriteString(jsunicode.NFKD(segment.String()))
 		segment.Reset()
 	}
 	for i := 0; i < len(name); {
