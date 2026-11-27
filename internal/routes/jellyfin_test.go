@@ -105,6 +105,10 @@ func TestJellyfinNamedSelectionAndVerifiedOrigin(t *testing.T) {
 	if got.Code != 200 || got.Header().Get("Access-Control-Allow-Origin") != "*" {
 		t.Fatalf("discovery status %d: %s", got.Code, got.Body.String())
 	}
+	backslash := f.send("GET", `/System\Ping`, "", "")
+	if backslash.Code != 200 || backslash.Body.String() != `"Lantern"` {
+		t.Fatalf("backslash ping status %d: %s", backslash.Code, backslash.Body.String())
+	}
 	var data struct {
 		LocalAddress        string
 		WebSocketPortNumber int

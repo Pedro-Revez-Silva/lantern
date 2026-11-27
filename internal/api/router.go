@@ -40,7 +40,7 @@ type Route struct {
 	Count       *Count
 	Inspect     func(*Request) (bool, error)
 	Handle      Handler
-	MatchPath   func(string) bool
+	MatchPath   func(*http.Request) bool
 	ClaimOpen   func(*Request) (http.Handler, bool)
 }
 
@@ -110,7 +110,7 @@ type claimed struct {
 	inspect   func(*Request) (bool, error)
 	gate      *gate
 	handle    Handler
-	matchPath func(string) bool
+	matchPath func(*http.Request) bool
 	claimOpen func(*Request) (http.Handler, bool)
 }
 
@@ -277,7 +277,7 @@ func (rt *Router) Claim(r *http.Request) (http.Handler, bool) {
 	}
 	for _, route := range rt.routes {
 		if route.claimOpen != nil {
-			if !route.matchPath(pathname) {
+			if !route.matchPath(r) {
 				continue
 			}
 			if !rt.ready(r, route) {

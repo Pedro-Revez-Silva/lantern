@@ -77,8 +77,11 @@ func jellyfinRoute(env nodeenv.Options) api.Route {
 		Tables:      jellyfinTables,
 		Ready:       h.ready,
 		ReadyReason: serverIDPending,
-		MatchPath:   jellyfinMounted,
-		ClaimOpen:   h.claim,
+		MatchPath: func(r *http.Request) bool {
+			path := jellyfinPathname(r)
+			return nodepath.Decodable(path) && jellyfinMounted(path)
+		},
+		ClaimOpen: h.claim,
 	}
 }
 
@@ -156,6 +159,19 @@ func jellyfinMounted(path string) bool {
 	default:
 		return jellyfinRootMounts[jsunicode.ToLower(segment)]
 	}
+}
+
+func jellyfinPathname(r *http.Request) string {
+	raw, _, _ := strings.Cut(r.RequestURI, "?")
+	if strings.HasPrefix(raw, "/") && strings.Contains(raw, "\\") {
+		normalized, err := url.ParseRequestURI(strings.ReplaceAll(raw, "\\", "/"))
+		if err == nil {
+			request := *r
+			request.URL = normalized
+			return nodepath.Pathname(&request)
+		}
+	}
+	return nodepath.Pathname(r)
 }
 
 func jellyfinPath(path string) (string, []string, string, error) {
@@ -303,7 +319,7 @@ func (h jellyfinRoutes) claim(r *api.Request) (http.Handler, bool) {
 		return nil, false
 	}
 	var err error
-	call.base, call.parts, call.path, err = jellyfinPath(nodepath.Pathname(r.HTTP))
+	call.base, call.parts, call.path, err = jellyfinPath(jellyfinPathname(r.HTTP))
 	pathErr := err
 	if err := r.ReadOpen(func(s *api.Session) error {
 		call.config, err = h.config(s)
