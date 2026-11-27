@@ -129,7 +129,10 @@ func TestARawStreamServesWholeFilesAndRangesWithNodesHeaders(t *testing.T) {
 	if response.StatusCode != 416 || len(body) != 0 {
 		t.Fatalf("unsatisfiable: %d %q", response.StatusCode, body)
 	}
-	wantHeaders(t, "unsatisfiable", response, map[string]string{"Content-Range": "bytes */200000", "Accept-Ranges": "bytes", "Content-Type": "", "Cache-Control": ""})
+	wantHeaders(t, "unsatisfiable", response, map[string]string{"Content-Range": "bytes */200000", "Accept-Ranges": "bytes", "Content-Type": "", "Cache-Control": "", "Content-Length": ""})
+	if len(response.TransferEncoding) != 1 || response.TransferEncoding[0] != "chunked" {
+		t.Errorf("unsatisfiable: framing %v, want chunked as Node's empty 416", response.TransferEncoding)
+	}
 	response, body = f.get("HEAD", "/api/stream/movie", "Range", "bytes=-10")
 	if response.StatusCode != 206 || len(body) != 0 {
 		t.Fatalf("HEAD: %d %d bytes", response.StatusCode, len(body))

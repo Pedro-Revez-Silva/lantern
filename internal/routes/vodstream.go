@@ -338,6 +338,9 @@ func (v vodRoutes) stream(r *api.Request) (api.Response, error) {
 			h.Set("Content-Range", "bytes */"+strconv.FormatInt(size, 10))
 			h.Set("Accept-Ranges", "bytes")
 			w.WriteHeader(status)
+			if flusher, ok := w.(http.Flusher); ok {
+				flusher.Flush()
+			}
 		}}, nil
 	}
 	status, length := http.StatusOK, size
