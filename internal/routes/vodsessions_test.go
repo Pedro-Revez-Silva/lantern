@@ -219,16 +219,16 @@ func (f sessionControl) mutate(s *vodSession, action string) *httptest.ResponseR
 	return recorderVOD(f.handler, "POST", "/api/playback/"+s.id+"/"+action, ownerToken, "{}")
 }
 
-func TestVODHeartbeatAndExpiryUnderOneManagerLock(t *testing.T) {
+func TestVODHeartbeatAndExpiryUnderOneSessionLock(t *testing.T) {
 	f := newSessionControl(t)
 	s := f.session("direct")
 	if result := f.mutate(s, "ownership"); result.Code != 200 {
 		t.Fatal("ownership refused", result.Code, result.Body.String())
 	}
 	m := f.v.manager
-	m.mu.Lock()
+	s.mu.Lock()
 	s.dto.expiresAt = float64(now + 1)
-	m.mu.Unlock()
+	s.mu.Unlock()
 	if response := f.mutate(s, "heartbeat"); response.Code != 200 {
 		t.Fatal("the heartbeat lost an unexpired lease")
 	}
@@ -236,8 +236,10 @@ func TestVODHeartbeatAndExpiryUnderOneManagerLock(t *testing.T) {
 	if retired := f.v.expireLocked(now + 2); len(retired) != 0 {
 		t.Error("the sweep used an expiry from before the heartbeat")
 	}
-	s.dto.expiresAt = float64(now - 1)
 	m.mu.Unlock()
+	s.mu.Lock()
+	s.dto.expiresAt = float64(now - 1)
+	s.mu.Unlock()
 	result := f.mutate(s, "heartbeat")
 	assertRetiredVOD(t, result, vodSessionCase{method: "POST", resource: "heartbeat"})
 	m.mu.Lock()
@@ -437,6 +439,65 @@ func TestVODMetricsUseOnlyTheReviewedEphemeralTable(t *testing.T) {
 	}
 	if response := f.mutate(s, "stop"); response.Code != 200 {
 		t.Fatal("could not stop the session")
+	}
+}
+
+func TestVODCachedSegmentFinishesDuringAnUnrelatedMetricsWrite(t *testing.T) {
+	f := newSessionControl(t)
+	watching := f.session("auto")
+	measured := f.session("direct")
+	if response := f.mutate(watching, "ownership"); response.Code != 200 {
+		t.Fatalf("ownership returned %d", response.Code)
+	}
+	path := "/api/playback/" + watching.id + "/segment/90/0.ts"
+	warm := recorderVOD(f.handler, "GET", path, ownerToken, "")
+	if warm.Code != 200 {
+		t.Fatalf("initial segment returned %d: %s", warm.Code, warm.Body.String())
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	var gate sync.Once
+	stop := f.store.WatchWrites(func(_ store.Durability, table string) {
+		if table == "playback_metrics" {
+			gate.Do(func() {
+				close(entered)
+				<-release
+			})
+		}
+	})
+	defer stop()
+	var metrics vodSessionCase
+	for _, entry := range vodSessionCases {
+		if entry.resource == "metrics" {
+			metrics = entry
+			break
+		}
+	}
+	result := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		result <- recorderVOD(f.handler, metrics.method, "/api/playback/"+measured.id+"/metrics", ownerToken, metrics.body)
+	}()
+	defer func() {
+		close(release)
+		if response := <-result; response.Code != 200 {
+			t.Errorf("metrics returned %d", response.Code)
+		}
+	}()
+	select {
+	case <-entered:
+	case response := <-result:
+		result <- response
+		t.Fatalf("metrics returned %d before reaching the timed write", response.Code)
+	}
+	if !f.v.manager.mu.TryLock() {
+		t.Fatal("metrics holds the session registry lock while writing")
+	}
+	f.v.manager.mu.Unlock()
+	cached := recorderVOD(f.handler, "GET", path, ownerToken, "")
+	if cached.Code != 200 || !bytes.Equal(warm.Body.Bytes(), cached.Body.Bytes()) {
+		t.Fatalf("cached segment returned %d during a write", cached.Code)
+	}
+	if stats := f.v.cache.stats(); stats.Hits != 1 || stats.Renders != 1 {
+		t.Fatalf("cached read rendered again: %+v", stats)
 	}
 }
 

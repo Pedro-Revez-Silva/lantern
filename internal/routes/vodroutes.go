@@ -203,7 +203,7 @@ var vodOK = struct {
 
 func (v vodRoutes) stopSession(r *api.Request) (api.Response, error) {
 	err := v.withSession(r, func(s *vodSession, releases *[]func()) error {
-		*releases = append(*releases, v.retireLocked(s, true))
+		*releases = append(*releases, v.retire(s, true))
 		return nil
 	})
 	return api.JSON(vodOK), err

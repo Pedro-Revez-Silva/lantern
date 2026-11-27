@@ -355,30 +355,32 @@ func (v vodRoutes) checkPartCaptions(r *api.Request, parts *vodPartsSource, owne
 }
 
 func (v vodRoutes) checkParts(r *api.Request, parts *vodPartsSource, claim *api.Claim) error {
-	return v.live(r, func(s *api.Scope) error {
-		if err := claim.Check(s); err != nil {
-			return api.Fail(404, messageVodGone)
+	return v.live(r, func(s *api.Scope) error { return v.checkPartsScope(s, parts, claim) })
+}
+
+func (v vodRoutes) checkPartsScope(s *api.Scope, parts *vodPartsSource, claim *api.Claim) error {
+	if err := claim.Check(s); err != nil {
+		return api.Fail(404, messageVodGone)
+	}
+	if _, err := s.TitleRow(parts.title); err != nil {
+		return err
+	}
+	restricted, libraries, err := s.LibraryAccess()
+	if err != nil {
+		return err
+	}
+	if err := checkPartsCount(s, parts); err != nil {
+		return err
+	}
+	for _, member := range parts.members {
+		if restricted && !slices.Contains(libraries, member.ref.libraryID) {
+			return api.Fail(409, messageSourceChanged)
 		}
-		if _, err := s.TitleRow(parts.title); err != nil {
+		if err := v.verifySource(s, member.ref); err != nil {
 			return err
 		}
-		restricted, libraries, err := s.LibraryAccess()
-		if err != nil {
-			return err
-		}
-		if err := checkPartsCount(s, parts); err != nil {
-			return err
-		}
-		for _, member := range parts.members {
-			if restricted && !slices.Contains(libraries, member.ref.libraryID) {
-				return api.Fail(409, messageSourceChanged)
-			}
-			if err := v.verifySource(s, member.ref); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	}
+	return nil
 }
 
 func checkPartsCount(scope *api.Scope, parts *vodPartsSource) error {

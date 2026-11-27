@@ -42,12 +42,25 @@ func (v vodRoutes) retireLocked(s *vodSession, explicit bool) func() {
 	return v.ownership.endLocked(s.owner, explicit)
 }
 
+func (v vodRoutes) retire(s *vodSession, explicit bool) func() {
+	v.manager.mu.Lock()
+	defer v.manager.mu.Unlock()
+	if v.manager.sessions[sha256.Sum256([]byte(s.id))] != s {
+		return nil
+	}
+	return v.retireLocked(s, explicit)
+}
+
 func (v vodRoutes) expireLocked(now int64) []func() {
 	var releases []func()
 	for _, s := range v.manager.sessions {
+		if !s.mu.TryLock() {
+			continue
+		}
 		if s.dto.expiresAt < float64(now) {
 			releases = append(releases, v.retireLocked(s, false))
 		}
+		s.mu.Unlock()
 	}
 	v.manager.reapDrainingLocked()
 	return releases
@@ -74,25 +87,21 @@ func (v vodRoutes) closeSessions() {
 	m := v.manager
 	m.mu.Lock()
 	m.stopping = true
-	releases := make([]func(), 0, len(m.sessions))
+	sessions := make([]*vodSession, 0, len(m.sessions))
 	for _, s := range m.sessions {
-		releases = append(releases, v.retireLocked(s, false))
+		sessions = append(sessions, s)
 	}
 	m.mu.Unlock()
-	run(releases)
+	for _, s := range sessions {
+		s.mu.Lock()
+		release := v.retire(s, false)
+		s.mu.Unlock()
+		run([]func(){release})
+	}
 	m.starts.Wait()
 }
 
-func (v vodRoutes) publish(r *api.Request, s *vodSession, original playbackSource, reservation uint64) (*jsjson.Object, error) {
-	m := v.manager
-	m.mu.Lock()
-	releases := v.expireLocked(r.Now())
-	defer func() {
-		m.mu.Unlock()
-		run(releases)
-	}()
-	own := make([]*vodSession, 0, deviceSessionLimit)
-	count := 0
+func (m *vodManager) capacityLocked(s *vodSession) (own []*vodSession, count int) {
 	for _, current := range m.sessions {
 		if (current.parts != nil) != (s.parts != nil) {
 			continue
@@ -112,17 +121,51 @@ func (v vodRoutes) publish(r *api.Request, s *vodSession, original playbackSourc
 			return 1
 		}
 	})
-	for len(own) >= deviceSessionLimit {
-		releases = append(releases, v.retireLocked(own[0], false))
-		own = own[1:]
-		count--
-	}
+	return own, count
+}
+
+func (v vodRoutes) reservePublication(s *vodSession, now int64) ([]func(), error) {
+	m := v.manager
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	releases := v.expireLocked(now)
 	limit := serverSessionLimit
 	if s.parts != nil {
 		limit = partsServerLimit
 	}
-	if count >= limit {
-		return nil, api.Fail(503, messageSessionLimit)
+	for {
+		if m.stopping {
+			return releases, api.Fail(499, messageServerStopping)
+		}
+		own, count := m.capacityLocked(s)
+		if len(own) < deviceSessionLimit {
+			if count >= limit {
+				return releases, api.Fail(503, messageSessionLimit)
+			}
+			return releases, nil
+		}
+		oldest := own[0]
+		if !oldest.mu.TryLock() {
+			m.mu.Unlock()
+			oldest.mu.Lock()
+			m.mu.Lock()
+			own, _ = m.capacityLocked(s)
+		}
+		if !m.stopping && len(own) >= deviceSessionLimit && own[0] == oldest {
+			releases = append(releases, v.retireLocked(oldest, false))
+		}
+		oldest.mu.Unlock()
+	}
+}
+
+func (v vodRoutes) publish(r *api.Request, s *vodSession, original playbackSource, reservation uint64) (*jsjson.Object, error) {
+	m := v.manager
+	m.publish.Lock()
+	defer m.publish.Unlock()
+	releases, err := v.reservePublication(s, r.Now())
+	defer run(releases)
+	if err != nil {
+		return nil, err
 	}
 	check := func() error { return v.checkStart(r, original, s.owner.claim) }
 	if s.parts != nil {
@@ -141,6 +184,8 @@ func (v vodRoutes) publish(r *api.Request, s *vodSession, original playbackSourc
 			return nil, err
 		}
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	v.ownership.mu.Lock()
 	defer v.ownership.mu.Unlock()
 	if m.stopping || s.owner.closed {
@@ -177,48 +222,64 @@ func (v vodRoutes) sessionLocked(r *api.Request) (*vodSession, error) {
 }
 
 func (v vodRoutes) validateSession(r *api.Request, s *vodSession, claim *api.Claim) error {
-	if s.parts != nil {
-		return v.checkParts(r, s.parts, s.owner.claim)
-	}
-	return v.live(r, func(scope *api.Scope) error {
-		current, err := v.source(scope, s.fileID, s.src.expected)
-		if err != nil {
-			return err
-		}
-		if current.fingerprint != s.fingerprint || current.binding != s.binding || !sameReviewedRange(current.reviewed, s.src.reviewed) ||
-			!sameReadIdentity(s.src.identity, current.identity) {
-			return api.Fail(409, messageSourceChanged)
-		}
-		if claim != nil {
-			return claim.Check(scope)
-		}
-		return nil
-	})
+	return v.live(r, func(scope *api.Scope) error { return v.validateSessionScope(scope, s, claim) })
 }
 
-func (v vodRoutes) withSession(r *api.Request, work func(*vodSession, *[]func()) error) error {
-	m := v.manager
-	m.mu.Lock()
-	var releases []func()
-	defer func() {
-		m.mu.Unlock()
-		run(releases)
-	}()
-	s, err := v.sessionLocked(r)
+func (v vodRoutes) validateSessionScope(scope *api.Scope, s *vodSession, claim *api.Claim) error {
+	if s.parts != nil {
+		return v.checkPartsScope(scope, s.parts, s.owner.claim)
+	}
+	current, err := v.source(scope, s.fileID, s.src.expected)
 	if err != nil {
 		return err
 	}
+	if current.fingerprint != s.fingerprint || current.binding != s.binding || !sameReviewedRange(current.reviewed, s.src.reviewed) ||
+		!sameReadIdentity(s.src.identity, current.identity) {
+		return api.Fail(409, messageSourceChanged)
+	}
+	if claim != nil {
+		return claim.Check(scope)
+	}
+	return nil
+}
+
+func (v vodRoutes) withSession(r *api.Request, work func(*vodSession, *[]func()) error) error {
+	return v.withSessionCheck(r, nil, work)
+}
+
+func (v vodRoutes) withSessionCheck(r *api.Request, check func(*api.Scope) error, work func(*vodSession, *[]func()) error) error {
+	m := v.manager
+	m.mu.Lock()
+	s, err := v.sessionLocked(r)
+	m.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	var releases []func()
+	defer func() {
+		s.mu.Unlock()
+		run(releases)
+	}()
 	v.ownership.mu.Lock()
 	closed := s.owner.closed
 	v.ownership.mu.Unlock()
 	if closed || s.dto.expiresAt < float64(r.Now()) {
-		releases = append(releases, v.retireLocked(s, false))
+		releases = append(releases, v.retire(s, false))
 		return api.Fail(404, messageVodGone)
 	}
-	if err := v.validateSession(r, s, nil); err != nil {
+	if err := v.live(r, func(scope *api.Scope) error {
+		if err := v.validateSessionScope(scope, s, nil); err != nil {
+			return err
+		}
+		if check != nil {
+			return check(scope)
+		}
+		return nil
+	}); err != nil {
 		var gone *api.Error
 		if s.parts != nil && errors.As(err, &gone) && gone.Status == 404 && gone.Message == messageVodGone {
-			releases = append(releases, v.retireLocked(s, false))
+			releases = append(releases, v.retire(s, false))
 		}
 		return err
 	}
@@ -226,10 +287,12 @@ func (v vodRoutes) withSession(r *api.Request, work func(*vodSession, *[]func())
 	closed, tracked := s.owner.closed, s.owner.tracked
 	v.ownership.mu.Unlock()
 	if closed {
-		releases = append(releases, v.retireLocked(s, false))
+		releases = append(releases, v.retire(s, false))
 		return api.Fail(404, messageVodGone)
 	}
+	m.mu.Lock()
 	s.last = r.Now()
+	m.mu.Unlock()
 	if !tracked {
 		s.dto.expiresAt = float64(s.last) + untrackedTTL
 	}
@@ -253,7 +316,7 @@ func (v vodRoutes) ownershipResponse(r *api.Request, heartbeat bool) (*jsjson.Ob
 			return v.checkCurrentSessionRows(scope, s)
 		})
 		if err != nil {
-			*releases = append(*releases, v.retireLocked(s, false))
+			*releases = append(*releases, v.retire(s, false))
 			return err
 		}
 		err = v.validateSession(r, s, s.owner.claim)
@@ -262,19 +325,18 @@ func (v vodRoutes) ownershipResponse(r *api.Request, heartbeat bool) (*jsjson.Ob
 		}
 		if err != nil {
 			if !heartbeat {
-				*releases = append(*releases, v.retireLocked(s, false))
+				*releases = append(*releases, v.retire(s, false))
 			}
 			return err
 		}
 		v.ownership.mu.Lock()
-		defer v.ownership.mu.Unlock()
-		if s.owner.closed {
+		closed := s.owner.closed
+		v.ownership.mu.Unlock()
+		if closed {
 			return api.Fail(404, messageVodGone)
 		}
 		if s.dto.expiresAt < float64(r.Now()) {
-			v.manager.removeLocked(s)
-			s.owner.ended = nil
-			*releases = append(*releases, v.ownership.endLocked(s.owner, false))
+			*releases = append(*releases, v.retire(s, false))
 			return api.Fail(404, messageVodGone)
 		}
 		s.dto.ownership = "tracked"
@@ -300,7 +362,7 @@ func (v vodRoutes) negotiate(r *api.Request, evidence vod.Evidence) (*jsjson.Obj
 		}
 		decision, ok := vod.DecideAuto(facts, evidence)
 		if !ok {
-			*releases = append(*releases, v.retireLocked(s, false))
+			*releases = append(*releases, v.retire(s, false))
 			return api.Fail(422, messageNoDecodableLevels)
 		}
 		s.negotiated = true

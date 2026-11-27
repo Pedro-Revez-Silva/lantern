@@ -64,6 +64,7 @@ type playbackSource struct {
 }
 
 type vodSession struct {
+	mu          sync.Mutex
 	id          string
 	device      string
 	profile     string
@@ -201,6 +202,7 @@ func factsValue(facts vod.LevelFacts) *jsjson.Object {
 
 type vodManager struct {
 	mu       sync.Mutex
+	publish  sync.Mutex
 	starts   sync.WaitGroup
 	key      []byte
 	sessions map[[sha256.Size]byte]*vodSession

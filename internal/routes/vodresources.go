@@ -224,13 +224,12 @@ func mediaPlaylist(s *vodSession, id string) (api.Response, error) {
 }
 
 func (v vodRoutes) currentResource(r *api.Request, read *vodRead) error {
-	return v.withSession(r, func(s *vodSession, _ *[]func()) error {
+	return v.withSessionCheck(r, func(scope *api.Scope) error {
 		if err := read.check(); err != nil {
 			return err
 		}
-		if err := v.live(r, func(scope *api.Scope) error { return v.ownership.observe(scope) }); err != nil {
-			return err
-		}
+		return v.ownership.observe(scope)
+	}, func(s *vodSession, _ *[]func()) error {
 		if err := read.check(); err != nil {
 			return err
 		}
