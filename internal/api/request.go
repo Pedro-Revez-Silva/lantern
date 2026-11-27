@@ -119,8 +119,12 @@ func (r *Request) Read(work func(*Scope) error) error {
 }
 
 func (r *Request) Write(work func(*Writing) error) error {
+	return r.write(r.kernel.store.Write, work)
+}
+
+func (r *Request) write(open func(context.Context, func(*store.Tx) error) error, work func(*Writing) error) error {
 	ctx := r.Context()
-	err := r.kernel.store.Write(ctx, func(tx *store.Tx) error {
+	err := open(ctx, func(tx *store.Tx) error {
 		fresh, err := r.kernel.active(ctx, tx, r.Device)
 		if err != nil {
 			return err

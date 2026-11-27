@@ -251,7 +251,7 @@ func (c recordingRoutes) progress(r *api.Request) (api.Response, error) {
 		return api.Response{}, err
 	}
 	recording := r.Param("recording")
-	err = r.Write(func(w *api.Writing) error {
+	err = r.WriteEphemeral(func(w *api.Writing) error {
 		p := w.Profile
 		if p.AccountID == "demo-household" {
 			return api.Fail(404, messageRecordingGone)

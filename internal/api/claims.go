@@ -111,7 +111,7 @@ func (k *Kernel) AcquireClaim(ctx context.Context, kind string, resources []Clai
 		return nil, err
 	}
 	c := &Claim{kernel: k, id: randomHex(), owner: randomHex(), leaseMs: ClaimLeaseMs}
-	err := k.store.Write(ctx, func(tx *store.Tx) error {
+	err := k.store.WriteEphemeral(ctx, func(tx *store.Tx) error {
 		for _, r := range resources {
 			conflict, err := claimConflict(ctx, tx, kind, r)
 			if err != nil {
@@ -171,7 +171,7 @@ func (c *Claim) Check(s *Scope) error {
 }
 
 func (c *Claim) Renew(ctx context.Context) error {
-	err := c.kernel.store.Write(ctx, func(tx *store.Tx) error {
+	err := c.kernel.store.WriteEphemeral(ctx, func(tx *store.Tx) error {
 		if err := c.live(ctx, tx); err != nil {
 			return err
 		}
@@ -215,7 +215,7 @@ func (c *Claim) Release() bool {
 	}
 	c.mu.Unlock()
 	c.cancel()
-	err := c.kernel.store.Write(context.Background(), func(tx *store.Tx) error {
+	err := c.kernel.store.WriteEphemeral(context.Background(), func(tx *store.Tx) error {
 		_, err := tx.Exec(context.Background(), "DELETE FROM media_claims WHERE id=? AND owner=?", c.id, c.owner)
 		return err
 	})

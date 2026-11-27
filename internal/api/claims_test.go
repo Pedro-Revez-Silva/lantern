@@ -3,8 +3,10 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
+	"lantern/internal/store"
 	"lantern/internal/store/storetest"
 )
 
@@ -128,4 +130,55 @@ func TestClaimScopesAreValidatedAsNodeValidatesThem(t *testing.T) {
 	}
 	_, err := f.kernel.AcquireClaim(context.Background(), "playback", []ClaimResource{RecordingScope("r"), RecordingScope("r")})
 	refusedWith(t, err, 500, messageClaimDuplicate)
+}
+
+func TestTheGrantTouchIsAnEphemeralWriteOfOnlyItsSessionRow(t *testing.T) {
+	f := newFixture(t)
+	var seen []string
+	stop := f.store.WatchWrites(func(class store.Durability, table string) {
+		seen = append(seen, fmt.Sprint(class == store.Ephemeral, " ", table))
+	})
+	defer stop()
+	f.do(call{path: "/api/probe", cookie: signedIn(cookieToken)}).expect(t, 200, ownerAnswer(cookieToken))
+	if len(seen) != 1 || seen[0] != "true account_sessions" {
+		t.Fatalf("the touch wrote %v", seen)
+	}
+}
+
+func TestClaimWritesAreEphemeralAndTouchOnlyTheClaimTables(t *testing.T) {
+	f := claimFixture(t)
+	var seen []string
+	stop := f.store.WatchWrites(func(class store.Durability, table string) {
+		if class != store.Ephemeral || (table != "media_claims" && table != "media_claim_resources") {
+			seen = append(seen, fmt.Sprint(class, " ", table))
+		}
+	})
+	defer stop()
+	claim, err := f.kernel.AcquireClaim(context.Background(), "playback", []ClaimResource{RecordingScope("r1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := claim.Renew(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	claim.Release()
+	if len(seen) != 0 {
+		t.Fatalf("claim writes outside the ephemeral claim tables: %v", seen)
+	}
+}
+
+func TestEphemeralWritesAreOnlyTheReviewedOnes(t *testing.T) {
+	reasons := map[string]string{
+		"media claim acquire, renew and release": "a claim is a lease held by a live reader; after a power loss the reader is gone and the lease would expire anyway",
+		"recording playback progress":            "losing the last few seconds of a resume position is harmless",
+		"household grant activity touch":         "last-seen is best effort already; the kernel skips it whenever the lock is busy",
+	}
+	if len(EphemeralWrites) != len(reasons) {
+		t.Fatalf("%d ephemeral writes, %d reviewed; every ephemeral write needs a reviewed reason here", len(EphemeralWrites), len(reasons))
+	}
+	for _, write := range EphemeralWrites {
+		if reasons[write.Name] == "" || len(write.Tables) == 0 {
+			t.Errorf("%q is ephemeral without a reviewed reason or tables", write.Name)
+		}
+	}
 }

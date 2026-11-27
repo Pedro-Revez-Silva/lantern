@@ -127,7 +127,7 @@ func (k *Kernel) touchGrant(ctx context.Context, device, accountID string) error
 	if !lastSeen.IsNull() && Number(lastSeen.JS()) >= float64(now-grantActivityInterval) {
 		return nil
 	}
-	err = k.store.ExecWithoutWaiting(ctx,
+	err = k.store.ExecEphemeralWithoutWaiting(ctx,
 		"UPDATE account_sessions SET last_seen_at=? WHERE device_token=? AND account_id=? AND (last_seen_at IS NULL OR last_seen_at<?)",
 		now, device, accountID, now-grantActivityInterval)
 	if errors.Is(err, store.ErrBusy) {

@@ -35,6 +35,7 @@ type fixture struct {
 	server *httptest.Server
 	router *api.Router
 	kernel *api.Kernel
+	store  *store.Store
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -100,6 +101,7 @@ func newFixtureWith(t *testing.T, env nodeenv.Options) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
+	f.store = s
 	kernel := api.NewKernel(api.Options{
 		Store:  s,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
