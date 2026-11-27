@@ -67,10 +67,10 @@ func OpenWith(path string, limits Limits) (*Store, error) {
 	}
 	dsn := (&url.URL{Scheme: "file", Path: absolute, RawQuery: "mode=rw"}).String()
 	s := &Store{path: absolute, limits: limits, slot: make(chan struct{}, 1), budget: budget{fairness: limits.Fairness}}
-	s.read = sql.OpenDB(connector{driver: s.newDriver(true), dsn: dsn})
+	s.read = sql.OpenDB(connector{store: s, driver: newDriver(true), dsn: dsn})
 	s.read.SetMaxOpenConns(readConnections)
 	s.read.SetMaxIdleConns(readConnections)
-	s.write = sql.OpenDB(connector{driver: s.newDriver(false), dsn: dsn})
+	s.write = sql.OpenDB(connector{store: s, driver: newDriver(false), dsn: dsn})
 	s.write.SetMaxOpenConns(1)
 	s.write.SetMaxIdleConns(1)
 	s.write.SetConnMaxLifetime(0)
@@ -102,19 +102,58 @@ func (s *Store) Close() error {
 }
 
 type connector struct {
+	store  *Store
 	driver *sqlite.Driver
 	dsn    string
 }
 
 func (c connector) Connect(context.Context) (driver.Conn, error) {
-	return c.driver.Open(c.dsn)
+	raw, err := c.driver.Open(c.dsn)
+	if err != nil {
+		return nil, err
+	}
+	native, ok := raw.(sqliteConnection)
+	if !ok {
+		raw.Close()
+		return nil, errors.New("store: the SQLite connection is missing required driver methods")
+	}
+	state := &connection{observed: &c.store.observed, store: c.store}
+	if err := native.RegisterAuthorizer(state.authorize); err != nil {
+		native.Close()
+		return nil, err
+	}
+	conn := &pooledConnection{sqliteConnection: native, store: c.store}
+	c.store.connections.Store(conn, state)
+	return conn, nil
 }
 
 func (c connector) Driver() driver.Driver {
 	return c.driver
 }
 
-func (s *Store) newDriver(readOnly bool) *sqlite.Driver {
+type sqliteConnection interface {
+	driver.Conn
+	driver.ConnBeginTx
+	driver.ConnPrepareContext
+	driver.ExecerContext
+	driver.Pinger
+	driver.QueryerContext
+	driver.SessionResetter
+	driver.Validator
+	sqlite.AuthorizerRegisterer
+}
+
+type pooledConnection struct {
+	sqliteConnection
+	store *Store
+}
+
+func (c *pooledConnection) Close() error {
+	defer c.store.connections.Delete(c)
+	return c.sqliteConnection.Close()
+}
+
+func newDriver(readOnly bool) *sqlite.Driver {
 	d := &sqlite.Driver{}
 	d.RegisterConnectionHook(func(conn sqlite.ExecQuerierContext, _ string) error {
 		pragmas := []string{"PRAGMA foreign_keys = ON", fmt.Sprintf("PRAGMA busy_timeout = %d", BusyTimeoutMillis)}
@@ -126,13 +165,7 @@ func (s *Store) newDriver(readOnly bool) *sqlite.Driver {
 				return err
 			}
 		}
-		registerer, ok := conn.(sqlite.AuthorizerRegisterer)
-		if !ok {
-			return errors.New("the SQLite driver cannot install an authorizer")
-		}
-		state := &connection{observed: &s.observed, store: s}
-		s.connections.Store(conn, state)
-		return registerer.RegisterAuthorizer(state.authorize)
+		return nil
 	})
 	return d
 }
