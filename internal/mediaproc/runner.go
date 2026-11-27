@@ -47,7 +47,7 @@ const (
 
 var (
 	passedEnvironment = []string{"LIBVA_DRIVER_NAME", "LIBVA_DRIVERS_PATH", "LIBVA_MESSAGING_LEVEL"}
-	reservedTokens    = map[string]bool{"-i": true, "-format_whitelist": true, "-protocol_whitelist": true}
+	reservedTokens    = map[string]bool{"-i": true, "-format_whitelist": true, "-protocol_whitelist": true, "pipe:0": true}
 	ErrSlot           = errors.New("mediaproc: a process runs only inside a live processing slot of its runner, one job at a time")
 	ErrArgs           = errors.New("mediaproc: inputs and their whitelists are written by the runner, never by a builder")
 )
@@ -98,6 +98,7 @@ const (
 	noPolicy inputPolicy = iota
 	formatPolicy
 	protocolPolicy
+	atlasPolicy
 )
 
 type Arg struct {
@@ -120,6 +121,8 @@ func InputAt(index int) Arg { return Arg{input: index, isInput: true} }
 func LocalFormat() Arg { return Arg{policy: formatPolicy} }
 
 func LocalProtocol() Arg { return Arg{policy: protocolPolicy} }
+
+func AtlasPolicy() Arg { return Arg{policy: atlasPolicy} }
 
 type Destination struct {
 	File    *os.File
@@ -459,17 +462,30 @@ func (r *Runner) render(job Job) ([]string, []*os.File, []byte, error) {
 		}
 		return append(argv, name), files, stdin, nil
 	}
-	var formatted bool
+	var formatted inputPolicy
+	var protocolWritten bool
 	bound := 0
 	for _, arg := range job.Args {
 		if !arg.isInput {
 			switch arg.policy {
 			case formatPolicy:
-				if bound != 0 || formatted {
+				if bound != 0 || formatted != noPolicy || protocolWritten {
 					return nil, nil, nil, ErrArgs
 				}
-				formatted = true
+				formatted = formatPolicy
 				argv = append(argv, "-format_whitelist", LocalMediaFormats)
+			case protocolPolicy:
+				if formatted != formatPolicy || protocolWritten {
+					return nil, nil, nil, ErrArgs
+				}
+				protocolWritten = true
+				argv = append(argv, "-protocol_whitelist", FilePipe)
+			case atlasPolicy:
+				if bound == 0 || formatted != noPolicy || protocolWritten {
+					return nil, nil, nil, ErrArgs
+				}
+				formatted, protocolWritten = atlasPolicy, true
+				argv = append(argv, "-format_whitelist", "rawvideo", "-protocol_whitelist", "pipe")
 			case noPolicy:
 				argv = append(argv, arg.text)
 			default:
@@ -481,20 +497,22 @@ func (r *Runner) render(job Job) ([]string, []*os.File, []byte, error) {
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		if formatted && formats != LocalMediaFormats {
+		if formatted == formatPolicy && formats != LocalMediaFormats || formatted == atlasPolicy && formats != "rawvideo" {
 			return nil, nil, nil, ErrArgs
 		}
 		if formats != "" {
-			if !formatted {
+			if formatted == noPolicy {
 				argv = append(argv, "-format_whitelist", formats)
 			}
-			argv = append(argv, "-protocol_whitelist", protocols)
+			if !protocolWritten {
+				argv = append(argv, "-protocol_whitelist", protocols)
+			}
 		}
-		formatted = false
+		formatted, protocolWritten = noPolicy, false
 		bound++
 		argv = append(argv, "-i", name)
 	}
-	if inputs == 0 {
+	if inputs == 0 || formatted != noPolicy || protocolWritten {
 		return nil, nil, nil, ErrArgs
 	}
 	return argv, files, stdin, nil

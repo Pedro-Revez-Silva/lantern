@@ -479,6 +479,7 @@ type cacheRequest struct {
 	build     cacheBuild
 	owner     *CacheSourceOwner
 	check     func() error
+	pin       func() func()
 }
 
 type cacheHandle struct {
@@ -663,8 +664,13 @@ func (c *playbackCache) startLocked(key string, request cacheRequest) *cacheWork
 	ctx, cancel := context.WithCancel(c.life)
 	work := &cacheWork{key: key, done: make(chan struct{}), cancel: cancel, subscribers: map[*cacheSubscriber]bool{}}
 	c.work[key] = work
+	release := func() {}
+	if request.pin != nil {
+		release = request.pin()
+	}
 	c.builds.Go(func() {
 		entry, reserved, err := c.render(ctx, work, request)
+		release()
 		c.mu.Lock()
 		c.reserved -= reserved
 		if err == nil {

@@ -68,6 +68,7 @@ type vodRuntime struct {
 	runner   *mediaproc.Runner
 	cache    *playbackCache
 	probes   *vodProbes
+	captions *vodCaptionIndexes
 }
 
 func playbackSlotLimit(configured string) int {
@@ -102,6 +103,7 @@ func (v vodRoutes) open(kernel *api.Kernel) string {
 	}
 	v.kernel, v.runner, v.cache, v.probes = kernel, runner, cache, newVodProbes(v.tasks.Go)
 	v.life, v.stop = context.WithCancel(context.Background())
+	v.captions = newVODCaptionIndexes(v.life, v.tasks.Go)
 	v.tasks.Go(v.sweep)
 	kernel.OnClose(v.close)
 	return ""

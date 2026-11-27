@@ -2,9 +2,17 @@ package jsjson
 
 import (
 	"math"
+	"math/big"
 	"strconv"
 	"strings"
 )
+
+func FormatFixed(f float64, places int) string {
+	if math.IsNaN(f) || math.Abs(f) >= 1e21 {
+		return FormatNumber(f)
+	}
+	return new(big.Rat).SetFloat64(f).FloatString(places)
+}
 
 func FormatNumber(f float64) string {
 	switch {

@@ -272,11 +272,12 @@ func (v vodRoutes) segment(r *api.Request, s *vodSession, read *vodRead, level v
 	if index >= plan.Count {
 		return api.Response{}, api.Fail(404, "This segment is unavailable.")
 	}
-	work, err := vod.SegmentArgs(vod.Segment{
+	segment := vod.Segment{
 		Clock: s.clock, Transport: s.transport, FormatStart: s.formatStart, FrameRate: s.dto.frameRate, Duration: s.dto.duration,
 		Index: index, Video: s.video, Audio: s.audio, HDR: s.dto.hdr,
 		Level: vod.Level{Width: int(level.Width), Height: int(level.Height), VideoHeight: int(level.VideoHeight), Bitrate: int(level.Bitrate)},
-	})
+	}
+	work, err := vod.SegmentArgs(segment)
 	if err != nil {
 		return api.Response{}, vodProcessError(err)
 	}
@@ -299,7 +300,48 @@ func (v vodRoutes) segment(r *api.Request, s *vodSession, read *vodRead, level v
 			return vod.CheckTransportFrames([]byte(output), *s.clock, s.dto.frameRate, work.Start, work.Length)
 		}
 	}
-	return v.derived(r, s, read, vodSegmentKey(s, level.ID, index, work), "ts", "video/mp2t", work.Estimate, work.Args, verify)
+	key := vodSegmentKey(s, level.ID, index, work)
+	derived := vodDerived{estimate: work.Estimate, tokens: work.Args, verify: verify}
+	if choice := s.caption; choice != nil {
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		stop := context.AfterFunc(read.ctx, cancel)
+		defer stop()
+		lease, err := v.loadCaptions(ctx, s.src, s.fingerprint, *choice)
+		if err != nil {
+			return api.Response{}, err
+		}
+		defer lease.release()
+		if err := v.currentResource(r, read); err != nil {
+			return api.Response{}, err
+		}
+		track := lease.entry.track
+		visible, err := track.HasCaptions(work.Start, work.Length, choice.selection)
+		if err != nil {
+			return api.Response{}, vodProcessError(err)
+		}
+		if visible {
+			key += "|" + choice.format.Renderer(choice.selection) + ":" + strconv.Itoa(choice.stream) + "|" + vod.BitmapFrameRenderer
+			derived.pin = lease.hold
+			derived.compose = func(ctx context.Context) ([]string, []byte, error) {
+				atlas, err := track.Render(ctx, work.Start, work.Length, choice.selection)
+				if err != nil {
+					if ctx.Err() != nil {
+						err = api.Fail(499, mediaproc.MessageCancelled)
+					}
+					return nil, nil, vodProcessError(err)
+				}
+				if atlas == nil {
+					return nil, nil, api.Fail(409, "The caption state changed. Reopen playback.")
+				}
+				burned := segment
+				burned.Captions = atlas
+				result, err := vod.SegmentArgs(burned)
+				return result.Args, atlas.Pixels, vodProcessError(err)
+			}
+		}
+	}
+	return v.derived(r, s, read, key, "ts", "video/mp2t", derived)
 }
 
 func (v vodRoutes) embeddedSubtitle(r *api.Request, s *vodSession, read *vodRead, digits string) (api.Response, error) {
@@ -317,14 +359,22 @@ func (v vodRoutes) embeddedSubtitle(r *api.Request, s *vodSession, read *vodRead
 				return api.Response{}, vodProcessError(err)
 			}
 			key := "subtitle-v1|" + s.fingerprint + "|" + strconv.FormatInt(index, 10)
-			return v.derived(r, s, read, key, "vtt", "text/vtt; charset=utf-8", vod.SubtitleEstimate, args, nil)
+			return v.derived(r, s, read, key, "vtt", "text/vtt; charset=utf-8", vodDerived{estimate: vod.SubtitleEstimate, tokens: args})
 		}
 	}
 	return api.Response{}, api.Fail(404, "This subtitle format requires a different renderer.")
 }
 
-func (v vodRoutes) derived(r *api.Request, s *vodSession, read *vodRead, key, extension, contentType string, estimate float64, tokens []string, verify func(context.Context, *mediaproc.Slot, *os.File) error) (api.Response, error) {
-	args, err := vod.FFmpegArgs(vod.RenderArgs(tokens))
+type vodDerived struct {
+	estimate float64
+	tokens   []string
+	pin      func() func()
+	compose  func(context.Context) ([]string, []byte, error)
+	verify   func(context.Context, *mediaproc.Slot, *os.File) error
+}
+
+func (v vodRoutes) derived(r *api.Request, s *vodSession, read *vodRead, key, extension, contentType string, work vodDerived) (api.Response, error) {
+	args, err := vod.FFmpegArgs(vod.RenderArgs(work.tokens))
 	if err != nil {
 		return api.Response{}, vodProcessError(err)
 	}
@@ -337,20 +387,40 @@ func (v vodRoutes) derived(r *api.Request, s *vodSession, read *vodRead, key, ex
 	current := func() error { return v.currentResource(r, read) }
 	hash := sha256.Sum256([]byte(key))
 	handle, err := v.cache.get(ctx, cacheRequest{
-		hash: hex.EncodeToString(hash[:]), extension: extension, estimate: estimate, check: current,
+		hash: hex.EncodeToString(hash[:]), extension: extension, estimate: work.estimate, check: current, pin: work.pin,
 		owner: &CacheSourceOwner{Resources: []api.ClaimResource{s.src.scope()}, Verify: func() error {
 			return v.kernel.BackgroundRead(v.life, func(scope *api.Background) error { return v.verifySource(scope, s.src) })
 		}},
 		build: func(ctx context.Context, slot *mediaproc.Slot, partial *os.File) error {
+			job := mediaproc.Job{Program: mediaproc.FFmpeg, Args: args,
+				Destination: &mediaproc.Destination{File: partial, Maximum: vod.RenderAllowance(work.estimate)}}
+			var atlas []byte
+			if work.compose != nil {
+				tokens, pixels, err := work.compose(ctx)
+				if err != nil {
+					return err
+				}
+				job.Args, err = vod.FFmpegArgs(vod.RenderArgs(tokens))
+				if err != nil {
+					return vodProcessError(err)
+				}
+				atlas = pixels
+				if err := v.kernel.BackgroundRead(ctx, func(scope *api.Background) error { return v.verifySource(scope, s.src) }); err != nil {
+					return err
+				}
+			}
 			file, err := v.openSource(v.kernel, s.src)
 			if err != nil {
 				return err
 			}
 			defer file.Close()
-			_, err = v.runner.Run(ctx, slot, mediaproc.Job{Program: mediaproc.FFmpeg, Args: args, Inputs: []mediaproc.Input{mediaproc.Source(file)},
-				Destination: &mediaproc.Destination{File: partial, Maximum: vod.RenderAllowance(estimate)}})
-			if err == nil && verify != nil {
-				err = verify(ctx, slot, partial)
+			job.Inputs = []mediaproc.Input{mediaproc.Source(file)}
+			if atlas != nil {
+				job.Inputs = append(job.Inputs, mediaproc.Atlas(atlas))
+			}
+			_, err = v.runner.Run(ctx, slot, job)
+			if err == nil && work.verify != nil {
+				err = work.verify(ctx, slot, partial)
 			}
 			return err
 		},

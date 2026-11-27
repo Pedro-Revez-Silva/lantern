@@ -5,6 +5,7 @@ import (
 	"math"
 	"regexp"
 	"strconv"
+	"strings"
 )
 
 const (
@@ -68,6 +69,7 @@ type Segment struct {
 	Level       Level
 	HDR         bool
 	VAAPI       string
+	Captions    *BitmapAtlas
 }
 
 func streamIndex(index int) bool { return index >= 0 && index <= maxStream }
@@ -235,16 +237,27 @@ func SegmentArgs(s Segment) (SegmentWork, error) {
 		args = append(args, VAAPIDeviceArgs(s.VAAPI)...)
 	}
 	args = append(args, source...)
-	args = append(args, "-t", num(length), "-map", "0:"+strconv.Itoa(s.Video))
-	args = append(args, audio...)
-	vf := ""
-	for i, filter := range append(headFilters, filters...) {
-		if i > 0 {
-			vf += ","
+	if a := s.Captions; a != nil {
+		if s.Clock == nil || s.VAAPI != "" || s.HDR {
+			return SegmentWork{}, ErrPlan
 		}
-		vf += filter
+		grid := bitmapGrid{phase: s.Clock.Phase, fps: s.FrameRate, start: start, length: length}
+		if !grid.valid() || !a.valid(start+length-start) {
+			return SegmentWork{}, ErrPlan
+		}
+		input := 1
+		if separateAudio {
+			input = 2
+		}
+		graph := bitmapOverlayGraph(s.Video, input, a.Overlays, headFilters, filters, grid.threshold)
+		args = append(args, a.inputArgs()...)
+		args = append(args, "-t", num(length), "-filter_complex", graph, "-map", "[v]")
+		args = append(args, audio...)
+	} else {
+		args = append(args, "-t", num(length), "-map", "0:"+strconv.Itoa(s.Video))
+		args = append(args, audio...)
+		args = append(args, "-vf", strings.Join(append(headFilters, filters...), ","))
 	}
-	args = append(args, "-vf", vf)
 	args = append(args, encode...)
 	estimate := math.Ceil(float64(s.Level.Bitrate+128e3)*length/8*1.8) + 1048576
 	return SegmentWork{Args: args, Estimate: estimate, Start: start, Length: length, Tail: tail != nil, Transport: transport != nil, Verify: transport != nil || held, CutHeld: held, Seeks: !(tail != nil && seek == 0), ReadsAhead: readDuration != nil, SeparateAudio: separateAudio}, nil

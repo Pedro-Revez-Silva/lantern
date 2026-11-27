@@ -44,7 +44,6 @@ const (
 	messageNoDecodableLevels = "This device reported it cannot decode any Auto quality for this title. Nothing was opened."
 	messageBurnInAuto        = "Burned-in captions need Auto. Choose Auto or turn captions off."
 	messageBurnInModeTrack   = "Choose a burned-in caption track before choosing which of its captions to show."
-	pgsRenderer              = "pgs-burn-v2"
 	segmentContract          = 1
 )
 
@@ -73,6 +72,7 @@ type vodSession struct {
 	audio       *int
 	video       int
 	clock       *vod.Clock
+	caption     *vodCaptionChoice
 	mode        string
 	last        int64
 	sequence    uint64
@@ -353,7 +353,7 @@ func (v vodRoutes) inspectStart(r *api.Request) (bool, error) {
 	if input.mode != "auto" {
 		return false, nil
 	}
-	return input.burnIn != nil || jsstring.Trim(v.playback.Encoder) == "vaapi", nil
+	return input.burnIn == nil && jsstring.Trim(v.playback.Encoder) == "vaapi", nil
 }
 
 func (v vodRoutes) start(r *api.Request) (api.Response, error) {
@@ -641,9 +641,28 @@ func (v vodRoutes) openSession(r *api.Request, input startInput, original playba
 		}
 	}
 	hdr := vod.IsHDR(video)
+	var caption *vodCaptionChoice
+	if input.burnIn != nil {
+		caption, err = chooseVODCaption(input, streams, video, sourceDuration, vod.Optional(format, "start_time"))
+		if err != nil {
+			return nil, err
+		}
+		lease, err := v.loadCaptions(r.Context(), ref, original.fingerprint, *caption)
+		if err != nil {
+			return nil, err
+		}
+		check := checkVODCaption(lease.entry.track, *caption, video)
+		lease.release()
+		if err := v.checkStart(r, original, owner.claim); err != nil {
+			return nil, err
+		}
+		if check != nil {
+			return nil, check
+		}
+	}
 	encoder := encoderChoice{}
 	if mode == "adaptive" {
-		if encoder, err = v.encoderFor(hdr, false, false); err != nil {
+		if encoder, err = v.encoderFor(hdr, caption != nil, false); err != nil {
 			return nil, err
 		}
 		if encoder.backend == "vaapi" {
@@ -682,6 +701,9 @@ func (v vodRoutes) openSession(r *api.Request, input startInput, original playba
 		resource = "remux.mp4"
 	}
 	dto := &sessionDTO{id: sessionID, startTime: startTime, frameRate: frameRate, fileID: input.fileID, mode: mode, url: "/api/playback/" + sessionID + "/" + resource + query, duration: duration, size: size, audio: audio, burnInTrack: nil, burnInMode: nil, levels: levels, hdr: hdr, expiresAt: float64(r.Now()) + untrackedTTL, ownership: "offered"}
+	if caption != nil {
+		dto.burnInTrack, dto.burnInMode = float64(caption.stream), string(caption.selection)
+	}
 	if dto.levels == nil {
 		dto.levels = []vod.PlaybackLevel{}
 	}
@@ -712,8 +734,8 @@ func (v vodRoutes) openSession(r *api.Request, input startInput, original playba
 		index := int(api.Number(chosen.Index))
 		audioIndex = &index
 	}
-	dto.capabilities = v.capabilities(mode, r.Profile.ID, input, original, vod.Optional(video, "index"), chosen, encoder, frameRate, levels)
-	session := &vodSession{id: sessionID, device: r.Device, profile: r.Profile.ID, fileID: input.fileID, path: original.path, fingerprint: original.fingerprint, binding: original.binding, audio: audioIndex, video: videoIndex, clock: clock, mode: mode, target: original.target, encoder: encoder, offered: append([]vod.PlaybackLevel{}, levels...), owner: owner, src: ref, dto: dto, transport: vod.Transport(format), formatStart: formatStart}
+	dto.capabilities = v.capabilities(mode, r.Profile.ID, input, original, vod.Optional(video, "index"), chosen, caption, encoder, frameRate, levels)
+	session := &vodSession{id: sessionID, device: r.Device, profile: r.Profile.ID, fileID: input.fileID, path: original.path, fingerprint: original.fingerprint, binding: original.binding, audio: audioIndex, video: videoIndex, clock: clock, caption: caption, mode: mode, target: original.target, encoder: encoder, offered: append([]vod.PlaybackLevel{}, levels...), owner: owner, src: ref, dto: dto, transport: vod.Transport(format), formatStart: formatStart}
 	return v.publish(r, session, original, reservation)
 }
 
@@ -757,7 +779,7 @@ func (v vodRoutes) encoderFor(hdr, burnIn, segment bool) (encoderChoice, error) 
 	return encoderChoice{backend: "vaapi", device: device}, nil
 }
 
-func (v vodRoutes) capabilities(mode, profileID string, input startInput, original playbackSource, videoIndex any, chosen *vod.Track, encoder encoderChoice, frameRate float64, levels []vod.PlaybackLevel) *jsjson.Object {
+func (v vodRoutes) capabilities(mode, profileID string, input startInput, original playbackSource, videoIndex any, chosen *vod.Track, caption *vodCaptionChoice, encoder encoderChoice, frameRate float64, levels []vod.PlaybackLevel) *jsjson.Object {
 	o := jsjson.NewObject()
 	o.Set("contract", vod.CapabilityContract)
 	if mode != "adaptive" {
@@ -770,7 +792,20 @@ func (v vodRoutes) capabilities(mode, profileID string, input startInput, origin
 	if chosen != nil {
 		chosenIndex = chosen.Index
 	}
-	binding := []any{vod.CapabilityContract, profileID, input.fileID, original.fingerprint, original.binding, videoIndex, chosenIndex, nil, nil, encoder.value(), vod.VAAPIContract, pgsRenderer, segmentContract, frameRate}
+	var burnIn any
+	if caption != nil {
+		burnIn = float64(caption.stream)
+	}
+	binding := []any{vod.CapabilityContract, profileID, input.fileID, original.fingerprint, original.binding, videoIndex, chosenIndex, burnIn, nil, encoder.value(), vod.VAAPIContract, vod.PGSRenderer, segmentContract, frameRate}
+	if caption != nil {
+		if caption.selection == vod.BitmapForced {
+			binding = append(binding, caption.format.Renderer(vod.BitmapForced))
+		}
+		binding = append(binding, vod.BitmapFrameRenderer)
+		if caption.format != vod.BitmapPGS {
+			binding = append(binding, caption.format.Renderer(vod.BitmapAll))
+		}
+	}
 	encoded, _ := jsjson.Marshal(binding)
 	mac := hmac.New(sha256.New, v.manager.key)
 	mac.Write(encoded)
