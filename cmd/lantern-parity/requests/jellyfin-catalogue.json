@@ -855,8 +855,215 @@
         "X-Emby-Token": "{{narrowToken}}"
       },
       "changesState": true,
-      "statusA": 200,
-      "statusB": 404
+      "status": 404
+    },
+    {
+      "name": "hidden episode detail through the user mount",
+      "path": "/Jellyfin/Users/{{narrowUser}}//ItEmS/{{hiddenEpisode}}/",
+      "status": 404,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{narrowToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "hidden episode intros",
+      "path": "/Items/{{hiddenEpisode}}/Intros",
+      "status": 404,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{narrowToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "hidden episode trailers through the user mount",
+      "path": "/Users/{{narrowUser}}/Items/{{hiddenEpisode}}/LocalTrailers",
+      "status": 404,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{narrowToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "hidden episode special features",
+      "path": "/jellyfin/Items/{{hiddenEpisode}}/SpecialFeatures",
+      "status": 404,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{narrowToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "hidden episode media segments",
+      "path": "/MediaSegments/{{hiddenEpisode}}",
+      "status": 404,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{narrowToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "only hidden episode in IDs",
+      "path": "/Items?Ids={{hiddenEpisode}}",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{narrowToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "mixed episode permission in IDs through the user mount",
+      "path": "/Users/{{narrowUser}}/Items?Ids={{hiddenEpisode}},{{episode}}",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{narrowToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "unknown title response differs from a hidden title response",
+      "path": "/Items/ffffffffffffffffffffffffffffffff?Fields=Overview",
+      "status": 404,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{childToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "unknown library parent",
+      "path": "/Items?Recursive=true&ParentId=ffffffffffffffffffffffffffffffff",
+      "status": 404,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{narrowToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "hidden library has no latest titles",
+      "path": "/Items/Latest?ParentId={{moviesLibrary}}",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{narrowToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "explicitly empty IDs do not list all items",
+      "path": "/Items?Ids=",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "exact IDs take precedence over played filter",
+      "path": "/Items?Ids={{safeMovie}}&IsPlayed=false",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "resumable filter excludes progress on hidden episode",
+      "path": "/Items?Recursive=true&Filters=IsResumable",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{narrowToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "DatePlayed sort excludes progress on hidden episode",
+      "path": "/Items?Recursive=true&SortBy=DatePlayed&SortOrder=Descending",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{narrowToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "resume omits progress on hidden episode",
+      "path": "/UserItems/Resume",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{narrowToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "next up omits progress on hidden episode",
+      "path": "/Shows/NextUp",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{narrowToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "scope applies to hidden episode search by ID",
+      "path": "/Items?Ids={{hiddenEpisode}}&SearchTerm=Imported",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{narrowToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "empty canonical token wins over alternate query token",
+      "path": "/System/Info?api_key=&apiKey={{ownerToken}}",
+      "status": 401,
+      "headers": {
+        "Host": "lantern.test"
+      }
+    },
+    {
+      "name": "legacy authorization header identifies the current user",
+      "path": "/Users/Me",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Authorization": "Emby Token=\"{{narrowToken}}\""
+      },
+      "changesState": true
+    },
+    {
+      "name": "mixed case query token identifies the current user",
+      "path": "/Users/Me?ApIkEy={{narrowToken}}",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test"
+      },
+      "changesState": true
+    },
+    {
+      "name": "authorization field takes precedence over token headers and the query",
+      "path": "/Users/Me?API_KEY={{narrowToken}}",
+      "status": 401,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}",
+        "Authorization": "MediaBrowser Token=\"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\""
+      },
+      "changesState": true
     }
   ],
   "rows": [

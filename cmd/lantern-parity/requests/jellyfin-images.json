@@ -175,8 +175,29 @@
         "X-Emby-Token": "{{narrowToken}}"
       },
       "changesState": true,
-      "statusA": 200,
-      "statusB": 404
+      "status": 404
+    },
+    {
+      "name": "head still of hidden episode with an indexed path",
+      "path": "/Jellyfin/Items/{{hiddenEpisode}}/Images/Primary/0/",
+      "status": 404,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{narrowToken}}"
+      },
+      "changesState": true,
+      "method": "HEAD",
+      "compare": "length"
+    },
+    {
+      "name": "tag issued to another device is refused",
+      "path": "/Items/{{safeMovie}}/Images/Primary?tag={{movieTag}}",
+      "status": 404,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{narrowToken}}"
+      },
+      "changesState": true
     }
   ]
 }

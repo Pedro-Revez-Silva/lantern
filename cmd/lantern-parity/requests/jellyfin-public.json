@@ -192,6 +192,47 @@
       },
       "method": "HEAD",
       "compare": "length"
+    },
+    {
+      "name": "mixed case public users at the root",
+      "path": "/uSeRs/Public",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test"
+      }
+    },
+    {
+      "name": "escaped public users at the root",
+      "path": "/Us%65rs/Public",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test"
+      }
+    },
+    {
+      "name": "unauthenticated exact user views mount with trailing slashes",
+      "path": "/UserViews//",
+      "status": 401,
+      "headers": {
+        "Host": "lantern.test"
+      }
+    },
+    {
+      "name": "escaped user views mount",
+      "path": "/%55serViews",
+      "status": 401,
+      "headers": {
+        "Host": "lantern.test"
+      }
+    },
+    {
+      "name": "explicit host port zero compared at the app entry",
+      "path": "/System/Info/Public",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test:0",
+        "X-Forwarded-Proto": "https"
+      }
     }
   ]
 }
