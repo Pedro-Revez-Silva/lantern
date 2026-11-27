@@ -2,6 +2,7 @@ package vod
 
 import (
 	"context"
+	"encoding/binary"
 	"math"
 	"sort"
 )
@@ -18,6 +19,12 @@ const (
 	BitmapAll    BitmapSelection = "all"
 	BitmapForced BitmapSelection = "forced-only"
 )
+
+type BitmapSize struct{ Width, Height int }
+
+type bitmapPoint struct{ x, y int }
+
+func captionUint16(data []byte) int { return int(binary.BigEndian.Uint16(data)) }
 
 type captionRect struct{ x, y, width, height uint16 }
 

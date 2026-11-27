@@ -4,9 +4,7 @@ import "context"
 
 const dvdMaxControls = 64
 
-type dvdPoint struct{ x, y int }
-
-type dvdArea struct{ first, last dvdPoint }
+type dvdArea struct{ first, last bitmapPoint }
 
 type dvdOffsets struct{ top, bottom int }
 
@@ -32,7 +30,7 @@ func readDVDUnit(ctx context.Context, data []byte, budget *captionBudget) (dvdUn
 	if len(data) < 4 {
 		return dvdUnit{}, dvdRefusal("a caption packet is truncated.")
 	}
-	size, table := pgsUint16(data), pgsUint16(data[2:])
+	size, table := captionUint16(data), captionUint16(data[2:])
 	if size == 0 {
 		return dvdUnit{}, dvdRefusal("this track uses HD subpictures, which cannot be shown yet.")
 	}
@@ -57,7 +55,7 @@ func readDVDUnit(ctx context.Context, data []byte, budget *captionBudget) (dvdUn
 		if !budget.reserve(64) {
 			return dvdUnit{}, dvdMemory()
 		}
-		date, next := pgsUint16(data[at:]), pgsUint16(data[at+2:])
+		date, next := captionUint16(data[at:]), captionUint16(data[at+2:])
 		if date < last {
 			return dvdUnit{}, dvdRefusal("caption control times go backwards.")
 		}
@@ -105,13 +103,13 @@ func readDVDCommand(kind byte, data []byte) (dvdCommand, int, error) {
 		}
 	case 5:
 		if len(data) >= 6 {
-			command.area = dvdArea{dvdPoint{dvdCoord(data[0], data[1]>>4), dvdCoord(data[3], data[4]>>4)},
-				dvdPoint{int(data[1]&15)<<8 | int(data[2]), int(data[4]&15)<<8 | int(data[5])}}
+			command.area = dvdArea{bitmapPoint{dvdCoord(data[0], data[1]>>4), dvdCoord(data[3], data[4]>>4)},
+				bitmapPoint{int(data[1]&15)<<8 | int(data[2]), int(data[4]&15)<<8 | int(data[5])}}
 			return command, 6, nil
 		}
 	case 6:
 		if len(data) >= 4 {
-			command.offsets = dvdOffsets{pgsUint16(data), pgsUint16(data[2:])}
+			command.offsets = dvdOffsets{captionUint16(data), captionUint16(data[2:])}
 			return command, 4, nil
 		}
 	case 7:

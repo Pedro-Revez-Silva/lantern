@@ -20,8 +20,6 @@ const (
 	dvdHeaderBytes      = 65536
 )
 
-type BitmapSize struct{ Width, Height int }
-
 var (
 	dvdSizeText   = regexp.MustCompile(`(?i)^([0-9]{1,5})[\x09-\x0d \x{a0}]*x[\x09-\x0d \x{a0}]*([0-9]{1,5})$`)
 	dvdColorText  = regexp.MustCompile(`(?i)^[0-9a-f]{6}$`)

@@ -89,7 +89,7 @@ func IndexPGS(ctx context.Context, data []byte, maximum int) (*BitmapTrack, erro
 				return nil, pgsRefusal("caption times are outside the supported range.")
 			}
 		}
-		kind, size := data[10], pgsUint16(data[11:])
+		kind, size := data[10], captionUint16(data[11:])
 		if size > len(data)-13 {
 			return nil, pgsRefusal("the caption track is truncated.")
 		}
@@ -104,8 +104,6 @@ func IndexPGS(ctx context.Context, data []byte, maximum int) (*BitmapTrack, erro
 	s.track.bytes = s.budget.bytes
 	return &s.track, nil
 }
-
-func pgsUint16(data []byte) int { return int(binary.BigEndian.Uint16(data)) }
 
 func (s *pgsIndex) segment(ctx context.Context, kind byte, at float64, data []byte) error {
 	switch kind {
@@ -131,7 +129,7 @@ func (s *pgsIndex) composition(at float64, data []byte) error {
 	if s.set != nil || len(data) < 11 {
 		return pgsMalformed()
 	}
-	width, height := pgsUint16(data), pgsUint16(data[2:])
+	width, height := captionUint16(data), captionUint16(data[2:])
 	if width == 0 || height == 0 {
 		return pgsRefusal("the caption canvas has no size.")
 	}
@@ -161,7 +159,7 @@ func (s *pgsIndex) composition(at float64, data []byte) error {
 		if len(data) < 8 {
 			return pgsMalformed()
 		}
-		placement := captionPlacement{object: pgsUint16(data), x: pgsUint16(data[4:]), y: pgsUint16(data[6:]), palette: -1}
+		placement := captionPlacement{object: captionUint16(data), x: captionUint16(data[4:]), y: captionUint16(data[6:]), palette: -1}
 		flags := data[3]
 		data = data[8:]
 		if flags&0x80 != 0 {
@@ -223,7 +221,7 @@ func (s *pgsIndex) image(ctx context.Context, data []byte) error {
 	if s.set == nil || len(data) < 4 {
 		return pgsMalformed()
 	}
-	id, flags := pgsUint16(data), data[3]
+	id, flags := captionUint16(data), data[3]
 	part := data[4:]
 	if flags&0x80 != 0 {
 		if len(part) < 7 {
@@ -231,7 +229,7 @@ func (s *pgsIndex) image(ctx context.Context, data []byte) error {
 		}
 		length := int(part[0])<<16 | int(part[1])<<8 | int(part[2])
 		length -= 4
-		width, height := pgsUint16(part[3:]), pgsUint16(part[5:])
+		width, height := captionUint16(part[3:]), captionUint16(part[5:])
 		if length <= 0 || width == 0 || height == 0 {
 			return pgsRefusal("a caption image is malformed.")
 		}

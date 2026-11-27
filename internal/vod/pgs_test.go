@@ -31,6 +31,7 @@ type bitmapCase struct {
 	Seed, Size, Maximum, Expected int
 	Writes                        [][2]int
 	Declared                      *BitmapSize
+	Origin                        int64
 }
 
 type bitmapCorpus struct {
@@ -38,6 +39,7 @@ type bitmapCorpus struct {
 	Windows  [][2]float64
 	Outcomes []bitmapOutcome
 	Cases    []bitmapCase
+	Palettes [][]byte
 }
 
 func loadBitmapCorpus(t testing.TB, format string) bitmapCorpus {
