@@ -160,10 +160,9 @@ func TestConcurrentRequestsShareOneRenderAndTheLastLeavingCancelsIt(t *testing.T
 			c.releaseEntry(entry)
 		})
 	}
-	for c.stats().Work == 0 {
+	for c.stats().Waiters < 20 {
 		time.Sleep(time.Millisecond)
 	}
-	time.Sleep(20 * time.Millisecond)
 	close(release)
 	group.Wait()
 	if builds.Load() != 1 || c.stats().Renders != 1 {

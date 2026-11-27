@@ -550,8 +550,8 @@ func (c *playbackCache) openEntry(entry *cacheEntry) (*fileBody, error) {
 }
 
 type cacheStats struct {
-	Entries, Hits, Renders, Work int
-	Used, Reserved, Maximum      int64
+	Entries, Hits, Renders, Work, Waiters int
+	Used, Reserved, Maximum               int64
 }
 
 func (c *playbackCache) stats() cacheStats {
@@ -561,5 +561,9 @@ func (c *playbackCache) stats() cacheStats {
 	for _, entry := range c.entries {
 		used += entry.bytes
 	}
-	return cacheStats{Entries: len(c.entries), Hits: c.hits, Renders: c.renders, Work: len(c.work), Used: used, Reserved: c.reserved, Maximum: c.maximum}
+	waiters := 0
+	for _, work := range c.work {
+		waiters += work.waiters
+	}
+	return cacheStats{Entries: len(c.entries), Hits: c.hits, Renders: c.renders, Work: len(c.work), Waiters: waiters, Used: used, Reserved: c.reserved, Maximum: c.maximum}
 }

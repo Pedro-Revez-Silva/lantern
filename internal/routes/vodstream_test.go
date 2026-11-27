@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -200,5 +201,55 @@ func TestASubtitleIsServedAsWebVTTAfterItsSourceChecks(t *testing.T) {
 	storetest.Exec(t, f.raw, "CREATE TABLE jellyfin_migration_subtitles (id TEXT PRIMARY KEY)")
 	if response, _ := f.get("GET", "/api/subtitles/0123456789abcdef0123456789abcdef"); response.StatusCode != 418 {
 		t.Fatalf("a possibly migrated subtitle was not handed to Node: %d", response.StatusCode)
+	}
+}
+
+func TestConcurrentRawReadsAndTheCutoverLeaveNoClaimsBehind(t *testing.T) {
+	f := newVodFixture(t)
+	var group sync.WaitGroup
+	for i := range 24 {
+		group.Go(func() {
+			header := []string{"Range", "bytes=" + strconv.Itoa(i*1000) + "-" + strconv.Itoa(i*1000+70000)}
+			method := "GET"
+			if i%5 == 0 {
+				method = "HEAD"
+			}
+			response, _ := f.get(method, "/api/stream/movie", header...)
+			if response.StatusCode != 206 {
+				t.Errorf("read %d: %d", i, response.StatusCode)
+			}
+		})
+	}
+	group.Wait()
+	for deadline := time.Now().Add(5 * time.Second); count(t, f.fixture, "SELECT COUNT(*) FROM media_claims") != 1; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d claims after concurrent raw reads; one shared fence is expected", count(t, f.fixture, "SELECT COUNT(*) FROM media_claims"))
+		}
+	}
+	storetest.Exec(t, f.raw, "CREATE TABLE recording_lifecycle_policy (id TEXT PRIMARY KEY, state TEXT NOT NULL, revision INTEGER NOT NULL)")
+	storetest.Exec(t, f.raw, "INSERT INTO recording_lifecycle_policy VALUES ('recordings','active',1)")
+	for i := range 12 {
+		group.Go(func() {
+			request, _ := http.NewRequest("GET", f.server.URL+"/api/stream/movie", nil)
+			request.Header.Set("Cookie", "lantern_device="+ownerToken)
+			request.Header.Set("Range", "bytes=0-"+strconv.Itoa(100000+i))
+			response, err := http.DefaultTransport.RoundTrip(request)
+			if err != nil {
+				return
+			}
+			_, _ = io.Copy(io.Discard, response.Body)
+			response.Body.Close()
+			if response.StatusCode != 206 && response.StatusCode != 409 {
+				t.Errorf("read during the cutover: %d", response.StatusCode)
+			}
+		})
+	}
+	group.Wait()
+	deadline := time.Now().Add(5 * time.Second)
+	for count(t, f.fixture, "SELECT COUNT(*) FROM media_claims") != 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d claims survived the cutover", count(t, f.fixture, "SELECT COUNT(*) FROM media_claims"))
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
