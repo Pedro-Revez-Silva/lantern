@@ -272,9 +272,7 @@ func (rt *Router) Waiting() []string {
 func (rt *Router) Claim(r *http.Request) (http.Handler, bool) {
 	pathname := nodepath.Pathname(r)
 	path, ok := nodepath.APIPath(pathname)
-	if !nodepath.Decodable(pathname) {
-		return nil, false
-	}
+	apiPath := ok && nodepath.Decodable(pathname)
 	for _, route := range rt.routes {
 		if route.claimOpen != nil {
 			if !route.matchPath(r) {
@@ -285,7 +283,7 @@ func (rt *Router) Claim(r *http.Request) (http.Handler, bool) {
 			}
 			return route.claimOpen(&Request{HTTP: r, kernel: rt.kernel})
 		}
-		if !ok {
+		if !apiPath {
 			continue
 		}
 		if route.method != r.Method || slices.Contains(route.except, path) || (route.where != nil && !route.where(path)) {

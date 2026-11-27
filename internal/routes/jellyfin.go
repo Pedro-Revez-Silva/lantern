@@ -78,7 +78,7 @@ func jellyfinRoute(env nodeenv.Options) api.Route {
 		Ready:       h.ready,
 		ReadyReason: serverIDPending,
 		MatchPath: func(r *http.Request) bool {
-			path := jellyfinPathname(r)
+			path := nodepath.Pathname(jellyfinRequestURL(r))
 			return nodepath.Decodable(path) && jellyfinMounted(path)
 		},
 		ClaimOpen: h.claim,
@@ -161,17 +161,22 @@ func jellyfinMounted(path string) bool {
 	}
 }
 
-func jellyfinPathname(r *http.Request) string {
-	raw, _, _ := strings.Cut(r.RequestURI, "?")
-	if strings.HasPrefix(raw, "/") && strings.Contains(raw, "\\") {
-		normalized, err := url.ParseRequestURI(strings.ReplaceAll(raw, "\\", "/"))
+func jellyfinRequestURL(r *http.Request) *http.Request {
+	target, _, fragment := strings.Cut(r.RequestURI, "#")
+	path, query, hasQuery := strings.Cut(target, "?")
+	if strings.HasPrefix(path, "/") && (fragment || strings.Contains(path, "\\")) {
+		target = strings.ReplaceAll(path, "\\", "/")
+		if hasQuery {
+			target += "?" + query
+		}
+		normalized, err := url.ParseRequestURI(target)
 		if err == nil {
 			request := *r
 			request.URL = normalized
-			return nodepath.Pathname(&request)
+			return &request
 		}
 	}
-	return nodepath.Pathname(r)
+	return r
 }
 
 func jellyfinPath(path string) (string, []string, string, error) {
@@ -310,7 +315,9 @@ type jellyfinCall struct {
 }
 
 func (h jellyfinRoutes) claim(r *api.Request) (http.Handler, bool) {
-	call := jellyfinCall{request: r, method: r.HTTP.Method, query: newJellyfinQuery(r.SearchPairs()), mediaOptions: h.options.Media}
+	parsed := *r
+	parsed.HTTP = jellyfinRequestURL(r.HTTP)
+	call := jellyfinCall{request: r, method: r.HTTP.Method, query: newJellyfinQuery(parsed.SearchPairs()), mediaOptions: h.options.Media}
 	switch call.method {
 	case http.MethodHead:
 		call.method = http.MethodGet
@@ -319,7 +326,7 @@ func (h jellyfinRoutes) claim(r *api.Request) (http.Handler, bool) {
 		return nil, false
 	}
 	var err error
-	call.base, call.parts, call.path, err = jellyfinPath(jellyfinPathname(r.HTTP))
+	call.base, call.parts, call.path, err = jellyfinPath(nodepath.Pathname(parsed.HTTP))
 	pathErr := err
 	if err := r.ReadOpen(func(s *api.Session) error {
 		call.config, err = h.config(s)
