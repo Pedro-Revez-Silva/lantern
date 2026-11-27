@@ -322,11 +322,10 @@ func match(pattern, path []string) (map[string]string, bool) {
 		case segment == "*" && i == len(pattern)-1:
 			return params, len(path) >= i
 		case strings.HasPrefix(segment, "...") && i == len(pattern)-1:
-			rest := strings.Join(path[min(i, len(path)):], "/")
-			if len(path) <= i || rest == "" {
+			if len(path) <= i {
 				return nil, false
 			}
-			params[segment[3:]] = rest
+			params[segment[3:]] = strings.Join(path[i:], "/")
 			return params, true
 		case i >= len(path):
 			return nil, false
