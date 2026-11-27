@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"lantern/internal/api"
+	"lantern/internal/jsstring"
 	"lantern/internal/jsunicode"
 	"lantern/internal/nodeenv"
 	"lantern/internal/store"
@@ -137,7 +138,7 @@ func (h sessions) login(r *api.Request) (api.Response, error) {
 		return api.Response{}, err
 	}
 	key := jsunicode.UsernameKey(input.username)
-	if err := loginFamily.hit(r, key); err != nil {
+	if err := loginFamily.hit(r, jsstring.WellFormed(key)); err != nil {
 		return api.Response{}, err
 	}
 	var account storedAccount

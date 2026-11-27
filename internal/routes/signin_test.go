@@ -86,3 +86,18 @@ func TestUsernamesWithCharactersGoCannotNormaliseGoToNode(t *testing.T) {
 	status, body := f.send("POST", "/api/auth/register", "", `{"username":"plain","password":"long enough secret","name":"N"}`)
 	expect(t, status, body, 429, `{"error":"Too many attempts. Please try again in a minute."}`)
 }
+
+func TestEveryLoneSurrogateSpellingOfOneUsernameSharesOneAllowance(t *testing.T) {
+	f := newFixture(t)
+	storetest.Exec(t, f.raw, "INSERT INTO accounts (id, username, name, password) VALUES ('spelled', 'throttle�key', 'Spelled', ?)", nodeHash(t, "correct horse battery"))
+	for range 10 {
+		status, body := f.send("POST", "/api/auth/login", "", `{"username":"throttle�key","password":"wrong"}`)
+		expect(t, status, body, 401, incorrect)
+	}
+	for _, spelling := range []string{`throttle\ud800key`, `throttle\udbffkey`, `throttle\udc00key`, `Throttle\ud801KEY`, ` throttle�key `} {
+		for _, password := range []string{"wrong", "correct horse battery"} {
+			status, body := f.send("POST", "/api/auth/login", "", `{"username":"`+spelling+`","password":"`+password+`"}`)
+			expect(t, status, body, 429, `{"error":"Too many attempts. Please try again in a minute."}`)
+		}
+	}
+}
