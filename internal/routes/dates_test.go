@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"lantern/internal/store/storetest"
 )
@@ -34,11 +35,14 @@ func TestStoredMetadataDatesAreKeptAsNodeKeepsThemOrLeftToNode(t *testing.T) {
 
 func TestMinutePrecisionRequestTimesResetTheAllowanceAsV8ParsesThem(t *testing.T) {
 	f := newFixture(t)
+	requested := time.Now().UTC().Add(-time.Hour).Truncate(time.Minute)
+	stored := requested.Format("2006-01-02 15:04")
+	resets := requested.Add(24 * time.Hour).Format("2006-01-02T15:04:05.000Z")
 	storetest.Exec(t, f.raw, "INSERT INTO titles (id, name, genres, age_rating) VALUES ('film', 'Film', '[]', 10)")
-	storetest.Exec(t, f.raw, "INSERT INTO interests (id, profile_id, title_id, requested_at) VALUES ('i', 'owner', 'film', '2026-11-26 09:31')")
-	storetest.Exec(t, f.raw, "INSERT INTO request_events (id, title_id, profile_id, kind, occurred_at) VALUES ('e', 'film', 'owner', 'requested', '2026-11-26 09:31')")
+	storetest.Exec(t, f.raw, "INSERT INTO interests (id, profile_id, title_id, requested_at) VALUES ('i', 'owner', 'film', ?)", stored)
+	storetest.Exec(t, f.raw, "INSERT INTO request_events (id, title_id, profile_id, kind, occurred_at) VALUES ('e', 'film', 'owner', 'requested', ?)", stored)
 	status, body := f.send(http.MethodGet, "/api/requests/allowance", ownerToken, "")
-	if status != http.StatusOK || !strings.Contains(body, `"resetsAt":"2026-11-27T09:31:00.000Z"`) {
-		t.Fatalf("answered %d %s", status, body)
+	if status != http.StatusOK || !strings.Contains(body, `"resetsAt":"`+resets+`"`) {
+		t.Fatalf("answered %d %s; want resetsAt %s", status, body, resets)
 	}
 }
