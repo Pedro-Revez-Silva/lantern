@@ -39,6 +39,7 @@ type viewerEntry struct {
 }
 
 type viewerRegistry struct {
+	choosing     sync.Mutex
 	mu           sync.Mutex
 	kernel       *api.Kernel
 	entries      map[string]*viewerEntry
@@ -189,8 +190,56 @@ func (v *viewerRegistry) create(r *api.Request, p api.Profile, device, recording
 	}()
 	if legacy {
 		v.mu.Lock()
+		if v.strict {
+			e.releaseAllowed = true
+			release := v.end(e)
+			v.mu.Unlock()
+			run([]func(){release})
+			return nil, api.Fail(409, messageViewerStrict)
+		}
 		v.legacyOwners[e] = true
 		v.mu.Unlock()
+	}
+	return e, nil
+}
+
+func (v *viewerRegistry) pin(s *api.Scope, e *viewerEntry) error {
+	v.mu.Lock()
+	if release, refused := v.holdLocked(e); refused {
+		v.mu.Unlock()
+		run([]func(){release})
+		return api.Fail(410, messageViewerExpired)
+	}
+	v.mu.Unlock()
+	return v.confirm(s, e)
+}
+
+func (v *viewerRegistry) holdLocked(e *viewerEntry) (func(), bool) {
+	if e.closed || e.expires <= v.now() {
+		return v.end(e), true
+	}
+	e.reads++
+	return nil, false
+}
+
+func (v *viewerRegistry) confirm(s *api.Scope, e *viewerEntry) error {
+	if err := e.claim.Check(s); err != nil {
+		v.mu.Lock()
+		e.reads--
+		release := v.end(e)
+		v.mu.Unlock()
+		run([]func(){release})
+		return err
+	}
+	return nil
+}
+
+func (v *viewerRegistry) lookup(p api.Profile, device, recording, token string) (*viewerEntry, error) {
+	v.mu.Lock()
+	e := v.entries[token]
+	v.mu.Unlock()
+	if e == nil || !e.matches(p, device, recording) {
+		return nil, api.Fail(410, messageViewerUnavailable)
 	}
 	return e, nil
 }
@@ -226,11 +275,9 @@ func (v *viewerRegistry) known(token string) bool {
 }
 
 func (v *viewerRegistry) viewer(s *api.Scope, p api.Profile, device, recording, token string) (*viewerEntry, error) {
-	v.mu.Lock()
-	e := v.entries[token]
-	v.mu.Unlock()
-	if e == nil || !e.matches(p, device, recording) {
-		return nil, api.Fail(410, messageViewerUnavailable)
+	e, err := v.lookup(p, device, recording, token)
+	if err != nil {
+		return nil, err
 	}
 	return e, v.check(s, e)
 }
@@ -385,39 +432,57 @@ func (v *viewerRegistry) borrow(r *api.Request, recording string, token *string,
 		}
 		if err := r.Read(func(s *api.Scope) error {
 			var err error
-			e, err = v.viewer(s, s.Profile, s.Device, recording, *token)
-			return err
+			if e, err = v.lookup(s.Profile, s.Device, recording, *token); err != nil {
+				return err
+			}
+			return v.pin(s, e)
 		}); err != nil {
 			return nil, err
 		}
 	} else {
-		if v.isStrict() {
-			return nil, api.Fail(409, messageViewerStrict)
-		}
-		v.mu.Lock()
-		if !head && v.legacy != nil && !v.legacy.closed {
-			e = v.legacy
-		}
-		v.mu.Unlock()
-		if e == nil {
-			var err error
-			if e, err = v.create(r, r.Profile, r.Device, recording, !head); err != nil {
-				return nil, err
-			}
-			if !head {
-				v.mu.Lock()
-				v.legacy = e
-				v.mu.Unlock()
-			}
-		}
-		if err := r.Read(func(s *api.Scope) error { return v.check(s, e) }); err != nil {
+		var err error
+		if e, err = v.borrowLegacy(r, recording, head); err != nil {
 			return nil, err
 		}
 	}
-	v.mu.Lock()
-	e.reads++
-	v.mu.Unlock()
 	return &recordingRead{registry: v, entry: e, token: token != nil, head: head, verify: verify}, nil
+}
+
+func (v *viewerRegistry) borrowLegacy(r *api.Request, recording string, head bool) (*viewerEntry, error) {
+	if v.isStrict() {
+		return nil, api.Fail(409, messageViewerStrict)
+	}
+	if head {
+		e, err := v.create(r, r.Profile, r.Device, recording, false)
+		if err != nil {
+			return nil, err
+		}
+		return e, r.Read(func(s *api.Scope) error { return v.pin(s, e) })
+	}
+	v.choosing.Lock()
+	defer v.choosing.Unlock()
+	v.mu.Lock()
+	e := v.legacy
+	held := false
+	var release func()
+	if e != nil {
+		var refused bool
+		release, refused = v.holdLocked(e)
+		held = !refused
+	}
+	v.mu.Unlock()
+	run([]func(){release})
+	if !held {
+		var err error
+		if e, err = v.create(r, r.Profile, r.Device, recording, true); err != nil {
+			return nil, err
+		}
+		v.mu.Lock()
+		v.legacy = e
+		v.mu.Unlock()
+		return e, r.Read(func(s *api.Scope) error { return v.pin(s, e) })
+	}
+	return e, r.Read(func(s *api.Scope) error { return v.confirm(s, e) })
 }
 
 func (read *recordingRead) check(s *api.Scope) error {
