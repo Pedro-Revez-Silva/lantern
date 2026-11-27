@@ -113,6 +113,11 @@ func TestJellyfinNamedSelectionAndVerifiedOrigin(t *testing.T) {
 	if fragment.Code != 200 || fragment.Body.String() != `"Lantern"` {
 		t.Fatalf("fragment ping status %d: %s", fragment.Code, fragment.Body.String())
 	}
+	for _, path := range []string{`http://lantern.test/System\Ping`, "http://lantern.test/System/Ping#ignored"} {
+		if got := f.send("GET", path, "", ""); got.Code != 200 || got.Body.String() != `"Lantern"` {
+			t.Fatalf("%s status %d: %s", path, got.Code, got.Body.String())
+		}
+	}
 	var data struct {
 		LocalAddress        string
 		WebSocketPortNumber int

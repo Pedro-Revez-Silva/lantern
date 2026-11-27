@@ -170,9 +170,17 @@ func jellyfinMounted(path string) bool {
 
 func jellyfinRequestURL(r *http.Request) *http.Request {
 	target, _, fragment := strings.Cut(r.RequestURI, "#")
+	if !strings.HasPrefix(target, "/") {
+		if scheme, absolute, ok := strings.Cut(target, "://"); ok && (strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https")) {
+			if boundary := strings.IndexAny(absolute, "/\\?"); boundary >= 0 {
+				target = absolute[boundary:]
+			}
+		}
+	}
 	path, query, hasQuery := strings.Cut(target, "?")
-	if strings.HasPrefix(path, "/") && (fragment || strings.Contains(path, "\\")) {
-		target = strings.ReplaceAll(path, "\\", "/")
+	normalizedPath := strings.ReplaceAll(path, "\\", "/")
+	if strings.HasPrefix(normalizedPath, "/") && (fragment || normalizedPath != path) {
+		target = normalizedPath
 		if hasQuery {
 			target += "?" + query
 		}
