@@ -3,6 +3,7 @@ package vod
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -38,12 +39,14 @@ func skeleton(t *testing.T, args []string) string {
 			t.Fatalf("flag %q has no value: %q", arg, args)
 		}
 		i++
-		if strings.HasPrefix(args[i], "-") {
+		if strings.HasPrefix(args[i], "-") && !(arg == "-read_intervals" && negativeInterval.MatchString(args[i])) {
 			t.Fatalf("the value of %q starts with a dash: %q in %q", arg, args[i], args)
 		}
 	}
 	return strings.Join(shape, " ")
 }
+
+var negativeInterval = regexp.MustCompile(`^-(0\.0[0-9]*|[1-9](\.[0-9]+)?e-[0-9]+)%\+2$`)
 
 var shapes sync.Map
 
@@ -92,10 +95,15 @@ func FuzzSegmentArgs(f *testing.F) {
 func FuzzRemuxArgs(f *testing.F) {
 	f.Add(12.5, 0, 1)
 	f.Add(0.0, 3, -1)
+	f.Add(-0.05, 0, 1)
+	f.Add(-1e-7, 0, 1)
 	f.Fuzz(func(t *testing.T, start float64, video, audio int) {
 		var picked *int
 		if audio >= 0 {
 			picked = &audio
+		}
+		if seek, err := RemuxSeekArgs(start); err == nil {
+			sameShape(t, "remux seek", seek)
 		}
 		args, err := RemuxArgs(start, video, picked)
 		if err != nil {
@@ -104,10 +112,6 @@ func FuzzRemuxArgs(f *testing.F) {
 		sameShape(t, fmt.Sprintf("remux audio=%v", picked != nil), args)
 		if !whitelistBeforeInput(args) {
 			t.Fatalf("remux names an input before the whitelist: %q", args)
-		}
-		seek, err := RemuxSeekArgs(start)
-		if err == nil {
-			sameShape(t, "remux seek", seek)
 		}
 	})
 }

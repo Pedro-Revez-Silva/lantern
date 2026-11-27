@@ -73,9 +73,9 @@ type Segment struct {
 func streamIndex(index int) bool { return index >= 0 && index <= maxStream }
 
 func (s Segment) valid() bool {
-	return finite(s.FrameRate, s.Duration, s.FormatStart) && s.FrameRate > 0 && s.FrameRate <= 60 && s.Duration > 0 && s.Duration <= clockMaximum &&
+	return finite(s.FrameRate, s.Duration, s.FormatStart) && s.FrameRate > 0 && s.FrameRate <= 60 && s.Duration > 0 && s.Duration <= clockMaximum+1 &&
 		s.Index >= 0 && streamIndex(s.Video) && (s.Audio == nil || streamIndex(*s.Audio)) && s.Level.valid() &&
-		(s.VAAPI == "" || vaapiDevice.MatchString(s.VAAPI)) && (s.VAAPI == "" || !s.HDR) && math.Abs(s.FormatStart) <= clockMaximum
+		(s.VAAPI == "" || vaapiDevice.MatchString(s.VAAPI)) && (s.VAAPI == "" || !s.HDR)
 }
 
 type SegmentWork struct {
@@ -272,7 +272,7 @@ func RenderAllowance(estimate float64) int64 {
 }
 
 func RemuxSeekArgs(requested float64) ([]string, error) {
-	if !finite(requested) || requested < 0 || requested > clockMaximum {
+	if !finite(requested) || requested <= -0.1 || requested > clockMaximum {
 		return nil, ErrPlan
 	}
 	return []string{"-v", "error", "-protocol_whitelist", "file,pipe", "-read_intervals", num(requested) + "%+2", "-select_streams", "v:0", "-show_packets", "-show_entries", "packet=pts_time,flags", "-of", "json"}, nil

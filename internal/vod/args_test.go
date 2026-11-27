@@ -34,3 +34,25 @@ func TestSegmentArgsReproduceNodesRecordedSegments(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildersAcceptWhatNodeCanProduce(t *testing.T) {
+	end := 172800.0 * ClockRate
+	clock := Clock{Phase: 0, End: end, VideoEnd: ptr(end), Slack: 0}
+	plan, err := WholePlan(clock, 24000.0/1001)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Duration <= 172800 {
+		t.Fatalf("the fixture does not extend past the source bound: %v", plan.Duration)
+	}
+	if _, err := SegmentArgs(Segment{Clock: &clock, FrameRate: 24000.0 / 1001, Duration: plan.Duration, Index: plan.Count - 1, Video: 0, Level: Level{Width: 320, VideoHeight: 180, Height: 180, Bitrate: 350000}}); err != nil {
+		t.Fatalf("Node renders the last segment of a plan extended by its frame grid: %v", err)
+	}
+	if _, err := SegmentArgs(Segment{Clock: &clock, FormatStart: 200000, FrameRate: 25, Duration: 10, Index: 0, Video: 0, Level: Level{Width: 320, VideoHeight: 180, Height: 180, Bitrate: 350000}}); err != nil {
+		t.Fatalf("Node does not bound the container start: %v", err)
+	}
+	args, err := RemuxSeekArgs(0.05 - 0.1)
+	if err != nil || args[5] != "-0.05%+2" {
+		t.Fatalf("a short source's clamped seek: %q %v", args, err)
+	}
+}
