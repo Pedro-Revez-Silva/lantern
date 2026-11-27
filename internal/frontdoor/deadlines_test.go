@@ -384,23 +384,21 @@ func exchangeOn(t *testing.T, connection net.Conn, request string) (*http.Respon
 	return response, string(body)
 }
 
-func cappedFront(t *testing.T, upstream http.Handler, limit int, adjust ...func(*config.Config)) (string, func()) {
+func cappedFront(t *testing.T, upstream http.Handler, limit int) (*cappedListener, func()) {
 	t.Helper()
 	back := httptest.NewServer(upstream)
 	cfg := testConfig(t, back.URL)
-	for _, change := range adjust {
-		change(&cfg)
-	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	done := make(chan error, 1)
+	capped := LimitConnections(listener, limit).(*cappedListener)
 	go func() {
-		done <- Serve(ctx, NewServer(New(Options{Config: cfg, Logger: quietLogger()}), quietLogger()), LimitConnections(listener, limit), time.Second)
+		done <- Serve(ctx, NewServer(New(Options{Config: cfg, Logger: quietLogger()}), quietLogger()), capped, time.Second)
 	}()
-	return listener.Addr().String(), func() {
+	return capped, func() {
 		stop()
 		<-done
 		back.Close()
@@ -414,8 +412,25 @@ func healthyUpstream() http.Handler {
 	})
 }
 
+func waitForConnectionSlots(t *testing.T, listener *cappedListener, ordinary, reserved int) {
+	t.Helper()
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	check := time.NewTicker(time.Millisecond)
+	defer check.Stop()
+	for len(listener.slots) != ordinary || len(listener.reserved) != reserved {
+		select {
+		case <-check.C:
+		case <-deadline.C:
+			t.Fatalf("held slots: ordinary=%d reserved=%d, want ordinary=%d reserved=%d",
+				len(listener.slots), len(listener.reserved), ordinary, reserved)
+		}
+	}
+}
+
 func TestTheConnectionCapRefusesOnlyTheExtraConnectionAndKeepsHealthAnswerable(t *testing.T) {
-	address, stop := cappedFront(t, healthyUpstream(), 2)
+	listener, stop := cappedFront(t, healthyUpstream(), 2)
+	address := listener.Addr().String()
 	defer stop()
 	var held []net.Conn
 	for range 2 {
@@ -426,7 +441,7 @@ func TestTheConnectionCapRefusesOnlyTheExtraConnectionAndKeepsHealthAnswerable(t
 		defer connection.Close()
 		held = append(held, connection)
 	}
-	time.Sleep(100 * time.Millisecond)
+	waitForConnectionSlots(t, listener, 2, 0)
 	for range reservedForHealth / 2 {
 		extra, err := net.Dial("tcp", address)
 		if err != nil {
@@ -447,16 +462,15 @@ func TestTheConnectionCapRefusesOnlyTheExtraConnectionAndKeepsHealthAnswerable(t
 		}
 		probe.Close()
 	}
-	var reserved []net.Conn
+	waitForConnectionSlots(t, listener, 2, 0)
 	for range reservedForHealth {
 		connection, err := net.Dial("tcp", address)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer connection.Close()
-		reserved = append(reserved, connection)
 	}
-	time.Sleep(100 * time.Millisecond)
+	waitForConnectionSlots(t, listener, 2, reservedForHealth)
 	beyond, err := net.Dial("tcp", address)
 	if err != nil {
 		t.Fatal(err)
