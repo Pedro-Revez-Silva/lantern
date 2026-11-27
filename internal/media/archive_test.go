@@ -23,11 +23,17 @@ type archiveStep struct {
 	Target   string  `json:"target"`
 	Truncate string  `json:"truncate"`
 	Size     int64   `json:"size"`
+	Rename   string  `json:"rename"`
+	To       string  `json:"to"`
+	Copy     string  `json:"copy"`
+	Remove   string  `json:"remove"`
+	Replace  string  `json:"replace"`
 }
 
 type archiveCase struct {
 	Name          string        `json:"name"`
 	Steps         []archiveStep `json:"steps"`
+	Then          []archiveStep `json:"then"`
 	Hash          string        `json:"hash"`
 	DefaultHash   string        `json:"defaultHash"`
 	Identity      string        `json:"identity"`
@@ -42,39 +48,48 @@ type archiveCase struct {
 	} `json:"outcome"`
 }
 
-func buildArchiveCase(t *testing.T, c archiveCase) (Options, queries) {
+func applyArchiveStep(t *testing.T, tree string, step archiveStep) {
+	t.Helper()
+	at := func(relative string) string { return filepath.Join(tree, relative) }
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	switch {
+	case step.Mkdir != "":
+		check(os.MkdirAll(at(step.Mkdir), 0o700))
+		if step.Mode != nil {
+			check(os.Chmod(at(step.Mkdir), os.FileMode(*step.Mode)))
+		}
+	case step.Write != nil:
+		check(os.MkdirAll(filepath.Dir(at(*step.Write)), 0o700))
+		check(os.WriteFile(at(*step.Write), []byte(step.Data), 0o600))
+	case step.Symlink != "":
+		check(os.MkdirAll(filepath.Dir(at(step.Symlink)), 0o700))
+		check(os.Symlink(strings.ReplaceAll(step.Target, "$ROOT", tree), at(step.Symlink)))
+	case step.Truncate != "":
+		check(os.Truncate(at(step.Truncate), step.Size))
+	case step.Rename != "":
+		check(os.Rename(at(step.Rename), at(step.To)))
+	case step.Copy != "":
+		check(os.CopyFS(at(step.To), os.DirFS(at(step.Copy))))
+	case step.Remove != "":
+		check(os.RemoveAll(at(step.Remove)))
+	case step.Replace != "":
+		check(os.WriteFile(at(step.Replace)+".next", []byte(step.Data), 0o600))
+		check(os.Rename(at(step.Replace)+".next", at(step.Replace)))
+	default:
+		t.Fatalf("unknown archive step %+v", step)
+	}
+}
+
+func buildArchiveCase(t *testing.T, c archiveCase) (Options, queries, string) {
 	tree := t.TempDir()
 	at := func(relative string) string { return filepath.Join(tree, relative) }
 	for _, step := range c.Steps {
-		switch {
-		case step.Mkdir != "":
-			if err := os.MkdirAll(at(step.Mkdir), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if step.Mode != nil {
-				if err := os.Chmod(at(step.Mkdir), os.FileMode(*step.Mode)); err != nil {
-					t.Fatal(err)
-				}
-			}
-		case step.Write != nil:
-			if err := os.MkdirAll(filepath.Dir(at(*step.Write)), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(at(*step.Write), []byte(step.Data), 0o600); err != nil {
-				t.Fatal(err)
-			}
-		case step.Symlink != "":
-			if err := os.MkdirAll(filepath.Dir(at(step.Symlink)), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Symlink(strings.ReplaceAll(step.Target, "$ROOT", tree), at(step.Symlink)); err != nil {
-				t.Fatal(err)
-			}
-		case step.Truncate != "":
-			if err := os.Truncate(at(step.Truncate), step.Size); err != nil {
-				t.Fatal(err)
-			}
-		}
+		applyArchiveStep(t, tree, step)
 	}
 	if err := os.MkdirAll(at("films"), 0o700); err != nil {
 		t.Fatal(err)
@@ -93,7 +108,7 @@ func buildArchiveCase(t *testing.T, c archiveCase) (Options, queries) {
 	if !c.NoIdentity {
 		storetest.Exec(t, storetest.Raw(t, s.Path()), "INSERT INTO settings VALUES ('recording_storage_id',?)", c.Identity)
 	}
-	return options, queries{s}
+	return options, queries{s}, tree
 }
 
 func TestArchiveAssetsOpenAsNodesRecordingStorageReadsThem(t *testing.T) {
@@ -105,15 +120,31 @@ func TestArchiveAssetsOpenAsNodesRecordingStorageReadsThem(t *testing.T) {
 	if err := json.Unmarshal(raw, &cases); err != nil {
 		t.Fatal(err)
 	}
-	if len(cases) < 18 {
+	transitions := 0
+	for _, c := range cases {
+		if len(c.Then) > 0 {
+			transitions++
+		}
+	}
+	if len(cases) < 32 || transitions < 14 {
 		t.Fatalf("only %d archive cases", len(cases))
 	}
 	for _, c := range cases {
 		t.Run(c.Name, func(t *testing.T) {
-			options, db := buildArchiveCase(t, c)
+			options, db, tree := buildArchiveCase(t, c)
 			hash := c.Hash
 			if hash == "" {
 				hash = c.DefaultHash
+			}
+			if len(c.Then) > 0 {
+				first, err := OpenForServing(options, db, ArchiveAsset(hash))
+				if err != nil {
+					t.Fatalf("the read before the change failed: %v", err)
+				}
+				first.Close()
+				for _, step := range c.Then {
+					applyArchiveStep(t, tree, step)
+				}
 			}
 			file, err := OpenForServing(options, db, ArchiveAsset(hash))
 			if c.NodeWrote {

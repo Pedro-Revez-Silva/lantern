@@ -3,12 +3,14 @@ package media
 import (
 	"database/sql"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
-	"sync"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 
 	"lantern/internal/jsjson"
 	"lantern/internal/jsstring"
@@ -32,7 +34,6 @@ const (
 var (
 	assetName               = regexp.MustCompile(`^[a-f0-9]{64}$`)
 	ErrArchiveUninitialised = errors.New("media: the recording archive is not initialised yet, and initialising it writes")
-	archiveReady            sync.Map
 )
 
 func ValidAsset(hash string) bool {
@@ -76,69 +77,118 @@ func archiveRoot(options Options) (string, error) {
 	return filepath.Clean(options.RecordingsRoot), nil
 }
 
-func archiveSafe(options Options, root string) (string, error) {
+func archiveSeparate(options Options, actual string) error {
 	fs := system{}
-	actual, err := realpath(root, fs)
-	if err != nil {
-		return "", err
-	}
 	for _, source := range options.archiveSeparation() {
 		physical := filepath.Clean(source)
 		if _, err := fs.stat(source); err == nil {
+			var err error
 			if physical, err = realpath(source, fs); err != nil {
-				return "", err
+				return err
 			}
 		}
 		if inside(physical, actual) || inside(actual, physical) {
-			return "", &Refusal{503, MessageArchiveSeparate}
+			return &Refusal{503, MessageArchiveSeparate}
 		}
 	}
-	return actual, nil
+	return nil
 }
 
 func missing(err error) bool {
 	return errors.Is(err, syscall.ENOENT)
 }
 
-func archiveInitialised(options Options, db DB, root string) error {
-	var identity store.Value
-	err := db.QueryRow("SELECT value FROM settings WHERE key='recording_storage_id'").Scan(&identity)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrArchiveUninitialised
-	}
+type archiveDirectory struct {
+	fd int
+}
+
+func (d archiveDirectory) close() {
+	syscall.Close(d.fd)
+}
+
+func (d archiveDirectory) entry(name string) (unix.Stat_t, error) {
+	var info unix.Stat_t
+	err := unix.Fstatat(d.fd, name, &info, unix.AT_SYMLINK_NOFOLLOW)
+	return info, err
+}
+
+func (d archiveDirectory) names() (map[string]bool, error) {
+	fd, err := syscall.Openat(d.fd, ".", syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_CLOEXEC, 0)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	key := root + "\x00" + identityText(identity)
-	if _, done := archiveReady.Load(key); done {
-		return nil
-	}
-	fs := system{}
-	info, err := fs.stat(root)
-	if missing(err) {
-		return ErrArchiveUninitialised
-	}
+	listing := os.NewFile(uintptr(fd), "archive")
+	defer listing.Close()
+	entries, err := listing.ReadDir(-1)
 	if err != nil {
-		return err
-	}
-	if info.Mode&syscall.S_IFMT != syscall.S_IFDIR {
-		return syscall.ENOTDIR
-	}
-	if _, err := archiveSafe(options, root); err != nil {
-		return err
-	}
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return err
+		return nil, err
 	}
 	names := map[string]bool{}
 	for _, entry := range entries {
 		names[entry.Name()] = true
 	}
-	if identityText(identity) == "" {
+	return names, nil
+}
+
+func (d archiveDirectory) read(name string) ([]byte, syscall.Stat_t, error) {
+	var info syscall.Stat_t
+	fd, err := syscall.Openat(d.fd, name, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, info, err
+	}
+	file := os.NewFile(uintptr(fd), name)
+	defer file.Close()
+	if err := syscall.Fstat(fd, &info); err != nil || info.Mode&syscall.S_IFMT != syscall.S_IFREG {
+		return nil, info, err
+	}
+	content, err := io.ReadAll(file)
+	return content, info, err
+}
+
+func (d archiveDirectory) open(name string, flags int) (int, error) {
+	return syscall.Openat(d.fd, name, flags|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+}
+
+func openArchive(options Options, db DB, root string) (archiveDirectory, error) {
+	var identity store.Value
+	err := db.QueryRow("SELECT value FROM settings WHERE key='recording_storage_id'").Scan(&identity)
+	if errors.Is(err, sql.ErrNoRows) {
+		return archiveDirectory{}, ErrArchiveUninitialised
+	}
+	if err != nil {
+		return archiveDirectory{}, err
+	}
+	fd, err := syscall.Open(root, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_CLOEXEC, 0)
+	if missing(err) {
+		return archiveDirectory{}, ErrArchiveUninitialised
+	}
+	if err != nil {
+		return archiveDirectory{}, err
+	}
+	dir := archiveDirectory{fd}
+	if err := dir.verify(options, identityText(identity)); err != nil {
+		dir.close()
+		return archiveDirectory{}, err
+	}
+	return dir, nil
+}
+
+func (d archiveDirectory) verify(options Options, identity string) error {
+	actual, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(d.fd))
+	if err != nil {
+		return err
+	}
+	if err := archiveSeparate(options, actual); err != nil {
+		return err
+	}
+	names, err := d.names()
+	if err != nil {
+		return err
+	}
+	if identity == "" {
 		return ErrArchiveUninitialised
 	}
-	quoted, err := jsjson.Marshal(identityText(identity))
+	quoted, err := jsjson.Marshal(identity)
 	if err != nil {
 		return err
 	}
@@ -149,14 +199,10 @@ func archiveInitialised(options Options, db DB, root string) error {
 		}
 		return ErrArchiveUninitialised
 	}
-	owner, err := fs.lstat(filepath.Join(root, ".owner"))
-	if err != nil {
-		return err
-	}
-	if owner.Mode&syscall.S_IFMT != syscall.S_IFREG {
+	content, owner, err := d.read(".owner")
+	if errors.Is(err, syscall.ELOOP) || (err == nil && owner.Mode&syscall.S_IFMT != syscall.S_IFREG) {
 		return &Refusal{503, MessageArchiveOwner}
 	}
-	content, err := os.ReadFile(filepath.Join(root, ".owner"))
 	if err != nil {
 		return err
 	}
@@ -169,27 +215,26 @@ func archiveInitialised(options Options, db DB, root string) error {
 		}
 	}
 	if names[archiveLifecycle] {
-		info, err := fs.lstat(filepath.Join(root, archiveLifecycle))
+		info, err := d.entry(archiveLifecycle)
 		if err != nil {
 			return err
 		}
-		if info.Mode&syscall.S_IFMT != syscall.S_IFDIR || info.Mode&0o077 != 0 {
+		if info.Mode&unix.S_IFMT != unix.S_IFDIR || info.Mode&0o077 != 0 {
 			return &Refusal{503, MessageArchiveForeign}
 		}
 	}
 	for _, name := range []string{"assets", "staging"} {
-		info, err := fs.lstat(filepath.Join(root, name))
+		info, err := d.entry(name)
 		if missing(err) {
 			return ErrArchiveUninitialised
 		}
 		if err != nil {
 			return err
 		}
-		if info.Mode&syscall.S_IFMT != syscall.S_IFDIR {
+		if info.Mode&unix.S_IFMT != unix.S_IFDIR {
 			return &Refusal{503, MessageArchiveSymlinks}
 		}
 	}
-	archiveReady.Store(key, true)
 	return nil
 }
 
@@ -208,32 +253,33 @@ func (hash ArchiveAsset) open(options Options, db DB) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := archiveInitialised(options, db, root); err != nil {
-		return nil, err
-	}
-	actual, err := archiveSafe(options, root)
+	archive, err := openArchive(options, db, root)
 	if err != nil {
 		return nil, err
 	}
+	defer archive.close()
 	gone := &Refusal{404, MessageAssetMissing}
-	file, err := os.OpenFile(filepath.Join(root, "assets", string(hash)+".bin"), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	assets, err := archive.open("assets", syscall.O_RDONLY|syscall.O_DIRECTORY)
+	if errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENOTDIR) {
+		return nil, &Refusal{503, MessageArchiveSymlinks}
+	}
 	if err != nil {
 		return nil, gone
 	}
-	refuse := func(refusal error) (*os.File, error) {
-		file.Close()
-		return nil, refusal
+	defer syscall.Close(assets)
+	fd, err := syscall.Openat(assets, string(hash)+".bin", syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, gone
 	}
+	file := os.NewFile(uintptr(fd), string(hash)+".bin")
 	var info syscall.Stat_t
-	if err := syscall.Fstat(int(file.Fd()), &info); err != nil {
-		return refuse(gone)
+	if err := syscall.Fstat(fd, &info); err != nil {
+		file.Close()
+		return nil, gone
 	}
 	if info.Mode&syscall.S_IFMT != syscall.S_IFREG || info.Size > ArchiveAssetLimit {
-		return refuse(&Refusal{503, MessageAssetInvalid})
-	}
-	descriptor, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(int(file.Fd())))
-	if err != nil || descriptor != filepath.Join(actual, "assets", string(hash)+".bin") {
-		return refuse(gone)
+		file.Close()
+		return nil, &Refusal{503, MessageAssetInvalid}
 	}
 	return file, nil
 }

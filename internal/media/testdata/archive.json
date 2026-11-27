@@ -475,5 +475,660 @@
       "message": "This recording archive belongs to another database or has unknown ownership."
     },
     "nodeWrote": true
+  },
+  {
+    "name": "after a read, the archive directory is replaced by one from another database",
+    "steps": [
+      {
+        "mkdir": "archive/assets"
+      },
+      {
+        "mkdir": "archive/staging"
+      },
+      {
+        "write": "archive/.owner",
+        "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
+      },
+      {
+        "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+        "data": "WEBVTT\n\nfixture asset bytes"
+      }
+    ],
+    "then": [
+      {
+        "rename": "archive",
+        "to": "archive-old"
+      },
+      {
+        "mkdir": "archive/assets"
+      },
+      {
+        "mkdir": "archive/staging"
+      },
+      {
+        "write": "archive/.owner",
+        "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"ffffffffffffffffffffffffffffffff\"}\n"
+      },
+      {
+        "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+        "data": "foreign scratch bytes"
+      }
+    ],
+    "identity": "0123456789abcdef0123456789abcdef",
+    "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "first": {
+      "status": 200,
+      "length": 27,
+      "head": "V0VCVlRUCgpmaXh0dXJlIA=="
+    },
+    "running": {
+      "status": 200,
+      "length": 21,
+      "head": "Zm9yZWlnbiBzY3JhdGNoIA=="
+    },
+    "outcome": {
+      "status": 503,
+      "message": "This recording archive belongs to another database or has unknown ownership."
+    },
+    "nodeWrote": false
+  },
+  {
+    "name": "after a read, the archive directory is replaced by a copy of itself",
+    "steps": [
+      {
+        "mkdir": "archive/assets"
+      },
+      {
+        "mkdir": "archive/staging"
+      },
+      {
+        "write": "archive/.owner",
+        "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
+      },
+      {
+        "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+        "data": "WEBVTT\n\nfixture asset bytes"
+      }
+    ],
+    "then": [
+      {
+        "rename": "archive",
+        "to": "archive-old"
+      },
+      {
+        "copy": "archive-old",
+        "to": "archive"
+      },
+      {
+        "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+        "data": "copied archive bytes"
+      }
+    ],
+    "identity": "0123456789abcdef0123456789abcdef",
+    "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "first": {
+      "status": 200,
+      "length": 27,
+      "head": "V0VCVlRUCgpmaXh0dXJlIA=="
+    },
+    "running": {
+      "status": 200,
+      "length": 20,
+      "head": "Y29waWVkIGFyY2hpdmUgYg=="
+    },
+    "outcome": {
+      "status": 200,
+      "length": 20,
+      "head": "Y29waWVkIGFyY2hpdmUgYg=="
+    },
+    "nodeWrote": false
+  },
+  {
+    "name": "after a read, the archive directory is replaced by an empty one",
+    "steps": [
+      {
+        "mkdir": "archive/assets"
+      },
+      {
+        "mkdir": "archive/staging"
+      },
+      {
+        "write": "archive/.owner",
+        "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
+      },
+      {
+        "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+        "data": "WEBVTT\n\nfixture asset bytes"
+      }
+    ],
+    "then": [
+      {
+        "rename": "archive",
+        "to": "archive-old"
+      },
+      {
+        "mkdir": "archive"
+      }
+    ],
+    "identity": "0123456789abcdef0123456789abcdef",
+    "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "first": {
+      "status": 200,
+      "length": 27,
+      "head": "V0VCVlRUCgpmaXh0dXJlIA=="
+    },
+    "running": {
+      "status": 404,
+      "message": "Recording media is missing. Its history is retained."
+    },
+    "outcome": {
+      "status": 404,
+      "message": "Recording media is missing. Its history is retained."
+    },
+    "nodeWrote": true
+  },
+  {
+    "name": "after a read, the archive directory is removed",
+    "steps": [
+      {
+        "mkdir": "archive/assets"
+      },
+      {
+        "mkdir": "archive/staging"
+      },
+      {
+        "write": "archive/.owner",
+        "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
+      },
+      {
+        "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+        "data": "WEBVTT\n\nfixture asset bytes"
+      }
+    ],
+    "then": [
+      {
+        "rename": "archive",
+        "to": "archive-old"
+      }
+    ],
+    "identity": "0123456789abcdef0123456789abcdef",
+    "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "first": {
+      "status": 200,
+      "length": 27,
+      "head": "V0VCVlRUCgpmaXh0dXJlIA=="
+    },
+    "running": {
+      "status": 500,
+      "message": "ENOENT"
+    },
+    "outcome": {
+      "status": 404,
+      "message": "Recording media is missing. Its history is retained."
+    },
+    "nodeWrote": true
+  },
+  {
+    "name": "after a read, the archive is moved and symlinked back",
+    "steps": [
+      {
+        "mkdir": "archive/assets"
+      },
+      {
+        "mkdir": "archive/staging"
+      },
+      {
+        "write": "archive/.owner",
+        "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
+      },
+      {
+        "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+        "data": "WEBVTT\n\nfixture asset bytes"
+      }
+    ],
+    "then": [
+      {
+        "rename": "archive",
+        "to": "moved"
+      },
+      {
+        "symlink": "archive",
+        "target": "$ROOT/moved"
+      }
+    ],
+    "identity": "0123456789abcdef0123456789abcdef",
+    "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "first": {
+      "status": 200,
+      "length": 27,
+      "head": "V0VCVlRUCgpmaXh0dXJlIA=="
+    },
+    "running": {
+      "status": 200,
+      "length": 27,
+      "head": "V0VCVlRUCgpmaXh0dXJlIA=="
+    },
+    "outcome": {
+      "status": 200,
+      "length": 27,
+      "head": "V0VCVlRUCgpmaXh0dXJlIA=="
+    },
+    "nodeWrote": false
+  },
+  {
+    "name": "after a read, the archive path becomes a symlink to another database archive",
+    "steps": [
+      {
+        "mkdir": "archive/assets"
+      },
+      {
+        "mkdir": "archive/staging"
+      },
+      {
+        "write": "archive/.owner",
+        "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
+      },
+      {
+        "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+        "data": "WEBVTT\n\nfixture asset bytes"
+      }
+    ],
+    "then": [
+      {
+        "rename": "archive",
+        "to": "archive-old"
+      },
+      {
+        "mkdir": "other/assets"
+      },
+      {
+        "mkdir": "other/staging"
+      },
+      {
+        "write": "other/.owner",
+        "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"ffffffffffffffffffffffffffffffff\"}\n"
+      },
+      {
+        "write": "other/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+        "data": "foreign scratch bytes"
+      },
+      {
+        "symlink": "archive",
+        "target": "$ROOT/other"
+      }
+    ],
+    "identity": "0123456789abcdef0123456789abcdef",
+    "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "first": {
+      "status": 200,
+      "length": 27,
+      "head": "V0VCVlRUCgpmaXh0dXJlIA=="
+    },
+    "running": {
+      "status": 200,
+      "length": 21,
+      "head": "Zm9yZWlnbiBzY3JhdGNoIA=="
+    },
+    "outcome": {
+      "status": 503,
+      "message": "This recording archive belongs to another database or has unknown ownership."
+    },
+    "nodeWrote": false
+  },
+  {
+    "name": "after a read, one asset is replaced by other bytes",
+    "steps": [
+      {
+        "mkdir": "archive/assets"
+      },
+      {
+        "mkdir": "archive/staging"
+      },
+      {
+        "write": "archive/.owner",
+        "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
+      },
+      {
+        "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+        "data": "WEBVTT\n\nfixture asset bytes"
+      }
+    ],
+    "then": [
+      {
+        "replace": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+        "data": "replaced asset bytes"
+      }
+    ],
+    "identity": "0123456789abcdef0123456789abcdef",
+    "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "first": {
+      "status": 200,
+      "length": 27,
+      "head": "V0VCVlRUCgpmaXh0dXJlIA=="
+    },
+    "running": {
+      "status": 200,
+      "length": 20,
+      "head": "cmVwbGFjZWQgYXNzZXQgYg=="
+    },
+    "outcome": {
+      "status": 200,
+      "length": 20,
+      "head": "cmVwbGFjZWQgYXNzZXQgYg=="
+    },
+    "nodeWrote": false
+  },
+  {
+    "name": "after a read, one asset is replaced by a symlink",
+    "steps": [
+      {
+        "mkdir": "archive/assets"
+      },
+      {
+        "mkdir": "archive/staging"
+      },
+      {
+        "write": "archive/.owner",
+        "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
+      },
+      {
+        "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+        "data": "WEBVTT\n\nfixture asset bytes"
+      }
+    ],
+    "then": [
+      {
+        "write": "elsewhere.bin",
+        "data": "x"
+      },
+      {
+        "remove": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin"
+      },
+      {
+        "symlink": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+        "target": "$ROOT/elsewhere.bin"
+      }
+    ],
+    "identity": "0123456789abcdef0123456789abcdef",
+    "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "first": {
+      "status": 200,
+      "length": 27,
+      "head": "V0VCVlRUCgpmaXh0dXJlIA=="
+    },
+    "running": {
+      "status": 404,
+      "message": "Recording media is missing. Its history is retained."
+    },
+    "outcome": {
+      "status": 404,
+      "message": "Recording media is missing. Its history is retained."
+    },
+    "nodeWrote": false
+  },
+  {
+    "name": "after a read, the marker is replaced by another database marker",
+    "steps": [
+      {
+        "mkdir": "archive/assets"
+      },
+      {
+        "mkdir": "archive/staging"
+      },
+      {
+        "write": "archive/.owner",
+        "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
+      },
+      {
+        "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+        "data": "WEBVTT\n\nfixture asset bytes"
+      }
+    ],
+    "then": [
+      {
+        "replace": "archive/.owner",
+        "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"ffffffffffffffffffffffffffffffff\"}\n"
+      }
+    ],
+    "identity": "0123456789abcdef0123456789abcdef",
+    "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "first": {
+      "status": 200,
+      "length": 27,
+      "head": "V0VCVlRUCgpmaXh0dXJlIA=="
+    },
+    "running": {
+      "status": 200,
+      "length": 27,
+      "head": "V0VCVlRUCgpmaXh0dXJlIA=="
+    },
+    "outcome": {
+      "status": 503,
+      "message": "This recording archive belongs to another database or has unknown ownership."
+    },
+    "nodeWrote": false
+  },
+  {
+    "name": "after a read, the marker is removed",
+    "steps": [
+      {
+        "mkdir": "archive/assets"
+      },
+      {
+        "mkdir": "archive/staging"
+      },
+      {
+        "write": "archive/.owner",
+        "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
+      },
+      {
+        "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+        "data": "WEBVTT\n\nfixture asset bytes"
+      }
+    ],
+    "then": [
+      {
+        "remove": "archive/.owner"
+      }
+    ],
+    "identity": "0123456789abcdef0123456789abcdef",
+    "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "first": {
+      "status": 200,
+      "length": 27,
+      "head": "V0VCVlRUCgpmaXh0dXJlIA=="
+    },
+    "running": {
+      "status": 200,
+      "length": 27,
+      "head": "V0VCVlRUCgpmaXh0dXJlIA=="
+    },
+    "outcome": {
+      "status": 503,
+      "message": "Choose an empty directory for recording storage."
+    },
+    "nodeWrote": false
+  },
+  {
+    "name": "after a read, the marker becomes a symlink to a copy of itself",
+    "steps": [
+      {
+        "mkdir": "archive/assets"
+      },
+      {
+        "mkdir": "archive/staging"
+      },
+      {
+        "write": "archive/.owner",
+        "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
+      },
+      {
+        "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+        "data": "WEBVTT\n\nfixture asset bytes"
+      }
+    ],
+    "then": [
+      {
+        "write": "marker",
+        "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
+      },
+      {
+        "remove": "archive/.owner"
+      },
+      {
+        "symlink": "archive/.owner",
+        "target": "$ROOT/marker"
+      }
+    ],
+    "identity": "0123456789abcdef0123456789abcdef",
+    "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "first": {
+      "status": 200,
+      "length": 27,
+      "head": "V0VCVlRUCgpmaXh0dXJlIA=="
+    },
+    "running": {
+      "status": 200,
+      "length": 27,
+      "head": "V0VCVlRUCgpmaXh0dXJlIA=="
+    },
+    "outcome": {
+      "status": 503,
+      "message": "This recording archive belongs to another database or has unknown ownership."
+    },
+    "nodeWrote": false
+  },
+  {
+    "name": "after a read, the assets directory becomes a symlink",
+    "steps": [
+      {
+        "mkdir": "archive/assets"
+      },
+      {
+        "mkdir": "archive/staging"
+      },
+      {
+        "write": "archive/.owner",
+        "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
+      },
+      {
+        "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+        "data": "WEBVTT\n\nfixture asset bytes"
+      }
+    ],
+    "then": [
+      {
+        "rename": "archive/assets",
+        "to": "real-assets"
+      },
+      {
+        "symlink": "archive/assets",
+        "target": "$ROOT/real-assets"
+      }
+    ],
+    "identity": "0123456789abcdef0123456789abcdef",
+    "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "first": {
+      "status": 200,
+      "length": 27,
+      "head": "V0VCVlRUCgpmaXh0dXJlIA=="
+    },
+    "running": {
+      "status": 200,
+      "length": 27,
+      "head": "V0VCVlRUCgpmaXh0dXJlIA=="
+    },
+    "outcome": {
+      "status": 503,
+      "message": "Recording storage directories must not be symlinks."
+    },
+    "nodeWrote": false
+  },
+  {
+    "name": "after a read, a foreign file appears",
+    "steps": [
+      {
+        "mkdir": "archive/assets"
+      },
+      {
+        "mkdir": "archive/staging"
+      },
+      {
+        "write": "archive/.owner",
+        "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
+      },
+      {
+        "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+        "data": "WEBVTT\n\nfixture asset bytes"
+      }
+    ],
+    "then": [
+      {
+        "write": "archive/notes.txt",
+        "data": "x"
+      }
+    ],
+    "identity": "0123456789abcdef0123456789abcdef",
+    "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "first": {
+      "status": 200,
+      "length": 27,
+      "head": "V0VCVlRUCgpmaXh0dXJlIA=="
+    },
+    "running": {
+      "status": 200,
+      "length": 27,
+      "head": "V0VCVlRUCgpmaXh0dXJlIA=="
+    },
+    "outcome": {
+      "status": 503,
+      "message": "The recording archive contains foreign files."
+    },
+    "nodeWrote": false
+  },
+  {
+    "name": "after a read, the archive moves inside a library",
+    "steps": [
+      {
+        "mkdir": "archive/assets"
+      },
+      {
+        "mkdir": "archive/staging"
+      },
+      {
+        "write": "archive/.owner",
+        "data": "{\"format\":\"lantern-recordings-v1\",\"id\":\"0123456789abcdef0123456789abcdef\"}\n"
+      },
+      {
+        "write": "archive/assets/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin",
+        "data": "WEBVTT\n\nfixture asset bytes"
+      }
+    ],
+    "then": [
+      {
+        "rename": "archive",
+        "to": "films/archive"
+      },
+      {
+        "symlink": "archive",
+        "target": "$ROOT/films/archive"
+      }
+    ],
+    "identity": "0123456789abcdef0123456789abcdef",
+    "defaultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "first": {
+      "status": 200,
+      "length": 27,
+      "head": "V0VCVlRUCgpmaXh0dXJlIA=="
+    },
+    "running": {
+      "status": 503,
+      "message": "Recordings must be separate from the library, payloads and playback caches."
+    },
+    "outcome": {
+      "status": 503,
+      "message": "Recordings must be separate from the library, payloads and playback caches."
+    },
+    "nodeWrote": false
   }
 ]
