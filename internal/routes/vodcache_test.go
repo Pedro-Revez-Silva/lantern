@@ -680,7 +680,7 @@ func TestKernelCloseJoinsEveryVodWorkerBeforeTheDatabaseCloses(t *testing.T) {
 	options := nativeOptions(f.fixture, root)
 	kernel := api.NewKernel(api.Options{Store: f.store, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	baseline := runtime.NumGoroutine()
-	v := vodRoutes{media: options, ownership: newVodOwnership(), vodRuntime: &vodRuntime{media: options}}
+	v := vodRoutes{media: options, ownership: newVodOwnership(), manager: newVodManager(), vodRuntime: &vodRuntime{media: options}}
 	if reason := v.open(kernel); reason != "" {
 		t.Fatal(reason)
 	}

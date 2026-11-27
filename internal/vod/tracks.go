@@ -209,3 +209,43 @@ func PlaybackLevels(width, height float64, cap *float64) []PlaybackLevel {
 	}
 	return levels
 }
+
+func Field(value any, key string) (any, bool) { return field(value, key) }
+
+func Optional(value any, key string) any { return optional(value, key) }
+
+func JSEqual(a, b any) bool { return strictlyEqual(a, true, b, true) }
+
+func Numbers(text string) []float64 { return numbers(text) }
+
+func At(list []float64, i int) float64 { return at(list, i) }
+
+func IsHDR(video any) bool { return hdrTransfer(video) }
+
+func Transport(format any) bool {
+	name, present := field(format, "format_name")
+	for _, part := range strings.Split(jsString(name, present), ",") {
+		if part == "mpegts" {
+			return true
+		}
+	}
+	return false
+}
+
+func KeyframeTime(packets any) (float64, bool) {
+	list, _ := optional(packets, "packets").([]any)
+	var first any
+	for _, packet := range list {
+		if strings.Contains(JSString(optional(packet, "flags")), "K") {
+			first = packet
+			break
+		}
+	}
+	if first == nil && len(list) > 0 {
+		first = list[0]
+	}
+	if !Truthy(first) {
+		return 0, false
+	}
+	return api.Number(optional(first, "pts_time")), true
+}

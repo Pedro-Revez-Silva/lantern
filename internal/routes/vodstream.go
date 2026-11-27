@@ -54,6 +54,7 @@ var (
 type vodRoutes struct {
 	media     media.Options
 	ownership *vodOwnership
+	manager   *vodManager
 	*vodRuntime
 }
 
@@ -101,13 +102,15 @@ func (v vodRoutes) open(kernel *api.Kernel) string {
 	}
 	v.kernel, v.runner, v.cache, v.probes = kernel, runner, cache, newVodProbes(v.tasks.Go)
 	v.life, v.stop = context.WithCancel(context.Background())
+	v.tasks.Go(v.sweep)
 	kernel.OnClose(v.close)
 	return ""
 }
 
 func (v vodRoutes) close() {
-	v.cache.shutdown()
 	v.stop()
+	v.closeSessions()
+	v.cache.shutdown()
 	v.tasks.Wait()
 	v.runner.Close()
 	v.ownership.drains.Wait()
@@ -381,18 +384,37 @@ func (v vodRoutes) stream(r *api.Request) (api.Response, error) {
 			read.done()
 		}
 	}()
-	validate := func(s *api.Scope) error {
-		if err := v.ownership.observe(s); err != nil {
+	held := func(scope *api.Scope) error {
+		if err := v.ownership.observe(scope); err != nil {
 			return err
 		}
 		if err := read.check(); err != nil {
 			return err
 		}
-		return v.revalidateStream(s, src)
+		return v.revalidateStream(scope, src)
 	}
-	if err := r.Read(validate); err != nil {
+	if err := r.Read(held); err != nil {
 		return api.Response{}, err
 	}
+	claim, err := r.Kernel().AcquireIOClaim(r.Context(), "playback", []api.ClaimResource{src.resource})
+	if err != nil {
+		return api.Response{}, err
+	}
+	check := func(s *api.Scope) error {
+		if err := claim.Check(s); err != nil {
+			return err
+		}
+		return held(s)
+	}
+	response, err := v.serveOriginal(r, src, read, check, func() error { return r.Read(check) }, func() { claim.Release() })
+	handed = err == nil && response.Status != http.StatusRequestedRangeNotSatisfiable
+	if !handed {
+		claim.Release()
+	}
+	return response, err
+}
+
+func (v vodRoutes) serveOriginal(r *api.Request, src streamSource, read *vodRead, held func(*api.Scope) error, current func() error, release func()) (api.Response, error) {
 	size := src.identity.Size
 	span, ok := parseRange(r.HTTP.Header.Values("Range"), size)
 	if !ok {
@@ -421,35 +443,28 @@ func (v vodRoutes) stream(r *api.Request) (api.Response, error) {
 		}
 	}
 	contentType := api.JSString(src.file["mime"].JS())
-	claim, err := r.Kernel().AcquireIOClaim(r.Context(), "playback", []api.ClaimResource{src.resource})
-	if err != nil {
-		return api.Response{}, err
-	}
-	held := func(s *api.Scope) error {
-		if err := claim.Check(s); err != nil {
-			return err
-		}
-		return validate(s)
-	}
-	if head {
-		defer claim.Release()
+	if r.HTTP.Method == http.MethodHead {
 		if err := r.Read(held); err != nil {
 			return api.Response{}, err
 		}
-		return api.Response{Status: status, ContentType: contentType, CacheControl: "private, no-store", Stream: func(w http.ResponseWriter, status int) {
+		return api.Response{Status: status, ContentType: contentType, CacheControl: vodPrivate, Stream: func(w http.ResponseWriter, status int) {
+			defer read.done()
+			defer release()
 			headers(w.Header())
 			w.WriteHeader(status)
 		}}, nil
 	}
 	body, err := v.openBody(r, api.JSString(src.file["path"].JS()), src.identity, held, span)
 	if err != nil {
-		claim.Release()
 		return api.Response{}, err
 	}
-	handed = true
-	return api.Response{Status: status, ContentType: contentType, CacheControl: "private, no-store", Stream: func(w http.ResponseWriter, status int) {
+	if err := current(); err != nil {
+		body.file.Close()
+		return api.Response{}, err
+	}
+	return api.Response{Status: status, ContentType: contentType, CacheControl: vodPrivate, Stream: func(w http.ResponseWriter, status int) {
 		defer read.done()
-		defer claim.Release()
+		defer release()
 		closed := false
 		defer func() {
 			if !closed {
@@ -458,27 +473,7 @@ func (v vodRoutes) stream(r *api.Request) (api.Response, error) {
 		}()
 		headers(w.Header())
 		w.WriteHeader(status)
-		for body.position < body.end {
-			if r.Context().Err() != nil || read.ctx.Err() != nil {
-				panic(http.ErrAbortHandler)
-			}
-			if err := r.Read(held); err != nil {
-				panic(http.ErrAbortHandler)
-			}
-			chunk, err := body.next()
-			if err != nil {
-				panic(http.ErrAbortHandler)
-			}
-			if err := r.Read(held); err != nil {
-				panic(http.ErrAbortHandler)
-			}
-			if err := read.delivered(r.Context(), func() error { return r.Read(held) }); err != nil {
-				panic(http.ErrAbortHandler)
-			}
-			if _, err := w.Write(chunk); err != nil {
-				panic(http.ErrAbortHandler)
-			}
-		}
+		writeVodBody(r.Context(), w, body, read, current)
 		closed = true
 		if err := body.file.Close(); err != nil {
 			panic(http.ErrAbortHandler)
@@ -682,14 +677,14 @@ func nodeExtname(path string) string {
 }
 
 func vodGroup(env mediaEnv) []api.Route {
-	v := vodRoutes{media: env.media, ownership: newVodOwnership(), vodRuntime: &vodRuntime{playback: env.playback, media: env.media}}
+	v := vodRoutes{media: env.media, ownership: newVodOwnership(), manager: newVodManager(), vodRuntime: &vodRuntime{playback: env.playback, media: env.media}}
 	withheld := env.media.NodeRelative()
 	var routes []api.Route
 	for _, method := range []string{http.MethodGet, http.MethodHead} {
 		routes = append(routes, api.Route{Group: "vod", Method: method, Path: "stream/:file/*", Tables: vodTables, Withheld: withheld, NotReady: vodNotReady, Start: v.open, Handle: v.stream})
 	}
 	routes = append(routes, api.Route{Group: "vod", Method: http.MethodGet, Path: "subtitles/:subtitle/*", Tables: vodTables, Withheld: withheld, NotReady: vodNotReady, Inspect: v.inspectSubtitle, Handle: v.subtitle})
-	return routes
+	return append(routes, v.sessionRoutes()...)
 }
 
 type mediaEnv struct {

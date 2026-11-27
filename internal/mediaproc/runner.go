@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -91,10 +92,19 @@ var syntheticSpecs = map[string]bool{"testsrc2=size=320x240:rate=24:duration=1":
 
 func Synthetic(spec string) Input { return Input{kind: syntheticInput, spec: spec} }
 
+type inputPolicy int
+
+const (
+	noPolicy inputPolicy = iota
+	formatPolicy
+	protocolPolicy
+)
+
 type Arg struct {
 	text    string
 	input   int
 	isInput bool
+	policy  inputPolicy
 }
 
 func Args(tokens ...string) []Arg {
@@ -106,6 +116,10 @@ func Args(tokens ...string) []Arg {
 }
 
 func InputAt(index int) Arg { return Arg{input: index, isInput: true} }
+
+func LocalFormat() Arg { return Arg{policy: formatPolicy} }
+
+func LocalProtocol() Arg { return Arg{policy: protocolPolicy} }
 
 type Destination struct {
 	File    *os.File
@@ -231,6 +245,12 @@ func pinProgram(program Program, configured, path string) (*os.File, error) {
 func (r *Runner) Available(program Program) error { return r.missing[program] }
 
 func (r *Runner) Limit() int { return r.limit }
+
+func (r *Runner) Load() (active, queued int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.active, len(r.queue)
+}
 
 func (r *Runner) spawner() {
 	runtime.LockOSThread()
@@ -418,24 +438,60 @@ func (r *Runner) render(job Job) ([]string, []*os.File, []byte, error) {
 		if err != nil || formats != LocalMediaFormats {
 			return nil, nil, nil, ErrArgs
 		}
-		argv = append(argv, "-format_whitelist", formats, "-protocol_whitelist", protocols)
+		argv = append(argv, "-format_whitelist", formats)
+		wroteProtocol := false
 		for _, arg := range job.Args[:len(job.Args)-1] {
-			argv = append(argv, arg.text)
+			switch arg.policy {
+			case protocolPolicy:
+				if wroteProtocol {
+					return nil, nil, nil, ErrArgs
+				}
+				wroteProtocol = true
+				argv = append(argv, "-protocol_whitelist", protocols)
+			case noPolicy:
+				argv = append(argv, arg.text)
+			default:
+				return nil, nil, nil, ErrArgs
+			}
+		}
+		if !wroteProtocol {
+			argv = slices.Insert(argv, 2, "-protocol_whitelist", protocols)
 		}
 		return append(argv, name), files, stdin, nil
 	}
+	var formatted bool
+	bound := 0
 	for _, arg := range job.Args {
 		if !arg.isInput {
-			argv = append(argv, arg.text)
+			switch arg.policy {
+			case formatPolicy:
+				if bound != 0 || formatted {
+					return nil, nil, nil, ErrArgs
+				}
+				formatted = true
+				argv = append(argv, "-format_whitelist", LocalMediaFormats)
+			case noPolicy:
+				argv = append(argv, arg.text)
+			default:
+				return nil, nil, nil, ErrArgs
+			}
 			continue
 		}
 		name, formats, protocols, err := path(arg.input)
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		if formats != "" {
-			argv = append(argv, "-format_whitelist", formats, "-protocol_whitelist", protocols)
+		if formatted && formats != LocalMediaFormats {
+			return nil, nil, nil, ErrArgs
 		}
+		if formats != "" {
+			if !formatted {
+				argv = append(argv, "-format_whitelist", formats)
+			}
+			argv = append(argv, "-protocol_whitelist", protocols)
+		}
+		formatted = false
+		bound++
 		argv = append(argv, "-i", name)
 	}
 	if inputs == 0 {

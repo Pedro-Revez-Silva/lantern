@@ -52,10 +52,17 @@ func TestSegmentArgsReproduceNodesRecordedSegments(t *testing.T) {
 		if !slices.Equal(Normalised(argv), Normalised(node)) {
 			t.Errorf("%s: the runner's argv differs from Node's beyond the whitelists:\n got %q\nwant %q", c.name, Normalised(argv), Normalised(node))
 		}
+		inputs := 0
 		for i, token := range argv {
-			if token == "-i" && (i < 4 || argv[i-4] != "-format_whitelist" || argv[i-2] != "-protocol_whitelist") {
-				t.Errorf("%s: input %d is not behind its own whitelists: %q", c.name, i, argv)
+			if token != "-i" {
+				continue
 			}
+			if i < 4 || argv[i-2] != "-protocol_whitelist" || argv[i-1] != mediaproc.FilePipe ||
+				(inputs == 0 && (argv[1] != "-format_whitelist" || argv[2] != mediaproc.LocalMediaFormats)) ||
+				(inputs > 0 && (argv[i-4] != "-format_whitelist" || argv[i-3] != mediaproc.LocalMediaFormats)) {
+				t.Errorf("%s: input %d is missing its whitelist: %q", c.name, i, argv)
+			}
+			inputs++
 		}
 	}
 }

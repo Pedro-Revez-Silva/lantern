@@ -10,18 +10,24 @@ var ErrTokens = errors.New("vod: the builder tokens name an input or whitelist o
 
 func FFmpegArgs(tokens []string) ([]mediaproc.Arg, error) {
 	var out []mediaproc.Arg
+	hasFormat := false
 	for i := 0; i < len(tokens); i++ {
 		switch {
 		case i+3 < len(tokens) && tokens[i] == "-protocol_whitelist" && tokens[i+1] == mediaproc.FilePipe && tokens[i+2] == "-i" && tokens[i+3] == SourceInput:
 			out = append(out, mediaproc.InputAt(0))
 			i += 3
 		case i+1 < len(tokens) && tokens[i] == "-format_whitelist" && tokens[i+1] == mediaproc.LocalMediaFormats:
+			out = append(out, mediaproc.LocalFormat())
+			hasFormat = true
 			i++
 		case tokens[i] == "-i" || tokens[i] == "-format_whitelist" || tokens[i] == "-protocol_whitelist" || tokens[i] == SourceInput:
 			return nil, ErrTokens
 		default:
 			out = append(out, mediaproc.Args(tokens[i])...)
 		}
+	}
+	if !hasFormat {
+		out = append([]mediaproc.Arg{mediaproc.LocalFormat()}, out...)
 	}
 	return out, nil
 }
@@ -31,6 +37,7 @@ func FFprobeArgs(tokens []string) ([]mediaproc.Arg, error) {
 	for i := 0; i < len(tokens); i++ {
 		switch {
 		case i+1 < len(tokens) && tokens[i] == "-protocol_whitelist" && tokens[i+1] == mediaproc.FilePipe:
+			out = append(out, mediaproc.LocalProtocol())
 			i++
 		case tokens[i] == "-i" || tokens[i] == "-format_whitelist" || tokens[i] == "-protocol_whitelist" || tokens[i] == SourceInput:
 			return nil, ErrTokens
@@ -42,9 +49,13 @@ func FFprobeArgs(tokens []string) ([]mediaproc.Arg, error) {
 }
 
 func Normalised(argv []string) []string {
-	var out []string
+	out := make([]string, 0, len(argv))
+	seenInput := false
 	for i := 0; i < len(argv); i++ {
-		if (argv[i] == "-format_whitelist" || argv[i] == "-protocol_whitelist") && i+1 < len(argv) {
+		if argv[i] == "-i" {
+			seenInput = true
+		}
+		if seenInput && argv[i] == "-format_whitelist" && i+1 < len(argv) && argv[i+1] == mediaproc.LocalMediaFormats {
 			i++
 			continue
 		}

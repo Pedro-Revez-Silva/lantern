@@ -3,10 +3,12 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -315,7 +317,12 @@ func (k *Kernel) failure(r *http.Request, err error) Response {
 		}
 		return Response{Status: known.Status, Body: body, RetryAfter: known.RetryAfter}
 	}
-	k.logger.Error("Lantern request failed", "method", r.Method, "path", r.URL.EscapedPath(), "error", err)
+	path := r.URL.EscapedPath()
+	if strings.HasPrefix(path, "/api/playback/") {
+		k.logger.Error("Lantern playback request failed", "method", r.Method, "error_type", fmt.Sprintf("%T", err))
+	} else {
+		k.logger.Error("Lantern request failed", "method", r.Method, "path", path, "error", err)
+	}
 	return Response{Status: http.StatusInternalServerError, Body: errorBody{Error: MessageInternal}}
 }
 

@@ -219,7 +219,11 @@ func (o *vodOwnership) end(owner *vodOwner, explicit bool) {
 }
 
 func (o *vodOwnership) open(ctx context.Context, scope []api.ClaimResource) (*vodOwner, error) {
-	claim, err := o.kernel.AcquireIOClaim(ctx, "playback", scope)
+	return o.openClaim(scope, func() (*api.Claim, error) { return o.kernel.AcquireIOClaim(ctx, "playback", scope) })
+}
+
+func (o *vodOwnership) openClaim(scope []api.ClaimResource, acquire func() (*api.Claim, error)) (*vodOwner, error) {
+	claim, err := acquire()
 	if err != nil {
 		return nil, err
 	}
@@ -236,6 +240,12 @@ func (o *vodOwnership) open(ctx context.Context, scope []api.ClaimResource) (*vo
 		}
 	})
 	return owner, nil
+}
+
+func (o *vodOwnership) tracked(owner *vodOwner) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return owner.tracked
 }
 
 func (o *vodOwnership) track(owner *vodOwner) error {

@@ -184,6 +184,10 @@ func (r *Resolver) partsMemberInvolved(fileID, path string) (bool, error) {
 	return r.claimed(path, keys.members.byPath, keys.members.byIdentity), nil
 }
 
+func (r *Resolver) FileClaimed(fileID string) (bool, error) {
+	return r.claimByFile(fileID)
+}
+
 func (r *Resolver) PathClaimed(path string) (bool, error) {
 	return r.claimForPath(path)
 }

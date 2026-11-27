@@ -103,16 +103,24 @@ func (v vodRoutes) openSource(kernel *api.Kernel, ref sourceRef) (*os.File, erro
 }
 
 func (v vodRoutes) metadataProcess(kernel *api.Kernel, ref sourceRef, args []string, maximum int) ([]byte, error) {
-	claim, err := kernel.AcquireIOClaim(v.life, "cache", []api.ClaimResource{ref.scope()})
+	return v.metadataProcessContext(v.life, kernel, ref, args, maximum)
+}
+
+func (v vodRoutes) metadataProcessContext(request context.Context, kernel *api.Kernel, ref sourceRef, args []string, maximum int) ([]byte, error) {
+	ctx, cancel := context.WithCancel(request)
+	defer cancel()
+	stop := context.AfterFunc(v.life, cancel)
+	defer stop()
+	claim, err := kernel.AcquireIOClaim(ctx, "cache", []api.ClaimResource{ref.scope()})
 	if err != nil {
 		return nil, err
 	}
 	defer claim.Release()
-	ctx, cancel := context.WithCancel(v.life)
-	defer cancel()
-	if !kernel.Go(func(context.Context) {
+	if !kernel.Go(func(life context.Context) {
 		select {
 		case <-claim.Done():
+			cancel()
+		case <-life.Done():
 			cancel()
 		case <-ctx.Done():
 		}
@@ -124,7 +132,7 @@ func (v vodRoutes) metadataProcess(kernel *api.Kernel, ref sourceRef, args []str
 		return nil, mapped(err)
 	}
 	defer slot.Release()
-	if err := kernel.BackgroundRead(context.Background(), func(b *api.Background) error {
+	if err := kernel.BackgroundRead(ctx, func(b *api.Background) error {
 		if err := claim.CheckBackground(b); err != nil {
 			return err
 		}
@@ -166,6 +174,10 @@ func newSharedResults[T any](run func(func())) *sharedResults[T] {
 }
 
 func (s *sharedResults[T]) get(key string, compute func() (T, error)) (T, error) {
+	return s.await(context.Background(), key, compute)
+}
+
+func (s *sharedResults[T]) await(ctx context.Context, key string, compute func() (T, error)) (T, error) {
 	s.mu.Lock()
 	result := s.results[key]
 	if result == nil {
@@ -195,8 +207,13 @@ func (s *sharedResults[T]) get(key string, compute func() (T, error)) (T, error)
 		})
 	}
 	s.mu.Unlock()
-	<-result.done
-	return result.value, result.err
+	select {
+	case <-result.done:
+		return result.value, result.err
+	case <-ctx.Done():
+		var empty T
+		return empty, api.Fail(499, messageReadStopped)
+	}
 }
 
 type vodProbes struct {
@@ -209,7 +226,11 @@ func newVodProbes(run func(func())) *vodProbes {
 }
 
 func (v vodRoutes) probe(kernel *api.Kernel, ref sourceRef, key string) (any, error) {
-	return v.probes.metadata.get(key, func() (any, error) {
+	return v.probeContext(v.life, kernel, ref, key)
+}
+
+func (v vodRoutes) probeContext(ctx context.Context, kernel *api.Kernel, ref sourceRef, key string) (any, error) {
+	return v.probes.metadata.await(ctx, key, func() (any, error) {
 		output, err := v.metadataProcess(kernel, ref, vod.MetadataArgs(), probeOutput)
 		if err != nil {
 			return nil, err
@@ -219,11 +240,15 @@ func (v vodRoutes) probe(kernel *api.Kernel, ref sourceRef, key string) (any, er
 }
 
 func (v vodRoutes) videoClock(kernel *api.Kernel, ref sourceRef, key string, metadata, video any, verifyTail bool) (vod.Clock, error) {
+	return v.videoClockContext(v.life, kernel, ref, key, metadata, video, verifyTail)
+}
+
+func (v vodRoutes) videoClockContext(ctx context.Context, kernel *api.Kernel, ref sourceRef, key string, metadata, video any, verifyTail bool) (vod.Clock, error) {
 	clockKey := key
 	if verifyTail {
 		clockKey += "|" + vod.TailVersion
 	}
-	return v.probes.clocks.get(clockKey, func() (vod.Clock, error) {
+	return v.probes.clocks.await(ctx, clockKey, func() (vod.Clock, error) {
 		clock, err := vod.VideoClock(metadata, video, verifyTail, func(args []string) ([]byte, error) {
 			return v.metadataProcess(kernel, ref, args, probeOutput)
 		})

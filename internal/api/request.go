@@ -133,12 +133,26 @@ func (r *Request) Read(work func(*Scope) error) error {
 	})
 }
 
+func (r *Request) ReadLive(work func(*Scope) error) error {
+	ctx := r.Context()
+	return r.kernel.store.Read(ctx, func(tx *store.ReadTx) error {
+		live, err := r.kernel.active(ctx, tx, r.Device)
+		if err != nil {
+			return err
+		}
+		return work(&Scope{Device: r.Device, Profile: live, ctx: ctx, q: tx, kernel: r.kernel})
+	})
+}
+
 func (r *Request) Write(work func(*Writing) error) error {
 	return r.write(r.kernel.store.Write, work)
 }
 
 func (r *Request) write(open func(context.Context, func(*store.Tx) error) error, work func(*Writing) error) error {
-	ctx := r.Context()
+	return r.writeContext(r.Context(), open, work)
+}
+
+func (r *Request) writeContext(ctx context.Context, open func(context.Context, func(*store.Tx) error) error, work func(*Writing) error) error {
 	err := open(ctx, func(tx *store.Tx) error {
 		fresh, err := r.kernel.active(ctx, tx, r.Device)
 		if err != nil {

@@ -268,14 +268,18 @@ func (d *cacheDirectory) identityAt(name string) (fileIdentity, bool) {
 
 func (d *cacheDirectory) open(name string) (*os.File, syscall.Stat_t, error) {
 	var info syscall.Stat_t
-	fd, err := d.openat(name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	fd, done, err := d.held()
 	if err != nil {
 		return nil, info, err
 	}
-	file := os.NewFile(uintptr(fd), name)
-	if err := syscall.Fstat(fd, &info); err != nil || !regularFile(info) {
+	defer done()
+	file, err := media.OpenForServing(media.Options{}, nil, media.DerivedFile{Directory: fd, Name: name})
+	if err != nil {
+		return nil, info, err
+	}
+	if err := syscall.Fstat(int(file.Fd()), &info); err != nil {
 		file.Close()
-		return nil, info, errors.New("not a regular file")
+		return nil, info, err
 	}
 	return file, info, nil
 }

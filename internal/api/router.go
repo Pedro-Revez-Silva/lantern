@@ -37,6 +37,7 @@ type Route struct {
 	Withheld    string
 	NotReady    string
 	StartupOnly bool
+	Always      bool
 	Start       func(*Kernel) string
 	Count       *Count
 	ProxyCount  *Count
@@ -192,7 +193,7 @@ func NewRouter(ctx context.Context, kernel *Kernel, routes []Route, selection Se
 		}
 		g := &gate{store: kernel.store}
 		for _, route := range routes {
-			if route.Group == group {
+			if route.Group == group && !route.Always {
 				g.tables = append(g.tables, route.Tables...)
 			}
 		}
@@ -220,7 +221,7 @@ func NewRouter(ctx context.Context, kernel *Kernel, routes []Route, selection Se
 			continue
 		}
 		for _, route := range routes {
-			if route.Group == group {
+			if route.Group == group && !route.Always {
 				routeReady := route.Ready
 				if startupOnly {
 					routeReady = nil
@@ -233,6 +234,11 @@ func NewRouter(ctx context.Context, kernel *Kernel, routes []Route, selection Se
 			disabled = append(disabled, Disabled{Group: group, Reason: reason, Waiting: true})
 		} else {
 			g.state.Store(readinessNative)
+		}
+	}
+	for _, route := range routes {
+		if route.Always {
+			router.routes = append(router.routes, claimed{group: route.Group, method: route.Method, segments: strings.Split(route.Path, "/"), except: route.Except, where: route.Where, access: route.Access, handle: route.Handle})
 		}
 	}
 	return router, disabled, nil
@@ -313,7 +319,7 @@ func (rt *Router) Claim(r *http.Request) (http.Handler, bool) {
 		if !apiPath {
 			continue
 		}
-		if route.method != r.Method || slices.Contains(route.except, path) || (route.where != nil && !route.where(path)) {
+		if (route.method != "*" && route.method != r.Method) || slices.Contains(route.except, path) || (route.where != nil && !route.where(path)) {
 			continue
 		}
 		params, matched := match(route.segments, strings.Split(path, "/"))
@@ -338,7 +344,7 @@ func (rt *Router) Claim(r *http.Request) (http.Handler, bool) {
 }
 
 func (rt *Router) ready(r *http.Request, route claimed) bool {
-	if !route.gate.open(r.Context()) {
+	if route.gate != nil && !route.gate.open(r.Context()) {
 		return false
 	}
 	if route.ready == nil {

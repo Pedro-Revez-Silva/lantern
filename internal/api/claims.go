@@ -123,14 +123,33 @@ func checkedResources(resources []ClaimResource) error {
 }
 
 func (k *Kernel) AcquireClaim(ctx context.Context, kind string, resources []ClaimResource) (*Claim, error) {
-	return k.acquireClaim(ctx, kind, resources, true)
+	return k.acquireUnscopedClaim(ctx, kind, resources, true)
 }
 
 func (k *Kernel) AcquireIOClaim(ctx context.Context, kind string, resources []ClaimResource) (*Claim, error) {
-	return k.acquireClaim(ctx, kind, resources, false)
+	return k.acquireUnscopedClaim(ctx, kind, resources, false)
 }
 
-func (k *Kernel) acquireClaim(ctx context.Context, kind string, resources []ClaimResource, releaseOnClose bool) (*Claim, error) {
+func (k *Kernel) acquireUnscopedClaim(ctx context.Context, kind string, resources []ClaimResource, releaseOnClose bool) (*Claim, error) {
+	return k.acquireClaim(ctx, kind, resources, releaseOnClose, func(work func(*Writing) error) error {
+		return k.store.WriteEphemeral(ctx, func(tx *store.Tx) error {
+			return work(&Writing{Scope: Scope{ctx: ctx, q: tx, kernel: k}, tx: tx})
+		})
+	})
+}
+
+func (r *Request) AcquireClaim(ctx context.Context, kind string, resources []ClaimResource, check func(*Scope) error) (*Claim, error) {
+	return r.kernel.acquireClaim(ctx, kind, resources, false, func(work func(*Writing) error) error {
+		return r.writeContext(ctx, r.kernel.store.WriteEphemeral, func(w *Writing) error {
+			if err := check(&w.Scope); err != nil {
+				return err
+			}
+			return work(w)
+		})
+	})
+}
+
+func (k *Kernel) acquireClaim(ctx context.Context, kind string, resources []ClaimResource, releaseOnClose bool, write func(func(*Writing) error) error) (*Claim, error) {
 	if err := checkedResources(resources); err != nil {
 		return nil, err
 	}
@@ -139,9 +158,9 @@ func (k *Kernel) acquireClaim(ctx context.Context, kind string, resources []Clai
 	}
 	defer k.pending.Done()
 	c := &Claim{kernel: k, id: randomHex(), owner: randomHex(), leaseMs: ClaimLeaseMs}
-	err := k.store.WriteEphemeral(ctx, func(tx *store.Tx) error {
+	err := write(func(w *Writing) error {
 		for _, r := range resources {
-			conflict, err := claimConflict(ctx, tx, kind, r)
+			conflict, err := claimConflict(ctx, w.q, kind, r)
 			if err != nil {
 				return err
 			}
@@ -150,11 +169,11 @@ func (k *Kernel) acquireClaim(ctx context.Context, kind string, resources []Clai
 			}
 		}
 		now := k.now()
-		if _, err := tx.Exec(ctx, "INSERT INTO media_claims VALUES (?,?,?,?,?)", c.id, c.owner, kind, now+c.leaseMs, now); err != nil {
+		if _, err := w.Exec("INSERT INTO media_claims VALUES (?,?,?,?,?)", c.id, c.owner, kind, now+c.leaseMs, now); err != nil {
 			return err
 		}
 		for i, r := range resources {
-			if _, err := tx.Exec(ctx, "INSERT INTO media_claim_resources VALUES (?,?,?,?,?,?,?)", c.id, i, r.Scope, r.ID, nullable(r.LibraryID), nullable(r.Device), nullable(r.Inode)); err != nil {
+			if _, err := w.Exec("INSERT INTO media_claim_resources VALUES (?,?,?,?,?,?,?)", c.id, i, r.Scope, r.ID, nullable(r.LibraryID), nullable(r.Device), nullable(r.Inode)); err != nil {
 				return err
 			}
 		}
@@ -179,6 +198,10 @@ func (k *Kernel) acquireClaim(ctx context.Context, kind string, resources []Clai
 
 func (c *Claim) Lost() bool {
 	return c.ctx.Err() != nil
+}
+
+func (c *Claim) Context() context.Context {
+	return c.ctx
 }
 
 func (c *Claim) Done() <-chan struct{} {
@@ -218,19 +241,32 @@ func (c *Claim) Renew(ctx context.Context) error {
 
 func (c *Claim) renew(ctx context.Context) error {
 	return c.kernel.store.WriteEphemeral(ctx, func(tx *store.Tx) error {
-		if err := c.live(ctx, tx); err != nil {
-			return err
-		}
-		now := c.kernel.now()
-		result, err := tx.Exec(ctx, "UPDATE media_claims SET lease_until=? WHERE id=? AND owner=? AND lease_until>?", now+c.leaseMs, c.id, c.owner, now)
-		if err != nil {
-			return err
-		}
-		if n, _ := result.RowsAffected(); n == 0 {
-			return Fail(409, messageClaimLost)
-		}
-		return nil
+		return c.renewIn(ctx, tx)
 	})
+}
+
+func (r *Request) RenewClaim(c *Claim, check func(*Scope) error) error {
+	return r.WriteEphemeral(func(w *Writing) error {
+		if err := check(&w.Scope); err != nil {
+			return err
+		}
+		return c.renewIn(w.ctx, w.tx)
+	})
+}
+
+func (c *Claim) renewIn(ctx context.Context, tx *store.Tx) error {
+	if err := c.live(ctx, tx); err != nil {
+		return err
+	}
+	now := c.kernel.now()
+	result, err := tx.Exec(ctx, "UPDATE media_claims SET lease_until=? WHERE id=? AND owner=? AND lease_until>?", now+c.leaseMs, c.id, c.owner, now)
+	if err != nil {
+		return err
+	}
+	if n, _ := result.RowsAffected(); n == 0 {
+		return Fail(409, messageClaimLost)
+	}
+	return nil
 }
 
 func (c *Claim) renewPastTheLocalQueue() error {

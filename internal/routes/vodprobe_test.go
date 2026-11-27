@@ -25,7 +25,7 @@ func TestProbesAreSharedHoldACacheClaimAndRefuseAChangedSource(t *testing.T) {
 	f := newVodFixture(t)
 	realMovie(t, f.moviePath)
 	options := nativeOptions(f.fixture, filepath.Join(t.TempDir(), "native"))
-	v := vodRoutes{media: options, ownership: newVodOwnership(), vodRuntime: &vodRuntime{media: options}}
+	v := vodRoutes{media: options, ownership: newVodOwnership(), manager: newVodManager(), vodRuntime: &vodRuntime{media: options}}
 	if reason := v.open(f.kernel); reason != "" {
 		t.Fatal(reason)
 	}

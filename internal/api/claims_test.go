@@ -171,6 +171,7 @@ func TestClaimWritesAreEphemeralAndTouchOnlyTheClaimTables(t *testing.T) {
 
 func TestEphemeralWritesAreOnlyTheReviewedOnes(t *testing.T) {
 	reasons := map[string]string{
+		"VOD playback metrics":                   "telemetry samples may be lost after a power failure",
 		"media claim acquire, renew and release": "a claim is a lease held by a live reader; after a power loss the reader is gone and the lease would expire anyway",
 		"recording playback progress":            "losing the last few seconds of a resume position is harmless",
 		"household grant activity touch":         "last-seen is best effort already; the kernel skips it whenever the lock is busy",
