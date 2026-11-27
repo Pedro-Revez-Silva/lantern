@@ -14,9 +14,12 @@ var ErrRefusedStatement = errors.New("store: only one SELECT, INSERT, UPDATE or 
 var callerKeywords = map[string]bool{"SELECT": true, "INSERT": true, "UPDATE": true, "DELETE": true, "WITH": true}
 
 func checkStatement(query string) error {
-	statements := splitStatements(query)
+	statements, rollback := splitStatements(query)
 	if len(statements) != 1 {
 		return fmt.Errorf("%w (got %d statements)", ErrRefusedStatement, len(statements))
+	}
+	if rollback {
+		return fmt.Errorf("%w (OR ROLLBACK)", ErrRefusedStatement)
 	}
 	word := strings.ToUpper(leadingWord(statements[0]))
 	if !callerKeywords[word] {
@@ -37,9 +40,11 @@ func isWordByte(c byte) bool {
 	return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
 }
 
-func splitStatements(query string) []string {
+func splitStatements(query string) ([]string, bool) {
 	var statements []string
 	var current strings.Builder
+	var depth int
+	var commandSeen, afterWrite, afterOr, rollback bool
 	flush := func() {
 		if text := strings.TrimSpace(current.String()); text != "" {
 			statements = append(statements, text)
@@ -64,6 +69,7 @@ func splitStatements(query string) []string {
 			}
 			current.WriteByte(' ')
 		case c == '\'' || c == '"' || c == '`' || c == '[':
+			afterWrite, afterOr = false, false
 			closing := c
 			if c == '[' {
 				closing = ']'
@@ -72,15 +78,49 @@ func splitStatements(query string) []string {
 			current.WriteString(query[i:end])
 			i = end
 		case c == ';':
+			depth, commandSeen = 0, false
+			afterWrite, afterOr = false, false
 			flush()
 			i++
+		case isSQLWordByte(c):
+			end := i + 1
+			for end < len(query) && isSQLWordByte(query[end]) {
+				end++
+			}
+			word := query[i:end]
+			rollback = rollback || (afterOr && strings.EqualFold(word, "ROLLBACK"))
+			afterOr = afterWrite && strings.EqualFold(word, "OR")
+			afterWrite = false
+			if !commandSeen && depth == 0 {
+				switch strings.ToUpper(word) {
+				case "INSERT", "UPDATE":
+					commandSeen, afterWrite = true, true
+				case "SELECT", "DELETE":
+					commandSeen = true
+				}
+			}
+			current.WriteString(word)
+			i = end
 		default:
+			switch c {
+			case '(':
+				depth++
+			case ')':
+				depth--
+			}
+			if !strings.ContainsRune(" \t\r\n\f", rune(c)) {
+				afterWrite, afterOr = false, false
+			}
 			current.WriteByte(c)
 			i++
 		}
 	}
 	flush()
-	return statements
+	return statements, rollback
+}
+
+func isSQLWordByte(c byte) bool {
+	return isWordByte(c) || c == '$' || c >= 0x80
 }
 
 func quotedEnd(query string, from int, closing byte) int {

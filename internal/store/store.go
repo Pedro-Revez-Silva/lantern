@@ -35,6 +35,7 @@ var (
 	ErrBusy       = errors.New("store: the database is locked by another writer")
 	ErrOverloaded = errors.New("store: too many native writes are waiting for the database")
 	ErrLocked     = errors.New("store: another process held the database's write lock for the whole busy timeout")
+	errRolledBack = errors.New("store: SQLite rolled back the transaction")
 )
 
 type Store struct {
@@ -123,7 +124,12 @@ func (c connector) Connect(context.Context) (driver.Conn, error) {
 		native.Close()
 		return nil, err
 	}
-	conn := &pooledConnection{sqliteConnection: native, store: c.store}
+	conn := &pooledConnection{sqliteConnection: native, store: c.store, state: state}
+	native.RegisterRollbackHook(func() {
+		if tx := conn.transaction.Load(); tx != nil {
+			tx.rolledBack.Store(true)
+		}
+	})
 	c.store.connections.Store(conn, state)
 	return conn, nil
 }
@@ -142,11 +148,42 @@ type sqliteConnection interface {
 	driver.SessionResetter
 	driver.Validator
 	sqlite.AuthorizerRegisterer
+	RegisterRollbackHook(sqlite.RollbackHookFn)
 }
 
 type pooledConnection struct {
 	sqliteConnection
-	store *Store
+	store       *Store
+	state       *connection
+	transaction atomic.Pointer[transactionState]
+}
+
+type transactionState struct {
+	connection *pooledConnection
+	rolledBack atomic.Bool
+}
+
+func (t *transactionState) detach() {
+	t.connection.transaction.Store(nil)
+}
+
+func (c *pooledConnection) callerRolledBack() bool {
+	tx := c.transaction.Load()
+	return tx != nil && tx.rolledBack.Load() && !c.state.control.Load()
+}
+
+func (c *pooledConnection) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	if c.callerRolledBack() {
+		return nil, errRolledBack
+	}
+	return c.sqliteConnection.ExecContext(ctx, query, args)
+}
+
+func (c *pooledConnection) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	if c.callerRolledBack() {
+		return nil, errRolledBack
+	}
+	return c.sqliteConnection.QueryContext(ctx, query, args)
 }
 
 func (c *pooledConnection) Close() error {
@@ -314,15 +351,22 @@ func (s *Store) Read(ctx context.Context, work func(*ReadTx) error) error {
 		return err
 	}
 	defer conn.Close()
-	if err := s.begin(ctx, conn, "BEGIN DEFERRED"); err != nil {
+	state, err := s.begin(ctx, conn, "BEGIN DEFERRED")
+	if err != nil {
 		return err
 	}
+	defer state.detach()
 	tx := &ReadTx{conn: conn}
 	defer func() {
 		tx.closeCursors()
 		s.end(conn)
 	}()
-	return work(tx)
+	err = work(tx)
+	tx.closeCursors()
+	if err == nil && state.rolledBack.Load() {
+		return errRolledBack
+	}
+	return err
 }
 
 func (s *Store) Write(ctx context.Context, work func(*Tx) error) error {
@@ -354,12 +398,14 @@ func (s *Store) writeAs(ctx context.Context, class Durability, work func(*Tx) er
 			return err
 		}
 	}
-	if err := s.begin(ctx, conn, "BEGIN IMMEDIATE"); err != nil {
+	state, err := s.begin(ctx, conn, "BEGIN IMMEDIATE")
+	if err != nil {
 		if IsBusy(err) {
 			return errors.Join(ErrLocked, err)
 		}
 		return err
 	}
+	defer state.detach()
 	began := time.Now()
 	defer func() { s.budget.record(began, time.Now(), s.waiting.Load() > 0) }()
 	tx := &Tx{ReadTx{conn: conn}}
@@ -374,6 +420,9 @@ func (s *Store) writeAs(ctx context.Context, class Durability, work func(*Tx) er
 		return err
 	}
 	tx.closeCursors()
+	if state.rolledBack.Load() {
+		return errRolledBack
+	}
 	if err := s.control(context.Background(), conn, "COMMIT"); err != nil {
 		return err
 	}
@@ -381,12 +430,21 @@ func (s *Store) writeAs(ctx context.Context, class Durability, work func(*Tx) er
 	return nil
 }
 
-func (s *Store) begin(ctx context.Context, conn *sql.Conn, statement string) error {
-	err := s.control(ctx, conn, statement)
+func (s *Store) begin(ctx context.Context, conn *sql.Conn, statement string) (*transactionState, error) {
+	var state *transactionState
+	err := s.controlled(conn, func(dc any) error {
+		pooled := dc.(*pooledConnection)
+		if _, err := pooled.ExecContext(ctx, statement, nil); err != nil {
+			return err
+		}
+		state = &transactionState{connection: pooled}
+		pooled.transaction.Store(state)
+		return nil
+	})
 	if err != nil {
 		s.end(conn)
 	}
-	return err
+	return state, err
 }
 
 func (s *Store) end(conn *sql.Conn) {
