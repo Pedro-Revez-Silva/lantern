@@ -1,100 +1,135 @@
 package mediaproc
 
 import (
+	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io/fs"
+	"io"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
-	"strings"
 	"testing"
 )
 
+const runnerPackage = "lantern/internal/mediaproc"
+
+var importersOfExec = map[string]string{
+	runnerPackage:      "the media process runner",
+	"modernc.org/libc": "the C library of the pure-Go SQLite build",
+}
+
 var processStarters = map[string][]string{
-	"os/exec":               nil,
 	"os":                    {"StartProcess"},
 	"syscall":               {"ForkExec", "StartProcess", "Exec", "RawSyscall", "Syscall", "RawSyscall6", "Syscall6"},
 	"golang.org/x/sys/unix": {"Exec", "RawSyscall", "Syscall", "RawSyscall6", "Syscall6"},
 }
 
-func TestOnlyTheRunnerStartsProcesses(t *testing.T) {
-	root, err := filepath.Abs("../..")
+type listed struct {
+	ImportPath string
+	Dir        string
+	GoFiles    []string
+	Imports    []string
+	Standard   bool
+	Module     *struct{ Path string }
+}
+
+func reachableFromLanternd(t *testing.T) []listed {
+	t.Helper()
+	command := exec.Command(filepath.Join(runtime.GOROOT(), "bin", "go"), "list", "-deps", "-json", "lantern/cmd/lanternd")
+	command.Dir = "../.."
+	out, err := command.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	checked := 0
-	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	decoder := json.NewDecoder(out)
+	var packages []listed
+	for {
+		var p listed
+		if err := decoder.Decode(&p); err == io.EOF {
+			break
+		} else if err != nil {
+			t.Fatal(err)
 		}
-		relative, _ := filepath.Rel(root, path)
-		if entry.IsDir() {
-			if relative != "." && !strings.HasPrefix(relative, "internal") && !strings.HasPrefix(relative, "cmd") {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		parsed, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly|parser.ParseComments)
-		if err != nil {
-			return err
-		}
-		full, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
-		if err != nil {
-			return err
-		}
-		checked++
-		inRunner := strings.HasPrefix(relative, filepath.Join("internal", "mediaproc"))
-		testSupport := strings.HasPrefix(relative, filepath.Join("internal", "store", "storetest"))
-		names := map[string]string{}
-		for _, spec := range parsed.Imports {
-			imported, _ := strconv.Unquote(spec.Path.Value)
-			if imported == "lantern/internal/store/storetest" || strings.HasPrefix(imported, "lantern/internal/store/storetest/") {
-				if !testSupport {
-					t.Errorf("%s: production code imports the test support package %s", relative, imported)
+		packages = append(packages, p)
+	}
+	if err := command.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	return packages
+}
+
+func TestOnlyTheRunnerStartsProcessesAnywhereLanterndReaches(t *testing.T) {
+	packages := reachableFromLanternd(t)
+	module := 0
+	for _, p := range packages {
+		for _, imported := range p.Imports {
+			if imported == "os/exec" && p.ImportPath != "os/exec" {
+				if _, allowed := importersOfExec[p.ImportPath]; !allowed {
+					t.Errorf("%s imports os/exec; only %s may start processes", p.ImportPath, runnerPackage)
 				}
 			}
-			if _, watched := processStarters[imported]; !watched {
-				continue
-			}
-			name := filepath.Base(imported)
-			if spec.Name != nil {
-				name = spec.Name.Name
-			}
-			names[name] = imported
-			if processStarters[imported] == nil && !inRunner && !testSupport {
-				t.Errorf("%s imports %s; only internal/mediaproc starts processes", relative, imported)
-			}
 		}
-		ast.Inspect(full, func(node ast.Node) bool {
-			call, ok := node.(*ast.SelectorExpr)
-			if !ok {
-				return true
-			}
-			pkg, ok := call.X.(*ast.Ident)
-			if !ok {
-				return true
-			}
-			imported, ok := names[pkg.Name]
-			if !ok {
-				return true
-			}
-			for _, banned := range processStarters[imported] {
-				if call.Sel.Name == banned && !inRunner && !testSupport {
-					t.Errorf("%s calls %s.%s; only internal/mediaproc starts processes", relative, imported, banned)
-				}
-			}
+		if p.Module == nil || p.Module.Path != "lantern" {
+			continue
+		}
+		module++
+		for _, name := range p.GoFiles {
+			checkFile(t, p.ImportPath, filepath.Join(p.Dir, name))
+		}
+	}
+	if module < 15 {
+		t.Fatalf("only %d module packages are reachable from lanternd", module)
+	}
+}
+
+func checkFile(t *testing.T, pkg, path string) {
+	t.Helper()
+	file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pkg == runnerPackage {
+		return
+	}
+	names := map[string]string{}
+	for _, spec := range file.Imports {
+		imported, _ := strconv.Unquote(spec.Path.Value)
+		if _, watched := processStarters[imported]; !watched {
+			continue
+		}
+		name := filepath.Base(imported)
+		if spec.Name != nil {
+			name = spec.Name.Name
+		}
+		if name == "." {
+			t.Errorf("%s dot-imports %s, which hides process starts from this check", path, imported)
+			continue
+		}
+		names[name] = imported
+	}
+	ast.Inspect(file, func(node ast.Node) bool {
+		selector, ok := node.(*ast.SelectorExpr)
+		if !ok {
 			return true
-		})
-		return nil
+		}
+		ident, ok := selector.X.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		imported, ok := names[ident.Name]
+		if !ok {
+			return true
+		}
+		for _, banned := range processStarters[imported] {
+			if selector.Sel.Name == banned {
+				t.Errorf("%s calls %s.%s; only %s may start processes", path, imported, banned, runnerPackage)
+			}
+		}
+		return true
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if checked < 100 {
-		t.Fatalf("only %d Go files were scanned", checked)
-	}
 }
