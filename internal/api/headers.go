@@ -60,6 +60,10 @@ func searchPairs(r *http.Request) [][2]string {
 	return pairs
 }
 
+func (r *Request) SearchPairs() [][2]string {
+	return searchPairs(r.HTTP)
+}
+
 func (r *Request) SearchValues(name string) []string {
 	var values []string
 	for _, pair := range searchPairs(r.HTTP) {

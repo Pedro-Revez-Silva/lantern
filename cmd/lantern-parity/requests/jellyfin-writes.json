@@ -1,0 +1,297 @@
+{
+  "headers": [
+    {
+      "name": "Content-Type"
+    },
+    {
+      "name": "Content-Length"
+    },
+    {
+      "name": "Cache-Control"
+    },
+    {
+      "name": "X-Content-Type-Options"
+    },
+    {
+      "name": "Access-Control-Allow-Origin"
+    },
+    {
+      "name": "Access-Control-Allow-Methods"
+    },
+    {
+      "name": "Access-Control-Allow-Headers"
+    },
+    {
+      "name": "Access-Control-Expose-Headers"
+    },
+    {
+      "name": "Access-Control-Max-Age"
+    },
+    {
+      "name": "Retry-After"
+    }
+  ],
+  "requests": [
+    {
+      "name": "capabilities query",
+      "path": "/Sessions/Capabilities?PlayableMediaTypes=Video,Audio",
+      "status": 204,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true,
+      "method": "POST"
+    },
+    {
+      "name": "invalid capabilities body",
+      "path": "/Sessions/Capabilities/Full",
+      "status": 400,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true,
+      "method": "POST",
+      "json": {
+        "DeviceProfile": []
+      }
+    },
+    {
+      "name": "invalid device profile entries",
+      "path": "/Sessions/Capabilities/Full",
+      "status": 400,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true,
+      "method": "POST",
+      "json": {
+        "DeviceProfile": {
+          "DirectPlayProfiles": [
+            true
+          ]
+        }
+      }
+    },
+    {
+      "name": "invalid device profile codec",
+      "path": "/Sessions/Capabilities/Full",
+      "status": 400,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true,
+      "method": "POST",
+      "json": {
+        "DeviceProfile": {
+          "DirectPlayProfiles": [
+            {
+              "VideoCodec": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "capabilities body",
+      "path": "/Sessions/Capabilities/Full",
+      "status": 204,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true,
+      "method": "POST",
+      "json": {
+        "PlayableMediaTypes": [
+          "Video",
+          2
+        ],
+        "DeviceProfile": {
+          "DirectPlayProfiles": [
+            {
+              "Container": "mp4",
+              "VideoCodec": "h264",
+              "Type": "Video"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "preferences default",
+      "path": "/DisplayPreferences/Parity?Client=Test",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "preferences save",
+      "path": "/DisplayPreferences/Parity?Client=Test",
+      "status": 204,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true,
+      "method": "POST",
+      "json": {
+        "SortBy": "DateCreated",
+        "ShowSidebar": true,
+        "Id": "override"
+      }
+    },
+    {
+      "name": "preferences read back",
+      "path": "/DisplayPreferences/Parity?Client=Test",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "preference too large",
+      "path": "/DisplayPreferences/Parity?Client=Test",
+      "status": 413,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true,
+      "method": "POST",
+      "json": {
+        "Big": "{{largePreference}}"
+      }
+    },
+    {
+      "name": "other profile cannot read device preferences",
+      "path": "/DisplayPreferences/Parity?Client=Test&UserId={{ownerUser}}",
+      "status": 403,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{childToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "favorite a movie",
+      "path": "/UserFavoriteItems/{{safeMovie}}",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true,
+      "method": "POST"
+    },
+    {
+      "name": "remove favorite",
+      "path": "/Users/Me/FavoriteItems/{{safeMovie}}",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true,
+      "method": "DELETE"
+    },
+    {
+      "name": "favorite a series",
+      "path": "/UserFavoriteItems/{{series}}",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true,
+      "method": "POST"
+    },
+    {
+      "name": "favorite an episode rejected",
+      "path": "/UserFavoriteItems/{{episode}}",
+      "status": 400,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true,
+      "method": "POST"
+    },
+    {
+      "name": "child cannot favorite hidden title",
+      "path": "/UserFavoriteItems/{{adultMovie}}",
+      "status": 404,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{childToken}}"
+      },
+      "changesState": true,
+      "method": "POST"
+    },
+    {
+      "name": "narrow cannot favorite hidden title",
+      "path": "/UserFavoriteItems/{{otherMovie}}",
+      "status": 404,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{narrowToken}}"
+      },
+      "changesState": true,
+      "method": "POST"
+    }
+  ],
+  "rows": [
+    {
+      "table": "favorites",
+      "orderBy": [
+        "profile_id",
+        "title_id"
+      ]
+    },
+    {
+      "table": "recommendation_feedback",
+      "orderBy": [
+        "profile_id",
+        "title_id"
+      ],
+      "ignore": [
+        "updated_at"
+      ]
+    },
+    {
+      "table": "taste_choice_events",
+      "orderBy": [
+        "profile_id",
+        "title_id"
+      ],
+      "ignore": [
+        "first_at"
+      ]
+    },
+    {
+      "table": "jellyfin_compat_display_preferences",
+      "orderBy": [
+        "profile_id",
+        "preference_id",
+        "client"
+      ],
+      "ignore": [
+        "updated_at"
+      ]
+    },
+    {
+      "table": "jellyfin_compat_devices",
+      "orderBy": [
+        "device_token"
+      ]
+    }
+  ]
+}

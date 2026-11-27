@@ -1,0 +1,829 @@
+{
+  "headers": [
+    {
+      "name": "Content-Type"
+    },
+    {
+      "name": "Content-Length"
+    },
+    {
+      "name": "Cache-Control"
+    },
+    {
+      "name": "X-Content-Type-Options"
+    },
+    {
+      "name": "Access-Control-Allow-Origin"
+    },
+    {
+      "name": "Access-Control-Allow-Methods"
+    },
+    {
+      "name": "Access-Control-Allow-Headers"
+    },
+    {
+      "name": "Access-Control-Expose-Headers"
+    },
+    {
+      "name": "Access-Control-Max-Age"
+    },
+    {
+      "name": "Retry-After"
+    }
+  ],
+  "requests": [
+    {
+      "name": "private system info",
+      "path": "/System/Info",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "system endpoint",
+      "path": "/System/Endpoint",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "session from authorization field",
+      "path": "/Sessions",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Authorization": "Emby Token=\"{{ownerToken}}\""
+      },
+      "changesState": true,
+      "fields": [
+        {
+          "path": "*.LastPlaybackCheckIn",
+          "match": "^20\\d\\d-\\d\\d-\\d\\dT[0-9:.]+Z$"
+        }
+      ]
+    },
+    {
+      "name": "list users for admin",
+      "path": "/Users",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "list users for child",
+      "path": "/Users",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{childToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "current user via query",
+      "path": "/Users/Me?APIKEY={{ownerToken}}",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test"
+      },
+      "changesState": true
+    },
+    {
+      "name": "current user via alternate token header",
+      "path": "/Users/{{ownerUser}}",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-MediaBrowser-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "denies other user in route",
+      "path": "/Users/{{ownerUser}}/Items",
+      "status": 403,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{childToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "denies other user in query",
+      "path": "/Items?userId={{ownerUser}}",
+      "status": 403,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{childToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "expired token",
+      "path": "/Users/Me",
+      "status": 401,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{expiredToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "revoked grant",
+      "path": "/Users/Me",
+      "status": 401,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{revokedToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "invalid token spelling",
+      "path": "/Users/Me",
+      "status": 401,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "AbCd"
+      }
+    },
+    {
+      "name": "bitrate test",
+      "path": "/Playback/BitrateTest?size=17",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true,
+      "compare": "length"
+    },
+    {
+      "name": "invalid bitrate size",
+      "path": "/Playback/BitrateTest?size=0",
+      "status": 400,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "malformed bitrate size",
+      "path": "/Playback/BitrateTest?size=tiny",
+      "status": 400,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "root folder listing",
+      "path": "/Items",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "all views",
+      "path": "/UserViews",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "library folders",
+      "path": "/Library/MediaFolders",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "narrow library views",
+      "path": "/jellyfin/UserViews",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{narrowToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "videos only",
+      "path": "/Items?Recursive=true&MediaTypes=Audio",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "all titles",
+      "path": "/Items?Recursive=true",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "narrow library list and count",
+      "path": "/Items?Recursive=true",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{narrowToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "child rating list and count",
+      "path": "/Items?Recursive=true",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{childToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "list each requested id independently",
+      "path": "/Items?Ids={{adultMovie}},{{otherMovie}},{{safeMovie}},{{episode}}",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{narrowToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "library id parent",
+      "path": "/Items?ParentId={{kidsLibrary}}",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "hidden parent cannot expose titles",
+      "path": "/Items?ParentId={{moviesLibrary}}",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{narrowToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "latest titles",
+      "path": "/Users/Me/Items/Latest?Limit=3",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "resume",
+      "path": "/UserItems/Resume",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "resume past end",
+      "path": "/Users/Me/Items/Resume?StartIndex=100",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "next up",
+      "path": "/Shows/NextUp",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "scoped next up",
+      "path": "/Shows/NextUp?SeriesId={{series}}&EnableResumable=false",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{narrowToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "past the end",
+      "path": "/Items?Recursive=true&StartIndex=100&Limit=1",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "last item",
+      "path": "/Items?Recursive=true&StartIndex=3&Limit=1",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "limit zero",
+      "path": "/Items?Recursive=true&Limit=0",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "limit too large",
+      "path": "/Items?Recursive=true&Limit=1001",
+      "status": 400,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "negative limit",
+      "path": "/Items?Recursive=true&Limit=-1",
+      "status": 400,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "malformed offset",
+      "path": "/Items?Recursive=true&StartIndex=n",
+      "status": 400,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "fractional page offset",
+      "path": "/Items?Recursive=true&StartIndex=1.5",
+      "status": 500,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "unknown parent",
+      "path": "/Items?ParentId=xxxxxxxx",
+      "status": 404,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "invalid ID limit",
+      "path": "/Items?Ids=x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x",
+      "status": 400,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "search wildcard characters treated literally",
+      "path": "/Items?SearchTerm=%25_",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "search is scoped",
+      "path": "/Items?SearchTerm=Adult",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{childToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "year and genre",
+      "path": "/Items?Recursive=true&Years=2020%7C2022&Genres=Adventure",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "includes and excludes",
+      "path": "/Items?IncludeItemTypes=Movie%7CSeries&ExcludeItemTypes=Series",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "favorite filter",
+      "path": "/Items?Recursive=true&Filters=IsFavorite",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "favorite flag",
+      "path": "/Items?Recursive=true&IsFavorite=true",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "played filter",
+      "path": "/Items?Recursive=true&IsPlayed=true",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "unplayed filter",
+      "path": "/Items?Recursive=true&Filters=IsUnplayed",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "resumable filter",
+      "path": "/Items?Recursive=true&Filters=IsResumable",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "combined sort",
+      "path": "/Items?Recursive=true&SortBy=Runtime,ProductionYear&SortOrder=Descending,Ascending",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "sort SortName",
+      "path": "/Items?Recursive=true&Limit=1&SortBy=SortName",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "sort ProductionYear",
+      "path": "/Items?Recursive=true&Limit=1&SortBy=ProductionYear",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "sort PremiereDate",
+      "path": "/Items?Recursive=true&Limit=1&SortBy=PremiereDate",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "sort DateCreated",
+      "path": "/Items?Recursive=true&Limit=1&SortBy=DateCreated",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "sort DateLastContentAdded",
+      "path": "/Items?Recursive=true&Limit=1&SortBy=DateLastContentAdded",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "sort RunTime",
+      "path": "/Items?Recursive=true&Limit=1&SortBy=RunTime",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "sort DatePlayed",
+      "path": "/Items?Recursive=true&Limit=1&SortBy=DatePlayed",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "sort Unrecognized",
+      "path": "/Items?Recursive=true&Limit=1&SortBy=Unrecognized",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "random sort with single match",
+      "path": "/Items?Recursive=true&SearchTerm=Family&SortBy=Random",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "movie detail and sources",
+      "path": "/Items/{{safeMovie}}",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "series detail",
+      "path": "/Items/{{series}}",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "episode detail",
+      "path": "/Items/{{episode}}?Fields=Overview",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "invisible rating by id",
+      "path": "/Items/{{adultMovie}}",
+      "status": 404,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{childToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "invisible library by id",
+      "path": "/Items/{{otherMovie}}",
+      "status": 404,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{narrowToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "series seasons",
+      "path": "/Shows/{{series}}/Seasons",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "series episodes",
+      "path": "/Shows/{{series}}/Episodes?Season=1",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "series episodes with sources",
+      "path": "/Shows/{{series}}/Episodes?Fields=MediaSources",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "series episodes by season id",
+      "path": "/Shows/{{series}}/Episodes?SeasonId={{season}}",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "narrow when one episode is in a different library",
+      "path": "/Shows/{{series}}/Episodes",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{narrowToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "episode queue with matching adjacent id",
+      "path": "/Shows/{{series}}/Episodes?StartItemId={{episode}}&AdjacentTo={{episode}}",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "children of season",
+      "path": "/Items?ParentId={{season}}",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "feature list",
+      "path": "/Items/{{safeMovie}}/LocalTrailers",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "media segments",
+      "path": "/MediaSegments/{{episode}}",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "playlists and collections",
+      "path": "/Items?IncludeItemTypes=BoxSet,Playlist",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "playlist item detail",
+      "path": "/Items/{{playlist}}",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "playlist entries",
+      "path": "/Playlists/{{playlist}}/Items",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "collection detail",
+      "path": "/Items/{{collection}}",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "collection entries",
+      "path": "/Items?ParentId={{collection}}",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true
+    }
+  ],
+  "rows": [
+    {
+      "table": "jellyfin_compat_aliases",
+      "orderBy": [
+        "alias"
+      ]
+    }
+  ]
+}

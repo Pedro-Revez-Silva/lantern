@@ -98,32 +98,10 @@ func saveTaste(r *api.Request) (api.Response, error) {
 		if _, err := w.TitleRow(titleID); err != nil {
 			return err
 		}
-		current, favourite, err := tasteOf(w, titleID)
-		if err != nil {
+		if err := applyTaste(w, titleID, func(personalTaste) string { return taste }); err != nil {
 			return err
 		}
-		if err := recordTasteChoice(w, titleID); err != nil {
-			return err
-		}
-		if taste == "like" && !favourite {
-			if _, err := w.Exec("INSERT INTO favorites VALUES (?,?)", w.Profile.ID, titleID); err != nil {
-				return err
-			}
-		}
-		if taste != "like" && favourite {
-			if _, err := w.Exec("DELETE FROM favorites WHERE profile_id=? AND title_id=?", w.Profile.ID, titleID); err != nil {
-				return err
-			}
-		}
-		var signal any = taste
-		if taste == "none" {
-			signal = nil
-		}
-		if current.RecommendationSignal != signal {
-			if err := writeSignal(w, titleID, signal); err != nil {
-				return err
-			}
-		}
+		var err error
 		after, _, err = tasteOf(w, titleID)
 		return err
 	})
@@ -131,6 +109,38 @@ func saveTaste(r *api.Request) (api.Response, error) {
 		return api.Response{}, err
 	}
 	return api.JSON(after), nil
+}
+
+func applyTaste(w *api.Writing, titleID string, choice func(personalTaste) string) error {
+	current, favourite, err := tasteOf(w, titleID)
+	if err != nil {
+		return err
+	}
+	taste := choice(current)
+	if taste == "" {
+		return nil
+	}
+	if err := recordTasteChoice(w, titleID); err != nil {
+		return err
+	}
+	if taste == "like" && !favourite {
+		if _, err := w.Exec("INSERT INTO favorites VALUES (?,?)", w.Profile.ID, titleID); err != nil {
+			return err
+		}
+	}
+	if taste != "like" && favourite {
+		if _, err := w.Exec("DELETE FROM favorites WHERE profile_id=? AND title_id=?", w.Profile.ID, titleID); err != nil {
+			return err
+		}
+	}
+	var signal any = taste
+	if taste == "none" {
+		signal = nil
+	}
+	if current.RecommendationSignal == signal {
+		return nil
+	}
+	return writeSignal(w, titleID, signal)
 }
 
 func setFavourite(r *api.Request) (api.Response, error) {

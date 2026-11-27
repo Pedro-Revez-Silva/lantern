@@ -1,0 +1,194 @@
+{
+  "headers": [
+    {
+      "name": "Content-Type"
+    },
+    {
+      "name": "Content-Length"
+    },
+    {
+      "name": "Cache-Control"
+    },
+    {
+      "name": "X-Content-Type-Options"
+    },
+    {
+      "name": "Access-Control-Allow-Origin"
+    },
+    {
+      "name": "Access-Control-Allow-Methods"
+    },
+    {
+      "name": "Access-Control-Allow-Headers"
+    },
+    {
+      "name": "Access-Control-Expose-Headers"
+    },
+    {
+      "name": "Access-Control-Max-Age"
+    },
+    {
+      "name": "Retry-After"
+    }
+  ],
+  "requests": [
+    {
+      "name": "public info",
+      "path": "/System/Info/Public",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test"
+      }
+    },
+    {
+      "name": "head public info",
+      "path": "/jellyfin/System/Info/Public",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test"
+      },
+      "method": "HEAD"
+    },
+    {
+      "name": "mixed case, escapes, repeated and trailing slash",
+      "path": "/JELLYFIN//SyStEm/%49nFo/PuBliC/",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test"
+      }
+    },
+    {
+      "name": "escaped root segment",
+      "path": "/%53ystem/Info/Public",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test"
+      }
+    },
+    {
+      "name": "encoded base prefix rejected by adapter",
+      "path": "/%6aellyfin/System/Info/Public",
+      "status": 404,
+      "headers": {
+        "Host": "lantern.test"
+      }
+    },
+    {
+      "name": "ping",
+      "path": "/System/Ping",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test"
+      }
+    },
+    {
+      "name": "post ping",
+      "path": "/jellyfin/system/ping",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test"
+      },
+      "method": "POST"
+    },
+    {
+      "name": "branding",
+      "path": "/Branding/Configuration",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test"
+      }
+    },
+    {
+      "name": "css",
+      "path": "/Branding/Css.css",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test"
+      }
+    },
+    {
+      "name": "head css",
+      "path": "/Branding/Css",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test"
+      },
+      "method": "HEAD"
+    },
+    {
+      "name": "public users",
+      "path": "/Users/Public",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test"
+      }
+    },
+    {
+      "name": "quick connect enabled",
+      "path": "/QuickConnect/Enabled",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test"
+      }
+    },
+    {
+      "name": "cors preflight before adapter path validation",
+      "path": "/jellyfin/Items%2fWrong",
+      "status": 204,
+      "headers": {
+        "Host": "lantern.test"
+      },
+      "method": "OPTIONS"
+    },
+    {
+      "name": "encoded slash in adapter path",
+      "path": "/jellyfin/System/Info%2fPublic",
+      "status": 400,
+      "headers": {
+        "Host": "lantern.test"
+      }
+    },
+    {
+      "name": "undecodable path rejected before adapter",
+      "path": "/jellyfin/System/Info/%ff",
+      "status": 400,
+      "headers": {
+        "Host": "lantern.test"
+      }
+    },
+    {
+      "name": "unsupported feature",
+      "path": "/jellyfin/LiveTv/Channels",
+      "status": 501,
+      "headers": {
+        "Host": "lantern.test"
+      }
+    },
+    {
+      "name": "library root rewrite is case sensitive",
+      "path": "/library/MediaFolders",
+      "status": 404,
+      "headers": {
+        "Host": "lantern.test"
+      },
+      "compare": "length"
+    },
+    {
+      "name": "anonymous protected system info",
+      "path": "/System/Info",
+      "status": 401,
+      "headers": {
+        "Host": "lantern.test"
+      }
+    },
+    {
+      "name": "head protected system info",
+      "path": "/System/Info",
+      "status": 401,
+      "headers": {
+        "Host": "lantern.test"
+      },
+      "method": "HEAD"
+    }
+  ]
+}

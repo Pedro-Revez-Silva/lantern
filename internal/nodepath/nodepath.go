@@ -2,12 +2,20 @@ package nodepath
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 	"unicode/utf8"
 )
 
 func Pathname(r *http.Request) string {
-	segments := strings.Split(strings.TrimPrefix(r.URL.EscapedPath(), "/"), "/")
+	path := r.URL.EscapedPath()
+	raw, _, _ := strings.Cut(r.RequestURI, "?")
+	if strings.HasPrefix(raw, "/") && strings.Contains(raw, "\\") {
+		if parsed, err := url.ParseRequestURI(strings.ReplaceAll(raw, "\\", "/")); err == nil {
+			path = parsed.EscapedPath()
+		}
+	}
+	segments := strings.Split(strings.TrimPrefix(path, "/"), "/")
 	var kept []string
 	for i, segment := range segments {
 		last := i == len(segments)-1

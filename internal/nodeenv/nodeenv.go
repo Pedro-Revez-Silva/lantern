@@ -13,6 +13,7 @@ type Options struct {
 	Demo                 bool
 	AllowSignup          bool
 	JellyfinMigration    bool
+	JellyfinImport       bool
 	RecordingsConfigured bool
 	AcquisitionReady     bool
 	SecureCookies        bool
@@ -44,6 +45,7 @@ type Compat struct {
 	Defined        bool
 	Enabled        string
 	ServerID       string
+	ServerName     string
 	LegacyServerID string
 	QuickConnect   string
 	QuickDefined   bool
@@ -64,6 +66,7 @@ func Load(lookup func(string) (string, bool)) Options {
 		Demo:                 demo,
 		AllowSignup:          signup == "true" || (demo && signup != "false"),
 		JellyfinMigration:    set("JELLYFIN_URL"),
+		JellyfinImport:       set("LANTERN_JELLYFIN_IMPORT_URL"),
 		RecordingsConfigured: set("LANTERN_RECORDINGS_ROOT"),
 		AcquisitionReady:     len(acquisitionMissing(text)) == 0,
 		SecureCookies:        text("LANTERN_SECURE_COOKIES") == "true",
@@ -76,6 +79,7 @@ func Load(lookup func(string) (string, bool)) Options {
 			Defined:        compat,
 			Enabled:        enabled,
 			ServerID:       text("LANTERN_JELLYFIN_COMPAT_SERVER_ID"),
+			ServerName:     text("LANTERN_JELLYFIN_COMPAT_SERVER_NAME"),
 			LegacyServerID: text("LANTERN_JELLYFIN_COMPAT_LEGACY_SERVER_ID"),
 			QuickConnect:   quick,
 			QuickDefined:   quickDefined,

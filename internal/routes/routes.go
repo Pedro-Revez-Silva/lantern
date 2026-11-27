@@ -79,7 +79,7 @@ func All(env nodeenv.Options) []api.Route {
 		{Group: "tv-pairing", Method: http.MethodGet, Path: "tv-pairing/status", Access: api.OpenAccess, Tables: tvPairingTables, Handle: pairingStatus},
 		{Group: "tv-pairing", Method: http.MethodPost, Path: "tv-pairing/approve", Tables: tvPairingTables, Handle: approvePairing},
 		{Group: "tv-pairing", Method: http.MethodPost, Path: "tv-devices/disconnect", Access: api.DeviceAccess, Tables: tvPairingTables, Handle: disconnectTV},
-	}, append(append(personalRoutes(env, catalogue.routes(env)), recordingGroup(env)...), vodGroup(mediaEnv{media: env.Media, playback: env.Playback})...)...))
+	}, append(append(append(personalRoutes(env, catalogue.routes(env)), recordingGroup(env)...), vodGroup(mediaEnv{media: env.Media, playback: env.Playback})...), jellyfinRoute(env))...))
 }
 
 func recordingGroup(env nodeenv.Options) []api.Route {

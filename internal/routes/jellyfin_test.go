@@ -1,0 +1,229 @@
+package routes
+
+import (
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/crypto/scrypt"
+	"lantern/internal/api"
+	"lantern/internal/media"
+	"lantern/internal/nodeenv"
+	"lantern/internal/origin"
+	"lantern/internal/store"
+	"lantern/internal/store/storetest"
+)
+
+const (
+	jellyfinTestServer = "11111111111111111111111111111111"
+	jellyfinTestToken  = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	jellyfinTestKey    = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+)
+
+type compatFixture struct {
+	db     *sql.DB
+	store  *store.Store
+	kernel *api.Kernel
+	router *api.Router
+}
+
+func newCompatFixture(t *testing.T) *compatFixture {
+	t.Helper()
+	path := storetest.NewDatabase(t)
+	raw := storetest.Raw(t, path)
+	storetest.CreateFirstUseTables(t, raw)
+	secret, err := scrypt.Key([]byte("invented jellyfin password"), []byte("fixture-salt"), 16384, 8, 1, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storetest.Exec(t, raw, `CREATE TABLE jellyfin_compat_aliases (alias TEXT PRIMARY KEY, kind TEXT NOT NULL,
+		native_id TEXT NOT NULL, UNIQUE(kind,native_id))`)
+	storetest.Exec(t, raw, `CREATE TABLE jellyfin_compat_devices (device_token TEXT PRIMARY KEY REFERENCES devices(token) ON DELETE CASCADE ON UPDATE CASCADE,
+		key_id TEXT UNIQUE NOT NULL, kind TEXT NOT NULL, profile_id TEXT NOT NULL REFERENCES profiles(id), account_id TEXT NOT NULL
+		REFERENCES accounts(id), client TEXT NOT NULL, device_name TEXT NOT NULL, device_id TEXT NOT NULL,
+		app_version TEXT NOT NULL, created_at INTEGER NOT NULL, last_seen_at INTEGER, capabilities TEXT NOT NULL DEFAULT '{}')`)
+	storetest.Exec(t, raw, `CREATE TABLE jellyfin_compat_display_preferences (
+		profile_id TEXT NOT NULL REFERENCES profiles(id), preference_id TEXT NOT NULL, client TEXT NOT NULL,
+		value TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(profile_id,preference_id,client))`)
+	storetest.Exec(t, raw, "INSERT INTO accounts(id,username,name,password) VALUES ('home','home','Home',?)", "scrypt:fixture-salt:"+hex.EncodeToString(secret))
+	storetest.Exec(t, raw, "INSERT INTO profiles(id,account_id,name,avatar,age_limit,is_manager) VALUES ('viewer','home','Viewer','amber',12,1)")
+	token := api.Digest(jellyfinTestToken)
+	storetest.Exec(t, raw, "INSERT INTO devices(token,active_profile_id,expires_at) VALUES (?,'viewer',?)", token, now+sessionDuration)
+	storetest.Exec(t, raw, "INSERT INTO device_accounts(device_token,account_id) VALUES (?,'home')", token)
+	storetest.Exec(t, raw, "INSERT INTO account_sessions (id,device_token,account_id,created_at,last_seen_at,expires_at) VALUES ('grant',?,'home',?,?,?)", token, now, now, now+sessionDuration)
+	storetest.Exec(t, raw, "INSERT INTO jellyfin_compat_devices VALUES (?,?,'session','viewer','home','Fixture','Fixture','fixture','1',?,?,'{}')", token, jellyfinTestKey, now, now)
+	db, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	kernel := api.NewKernel(api.Options{Store: db, Clock: func() time.Time { return time.UnixMilli(now) },
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Origin: func(*http.Request) origin.Origin {
+			return origin.Origin{Host: "lantern.test", Scheme: "https"}
+		}})
+	t.Cleanup(kernel.Close)
+	options := nodeenv.Options{Compat: nodeenv.Compat{Defined: true, Enabled: "on", ServerID: jellyfinTestServer}, Media: media.Options{}}
+	router, disabled, err := api.NewRouter(t.Context(), kernel, []api.Route{jellyfinRoute(options)}, api.Selection{Groups: []string{"jellyfin"}})
+	if err != nil || len(disabled) != 0 {
+		t.Fatalf("ready route: %v %v", err, disabled)
+	}
+	return &compatFixture{db: raw, store: db, kernel: kernel, router: router}
+}
+
+func (f *compatFixture) send(method, path, token, body string) *httptest.ResponseRecorder {
+	request := httptest.NewRequest(method, path, strings.NewReader(body))
+	request.Header.Set("Authorization", `MediaBrowser Client="Fixture",DeviceId="fixture"`)
+	if token != "" {
+		request.Header.Set("X-Emby-Token", token)
+	}
+	rec := httptest.NewRecorder()
+	if handler, ok := f.router.Claim(request); ok {
+		handler.ServeHTTP(rec, request)
+	} else {
+		rec.WriteHeader(http.StatusTeapot)
+	}
+	return rec
+}
+
+func jellyfinTestAlias(t *testing.T, f *compatFixture, kind, id string) string {
+	t.Helper()
+	alias := api.Digest("lantern-jellyfin-compat:v1\x00" + jellyfinTestServer + "\x00" + kind + "\x00" + id)[:32]
+	storetest.Exec(t, f.db, "INSERT INTO jellyfin_compat_aliases VALUES (?,?,?)", alias, kind, id)
+	return alias
+}
+
+func TestJellyfinNamedSelectionAndVerifiedOrigin(t *testing.T) {
+	f := newCompatFixture(t)
+	got := f.send("GET", "/Jellyfin//System/%49nfo/Public/", "", "")
+	if got.Code != 200 || got.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Fatalf("discovery status %d: %s", got.Code, got.Body.String())
+	}
+	var data struct {
+		LocalAddress        string
+		WebSocketPortNumber int
+	}
+	verified := f.send("GET", "/Jellyfin/System/Info", jellyfinTestToken, "")
+	if err := json.Unmarshal(verified.Body.Bytes(), &data); err != nil || verified.Code != 200 || data.LocalAddress != "https://lantern.test/jellyfin" || data.WebSocketPortNumber != 443 {
+		t.Fatalf("verified origin status %d: %+v %v", verified.Code, data, err)
+	}
+	route := jellyfinRoute(nodeenv.Options{Compat: nodeenv.Compat{Defined: true, Enabled: "on", ServerID: jellyfinTestServer}})
+	router, disabled, err := api.NewRouter(t.Context(), f.kernel, []api.Route{route}, api.Selection{All: true})
+	_, claimed := router.Claim(httptest.NewRequest("GET", "/System/Ping", nil))
+	if err != nil || claimed || len(disabled) != 1 || disabled[0].NotReady == "" {
+		t.Fatalf("default route selection %v %v %v", err, claimed, disabled)
+	}
+}
+
+func TestJellyfinScopeFiltersCountDetailsAndImages(t *testing.T) {
+	f := newCompatFixture(t)
+	storetest.Exec(t, f.db, `INSERT INTO library_access_scopes(subject,subject_id,libraries,origin,revision,updated_at)
+		VALUES ('profile','viewer','["kids"]','native',1,1)`)
+	ids := map[string]string{}
+	for _, row := range []struct {
+		id, library string
+		age         int
+	}{
+		{"allowed", "kids", 10}, {"too-old", "kids", 16}, {"other-library", "movies", 10},
+	} {
+		storetest.Exec(t, f.db, "INSERT INTO titles(id,name,kind,age_rating) VALUES (?,?,'movie',?)", row.id, row.id, row.age)
+		storetest.Exec(t, f.db, "INSERT INTO files(id,title_id,path,mime,library_id) VALUES (?,?,?,'video/mp4',?)", "file-"+row.id, row.id, "/fixture/"+row.id, row.library)
+		ids[row.id] = jellyfinTestAlias(t, f, "movie", row.id)
+	}
+	calls := []string{
+		"/Items?Recursive=true",
+		"/Items?Ids=" + ids["too-old"] + "," + ids["allowed"] + "," + ids["other-library"],
+	}
+	for _, path := range calls {
+		rec := f.send("GET", path, jellyfinTestToken, "")
+		var page struct {
+			Items            []struct{ ID string }
+			TotalRecordCount int
+		}
+		err := json.Unmarshal(rec.Body.Bytes(), &page)
+		if rec.Code != 200 || err != nil || page.TotalRecordCount != 1 || len(page.Items) != 1 || page.Items[0].ID != ids["allowed"] {
+			t.Fatalf("%s status %d: %s", path, rec.Code, rec.Body.String())
+		}
+	}
+	for _, hidden := range []string{ids["too-old"], ids["other-library"]} {
+		for _, path := range []string{"/Items/" + hidden + "?Fields=Overview", "/Items/" + hidden + "/Images/Primary"} {
+			if rec := f.send("GET", path, jellyfinTestToken, ""); rec.Code != 404 {
+				t.Fatalf("%s status %d: %s", path, rec.Code, rec.Body.String())
+			}
+		}
+	}
+}
+
+func TestJellyfinLoginRechecksNewPINInsideItsTransaction(t *testing.T) {
+	f := newCompatFixture(t)
+	change := "UPDATE profiles SET pin='new-pin' WHERE id='viewer'"
+	rec := compatWriteRace(t, f, change, func() *httptest.ResponseRecorder {
+		return f.send("POST", "/Users/AuthenticateByName", "", `{"Username":"home","Pw":"invented jellyfin password"}`)
+	})
+	if rec.Code != 401 || !strings.Contains(rec.Body.String(), "protected by a PIN") {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	var count int
+	if err := f.db.QueryRow("SELECT COUNT(*) FROM jellyfin_compat_devices").Scan(&count); err != nil || count != 1 {
+		t.Fatalf("issued device count: %v %d", err, count)
+	}
+}
+
+func TestJellyfinPreferencesRecheckRevocationInsideTheWrite(t *testing.T) {
+	f := newCompatFixture(t)
+	change := "DELETE FROM device_accounts WHERE device_token='" + api.Digest(jellyfinTestToken) + "'"
+	rec := compatWriteRace(t, f, change, func() *httptest.ResponseRecorder {
+		return f.send("POST", "/DisplayPreferences/client", jellyfinTestToken, `{"SortBy":"DateCreated"}`)
+	})
+	if rec.Code != 401 {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	var count int
+	if err := f.db.QueryRow("SELECT COUNT(*) FROM jellyfin_compat_display_preferences").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("preference row count: %v %d", err, count)
+	}
+}
+
+func compatWriteRace(t *testing.T, f *compatFixture, statement string, request func() *httptest.ResponseRecorder) *httptest.ResponseRecorder {
+	t.Helper()
+	holder, err := f.db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Close()
+	storetest.ExecConn(t, holder, "BEGIN IMMEDIATE")
+	defer holder.ExecContext(t.Context(), "ROLLBACK")
+	storetest.ExecConn(t, holder, statement)
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- request() }()
+	deadline := time.After(3 * time.Second)
+	check := time.NewTicker(time.Millisecond)
+	defer check.Stop()
+wait:
+	for {
+		select {
+		case early := <-done:
+			t.Fatalf("request finished before the write: %d %s", early.Code, early.Body.String())
+		case <-deadline:
+			t.Fatal("request never waited for its write")
+		case <-check.C:
+			if writeSlotTaken(&fixture{store: f.store}) {
+				break wait
+			}
+		}
+	}
+	storetest.ExecConn(t, holder, "COMMIT")
+	select {
+	case answer := <-done:
+		return answer
+	case <-deadline:
+		t.Fatal("write did not finish after releasing the lock")
+		return nil
+	}
+}

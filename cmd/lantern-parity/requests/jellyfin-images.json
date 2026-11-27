@@ -1,0 +1,151 @@
+{
+  "headers": [
+    {
+      "name": "Content-Type"
+    },
+    {
+      "name": "Content-Length"
+    },
+    {
+      "name": "Cache-Control"
+    },
+    {
+      "name": "X-Content-Type-Options"
+    },
+    {
+      "name": "Access-Control-Allow-Origin"
+    },
+    {
+      "name": "Access-Control-Allow-Methods"
+    },
+    {
+      "name": "Access-Control-Allow-Headers"
+    },
+    {
+      "name": "Access-Control-Expose-Headers"
+    },
+    {
+      "name": "Access-Control-Max-Age"
+    },
+    {
+      "name": "Retry-After"
+    },
+    {
+      "name": "ETag"
+    },
+    {
+      "name": "Content-Disposition"
+    },
+    {
+      "name": "Cross-Origin-Resource-Policy"
+    },
+    {
+      "name": "Content-Security-Policy"
+    }
+  ],
+  "requests": [
+    {
+      "name": "movie primary",
+      "path": "/Items/{{safeMovie}}/Images/Primary",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true,
+      "compare": "bytes"
+    },
+    {
+      "name": "movie primary HEAD",
+      "path": "/Items/{{safeMovie}}/Images/Primary/0",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}"
+      },
+      "changesState": true,
+      "method": "HEAD"
+    },
+    {
+      "name": "tag capability without token",
+      "path": "/Items/{{safeMovie}}/Images/Primary?Tag={{movieTag}}",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test"
+      },
+      "compare": "bytes",
+      "changesState": true
+    },
+    {
+      "name": "matching etag",
+      "path": "/Items/{{safeMovie}}/Images/Primary",
+      "status": 304,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{ownerToken}}",
+        "If-None-Match": "\"{{movieSHA}}\""
+      },
+      "changesState": true,
+      "knownDifferences": [
+        {
+          "header": "Content-Type",
+          "reason": "the Go HTTP/1 server drops Content-Type on a 304"
+        }
+      ]
+    },
+    {
+      "name": "invalid HMAC",
+      "path": "/Items/{{safeMovie}}/Images/Primary?Tag={{badMovieTag}}",
+      "status": 404,
+      "headers": {
+        "Host": "lantern.test"
+      }
+    },
+    {
+      "name": "scope rejects image by age",
+      "path": "/Items/{{adultMovie}}/Images/Primary",
+      "status": 404,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{childToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "scope rejects image by library",
+      "path": "/Items/{{otherMovie}}/Images/Thumb",
+      "status": 404,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{narrowToken}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "unknown image type",
+      "path": "/Items/{{safeMovie}}/Images/Logo",
+      "status": 404,
+      "headers": {
+        "Host": "lantern.test"
+      }
+    },
+    {
+      "name": "sign-in needed without image tag",
+      "path": "/Items/{{safeMovie}}/Images/Primary",
+      "status": 401,
+      "headers": {
+        "Host": "lantern.test"
+      }
+    },
+    {
+      "name": "expired token on image",
+      "path": "/Items/{{safeMovie}}/Images/Primary",
+      "status": 401,
+      "headers": {
+        "Host": "lantern.test",
+        "X-Emby-Token": "{{expiredToken}}"
+      },
+      "changesState": true
+    }
+  ]
+}

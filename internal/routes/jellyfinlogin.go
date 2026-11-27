@@ -1,0 +1,274 @@
+package routes
+
+import (
+	"bytes"
+	"database/sql"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+
+	"lantern/internal/api"
+	"lantern/internal/jsjson"
+	"lantern/internal/jsstring"
+	"lantern/internal/jsunicode"
+	"lantern/internal/store"
+)
+
+const jellyfinBodyLimit = 262144
+
+func jellyfinReadBody(r *api.Request) (*jsjson.Object, []byte, error) {
+	if r.HTTP.ContentLength > jellyfinBodyLimit {
+		return nil, nil, api.Fail(413, api.MessageTooLarge)
+	}
+	if r.HTTP.Body == nil {
+		return jsjson.NewObject(), nil, nil
+	}
+	data, err := io.ReadAll(io.LimitReader(r.HTTP.Body, jellyfinBodyLimit+1))
+	var overflow *http.MaxBytesError
+	if errors.As(err, &overflow) || len(data) > jellyfinBodyLimit {
+		return nil, nil, api.Fail(413, api.MessageTooLarge)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	text := jsstring.Trim(jsstring.DecodeStrippingBOM(data))
+	if text == "" {
+		return jsjson.NewObject(), data, nil
+	}
+	value, err := jsjson.Parse(text)
+	if err != nil {
+		return nil, nil, api.Fail(400, "The request body is not valid JSON.")
+	}
+	object, ok := value.(*jsjson.Object)
+	if !ok {
+		return nil, nil, api.Fail(400, "Expected a JSON object.")
+	}
+	return object, data, nil
+}
+
+func jellyfinField(body *jsjson.Object, name string) any {
+	for _, key := range body.Keys() {
+		if jsunicode.ToLower(key) == name {
+			value, _ := body.Get(key)
+			return value
+		}
+	}
+	return nil
+}
+
+type jellyfinClient struct {
+	name, device, id, version string
+}
+
+func (c *jellyfinCall) client() jellyfinClient {
+	fields := c.headerFields()
+	clip := func(value, fallback string) string {
+		text := jellyfinClip(jsstring.Trim(value), 100)
+		if text == "" {
+			return fallback
+		}
+		return text
+	}
+	deviceID, present := fields["deviceid"]
+	if !present {
+		deviceID = c.query.first["deviceid"]
+	}
+	return jellyfinClient{
+		name: clip(fields["client"], "Jellyfin client"), device: clip(fields["device"], "Unknown device"),
+		id: clip(deviceID, ""), version: clip(fields["version"], "0"),
+	}
+}
+
+func (h jellyfinRoutes) login(c *jellyfinCall) (jellyfinResponse, error) {
+	r := c.request
+	body, raw, err := jellyfinReadBody(r)
+	if err != nil {
+		return jellyfinResponse{}, err
+	}
+	username, hasUsername := jellyfinField(body, "username").(string)
+	password, hasPassword := jellyfinField(body, "pw").(string)
+	if !hasUsername || !hasPassword || jsstring.Trim(username) == "" {
+		return jellyfinResponse{}, api.Fail(400, "Enter a username and password.")
+	}
+	if jsstring.Length(username) > 200 || jsstring.Length(password) > 256 {
+		return jellyfinResponse{}, api.Fail(400, api.MessageInvalidFields)
+	}
+	handle, profileName, _ := strings.Cut(jsstring.Trim(jsunicode.NFKC(username)), "/")
+	handle = jsstring.WellFormed(jsunicode.ToLower(jsstring.Trim(handle)))
+	if jsunicode.Deferred(handle) {
+		r.HTTP.Body = io.NopCloser(bytes.NewReader(raw))
+		return jellyfinResponse{}, api.ErrUnproven
+	}
+	key := jsstring.WellFormed(jsunicode.UsernameKey(handle))
+	if err := r.RateLimit("jellyfin-login:"+key, 10); err != nil {
+		return jellyfinResponse{}, err
+	}
+	profileName = jsunicode.ToLower(jsstring.Trim(profileName))
+	account, err := jellyfinLookupAccount(r, handle, key)
+	if err != nil {
+		return jellyfinResponse{}, err
+	}
+	matched, err := r.VerifySecretInConstantTime(password, account.password)
+	if err != nil {
+		return jellyfinResponse{}, err
+	}
+	if account.id == "" || !matched {
+		return jellyfinResponse{}, api.Fail(401, messageIncorrect)
+	}
+	client := c.client()
+	token := randomHex(16)
+	device := api.Digest(token)
+	err = r.WriteOpen(func(s *api.Session) error {
+		if err := jellyfinCheckCredential(s, account); err != nil {
+			return err
+		}
+		profile, err := jellyfinChooseProfile(s, account.id, profileName)
+		if err != nil {
+			return err
+		}
+		if client.id == "" {
+			return api.Fail(400, "The client did not identify its device.")
+		}
+		return jellyfinIssueDevice(s, device, account.id, profile, client)
+	})
+	if err != nil {
+		return jellyfinResponse{}, err
+	}
+	c.aliases = newJellyfinAliases(c.config)
+	var answer jellyfinRow
+	var profile string
+	err = r.ReadOpen(func(s *api.Session) error {
+		identity, err := jellyfinDeviceScope(s, device)
+		if err != nil {
+			return err
+		}
+		scope := identity.scope
+		profile = scope.Profile.ID
+		user, err := c.userDTO(scope, scope.Profile, r.Now())
+		if err != nil {
+			return err
+		}
+		session, err := c.sessionDTO(identity)
+		if err != nil {
+			return err
+		}
+		answer = jellyfinRow{"User": user, "SessionInfo": session, "AccessToken": token, "ServerId": c.config.id}
+		return nil
+	})
+	if errors.Is(err, api.ErrUnproven) {
+		return jellyfinResponse{}, api.Busy()
+	}
+	if err != nil {
+		return jellyfinResponse{}, err
+	}
+	if err := c.aliases.flush(r, device, profile); err != nil {
+		return jellyfinResponse{}, err
+	}
+	return jellyfinJSON(answer), nil
+}
+
+func jellyfinLookupAccount(r *api.Request, handle, key string) (storedAccount, error) {
+	var account storedAccount
+	err := r.ReadOpen(func(s *api.Session) error {
+		var outerID string
+		err := s.QueryRow("SELECT id FROM accounts WHERE username=?", handle).Scan(&outerID)
+		if errors.Is(err, sql.ErrNoRows) || outerID == api.DemoHousehold && !s.Demo() {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var id string
+		var password, disabled store.Value
+		err = s.QueryRow("SELECT id,password,disabled FROM accounts WHERE username=?", key).Scan(&id, &password, &disabled)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !disabled.Truthy() && (id != api.DemoHousehold || s.Demo()) {
+			account.id = id
+			account.password, _ = password.Text()
+		}
+		return nil
+	})
+	return account, err
+}
+
+func jellyfinCheckCredential(s *api.Session, account storedAccount) error {
+	var current string
+	var disabled store.Value
+	err := s.QueryRow("SELECT password,disabled FROM accounts WHERE id=?", account.id).Scan(&current, &disabled)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (disabled.Truthy() || current != account.password) {
+		return api.Fail(401, messageIncorrect)
+	}
+	return err
+}
+
+func jellyfinChooseProfile(s *api.Session, accountID, profileName string) (string, error) {
+	rows, err := s.Query("SELECT id,name,pin,is_manager FROM profiles WHERE account_id=? AND disabled=0 ORDER BY is_manager DESC,rowid", accountID)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	var id string
+	var locked bool
+	for rows.Next() {
+		var current, name string
+		var pin, manager store.Value
+		if err := rows.Scan(&current, &name, &pin, &manager); err != nil {
+			return "", err
+		}
+		if profileName == "" && manager.Truthy() || profileName != "" && jsunicode.ToLower(name) == profileName {
+			if id != "" {
+				return "", api.Fail(401, messageIncorrect)
+			}
+			id, locked = current, pin.Truthy()
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	if id == "" {
+		return "", api.Fail(401, messageIncorrect)
+	}
+	if locked {
+		return "", api.Fail(401, "This profile is protected by a PIN. Connect it with Quick Connect instead.")
+	}
+	return id, nil
+}
+
+func jellyfinIssueDevice(s *api.Session, device, accountID, profileID string, client jellyfinClient) error {
+	if _, err := s.Exec(`DELETE FROM devices WHERE token IN (
+		SELECT device_token FROM jellyfin_compat_devices WHERE profile_id=? AND device_id=? AND kind='session')`, profileID, client.id); err != nil {
+		return err
+	}
+	if _, err := s.Exec("INSERT INTO devices (token,expires_at) VALUES (?,?)", device, s.Now()+sessionDuration); err != nil {
+		return err
+	}
+	if err := attachGrant(s, device, accountID); err != nil {
+		return err
+	}
+	if _, err := s.Exec("UPDATE devices SET active_profile_id=? WHERE token=?", profileID, device); err != nil {
+		return err
+	}
+	if _, err := s.ActiveScope(device); err != nil {
+		return err
+	}
+	label := jellyfinClip("Jellyfin · "+client.name+" · "+client.device, 120)
+	if _, err := s.Exec("UPDATE account_sessions SET label=? WHERE device_token=? AND account_id=?", label, device, accountID); err != nil {
+		return err
+	}
+	if _, err := s.Exec(`INSERT INTO jellyfin_compat_devices
+		(device_token,key_id,kind,profile_id,account_id,client,device_name,device_id,app_version,created_at,last_seen_at)
+		VALUES (?,?,'session',?,?,?,?,?,?,?,?)`, device, randomHex(16), profileID, accountID,
+		client.name, client.device, client.id, client.version, s.Now(), s.Now()); err != nil {
+		return err
+	}
+	return identityEvent(s, accountID, profileID, "jellyfin-signed-in", nil, struct {
+		Client string `json:"client"`
+		Device string `json:"device"`
+	}{client.name, client.device})
+}

@@ -11,6 +11,7 @@ import (
 
 	"lantern/internal/jsjson"
 	"lantern/internal/jsstring"
+	"lantern/internal/origin"
 	"lantern/internal/store"
 )
 
@@ -44,6 +45,13 @@ func (r *Request) Context() context.Context {
 
 func (r *Request) Now() int64 {
 	return r.kernel.now()
+}
+
+func (r *Request) ExternalOrigin() origin.Origin {
+	if r.kernel.origin != nil {
+		return r.kernel.origin(r.HTTP)
+	}
+	return origin.Origin{}
 }
 
 func (r *Request) SessionCookie(raw string) string {
@@ -183,6 +191,47 @@ func (s *Session) Exec(query string, args ...any) (sql.Result, error) {
 
 func (s *Session) Profiles(device string) ([]Profile, error) {
 	return s.kernel.profiles(s.ctx, s.q, device)
+}
+
+func (s *Session) ActiveScope(device string) (*Scope, error) {
+	profile, err := s.kernel.active(s.ctx, s.q, device)
+	if err != nil {
+		return nil, err
+	}
+	scope := &Scope{Device: device, Profile: profile, ctx: s.ctx, q: s.q, kernel: s.kernel}
+	if _, err := scope.libraryScope(); err != nil {
+		return nil, err
+	}
+	return scope, nil
+}
+
+func (s *Session) ActiveWriting(device string) (*Writing, error) {
+	if s.tx == nil {
+		return nil, errReadOnly
+	}
+	scope, err := s.ActiveScope(device)
+	if err != nil {
+		return nil, err
+	}
+	return &Writing{Scope: *scope, tx: s.tx}, nil
+}
+
+func (r *Request) ReadOpen(work func(*Session) error) error {
+	ctx := r.Context()
+	return r.kernel.store.Read(ctx, func(tx *store.ReadTx) error {
+		return work(&Session{ctx: ctx, q: tx, kernel: r.kernel})
+	})
+}
+
+func (r *Request) WriteOpen(work func(*Session) error) error {
+	ctx := r.Context()
+	err := r.kernel.store.Write(ctx, func(tx *store.Tx) error {
+		return work(&Session{ctx: ctx, q: tx, tx: tx, kernel: r.kernel})
+	})
+	if errors.Is(err, store.ErrOverloaded) || errors.Is(err, store.ErrLocked) {
+		return busy()
+	}
+	return err
 }
 
 func (r *Request) ReadSession(work func(*Session) error) error {

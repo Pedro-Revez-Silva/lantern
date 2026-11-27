@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -112,6 +113,7 @@ func newFixtureWith(t *testing.T, env nodeenv.Options) *fixture {
 	f.kernel = kernel
 	t.Cleanup(kernel.Close)
 	router, disabled, err := api.NewRouter(t.Context(), kernel, All(env), api.Selection{All: true, Groups: []string{"vod"}})
+	disabled = slices.DeleteFunc(disabled, func(group api.Disabled) bool { return group.NotReady != "" })
 	if err != nil || len(disabled) != 0 {
 		t.Fatal(err, disabled)
 	}

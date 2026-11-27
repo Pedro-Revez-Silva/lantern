@@ -40,6 +40,8 @@ type Route struct {
 	Count       *Count
 	Inspect     func(*Request) (bool, error)
 	Handle      Handler
+	MatchPath   func(string) bool
+	ClaimOpen   func(*Request) (http.Handler, bool)
 }
 
 type Count struct {
@@ -96,18 +98,20 @@ type Router struct {
 }
 
 type claimed struct {
-	group    string
-	method   string
-	segments []string
-	except   []string
-	where    func(string) bool
-	access   Access
-	ready    func(context.Context, store.Querier) (bool, error)
-	reason   string
-	count    *Count
-	inspect  func(*Request) (bool, error)
-	gate     *gate
-	handle   Handler
+	group     string
+	method    string
+	segments  []string
+	except    []string
+	where     func(string) bool
+	access    Access
+	ready     func(context.Context, store.Querier) (bool, error)
+	reason    string
+	count     *Count
+	inspect   func(*Request) (bool, error)
+	gate      *gate
+	handle    Handler
+	matchPath func(string) bool
+	claimOpen func(*Request) (http.Handler, bool)
 }
 
 type gate struct {
@@ -203,7 +207,7 @@ func NewRouter(ctx context.Context, kernel *Kernel, routes []Route, selection Se
 		}
 		for _, route := range routes {
 			if route.Group == group {
-				router.routes = append(router.routes, claimed{group: group, method: route.Method, segments: strings.Split(route.Path, "/"), except: route.Except, where: route.Where, access: route.Access, ready: route.Ready, reason: route.ReadyReason, count: route.Count, inspect: route.Inspect, gate: g, handle: route.Handle})
+				router.routes = append(router.routes, claimed{group: group, method: route.Method, segments: strings.Split(route.Path, "/"), except: route.Except, where: route.Where, access: route.Access, ready: route.Ready, reason: route.ReadyReason, count: route.Count, inspect: route.Inspect, gate: g, handle: route.Handle, matchPath: route.MatchPath, claimOpen: route.ClaimOpen})
 			}
 		}
 		if reason, ready := readiness(ctx, kernel.store, routes, group); !ready {
@@ -268,10 +272,22 @@ func (rt *Router) Waiting() []string {
 func (rt *Router) Claim(r *http.Request) (http.Handler, bool) {
 	pathname := nodepath.Pathname(r)
 	path, ok := nodepath.APIPath(pathname)
-	if !ok || !nodepath.Decodable(pathname) {
+	if !nodepath.Decodable(pathname) {
 		return nil, false
 	}
 	for _, route := range rt.routes {
+		if route.claimOpen != nil {
+			if !route.matchPath(pathname) {
+				continue
+			}
+			if !rt.ready(r, route) {
+				return nil, false
+			}
+			return route.claimOpen(&Request{HTTP: r, kernel: rt.kernel})
+		}
+		if !ok {
+			continue
+		}
 		if route.method != r.Method || slices.Contains(route.except, path) || (route.where != nil && !route.where(path)) {
 			continue
 		}
@@ -279,15 +295,8 @@ func (rt *Router) Claim(r *http.Request) (http.Handler, bool) {
 		if !matched {
 			continue
 		}
-		if !route.gate.open(r.Context()) {
+		if !rt.ready(r, route) {
 			return nil, false
-		}
-		if route.ready != nil {
-			ready, err := route.ready(r.Context(), rt.kernel.store)
-			rt.note(route, err == nil && ready)
-			if err != nil || !ready {
-				return nil, false
-			}
 		}
 		if route.count != nil {
 			return rt.kernel.counted(r, route.access, route.count)
@@ -298,6 +307,18 @@ func (rt *Router) Claim(r *http.Request) (http.Handler, bool) {
 		return rt.kernel.serve(route.handle, route.access, params), true
 	}
 	return nil, false
+}
+
+func (rt *Router) ready(r *http.Request, route claimed) bool {
+	if !route.gate.open(r.Context()) {
+		return false
+	}
+	if route.ready == nil {
+		return true
+	}
+	ready, err := route.ready(r.Context(), rt.kernel.store)
+	rt.note(route, err == nil && ready)
+	return err == nil && ready
 }
 
 func (rt *Router) note(route claimed, ready bool) {

@@ -1,0 +1,555 @@
+{
+  "headers": [
+    {
+      "name": "Content-Type"
+    },
+    {
+      "name": "Content-Length"
+    },
+    {
+      "name": "Cache-Control"
+    },
+    {
+      "name": "X-Content-Type-Options"
+    },
+    {
+      "name": "Access-Control-Allow-Origin"
+    },
+    {
+      "name": "Access-Control-Allow-Methods"
+    },
+    {
+      "name": "Access-Control-Allow-Headers"
+    },
+    {
+      "name": "Access-Control-Expose-Headers"
+    },
+    {
+      "name": "Access-Control-Max-Age"
+    },
+    {
+      "name": "Retry-After"
+    }
+  ],
+  "requests": [
+    {
+      "name": "owner signs in",
+      "path": "/Users/AuthenticateByName",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "Authorization": "MediaBrowser Client=\"Parity\", Device=\"Fixture\", DeviceId=\"parity-sign-in\", Version=\"1.0\""
+      },
+      "method": "POST",
+      "json": {
+        "Username": "owner",
+        "Pw": "{{password}}"
+      },
+      "fields": [
+        {
+          "path": "AccessToken",
+          "match": "^[0-9a-f]{32}$"
+        },
+        {
+          "path": "SessionInfo.Id",
+          "match": "^[0-9a-f]{32}$"
+        },
+        {
+          "path": "User.LastLoginDate",
+          "match": "^20\\d\\d-\\d\\d-\\d\\dT[0-9:.]+Z$"
+        },
+        {
+          "path": "User.LastActivityDate",
+          "match": "^20\\d\\d-\\d\\d-\\d\\dT[0-9:.]+Z$"
+        },
+        {
+          "path": "SessionInfo.LastActivityDate",
+          "match": "^20\\d\\d-\\d\\d-\\d\\dT[0-9:.]+Z$"
+        },
+        {
+          "path": "SessionInfo.LastPlaybackCheckIn",
+          "match": "^20\\d\\d-\\d\\d-\\d\\dT[0-9:.]+Z$"
+        }
+      ]
+    },
+    {
+      "name": "same device with mixed route and fullwidth username",
+      "path": "/jellyfin//USERS/%41uthenticateByName/",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "Authorization": "MediaBrowser Client=\"Parity\", Device=\"Fixture\", DeviceId=\"parity-sign-in\", Version=\"1.0\""
+      },
+      "method": "POST",
+      "json": {
+        "Username": " \uff2f\uff37\uff2e\uff25\uff32 ",
+        "Pw": "{{password}}"
+      },
+      "fields": [
+        {
+          "path": "AccessToken",
+          "match": "^[0-9a-f]{32}$"
+        },
+        {
+          "path": "SessionInfo.Id",
+          "match": "^[0-9a-f]{32}$"
+        },
+        {
+          "path": "User.LastLoginDate",
+          "match": "^20\\d\\d-\\d\\d-\\d\\dT[0-9:.]+Z$"
+        },
+        {
+          "path": "User.LastActivityDate",
+          "match": "^20\\d\\d-\\d\\d-\\d\\dT[0-9:.]+Z$"
+        },
+        {
+          "path": "SessionInfo.LastActivityDate",
+          "match": "^20\\d\\d-\\d\\d-\\d\\dT[0-9:.]+Z$"
+        },
+        {
+          "path": "SessionInfo.LastPlaybackCheckIn",
+          "match": "^20\\d\\d-\\d\\d-\\d\\dT[0-9:.]+Z$"
+        }
+      ]
+    },
+    {
+      "name": "named profile",
+      "path": "/Users/AuthenticateByName",
+      "status": 200,
+      "headers": {
+        "Host": "lantern.test",
+        "Authorization": "MediaBrowser Client=\"Parity\", Device=\"Fixture\", DeviceId=\"parity-child\", Version=\"1.0\""
+      },
+      "method": "POST",
+      "json": {
+        "Username": "owner/Child",
+        "Pw": "{{password}}"
+      },
+      "fields": [
+        {
+          "path": "AccessToken",
+          "match": "^[0-9a-f]{32}$"
+        },
+        {
+          "path": "SessionInfo.Id",
+          "match": "^[0-9a-f]{32}$"
+        },
+        {
+          "path": "User.LastLoginDate",
+          "match": "^20\\d\\d-\\d\\d-\\d\\dT[0-9:.]+Z$"
+        },
+        {
+          "path": "User.LastActivityDate",
+          "match": "^20\\d\\d-\\d\\d-\\d\\dT[0-9:.]+Z$"
+        },
+        {
+          "path": "SessionInfo.LastActivityDate",
+          "match": "^20\\d\\d-\\d\\d-\\d\\dT[0-9:.]+Z$"
+        },
+        {
+          "path": "SessionInfo.LastPlaybackCheckIn",
+          "match": "^20\\d\\d-\\d\\d-\\d\\dT[0-9:.]+Z$"
+        }
+      ]
+    },
+    {
+      "name": "protected profile refuses password sign-in",
+      "path": "/Users/AuthenticateByName",
+      "status": 401,
+      "headers": {
+        "Host": "lantern.test",
+        "Authorization": "MediaBrowser Client=\"Parity\", Device=\"Fixture\", DeviceId=\"parity-sign-in\", Version=\"1.0\""
+      },
+      "method": "POST",
+      "json": {
+        "Username": "owner/Protected",
+        "Pw": "{{password}}"
+      }
+    },
+    {
+      "name": "PIN is not a household password",
+      "path": "/Users/AuthenticateByName",
+      "status": 401,
+      "headers": {
+        "Host": "lantern.test",
+        "Authorization": "MediaBrowser Client=\"Parity\", Device=\"Fixture\", DeviceId=\"parity-sign-in\", Version=\"1.0\""
+      },
+      "method": "POST",
+      "json": {
+        "Username": "owner/Protected",
+        "Pw": "1234"
+      }
+    },
+    {
+      "name": "unknown profile",
+      "path": "/Users/AuthenticateByName",
+      "status": 401,
+      "headers": {
+        "Host": "lantern.test",
+        "Authorization": "MediaBrowser Client=\"Parity\", Device=\"Fixture\", DeviceId=\"parity-sign-in\", Version=\"1.0\""
+      },
+      "method": "POST",
+      "json": {
+        "Username": "owner/Missing",
+        "Pw": "{{password}}"
+      }
+    },
+    {
+      "name": "missing client device id",
+      "path": "/Users/AuthenticateByName",
+      "status": 400,
+      "headers": {
+        "Host": "lantern.test"
+      },
+      "method": "POST",
+      "json": {
+        "Username": "owner",
+        "Pw": "{{password}}"
+      }
+    },
+    {
+      "name": "wrong password",
+      "path": "/Users/AuthenticateByName",
+      "status": 401,
+      "headers": {
+        "Host": "lantern.test",
+        "Authorization": "MediaBrowser Client=\"Parity\", Device=\"Fixture\", DeviceId=\"parity-sign-in\", Version=\"1.0\""
+      },
+      "method": "POST",
+      "json": {
+        "Username": "owner",
+        "Pw": "bad password"
+      }
+    },
+    {
+      "name": "unknown household",
+      "path": "/Users/AuthenticateByName",
+      "status": 401,
+      "headers": {
+        "Host": "lantern.test",
+        "Authorization": "MediaBrowser Client=\"Parity\", Device=\"Fixture\", DeviceId=\"parity-sign-in\", Version=\"1.0\""
+      },
+      "method": "POST",
+      "json": {
+        "Username": "unlisted",
+        "Pw": "bad password"
+      }
+    },
+    {
+      "name": "blank account",
+      "path": "/Users/AuthenticateByName",
+      "status": 400,
+      "headers": {
+        "Host": "lantern.test",
+        "Authorization": "MediaBrowser Client=\"Parity\", Device=\"Fixture\", DeviceId=\"parity-sign-in\", Version=\"1.0\""
+      },
+      "method": "POST",
+      "json": {
+        "Username": "  ",
+        "Pw": "x"
+      }
+    },
+    {
+      "name": "numeric account",
+      "path": "/Users/AuthenticateByName",
+      "status": 400,
+      "headers": {
+        "Host": "lantern.test",
+        "Authorization": "MediaBrowser Client=\"Parity\", Device=\"Fixture\", DeviceId=\"parity-sign-in\", Version=\"1.0\""
+      },
+      "method": "POST",
+      "json": {
+        "Username": 7,
+        "Pw": "x"
+      }
+    },
+    {
+      "name": "username beyond limit",
+      "path": "/Users/AuthenticateByName",
+      "status": 400,
+      "headers": {
+        "Host": "lantern.test",
+        "Authorization": "MediaBrowser Client=\"Parity\", Device=\"Fixture\", DeviceId=\"parity-sign-in\", Version=\"1.0\""
+      },
+      "method": "POST",
+      "json": {
+        "Username": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "Pw": "x"
+      }
+    },
+    {
+      "name": "password beyond limit",
+      "path": "/Users/AuthenticateByName",
+      "status": 400,
+      "headers": {
+        "Host": "lantern.test",
+        "Authorization": "MediaBrowser Client=\"Parity\", Device=\"Fixture\", DeviceId=\"parity-sign-in\", Version=\"1.0\""
+      },
+      "method": "POST",
+      "json": {
+        "Username": "owner",
+        "Pw": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+    },
+    {
+      "name": "empty body",
+      "path": "/Users/AuthenticateByName",
+      "status": 400,
+      "headers": {
+        "Host": "lantern.test"
+      },
+      "method": "POST"
+    },
+    {
+      "name": "malformed body",
+      "path": "/Users/AuthenticateByName",
+      "status": 400,
+      "headers": {
+        "Host": "lantern.test"
+      },
+      "method": "POST",
+      "body": "{"
+    },
+    {
+      "name": "non-object body",
+      "path": "/Users/AuthenticateByName",
+      "status": 400,
+      "headers": {
+        "Host": "lantern.test"
+      },
+      "method": "POST",
+      "json": []
+    },
+    {
+      "name": "oversize body",
+      "path": "/Users/AuthenticateByName",
+      "status": 413,
+      "headers": {
+        "Host": "lantern.test"
+      },
+      "method": "POST",
+      "body": "{}",
+      "padTo": 262145
+    },
+    {
+      "name": "normalized bucket attempt 1",
+      "path": "/Users/AuthenticateByName",
+      "status": 401,
+      "headers": {
+        "Host": "lantern.test",
+        "Authorization": "MediaBrowser Client=\"Parity\", Device=\"Fixture\", DeviceId=\"parity-sign-in\", Version=\"1.0\""
+      },
+      "method": "POST",
+      "json": {
+        "Username": "unknown-rate",
+        "Pw": "x"
+      }
+    },
+    {
+      "name": "normalized bucket attempt 2",
+      "path": "/Jellyfin/Users//AuthenticateByName/",
+      "status": 401,
+      "headers": {
+        "Host": "lantern.test",
+        "Authorization": "MediaBrowser Client=\"Parity\", Device=\"Fixture\", DeviceId=\"parity-sign-in\", Version=\"1.0\""
+      },
+      "method": "POST",
+      "json": {
+        "Username": " \uff35\uff2e\uff2b\uff2e\uff2f\uff37\uff2e\uff0d\uff32\uff21\uff34\uff25 ",
+        "Pw": "x"
+      }
+    },
+    {
+      "name": "normalized bucket attempt 3",
+      "path": "/%55sers/AuthenticateByName",
+      "status": 401,
+      "headers": {
+        "Host": "lantern.test",
+        "Authorization": "MediaBrowser Client=\"Parity\", Device=\"Fixture\", DeviceId=\"parity-sign-in\", Version=\"1.0\""
+      },
+      "method": "POST",
+      "json": {
+        "Username": "Unknown-Rate",
+        "Pw": "x"
+      }
+    },
+    {
+      "name": "normalized bucket attempt 4",
+      "path": "/Users/AuthenticateByName",
+      "status": 401,
+      "headers": {
+        "Host": "lantern.test",
+        "Authorization": "MediaBrowser Client=\"Parity\", Device=\"Fixture\", DeviceId=\"parity-sign-in\", Version=\"1.0\""
+      },
+      "method": "POST",
+      "json": {
+        "Username": "unknown-rate",
+        "Pw": "x"
+      }
+    },
+    {
+      "name": "normalized bucket attempt 5",
+      "path": "/Jellyfin/Users//AuthenticateByName/",
+      "status": 401,
+      "headers": {
+        "Host": "lantern.test",
+        "Authorization": "MediaBrowser Client=\"Parity\", Device=\"Fixture\", DeviceId=\"parity-sign-in\", Version=\"1.0\""
+      },
+      "method": "POST",
+      "json": {
+        "Username": " \uff35\uff2e\uff2b\uff2e\uff2f\uff37\uff2e\uff0d\uff32\uff21\uff34\uff25 ",
+        "Pw": "x"
+      }
+    },
+    {
+      "name": "normalized bucket attempt 6",
+      "path": "/%55sers/AuthenticateByName",
+      "status": 401,
+      "headers": {
+        "Host": "lantern.test",
+        "Authorization": "MediaBrowser Client=\"Parity\", Device=\"Fixture\", DeviceId=\"parity-sign-in\", Version=\"1.0\""
+      },
+      "method": "POST",
+      "json": {
+        "Username": "Unknown-Rate",
+        "Pw": "x"
+      }
+    },
+    {
+      "name": "normalized bucket attempt 7",
+      "path": "/Users/AuthenticateByName",
+      "status": 401,
+      "headers": {
+        "Host": "lantern.test",
+        "Authorization": "MediaBrowser Client=\"Parity\", Device=\"Fixture\", DeviceId=\"parity-sign-in\", Version=\"1.0\""
+      },
+      "method": "POST",
+      "json": {
+        "Username": "unknown-rate",
+        "Pw": "x"
+      }
+    },
+    {
+      "name": "normalized bucket attempt 8",
+      "path": "/Jellyfin/Users//AuthenticateByName/",
+      "status": 401,
+      "headers": {
+        "Host": "lantern.test",
+        "Authorization": "MediaBrowser Client=\"Parity\", Device=\"Fixture\", DeviceId=\"parity-sign-in\", Version=\"1.0\""
+      },
+      "method": "POST",
+      "json": {
+        "Username": " \uff35\uff2e\uff2b\uff2e\uff2f\uff37\uff2e\uff0d\uff32\uff21\uff34\uff25 ",
+        "Pw": "x"
+      }
+    },
+    {
+      "name": "normalized bucket attempt 9",
+      "path": "/%55sers/AuthenticateByName",
+      "status": 401,
+      "headers": {
+        "Host": "lantern.test",
+        "Authorization": "MediaBrowser Client=\"Parity\", Device=\"Fixture\", DeviceId=\"parity-sign-in\", Version=\"1.0\""
+      },
+      "method": "POST",
+      "json": {
+        "Username": "Unknown-Rate",
+        "Pw": "x"
+      }
+    },
+    {
+      "name": "normalized bucket attempt 10",
+      "path": "/Users/AuthenticateByName",
+      "status": 401,
+      "headers": {
+        "Host": "lantern.test",
+        "Authorization": "MediaBrowser Client=\"Parity\", Device=\"Fixture\", DeviceId=\"parity-sign-in\", Version=\"1.0\""
+      },
+      "method": "POST",
+      "json": {
+        "Username": "unknown-rate",
+        "Pw": "x"
+      }
+    },
+    {
+      "name": "normalized bucket attempt 11",
+      "path": "/Jellyfin/Users//AuthenticateByName/",
+      "status": 429,
+      "headers": {
+        "Host": "lantern.test",
+        "Authorization": "MediaBrowser Client=\"Parity\", Device=\"Fixture\", DeviceId=\"parity-sign-in\", Version=\"1.0\""
+      },
+      "method": "POST",
+      "json": {
+        "Username": " \uff35\uff2e\uff2b\uff2e\uff2f\uff37\uff2e\uff0d\uff32\uff21\uff34\uff25 ",
+        "Pw": "x"
+      }
+    }
+  ],
+  "rows": [
+    {
+      "table": "devices",
+      "orderBy": [
+        "active_profile_id",
+        "expires_at"
+      ],
+      "ignore": [
+        "token",
+        "expires_at"
+      ]
+    },
+    {
+      "table": "device_accounts",
+      "orderBy": [
+        "account_id"
+      ],
+      "ignore": [
+        "device_token"
+      ]
+    },
+    {
+      "table": "account_sessions",
+      "orderBy": [
+        "account_id",
+        "label"
+      ],
+      "ignore": [
+        "id",
+        "device_token",
+        "created_at",
+        "last_seen_at",
+        "expires_at"
+      ]
+    },
+    {
+      "table": "jellyfin_compat_devices",
+      "orderBy": [
+        "client",
+        "device_id"
+      ],
+      "ignore": [
+        "device_token",
+        "key_id",
+        "created_at",
+        "last_seen_at"
+      ]
+    },
+    {
+      "table": "jellyfin_compat_aliases",
+      "orderBy": [
+        "alias"
+      ]
+    },
+    {
+      "table": "identity_events",
+      "orderBy": [
+        "kind",
+        "detail"
+      ],
+      "ignore": [
+        "id",
+        "at"
+      ]
+    }
+  ]
+}
