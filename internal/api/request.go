@@ -34,6 +34,10 @@ func (r *Request) SearchParam(name string) (string, bool) {
 	return searchParam(r.HTTP, name)
 }
 
+func (r *Request) Kernel() *Kernel {
+	return r.kernel
+}
+
 func (r *Request) Context() context.Context {
 	return r.HTTP.Context()
 }

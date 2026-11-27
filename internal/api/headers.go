@@ -47,6 +47,41 @@ func searchParam(r *http.Request, name string) (string, bool) {
 	return "", false
 }
 
+func searchPairs(r *http.Request) [][2]string {
+	query, _, _ := strings.Cut(r.URL.RawQuery, "#")
+	var pairs [][2]string
+	for _, pair := range strings.Split(latin1(query), "&") {
+		if pair == "" {
+			continue
+		}
+		key, value, _ := strings.Cut(pair, "=")
+		pairs = append(pairs, [2]string{formDecode(key), formDecode(value)})
+	}
+	return pairs
+}
+
+func (r *Request) SearchValues(name string) []string {
+	var values []string
+	for _, pair := range searchPairs(r.HTTP) {
+		if pair[0] == name {
+			values = append(values, pair[1])
+		}
+	}
+	return values
+}
+
+func (r *Request) SearchSize() int {
+	return len(searchPairs(r.HTTP))
+}
+
+func (r *Request) SearchEntries() map[string]string {
+	entries := map[string]string{}
+	for _, pair := range searchPairs(r.HTTP) {
+		entries[pair[0]] = pair[1]
+	}
+	return entries
+}
+
 func latin1(raw string) string {
 	for i := 0; i < len(raw); i++ {
 		if raw[i] >= utf8.RuneSelf {

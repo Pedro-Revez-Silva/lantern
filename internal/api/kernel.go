@@ -76,6 +76,7 @@ type Response struct {
 	Payload      []byte
 	ContentType  string
 	Disposition  string
+	Stream       func(w http.ResponseWriter, status int)
 }
 
 func JSON(body any) Response {
@@ -118,7 +119,7 @@ func (k *Kernel) reply(w http.ResponseWriter, r *http.Request, response Response
 	authorization, _ := header(r, "Authorization")
 	pathname := nodepath.Pathname(r)
 	pairing := pathname == "/api/tv-pairing" || pathname == "/api/tv-pairing/status"
-	k.write(w, response, pairing || lanternAuthorization.MatchString(authorization))
+	k.write(w, response, pairing || lanternAuthorization.MatchString(authorization), r.Method == http.MethodHead)
 }
 
 func (k *Kernel) admit(r *http.Request, access Access, params map[string]string) (*Request, error) {
@@ -240,7 +241,16 @@ func (k *Kernel) failure(r *http.Request, err error) Response {
 	return Response{Status: http.StatusInternalServerError, Body: errorBody{Error: MessageInternal}}
 }
 
-func (k *Kernel) write(w http.ResponseWriter, response Response, cors bool) {
+func (k *Kernel) write(w http.ResponseWriter, response Response, cors, head bool) {
+	if response.Stream != nil {
+		h := w.Header()
+		h.Set("Cache-Control", response.CacheControl)
+		h.Set("Content-Type", response.ContentType)
+		h.Set("X-Content-Type-Options", "nosniff")
+		corsHeaders(h, cors)
+		response.Stream(w, response.Status)
+		return
+	}
 	payload, err := response.Payload, error(nil)
 	if payload == nil {
 		payload, err = jsjson.Marshal(response.Body)
@@ -265,19 +275,27 @@ func (k *Kernel) write(w http.ResponseWriter, response Response, cors bool) {
 		h.Set("Content-Disposition", response.Disposition)
 	}
 	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Content-Length", strconv.Itoa(len(payload)))
+	if !head {
+		h.Set("Content-Length", strconv.Itoa(len(payload)))
+	}
 	if response.RetryAfter > 0 {
 		h.Set("Retry-After", strconv.Itoa(response.RetryAfter))
 	}
 	if response.SetCookie != "" {
 		h.Set("Set-Cookie", response.SetCookie)
 	}
+	corsHeaders(h, cors)
+	w.WriteHeader(response.Status)
+	if !head {
+		_, _ = w.Write(payload)
+	}
+}
+
+func corsHeaders(h http.Header, cors bool) {
 	if cors {
 		h.Set("Access-Control-Allow-Origin", "*")
 		h.Set("Access-Control-Allow-Methods", "GET,HEAD,POST,PATCH,DELETE,OPTIONS")
 		h.Set("Access-Control-Allow-Headers", "Authorization,Content-Type,X-Lantern-Request,X-Lantern-Profile")
 		h.Set("Access-Control-Max-Age", "600")
 	}
-	w.WriteHeader(response.Status)
-	_, _ = w.Write(payload)
 }

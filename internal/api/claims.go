@@ -143,6 +143,10 @@ func (k *Kernel) AcquireClaim(ctx context.Context, kind string, resources []Clai
 	return c, nil
 }
 
+func (c *Claim) Lost() bool {
+	return c.ctx.Err() != nil
+}
+
 func (c *Claim) Done() <-chan struct{} {
 	return c.ctx.Done()
 }
