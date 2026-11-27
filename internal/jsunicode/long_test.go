@@ -72,7 +72,7 @@ func TestLongNonStarterRunsNormaliseAsNodeDoes(t *testing.T) {
 			}
 		}
 	}
-	for _, kind := range []string{"long-run", "long-mixed", "reorder-compose", "buffer", "sigma", "surrogates", "upper", "whitespace", "random"} {
+	for _, kind := range []string{"long-run", "long-mixed", "reorder-compose", "buffer", "sigma", "surrogates", "upper", "whitespace", "maximum", "random"} {
 		if kinds[kind] == 0 {
 			t.Errorf("no %s case was checked", kind)
 		}
