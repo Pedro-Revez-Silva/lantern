@@ -167,19 +167,94 @@ func TestDeliveredRawBytesLeaveAPermanentFenceAndStrictOwnershipRefusesRawReads(
 	if n := count(t, f.fixture, "SELECT COUNT(*) FROM media_claims"); n != 1 {
 		t.Fatalf("%d claims after a second raw read; the fence is shared", n)
 	}
-	storetest.Exec(t, f.raw, "CREATE TABLE recording_lifecycle_policy (id TEXT PRIMARY KEY, state TEXT NOT NULL, revision INTEGER NOT NULL)")
-	storetest.Exec(t, f.raw, "INSERT INTO recording_lifecycle_policy VALUES ('recordings','draining',1)")
-	deadline := time.Now().Add(5 * time.Second)
-	for count(t, f.fixture, "SELECT COUNT(*) FROM media_claims") != 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("the cutover never released the fences")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	f.enableLibraryPolicy("draining")
 	response, body := f.get("GET", "/api/stream/movie")
+	if response.StatusCode != 409 || string(body) != `{"error":"`+messageVodUntrackedRefused+`"}` {
+		t.Fatalf("the first raw read after the policy changed: %d %s", response.StatusCode, body)
+	}
+	f.waitForNoClaims("the cutover never released the fences")
+	response, body = f.get("GET", "/api/stream/movie")
 	if response.StatusCode != 409 || string(body) != `{"error":"`+messageVodUntrackedRefused+`"}` {
 		t.Fatalf("raw read after the cutover: %d %s", response.StatusCode, body)
 	}
+}
+
+func (f *vodFixture) enableLibraryPolicy(state string) {
+	f.t.Helper()
+	storetest.Exec(f.t, f.raw, "CREATE TABLE IF NOT EXISTS media_lifecycle_policy (id TEXT PRIMARY KEY, state TEXT NOT NULL, revision INTEGER NOT NULL)")
+	storetest.Exec(f.t, f.raw, "INSERT INTO media_lifecycle_policy VALUES ('library',?,1)", state)
+}
+
+func (f *vodFixture) waitForNoClaims(failure string) {
+	f.t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); count(f.t, f.fixture, "SELECT COUNT(*) FROM media_claims") != 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			f.t.Fatalf("%s: %d claims", failure, count(f.t, f.fixture, "SELECT COUNT(*) FROM media_claims"))
+		}
+	}
+}
+
+func TestALibraryPolicyActiveBeforeTheFirstReadRefusesEveryRawRead(t *testing.T) {
+	for _, state := range []string{"active", "draining"} {
+		f := newVodFixture(t)
+		f.enableLibraryPolicy(state)
+		for _, method := range []string{"GET", "HEAD"} {
+			response, body := f.get(method, "/api/stream/movie", "Range", "bytes=0-9")
+			if response.StatusCode != 409 {
+				t.Fatalf("%s with a %s library policy: %d %s", method, state, response.StatusCode, body)
+			}
+		}
+		if n := count(t, f.fixture, "SELECT COUNT(*) FROM media_claims"); n != 0 {
+			t.Fatalf("%d claims after refused raw reads", n)
+		}
+	}
+}
+
+func TestAnInactiveLibraryPolicyOrARecordingOnlyPolicyLeavesRawReadsServed(t *testing.T) {
+	f := newVodFixture(t)
+	f.enableLibraryPolicy("inactive")
+	storetest.Exec(t, f.raw, "CREATE TABLE recording_lifecycle_policy (id TEXT PRIMARY KEY, state TEXT NOT NULL, revision INTEGER NOT NULL)")
+	storetest.Exec(t, f.raw, "INSERT INTO recording_lifecycle_policy VALUES ('recordings','active',1)")
+	for _, method := range []string{"HEAD", "GET"} {
+		if response, body := f.get(method, "/api/stream/movie", "Range", "bytes=0-9"); response.StatusCode != 206 {
+			t.Fatalf("%s with only a recording policy active: %d %s", method, response.StatusCode, body)
+		}
+	}
+	if n := count(t, f.fixture, "SELECT COUNT(*) FROM media_claims"); n != 1 {
+		t.Fatalf("%d claims; a recording-only policy must leave the raw-read fence in place", n)
+	}
+}
+
+func TestAPolicyEnabledWhileARawReadStreamsStopsItAtTheNextPull(t *testing.T) {
+	f := newVodFixture(t)
+	big := make([]byte, 48<<20)
+	path := filepath.Join(filepath.Dir(f.moviePath), "big.mp4")
+	if err := os.WriteFile(path, big, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	storetest.Exec(t, f.raw, "INSERT INTO files (id, title_id, path, mime, library_id) VALUES ('big', 'film', ?, 'video/mp4', 'films')", path)
+	request, _ := http.NewRequest("GET", f.server.URL+"/api/stream/big", nil)
+	request.Header.Set("Cookie", "lantern_device="+ownerToken)
+	response, err := http.DefaultTransport.RoundTrip(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != 200 {
+		t.Fatalf("%d", response.StatusCode)
+	}
+	if _, err := io.ReadFull(response.Body, make([]byte, 64<<10)); err != nil {
+		t.Fatal(err)
+	}
+	f.enableLibraryPolicy("active")
+	if response, _ := f.get("HEAD", "/api/stream/movie"); response.StatusCode != 409 {
+		t.Fatalf("a read after the policy changed: %d", response.StatusCode)
+	}
+	rest, _ := io.Copy(io.Discard, response.Body)
+	if rest+64<<10 >= int64(len(big)) {
+		t.Fatal("the raw read streamed to the end after the policy changed")
+	}
+	f.waitForNoClaims("the cutover left claims")
 }
 
 func TestASubtitleIsServedAsWebVTTAfterItsSourceChecks(t *testing.T) {
@@ -226,8 +301,7 @@ func TestConcurrentRawReadsAndTheCutoverLeaveNoClaimsBehind(t *testing.T) {
 			t.Fatalf("%d claims after concurrent raw reads; one shared fence is expected", count(t, f.fixture, "SELECT COUNT(*) FROM media_claims"))
 		}
 	}
-	storetest.Exec(t, f.raw, "CREATE TABLE recording_lifecycle_policy (id TEXT PRIMARY KEY, state TEXT NOT NULL, revision INTEGER NOT NULL)")
-	storetest.Exec(t, f.raw, "INSERT INTO recording_lifecycle_policy VALUES ('recordings','active',1)")
+	f.enableLibraryPolicy("active")
 	for i := range 12 {
 		group.Go(func() {
 			request, _ := http.NewRequest("GET", f.server.URL+"/api/stream/movie", nil)

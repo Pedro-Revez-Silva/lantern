@@ -4,7 +4,6 @@ import (
 	"context"
 	"strings"
 	"sync"
-	"time"
 
 	"lantern/internal/api"
 )
@@ -41,14 +40,16 @@ type vodRawRead struct {
 }
 
 type vodOwnership struct {
-	fencing sync.Mutex
-	mu      sync.Mutex
-	kernel  *api.Kernel
-	owners  map[*vodOwner]bool
-	raw     map[*vodRawRead]bool
-	fences  map[string]*vodFence
-	strict  bool
-	started bool
+	draining sync.Mutex
+	drains   sync.WaitGroup
+	fencing  sync.Mutex
+	mu       sync.Mutex
+	kernel   *api.Kernel
+	owners   map[*vodOwner]bool
+	raw      map[*vodRawRead]bool
+	fences   map[string]*vodFence
+	strict   bool
+	started  bool
 }
 
 type vodRead struct {
@@ -70,6 +71,18 @@ func vodScopeKey(scope []api.ClaimResource) string {
 	return key.String()
 }
 
+func libraryCutover(q recordingQueries) (bool, error) {
+	present, err := firstRow(q, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='media_lifecycle_policy'")
+	if err != nil || present == nil {
+		return false, err
+	}
+	row, err := firstRow(q, "SELECT state FROM media_lifecycle_policy WHERE id='library'")
+	if err != nil || row == nil {
+		return false, err
+	}
+	return jsEqual(row["state"], "active") || jsEqual(row["state"], "draining"), nil
+}
+
 func (o *vodOwnership) start(kernel *api.Kernel) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -77,16 +90,24 @@ func (o *vodOwnership) start(kernel *api.Kernel) {
 		return
 	}
 	o.started, o.kernel = true, kernel
-	go func() {
-		for range time.Tick(500 * time.Millisecond) {
-			if o.isStrict() {
-				continue
-			}
-			if strict, err := lifecycleCutover(kernel); err == nil && strict {
-				o.requireSourceOwnership()
-			}
+}
+
+func (o *vodOwnership) observe(q recordingQueries) error {
+	strict, err := libraryCutover(q)
+	if err != nil || !strict {
+		return err
+	}
+	o.mu.Lock()
+	already := o.strict
+	o.strict = true
+	if !already {
+		for entry := range o.raw {
+			entry.cancel()
 		}
-	}()
+		o.drains.Go(o.requireSourceOwnership)
+	}
+	o.mu.Unlock()
+	return nil
 }
 
 func (o *vodOwnership) isStrict() bool {
@@ -318,6 +339,8 @@ func (o *vodOwnership) rawRead(scope api.ClaimResource, head bool) (*vodRead, er
 }
 
 func (o *vodOwnership) requireSourceOwnership() {
+	o.draining.Lock()
+	defer o.draining.Unlock()
 	o.mu.Lock()
 	o.strict = true
 	var owners []*vodOwner

@@ -343,8 +343,10 @@ func (v vodRoutes) stream(r *api.Request) (api.Response, error) {
 	var src streamSource
 	if err := r.Read(func(s *api.Scope) error {
 		var err error
-		src, err = v.resolveStream(s, r.Param("file"))
-		return err
+		if src, err = v.resolveStream(s, r.Param("file")); err != nil {
+			return err
+		}
+		return v.ownership.observe(s)
 	}); err != nil {
 		return api.Response{}, err
 	}
@@ -359,6 +361,9 @@ func (v vodRoutes) stream(r *api.Request) (api.Response, error) {
 		}
 	}()
 	validate := func(s *api.Scope) error {
+		if err := v.ownership.observe(s); err != nil {
+			return err
+		}
 		if err := read.check(); err != nil {
 			return err
 		}
