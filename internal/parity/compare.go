@@ -15,6 +15,8 @@ import (
 	"strings"
 )
 
+const framingName = "Framing"
+
 func compare(spec Spec, request Request, a, b observed, nameA, nameB string) ([]string, []string) {
 	var differences, known []string
 	differ := func(format string, args ...any) {
@@ -44,6 +46,17 @@ func compare(spec Spec, request Request, a, b observed, nameA, nameB string) ([]
 			if side.status != request.Status {
 				differ("status: %s=%d, the request file expects %d", side.name, side.status, request.Status)
 			}
+		}
+	}
+	if !perSide {
+		if expected, ok := request.knownDifference(framingName); ok {
+			if a.framing == b.framing {
+				differ("framing: the known difference (%s) did not occur", expected.Reason)
+			} else {
+				known = append(known, fmt.Sprintf("framing: %s=%s %s=%s (%s)", nameA, a.framing, nameB, b.framing, expected.Reason))
+			}
+		} else if a.framing != b.framing {
+			differ("framing: %s=%s %s=%s", nameA, a.framing, nameB, b.framing)
 		}
 	}
 	for _, rule := range spec.Headers {

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -254,5 +255,38 @@ func TestRedactionCoversTokensURLsNestedValuesAndRows(t *testing.T) {
 		if !strings.Contains(printed, kept) {
 			t.Fatalf("printed output lost %q:\n%s", kept, printed)
 		}
+	}
+}
+
+func streamed(body string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "video/mp2t")
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		_, _ = w.Write([]byte(body))
+	})
+}
+
+func TestResponseFramingIsComparedWithoutAHeaderRule(t *testing.T) {
+	file := `{"requests":[{"path":"/","compare":"bytes"}]}`
+	for _, body := range []string{"", "x", strings.Repeat("y", 65536)} {
+		got := runOne(t, file, streamed(body), fixed("video/mp2t", body, "Content-Length", strconv.Itoa(len(body))))
+		if want := []string{"framing: a=transfer-encoding chunked b=content-length"}; !reflect.DeepEqual(got.Differences, want) {
+			t.Fatalf("%d bytes: a length against a chunked body passed: %q", len(body), got.Differences)
+		}
+		if same := runOne(t, file, streamed(body), streamed(body)); len(same.Differences) != 0 {
+			t.Fatalf("%d bytes: identical framing differed: %q", len(body), same.Differences)
+		}
+	}
+	head := `{"requests":[{"method":"HEAD","path":"/","compare":"bytes"}]}`
+	if got := runOne(t, head, streamed("x"), streamed("x")); len(got.Differences) != 0 {
+		t.Fatalf("HEAD: %q", got.Differences)
+	}
+	known := `{"requests":[{"path":"/","compare":"bytes","knownDifferences":[{"header":"framing","reason":"deliberate"}]}]}`
+	if got := runOne(t, known, streamed("x"), fixed("video/mp2t", "x")); len(got.Differences) != 0 || len(got.Known) != 1 {
+		t.Fatalf("a known framing difference: %q %q", got.Differences, got.Known)
+	}
+	if got := runOne(t, known, streamed("x"), streamed("x")); len(got.Differences) != 1 {
+		t.Fatalf("a known framing difference that stopped happening passed: %q", got.Differences)
 	}
 }

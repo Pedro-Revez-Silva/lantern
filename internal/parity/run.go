@@ -44,6 +44,7 @@ func NewTarget(name, base string) (*Target, error) {
 type observed struct {
 	status   int
 	header   http.Header
+	framing  string
 	length   int64
 	digest   string
 	body     []byte
@@ -93,12 +94,23 @@ func (t *Target) send(ctx context.Context, spec Request) observed {
 	return observed{
 		status:   response.StatusCode,
 		header:   response.Header,
+		framing:  framingOf(response),
 		length:   length,
 		digest:   hex.EncodeToString(hash.Sum(nil)),
 		body:     kept.data,
 		complete: !kept.overflowed,
 		err:      err,
 	}
+}
+
+func framingOf(response *http.Response) string {
+	if len(response.TransferEncoding) > 0 {
+		return "transfer-encoding " + strings.Join(response.TransferEncoding, ", ")
+	}
+	if len(response.Header.Values("Content-Length")) > 0 {
+		return "content-length"
+	}
+	return "neither length nor transfer-encoding"
 }
 
 type limitedBuffer struct {
