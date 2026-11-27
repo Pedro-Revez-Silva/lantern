@@ -13,3 +13,4 @@ clients/apple/.swiftpm
 clients/apple/DerivedData
 # Byte-exact copies of recorded contract replies and the pinned reference vectors.
 clients/apple/Core/Tests/LanternCoreTests/Fixtures
+cmd/lantern-parity/requests
