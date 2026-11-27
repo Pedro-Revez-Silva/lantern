@@ -32,6 +32,9 @@ func (c *jellyfinCall) titleItems(s *api.Scope, rows []media.Row, parent string)
 	if len(rows) == 0 {
 		return items, nil
 	}
+	if err := c.aliases.loadTitleIDs(s, rows); err != nil {
+		return nil, err
+	}
 	var titles, series, movies []string
 	for _, row := range rows {
 		id := rowText(row, "id")

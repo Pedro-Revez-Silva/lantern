@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"lantern/internal/api"
+	"lantern/internal/jsjson"
+	"lantern/internal/media"
 	"lantern/internal/nodepath"
 	"lantern/internal/store"
 )
@@ -24,11 +26,12 @@ type jellyfinAlias struct {
 type jellyfinAliases struct {
 	config  jellyfinConfig
 	cache   map[jellyfinRef]string
+	checked map[jellyfinRef]bool
 	pending []jellyfinAlias
 }
 
 func newJellyfinAliases(config jellyfinConfig) *jellyfinAliases {
-	return &jellyfinAliases{config: config, cache: map[jellyfinRef]string{}}
+	return &jellyfinAliases{config: config, cache: map[jellyfinRef]string{}, checked: map[jellyfinRef]bool{}}
 }
 
 func validJellyfinEscapes(text string) bool {
@@ -54,6 +57,9 @@ func (ids *jellyfinAliases) id(s *api.Scope, kind, native string) (string, error
 	ref := jellyfinRef{kind, native}
 	if value, found := ids.cache[ref]; found {
 		return value, nil
+	}
+	if ids.checked[ref] {
+		return ids.generated(ref), nil
 	}
 	if ids.config.legacy != "" && slices.Contains(jellyfinLegacyKinds, kind) {
 		if !jellyfinNativeID.MatchString(native) {
@@ -87,13 +93,79 @@ func (ids *jellyfinAliases) id(s *api.Scope, kind, native string) (string, error
 	var id string
 	err := s.QueryRow("SELECT alias FROM jellyfin_compat_aliases WHERE kind=? AND native_id=?", kind, native).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
-		id = api.Digest("lantern-jellyfin-compat:v1\x00" + ids.config.id + "\x00" + kind + "\x00" + native)[:32]
-		ids.pending = append(ids.pending, jellyfinAlias{ref, id})
+		return ids.generated(ref), nil
 	} else if err != nil {
 		return "", err
 	}
 	ids.cache[ref] = id
 	return id, nil
+}
+
+func (ids *jellyfinAliases) generated(ref jellyfinRef) string {
+	id := api.Digest("lantern-jellyfin-compat:v1\x00" + ids.config.id + "\x00" + ref.kind + "\x00" + ref.native)[:32]
+	ids.pending = append(ids.pending, jellyfinAlias{ref, id})
+	ids.cache[ref] = id
+	return id
+}
+
+func (ids *jellyfinAliases) loadTitleIDs(s *api.Scope, titles []media.Row) error {
+	byKind := map[string][]string{}
+	for _, row := range titles {
+		ref := jellyfinRef{rowText(row, "kind"), rowText(row, "id")}
+		if _, found := ids.cache[ref]; found || ids.checked[ref] {
+			continue
+		}
+		if ids.config.legacy != "" && !jellyfinNativeID.MatchString(ref.native) {
+			continue
+		}
+		byKind[ref.kind] = append(byKind[ref.kind], ref.native)
+	}
+	for _, kind := range []string{"movie", "series"} {
+		native := byKind[kind]
+		if len(native) == 0 {
+			continue
+		}
+		encoded, err := jsjson.Marshal(native)
+		if err != nil {
+			return err
+		}
+		if ids.config.legacy != "" {
+			exists, err := jellyfinTableExists(s, "external_identities")
+			if err != nil {
+				return err
+			}
+			if !exists {
+				return api.ErrUnproven
+			}
+			legacy, err := scanAll(s, `SELECT native_id,external_id FROM external_identities
+				WHERE source='jellyfin' AND server_id=? AND kind=? AND native_id IN (SELECT value FROM json_each(?))
+				ORDER BY created_at,rowid`, ids.config.legacy, kind, string(encoded))
+			if err != nil {
+				return err
+			}
+			for _, row := range legacy {
+				ref := jellyfinRef{kind, rowText(row, "native_id")}
+				if id := jellyfinID(rowText(row, "external_id")); ids.cache[ref] == "" && id != "" {
+					ids.cache[ref] = id
+				}
+			}
+		}
+		known, err := scanAll(s, `SELECT native_id,alias FROM jellyfin_compat_aliases
+			WHERE kind=? AND native_id IN (SELECT value FROM json_each(?))`, kind, string(encoded))
+		if err != nil {
+			return err
+		}
+		for _, row := range known {
+			ref := jellyfinRef{kind, rowText(row, "native_id")}
+			if _, found := ids.cache[ref]; !found {
+				ids.cache[ref] = rowText(row, "alias")
+			}
+		}
+		for _, id := range native {
+			ids.checked[jellyfinRef{kind, id}] = true
+		}
+	}
+	return nil
 }
 
 func (ids *jellyfinAliases) flush(r *api.Request, device, profile string) error {
@@ -106,12 +178,13 @@ func (ids *jellyfinAliases) flush(r *api.Request, device, profile string) error 
 			if identity.scope.Profile.ID != profile {
 				return api.Fail(401, jellyfinInvalidSession)
 			}
+			args := make([]any, 0, len(batch)*3)
 			for _, alias := range batch {
-				if _, err := s.Exec("INSERT OR IGNORE INTO jellyfin_compat_aliases (alias,kind,native_id) VALUES (?,?,?)", alias.id, alias.ref.kind, alias.ref.native); err != nil {
-					return err
-				}
+				args = append(args, alias.id, alias.ref.kind, alias.ref.native)
 			}
-			return nil
+			values := strings.TrimSuffix(strings.Repeat("(?,?,?),", len(batch)), ",")
+			_, err = s.Exec("INSERT OR IGNORE INTO jellyfin_compat_aliases (alias,kind,native_id) VALUES "+values, args...)
+			return err
 		})
 		if err != nil {
 			return err
