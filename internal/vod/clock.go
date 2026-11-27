@@ -268,8 +268,12 @@ func CheckTransportFrames(output []byte, c Clock, fps, start, length float64) er
 		if !ok {
 			return errTransportClock
 		}
-		var at float64
-		if err := json.Unmarshal(raw, &at); err != nil || !safeInteger(at) {
+		var value any
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return errTransportClock
+		}
+		at, isNumber := value.(float64)
+		if !isNumber || !safeInteger(at) {
 			return errTransportClock
 		}
 		delta := at - expected[i]

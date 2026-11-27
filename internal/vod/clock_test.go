@@ -179,3 +179,15 @@ func TestTheVideoClockMatchesNodes(t *testing.T) {
 		t.Fatalf("only %d chunks were compared", checked)
 	}
 }
+
+func TestANullTransportTimestampIsNotZeroAtTheWrap(t *testing.T) {
+	phase := float64(1<<33 - 126000)
+	clock := Clock{Phase: phase, End: phase + 3600, VideoEnd: ptr(phase + 3600), Slack: 2}
+	length := (phase + 3600) / ClockRate
+	if err := CheckTransportFrames([]byte(`{"frames":[{"best_effort_timestamp":0}]}`), clock, 25, 0, length); err != nil {
+		t.Fatalf("a real zero at the wrap is Node's accepted timestamp: %v", err)
+	}
+	if err := CheckTransportFrames([]byte(`{"frames":[{"best_effort_timestamp":null}]}`), clock, 25, 0, length); err == nil || err.Error() != errTransportClock.Message {
+		t.Fatalf("a null timestamp at the wrap: %v", err)
+	}
+}
