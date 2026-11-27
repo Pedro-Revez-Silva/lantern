@@ -2,10 +2,12 @@ package routes
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"lantern/internal/api"
+	"lantern/internal/store"
 	"lantern/internal/store/storetest"
 )
 
@@ -22,6 +24,17 @@ type reply struct {
 
 func changedBeforeTheWrite(t *testing.T, f *fixture, change []string, method, path, body string) reply {
 	t.Helper()
+	return changedWhile(t, f, change, method, path, body, func() bool { return true })
+}
+
+func changedAfterTheVerification(t *testing.T, f *fixture, change []string, method, path, body string) reply {
+	t.Helper()
+	verified := f.kernel.Derivations()
+	return changedWhile(t, f, change, method, path, body, func() bool { return f.kernel.Derivations() > verified })
+}
+
+func changedWhile(t *testing.T, f *fixture, change []string, method, path, body string, verified func() bool) reply {
+	t.Helper()
 	holder, err := f.raw.Conn(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -36,20 +49,36 @@ func changedBeforeTheWrite(t *testing.T, f *fixture, change []string, method, pa
 		status, payload := f.send(method, path, ownerToken, body)
 		done <- reply{status, payload}
 	}()
-	select {
-	case early := <-done:
-		storetest.ExecConn(t, holder, "ROLLBACK")
-		t.Fatalf("the request finished before it reached its write transaction: %d %s", early.status, early.body)
-	case <-time.After(300 * time.Millisecond):
+	waitFor := func(what string, reached func() bool) {
+		deadline := time.Now().Add(10 * time.Second)
+		for !reached() {
+			select {
+			case early := <-done:
+				storetest.ExecConn(t, holder, "ROLLBACK")
+				t.Fatalf("the request finished before it %s: %d %s", what, early.status, early.body)
+			case <-time.After(time.Millisecond):
+			}
+			if time.Now().After(deadline) {
+				storetest.ExecConn(t, holder, "ROLLBACK")
+				t.Fatalf("the request never %s", what)
+			}
+		}
 	}
+	waitFor("verified the password", verified)
+	waitFor("waited on its write transaction", func() bool { return writeSlotTaken(f) })
 	storetest.ExecConn(t, holder, "COMMIT")
 	select {
 	case got := <-done:
 		return got
-	case <-time.After(5 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("the request did not finish after the change committed")
 		return reply{}
 	}
+}
+
+func writeSlotTaken(f *fixture) bool {
+	err := f.store.ExecEphemeralWithoutWaiting(context.Background(), "UPDATE settings SET value=value WHERE 0")
+	return errors.Is(err, store.ErrBusy) && !store.IsBusy(err)
 }
 
 func count(t *testing.T, f *fixture, query string) int {

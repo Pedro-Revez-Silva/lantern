@@ -34,7 +34,7 @@ func TestManagementWritesRecheckTheHouseholdPasswordInsideTheirTransaction(t *te
 			_, other := withPassword(t, f)
 			before := count(t, f, c.unchanged)
 			events := count(t, f, "SELECT COUNT(*) FROM identity_events")
-			got := changedBeforeTheWrite(t, f, []string{"UPDATE accounts SET password='" + other + "' WHERE id='home'"}, "POST", c.path, c.body)
+			got := changedAfterTheVerification(t, f, []string{"UPDATE accounts SET password='" + other + "' WHERE id='home'"}, "POST", c.path, c.body)
 			expect(t, got.status, got.body, 409, `{"error":"`+c.message+`"}`)
 			if count(t, f, c.unchanged) != before || count(t, f, "SELECT COUNT(*) FROM identity_events") != events {
 				t.Fatal("the write went ahead after the password changed")

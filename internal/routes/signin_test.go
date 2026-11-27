@@ -36,7 +36,7 @@ func TestSignInRechecksThePasswordInsideItsTransaction(t *testing.T) {
 	password, other := nodeHash(t, "correct horse battery"), nodeHash(t, "2468")
 	storetest.Exec(t, f.raw, "UPDATE accounts SET password=? WHERE id='home'", password)
 	before := count(t, f, "SELECT COUNT(*) FROM devices")
-	got := changedBeforeTheWrite(t, f, []string{"UPDATE accounts SET password='" + other + "' WHERE id='home'"}, "POST", "/api/auth/login", `{"username":" OWNER ","password":"correct horse battery"}`)
+	got := changedAfterTheVerification(t, f, []string{"UPDATE accounts SET password='" + other + "' WHERE id='home'"}, "POST", "/api/auth/login", `{"username":" OWNER ","password":"correct horse battery"}`)
 	expect(t, got.status, got.body, 401, `{"error":"Household access changed. Sign in again."}`)
 	if after := count(t, f, "SELECT COUNT(*) FROM devices"); after != before || count(t, f, "SELECT COUNT(*) FROM identity_events WHERE kind='signed-in'") != 0 {
 		t.Fatal("a session was issued after the password changed")
