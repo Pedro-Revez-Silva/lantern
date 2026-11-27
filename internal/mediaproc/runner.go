@@ -246,6 +246,8 @@ type Destination struct {
 type Job struct {
 	Program     Program
 	Args        []string
+	Whitelisted bool
+	Stream      io.Writer
 	Inputs      []*os.File
 	Stdin       []byte
 	Timeout     time.Duration
@@ -292,6 +294,32 @@ func (f *cappedFile) Write(p []byte) (int, error) {
 	return n, err
 }
 
+type failingWriter struct {
+	writer  io.Writer
+	failure func(error)
+}
+
+func (w *failingWriter) Write(p []byte) (int, error) {
+	n, err := w.writer.Write(p)
+	if err != nil {
+		w.failure(err)
+	}
+	return n, err
+}
+
+func whitelistedBeforeInput(args []string) bool {
+	allowed := false
+	for i, arg := range args {
+		if arg == "-format_whitelist" && i+1 < len(args) && args[i+1] == LocalMediaFormats {
+			allowed = true
+		}
+		if arg == "-i" && !allowed {
+			return false
+		}
+	}
+	return allowed
+}
+
 func (r *Runner) Run(ctx context.Context, slot *Slot, job Job) (string, error) {
 	if slot == nil || slot.runner != r {
 		return "", errors.New("mediaproc: a process runs only inside a processing slot of its runner")
@@ -311,9 +339,16 @@ func (r *Runner) Run(ctx context.Context, slot *Slot, job Job) (string, error) {
 	if maxOutput <= 0 {
 		maxOutput = 2_000_000
 	}
+	argv := append([]string{string(job.Program), "-format_whitelist", LocalMediaFormats}, job.Args...)
+	if job.Whitelisted {
+		if !whitelistedBeforeInput(job.Args) {
+			return "", errors.New("mediaproc: the arguments name an input before the local format whitelist")
+		}
+		argv = append([]string{string(job.Program)}, job.Args...)
+	}
 	cmd := &exec.Cmd{
 		Path:        path,
-		Args:        append([]string{string(job.Program), "-format_whitelist", LocalMediaFormats}, job.Args...),
+		Args:        argv,
 		Env:         append([]string{}, r.env...),
 		Dir:         r.directory,
 		ExtraFiles:  job.Inputs,
@@ -332,9 +367,12 @@ func (r *Runner) Run(ctx context.Context, slot *Slot, job Job) (string, error) {
 		kill()
 	}
 	output := &cappedBuffer{limit: maxOutput, overflow: func() { setFailure(fail(503, MessageOutputTooLarge)) }}
-	if job.Destination != nil {
+	switch {
+	case job.Stream != nil:
+		cmd.Stdout = &failingWriter{writer: job.Stream, failure: setFailure}
+	case job.Destination != nil:
 		cmd.Stdout = &cappedFile{file: job.Destination.File, maximum: job.Destination.Maximum, failure: setFailure}
-	} else {
+	default:
 		cmd.Stdout = output
 	}
 	if job.Stdin != nil {
