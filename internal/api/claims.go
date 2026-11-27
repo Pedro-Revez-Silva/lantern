@@ -21,6 +21,8 @@ const (
 	messageClaimScope     = "Invalid media operation protection scope."
 	messageClaimDuplicate = "Duplicate media operation protection scope."
 	messageStopping       = "The server is stopping."
+	queueRetryFirst       = 20 * time.Millisecond
+	queueRetryLongest     = time.Second
 )
 
 var claimID = regexp.MustCompile(`^[a-zA-Z0-9._:-]{1,200}$`)
@@ -171,7 +173,15 @@ func (c *Claim) Check(s *Scope) error {
 }
 
 func (c *Claim) Renew(ctx context.Context) error {
-	err := c.kernel.store.WriteEphemeral(ctx, func(tx *store.Tx) error {
+	err := c.renew(ctx)
+	if errors.Is(err, store.ErrOverloaded) || errors.Is(err, store.ErrLocked) {
+		return busy()
+	}
+	return err
+}
+
+func (c *Claim) renew(ctx context.Context) error {
+	return c.kernel.store.WriteEphemeral(ctx, func(tx *store.Tx) error {
 		if err := c.live(ctx, tx); err != nil {
 			return err
 		}
@@ -185,10 +195,24 @@ func (c *Claim) Renew(ctx context.Context) error {
 		}
 		return nil
 	})
-	if errors.Is(err, store.ErrOverloaded) || errors.Is(err, store.ErrLocked) {
-		return busy()
+}
+
+func (c *Claim) renewPastTheLocalQueue() error {
+	wait := queueRetryFirst
+	for {
+		err := c.renew(c.ctx)
+		if !errors.Is(err, store.ErrOverloaded) {
+			return err
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-c.ctx.Done():
+			timer.Stop()
+			return c.ctx.Err()
+		case <-timer.C:
+		}
+		wait = min(2*wait, queueRetryLongest)
 	}
-	return err
 }
 
 func (c *Claim) renewLoop() {
@@ -199,7 +223,7 @@ func (c *Claim) renewLoop() {
 		case <-c.ctx.Done():
 			return
 		case <-ticker.C:
-			if err := c.Renew(context.Background()); err != nil {
+			if err := c.renewPastTheLocalQueue(); err != nil {
 				c.cancel()
 				return
 			}
@@ -215,15 +239,34 @@ func (c *Claim) Release() bool {
 	}
 	c.mu.Unlock()
 	c.cancel()
+	err := c.remove()
+	if errors.Is(err, store.ErrOverloaded) {
+		go c.releasePastTheLocalQueue()
+		return false
+	}
+	return err == nil
+}
+
+func (c *Claim) remove() error {
 	err := c.kernel.store.WriteEphemeral(context.Background(), func(tx *store.Tx) error {
 		_, err := tx.Exec(context.Background(), "DELETE FROM media_claims WHERE id=? AND owner=?", c.id, c.owner)
 		return err
 	})
-	if err != nil {
-		return false
+	if err == nil {
+		c.mu.Lock()
+		c.released = true
+		c.mu.Unlock()
 	}
-	c.mu.Lock()
-	c.released = true
-	c.mu.Unlock()
-	return true
+	return err
+}
+
+func (c *Claim) releasePastTheLocalQueue() {
+	wait := queueRetryFirst
+	for {
+		time.Sleep(wait)
+		if err := c.remove(); !errors.Is(err, store.ErrOverloaded) {
+			return
+		}
+		wait = min(2*wait, queueRetryLongest)
+	}
 }
