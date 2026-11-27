@@ -292,10 +292,10 @@ func (v vodRoutes) withSessionCheck(r *api.Request, check func(*api.Scope) error
 	}
 	m.mu.Lock()
 	s.last = r.Now()
-	m.mu.Unlock()
 	if !tracked {
 		s.dto.expiresAt = float64(s.last) + untrackedTTL
 	}
+	m.mu.Unlock()
 	return work(s, &releases)
 }
 
@@ -340,7 +340,9 @@ func (v vodRoutes) ownershipResponse(r *api.Request, heartbeat bool) (*jsjson.Ob
 			return api.Fail(404, messageVodGone)
 		}
 		s.dto.ownership = "tracked"
+		v.manager.mu.Lock()
 		s.dto.expiresAt = float64(r.Now()) + trackedLease
+		v.manager.mu.Unlock()
 		response = s.dto.value()
 		return nil
 	})

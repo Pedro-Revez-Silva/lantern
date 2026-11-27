@@ -26,10 +26,11 @@ type Options struct {
 }
 
 type Playback struct {
-	Concurrency string
-	CacheMB     string
-	Encoder     string
-	VAAPIDevice string
+	Concurrency       string
+	CacheMB           string
+	Encoder           string
+	VAAPIDevice       string
+	InvolvementSocket string
 }
 
 type TV struct {
@@ -74,7 +75,7 @@ func Load(lookup func(string) (string, bool)) Options {
 		Media:                media.LoadOptions(lookup),
 		Notification:         delivery.LoadEnv(lookup),
 		TV:                   loadTV(lookup),
-		Playback:             Playback{Concurrency: text("LANTERN_PLAYBACK_CONCURRENCY"), CacheMB: text("LANTERN_PLAYBACK_CACHE_MB"), Encoder: text("LANTERN_VOD_ENCODER"), VAAPIDevice: text("LANTERN_VAAPI_DEVICE")},
+		Playback:             Playback{Concurrency: text("LANTERN_PLAYBACK_CONCURRENCY"), CacheMB: text("LANTERN_PLAYBACK_CACHE_MB"), Encoder: text("LANTERN_VOD_ENCODER"), VAAPIDevice: text("LANTERN_VAAPI_DEVICE"), InvolvementSocket: text("LANTERN_VOD_INVOLVEMENT_SOCKET")},
 		Compat: Compat{
 			Defined:        compat,
 			Enabled:        enabled,

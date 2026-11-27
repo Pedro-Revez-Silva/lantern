@@ -67,6 +67,7 @@ type vodRuntime struct {
 	tasks    sync.WaitGroup
 	runner   *mediaproc.Runner
 	encoder  *vodEncoder
+	socket   *involvementListener
 	cache    *playbackCache
 	probes   *vodProbes
 	captions *vodCaptionIndexes
@@ -95,8 +96,22 @@ func (v vodRoutes) open(kernel *api.Kernel) string {
 		runner.Close()
 		return err.Error()
 	}
+	var socket *involvementListener
+	if v.playback.InvolvementSocket != "" {
+		socket, err = listenForInvolvement(v.playback.InvolvementSocket)
+		if err != nil {
+			cache.shutdown()
+			runner.Close()
+			cache.release()
+			return "the playback involvement socket could not be bound: " + err.Error()
+		}
+	}
 	v.ownership.start(kernel)
 	if err := kernel.BackgroundRead(context.Background(), func(b *api.Background) error { return v.ownership.observe(b) }); err != nil {
+		if socket != nil {
+			socket.Close()
+			socket.release()
+		}
 		cache.shutdown()
 		runner.Close()
 		cache.release()
@@ -108,8 +123,12 @@ func (v vodRoutes) open(kernel *api.Kernel) string {
 	if v.encoder.config.backend == "vaapi" {
 		_, _ = v.beginEncoderCheck(false)
 	}
+	v.socket = socket
 	v.captions = newVODCaptionIndexes(v.life, v.tasks.Go)
 	v.tasks.Go(v.sweep)
+	if socket != nil {
+		v.tasks.Go(func() { v.serveInvolvement(socket) })
+	}
 	kernel.OnClose(v.close)
 	return ""
 }
@@ -119,6 +138,9 @@ func (v vodRoutes) close() {
 	v.encoder.closed = true
 	v.encoder.mu.Unlock()
 	v.stop()
+	if v.socket != nil {
+		v.socket.Close()
+	}
 	v.closeSessions()
 	v.cache.shutdown()
 	v.tasks.Wait()
