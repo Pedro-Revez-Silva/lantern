@@ -50,6 +50,11 @@ import { mediaPath } from './media-paths.ts'
 import { ensureFileBindingSchema } from './file-bindings.ts'
 import { ensureCatalogueIdentitySchema } from './catalogue-identities.ts'
 import { playbackInvolves } from './playback.ts'
+import {
+  nativeVodSelected,
+  recheckNativePlayback,
+  withNativePlaybackClaim,
+} from './vod-involvement.ts'
 import { PARTS_REGISTERED, partsMemberByFile, partsMemberFor } from './episode-parts-store.ts'
 import { withMediaClaim, type MediaClaim } from './media-claims.ts'
 import {
@@ -379,6 +384,13 @@ function unwatched(store: Store, itemIds: string[], fileId: string, path: string
     fail(409, CONVERSION_REFUSALS.playing)
 }
 
+function recheckConversionPlayback(itemIds: string[], fileId: string, path: string) {
+  return recheckNativePlayback(
+    { fileIds: [fileId], paths: [path], episodeIds: [...new Set(itemIds)] },
+    CONVERSION_REFUSALS.playing,
+  )
+}
+
 function binding(former: Source['former']): CombinedConversionBinding {
   return {
     titleId: former.title.id,
@@ -434,6 +446,19 @@ export async function conversionCandidate(store: Store, fresh: () => Profile, to
     requireAdmin(store, profile)
     const held = verifySource(store, profile, staged(store, profile, 'candidate', tokenId))
     if (held.digest !== before.digest) fail(409, CONVERSION_REFUSALS.record)
+    const beforeProbe = recheckConversionPlayback([held.former.episode.id], held.file.id, row.path)
+    if (beforeProbe) {
+      await beforeProbe
+      profile = fresh()
+      requireAdmin(store, profile)
+      if (
+        verifySource(store, profile, staged(store, profile, 'candidate', tokenId)).digest !==
+        before.digest
+      )
+        fail(409, CONVERSION_REFUSALS.record)
+      unwatched(store, [held.former.episode.id], held.file.id, row.path)
+      claim.check()
+    }
     const timeline = await probeTimeline(store, row.path, claim)
     profile = fresh()
     requireAdmin(store, profile)
@@ -441,6 +466,22 @@ export async function conversionCandidate(store: Store, fresh: () => Profile, to
     const source = verifySource(store, profile, current)
     unwatched(store, [source.former.episode.id], source.file.id, current.path)
     if (source.digest !== before.digest) fail(409, CONVERSION_REFUSALS.record)
+    const beforeWrite = recheckConversionPlayback(
+      [source.former.episode.id],
+      source.file.id,
+      current.path,
+    )
+    if (beforeWrite) {
+      await beforeWrite
+      profile = fresh()
+      requireAdmin(store, profile)
+      if (
+        verifySource(store, profile, staged(store, profile, 'candidate', tokenId)).digest !==
+        before.digest
+      )
+        fail(409, CONVERSION_REFUSALS.record)
+      unwatched(store, [source.former.episode.id], source.file.id, current.path)
+    }
     const data: StagedConversion = {
       purpose: 'conversion',
       fileId: source.file.id,
@@ -555,6 +596,19 @@ export async function previewConversion(
   return withMediaClaim(store, 'conversion', scope, async (claim) => {
     let state = check()
     if (state.source.digest !== first) fail(409, CONVERSION_REFUSALS.record)
+    const remote = () =>
+      recheckConversionPlayback(
+        [...state.target.episodes.map((e) => e.id), state.source.former.episode.id],
+        state.source.file.id,
+        state.candidate.path,
+      )
+    const beforeProbe = remote()
+    if (beforeProbe) {
+      await beforeProbe
+      state = check()
+      if (state.source.digest !== first) fail(409, CONVERSION_REFUSALS.record)
+      claim.check()
+    }
     const stored = stagedData.timeline
     const timeline = stored ?? (await probeTimeline(store, state.candidate.path, claim))
     if (!stored) state = check()
@@ -568,6 +622,12 @@ export async function previewConversion(
     )
     state = check()
     if (state.source.digest !== first) fail(409, CONVERSION_REFUSALS.record)
+    const beforeWrite = remote()
+    if (beforeWrite) {
+      await beforeWrite
+      state = check()
+      if (state.source.digest !== first) fail(409, CONVERSION_REFUSALS.record)
+    }
     return writeConversionReview(store, state, proposal, timeline, ranges, claim, now)
   })
 }
@@ -715,8 +775,24 @@ export function confirmConversion(
   fresh: () => Profile,
   previewId: string,
   input: unknown,
+  now?: number,
+): CombinedConversionReceipt
+export function confirmConversion(
+  store: Store,
+  fresh: () => Profile,
+  previewId: string,
+  input: unknown,
+  now: number,
+  checkPlayback: true,
+): CombinedConversionReceipt | Promise<CombinedConversionReceipt>
+export function confirmConversion(
+  store: Store,
+  fresh: () => Profile,
+  previewId: string,
+  input: unknown,
   now = Date.now(),
-): CombinedConversionReceipt {
+  checkPlayback = false,
+): CombinedConversionReceipt | Promise<CombinedConversionReceipt> {
   ensureConversionSchema(store)
   if (!tokenPattern.test(previewId)) fail(404, CONVERSION_REFUSALS.unavailable)
   const confirmation = combinedConfirmSchema.safeParse(input)
@@ -738,9 +814,11 @@ export function confirmConversion(
     )
     if (!row || stagedPurpose(row) !== 'conversion') return null
     const fileId = (JSON.parse(row.data) as Partial<ConversionData>).fileId
-    return typeof fileId === 'string' ? ownedSource(fileId, row, row as Identity) : null
+    return typeof fileId === 'string'
+      ? { row, source: ownedSource(fileId, row, row as Identity) }
+      : null
   })()
-  return withSourceClaimSync(store, pending, (owner) =>
+  const commit = (owner: { claim: MediaClaim; source: ClaimedSource } | null, involved = false) =>
     store.transaction(() => {
       const profile = fresh()
       requireAdmin(store, profile)
@@ -789,6 +867,7 @@ export function confirmConversion(
         source.file.id,
         row.path,
       )
+      if (involved) fail(409, CONVERSION_REFUSALS.playing)
       const t = data.timeline
       if (timelineDigest(t) !== data.timelineDigest) fail(409, CONVERSION_REFUSALS.mismatch)
       // Ownership of this record, parent and physical identity, rechecked under
@@ -918,8 +997,26 @@ export function confirmConversion(
         store.one('SELECT * FROM combined_episode_sets WHERE id=?', setId)!,
         false,
       )
-    }),
-  )
+    })
+  if (checkPlayback && pending && nativeVodSelected()) {
+    const { row, source } = pending
+    const data = JSON.parse(row.data) as ConversionData
+    return withNativePlaybackClaim(
+      store,
+      source,
+      {
+        fileIds: [source.fileId],
+        paths: [row.path],
+        episodeIds: [...new Set([...data.ranges.map((r) => r.episode.id), data.before.episode.id])],
+      },
+      CONVERSION_REFUSALS.playing,
+      (owner, involved) => {
+        now = Math.max(now, Date.now())
+        return commit(owner, involved)
+      },
+    )
+  }
+  return withSourceClaimSync(store, pending?.source ?? null, commit)
 }
 
 /** Read-only: the conversion that created a registration, if any. */

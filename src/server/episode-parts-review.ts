@@ -53,6 +53,11 @@ import {
 } from './media-claims.ts'
 import { LOST_SOURCE } from './source-claims.ts'
 import { playbackInternals as internals, playbackInvolves } from './playback.ts'
+import {
+  finishAfterPlaybackCheck,
+  nativeVodSelected,
+  recheckNativePlayback,
+} from './vod-involvement.ts'
 import { claimByFile, claimFor } from './episode-segments.ts'
 import { episodePartsClock, EPISODE_PARTS_CLOCK_VERSION } from './episode-parts-clock.ts'
 import {
@@ -326,6 +331,7 @@ function episodeEligible(
   episodeId: string,
   members: MemberSource[],
   ownClaims: string[] = [],
+  nativePlayback?: 'pending' | 'involved',
 ) {
   const ids = members.map((m) => m.file.id as string),
     marks = ids.map(() => '?').join(',')
@@ -365,12 +371,14 @@ function episodeEligible(
     if (store.one(`${sql} LIMIT 1`, ...(values as string[]))) fail(409, PARTS_REFUSALS.history)
   const paths = members.map((m) => m.file.path as string)
   if (
+    nativePlayback === 'involved' ||
     playbackInvolves(
       store,
       (t) => ids.includes(t.fileId) || paths.includes(t.path) || t.episodeId === episodeId,
     )
   )
     fail(409, PARTS_REFUSALS.playing)
+  if (nativePlayback === 'pending') return
   if (positiveOwners(store, members, ownClaims)) fail(409, PARTS_REFUSALS.owners)
   if (
     store.one(
@@ -546,6 +554,16 @@ export function partsCandidates(
   titleId: string,
   episodeId: string,
 ): PartsCandidates {
+  return candidateState(store, fresh, titleId, episodeId).body
+}
+
+function candidateState(
+  store: Store,
+  fresh: () => Profile,
+  titleId: string,
+  episodeId: string,
+  nativePlayback?: 'pending' | 'involved',
+): { body: PartsCandidates; sources: MemberSource[] } {
   ensurePartsSchema(store)
   const profile = fresh()
   requirePartsAdmin(store, profile)
@@ -579,22 +597,46 @@ export function partsCandidates(
   })
   let refusal: string | null = null
   try {
-    episodeEligible(store, titleId, episodeId, sources)
+    episodeEligible(store, titleId, episodeId, sources, [], nativePlayback)
   } catch (error) {
     refusal = (error as Error).message
   }
   const registered = registrationOf(store, profile, episodeId)
   return {
-    titleId,
-    titleName: title.name,
-    episodeId,
-    episodeName: episode.name,
-    season: episode.season,
-    number: episode.number,
-    candidates,
-    refusal,
-    registered,
+    sources,
+    body: {
+      titleId,
+      titleName: title.name,
+      episodeId,
+      episodeName: episode.name,
+      season: episode.season,
+      number: episode.number,
+      candidates,
+      refusal,
+      registered,
+    },
   }
+}
+
+async function nativePartsCandidates(
+  store: Store,
+  fresh: () => Profile,
+  titleId: string,
+  episodeId: string,
+) {
+  const { body, sources } = candidateState(store, fresh, titleId, episodeId, 'pending')
+  if (body.refusal) return body
+  const involved = await recheckPartsPlayback(
+    episodeId,
+    sources.map((s) => ({ fileId: s.file.id, path: s.file.path })),
+  )?.then(
+    () => false,
+    () => true,
+  )
+  const after = candidateState(store, fresh, titleId, episodeId, involved ? 'involved' : undefined)
+  if (!after.body.refusal && !sameSources(sources, after.sources))
+    after.body.refusal = PARTS_REFUSALS.provenance
+  return after.body
 }
 
 function registrationOf(
@@ -643,6 +685,7 @@ function checkAll(
   fresh: () => Profile,
   input: { titleId: string; episodeId: string; fileIds: string[] },
   ownClaims: string[] = [],
+  nativePlayback?: 'pending' | 'involved',
 ): Checked {
   const profile = fresh()
   requirePartsAdmin(store, profile)
@@ -654,12 +697,42 @@ function checkAll(
   )
     fail(400, PARTS_REFUSALS.count)
   const sources = input.fileIds.map((f) => memberSource(store, input.titleId, input.episodeId, f))
-  episodeEligible(store, input.titleId, input.episodeId, sources, ownClaims)
+  episodeEligible(store, input.titleId, input.episodeId, sources, ownClaims, nativePlayback)
   return { profile, title, episode, sources }
 }
 const sameSources = (a: MemberSource[], b: MemberSource[]) =>
   a.length === b.length &&
   a.every((m, i) => m.digest === b[i].digest && samePartsIdentity(m.identity, b[i].identity))
+
+function recheckPartsPlayback(episodeId: string, sources: { fileId: string; path: string }[]) {
+  return recheckNativePlayback(
+    {
+      fileIds: sources.map((s) => s.fileId),
+      paths: sources.map((s) => s.path),
+      episodeIds: [episodeId],
+    },
+    PARTS_REFUSALS.playing,
+  )
+}
+
+async function checkNativeParts(
+  store: Store,
+  fresh: () => Profile,
+  input: { titleId: string; episodeId: string; fileIds: string[] },
+  own: string[],
+) {
+  const before = checkAll(store, fresh, input, own, 'pending')
+  const involved = await recheckPartsPlayback(
+    input.episodeId,
+    before.sources.map((s) => ({ fileId: s.file.id, path: s.file.path })),
+  )?.then(
+    () => false,
+    () => true,
+  )
+  const after = checkAll(store, fresh, input, own, involved ? 'involved' : undefined)
+  if (!sameSources(before.sources, after.sources)) fail(409, PARTS_REFUSALS.provenance)
+  return after
+}
 
 /**
  * Probes every chosen file under one hold claim (acquired before the first
@@ -673,7 +746,10 @@ async function inspect(
   after?: (state: Checked, facts: PartsMemberFact[], claim: MediaClaim) => unknown,
 ) {
   ensurePartsSchema(store)
-  const initial = checkAll(store, fresh, input)
+  const native = nativeVodSelected()
+  const initial = native
+    ? await checkNativeParts(store, fresh, input, [])
+    : checkAll(store, fresh, input)
   const own: string[] = []
   const claim = acquireMediaClaim(store, 'conversion', initial.sources.map(memberScope), 30000, {
     acquired: (reference) => {
@@ -681,8 +757,11 @@ async function inspect(
     },
   })
   try {
-    let state = checkAll(store, fresh, input, own)
+    let state = native
+      ? await checkNativeParts(store, fresh, input, own)
+      : checkAll(store, fresh, input, own)
     if (!sameSources(state.sources, initial.sources)) fail(409, PARTS_REFUSALS.provenance)
+    if (native) claim.check()
     const facts: PartsMemberFact[] = []
     const problems: string[] = []
     for (const [i, source] of state.sources.entries()) {
@@ -702,7 +781,9 @@ async function inspect(
       for (const p of measured.problems) problems.push(`File ${i + 1}: ${p}`)
       facts.push(measured.fact)
     }
-    state = checkAll(store, fresh, input, own)
+    state = native
+      ? await checkNativeParts(store, fresh, input, own)
+      : checkAll(store, fresh, input, own)
     if (!sameSources(state.sources, initial.sources)) fail(409, PARTS_REFUSALS.provenance)
     if (problems.length) fail(409, problems.join(' '))
     return { state, facts, result: after ? await after(state, facts, claim) : undefined }
@@ -1059,8 +1140,24 @@ export function confirmParts(
   fresh: () => Profile,
   reviewId: string,
   input: unknown,
+  now?: number,
+): PartsReceipt
+export function confirmParts(
+  store: Store,
+  fresh: () => Profile,
+  reviewId: string,
+  input: unknown,
+  now: number,
+  checkPlayback: true,
+): PartsReceipt | Promise<PartsReceipt>
+export function confirmParts(
+  store: Store,
+  fresh: () => Profile,
+  reviewId: string,
+  input: unknown,
   now = Date.now(),
-): PartsReceipt {
+  checkPlayback = false,
+): PartsReceipt | Promise<PartsReceipt> {
   ensurePartsSchema(store)
   const confirmation = partsConfirmSchema.safeParse(input)
   if (!confirmation.success)
@@ -1077,25 +1174,26 @@ export function confirmParts(
     if (row.confirmed_at !== null || row.cancelled_at !== null || row.expires_at <= now) return null
     if (row.digest !== confirmation.data!.digest) return null
     const data = JSON.parse(row.data) as ReviewData
-    return data.members.map((m): MediaClaimResource => ({
+    const resources = data.members.map((m): MediaClaimResource => ({
       kind: 'file',
       id: m.fileId,
       libraryId: m.libraryId,
       device: m.identity.device,
       inode: m.identity.inode,
     }))
+    return { resources, episodeId: data.episodeId, members: data.members }
   })()
   // Its own hold is never a conflicting owner; every other claim is.
   const own: string[] = []
   const claim = pending
-    ? acquireMediaClaim(store, 'conversion', pending, 30000, {
+    ? acquireMediaClaim(store, 'conversion', pending.resources, 30000, {
         acquired: (reference) => {
           own.push(reference.id)
         },
       })
     : null
-  try {
-    return store.transaction(() => {
+  const commit = (involved: boolean) =>
+    store.transaction(() => {
       const profile = fresh()
       requirePartsAdmin(store, profile)
       const row = ownedReview(store, profile, reviewId)
@@ -1126,7 +1224,14 @@ export function confirmParts(
         )
           fail(409, PARTS_REFUSALS.provenance)
       })
-      episodeEligible(store, data.titleId, data.episodeId, sources, own)
+      episodeEligible(
+        store,
+        data.titleId,
+        data.episodeId,
+        sources,
+        own,
+        involved ? 'involved' : undefined,
+      )
       if (timelineDigestOf(data.timeline, data.mapping, data.members) !== data.timelineDigest)
         fail(409, PARTS_REFUSALS.mismatch)
       // The hold of every member, rechecked under this write transaction's lock.
@@ -1187,9 +1292,11 @@ export function confirmParts(
       if (Number(changed) !== 1) fail(409, PARTS_REFUSALS.unavailable)
       return receipt(store, profile, { ...row, set_id: setId }, false)
     })
-  } finally {
+  const check =
+    checkPlayback && pending ? recheckPartsPlayback(pending.episodeId, pending.members) : undefined
+  return finishAfterPlaybackCheck(check, commit, () => {
     claim?.release()
-  }
+  })
 }
 
 export function cancelParts(
@@ -1260,7 +1367,12 @@ export async function routeEpisodeParts(context: {
       episode = query.get('episode')
     if (!title || !episode || title.length > 100 || episode.length > 100)
       fail(400, PARTS_REFUSALS.episode)
-    return { status: 200, body: partsCandidates(store, fresh, title!, episode!) }
+    return {
+      status: 200,
+      body: nativeVodSelected()
+        ? await nativePartsCandidates(store, fresh, title!, episode!)
+        : partsCandidates(store, fresh, title!, episode!),
+    }
   }
   if (rest.length === 1 && rest[0] === 'inspect' && method === 'POST')
     return { status: 200, body: await inspectParts(store, fresh, await parse(loose)) }
@@ -1269,7 +1381,10 @@ export async function routeEpisodeParts(context: {
   if (rest[0] === 'reviews' && rest.length === 2 && method === 'GET')
     return { status: 200, body: partsReviewState(store, fresh, rest[1]) }
   if (rest[0] === 'reviews' && rest.length === 3 && rest[2] === 'confirm' && method === 'POST')
-    return { status: 200, body: confirmParts(store, fresh, rest[1], await parse(loose)) }
+    return {
+      status: 200,
+      body: await confirmParts(store, fresh, rest[1], await parse(loose), Date.now(), true),
+    }
   if (rest[0] === 'reviews' && rest.length === 3 && rest[2] === 'cancel' && method === 'POST') {
     await parse(z.object({}).strict())
     return { status: 200, body: cancelParts(store, fresh, rest[1]) }

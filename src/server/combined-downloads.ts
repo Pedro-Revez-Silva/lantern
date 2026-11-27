@@ -60,6 +60,7 @@ import { PARTS_REGISTERED, partsMemberByFile, partsMemberFor } from './episode-p
 import { acquireMediaClaim, withMediaClaim, type MediaClaim } from './media-claims.ts'
 import { LOST_SOURCE, requireClaimed, sourceScope, type ClaimedSource } from './source-claims.ts'
 import { playbackInvolves } from './playback.ts'
+import { nativeVodSelected, recheckNativePlayback } from './vod-involvement.ts'
 import {
   SEGMENT_CONTRACT,
   claimByFile,
@@ -421,6 +422,13 @@ function unwatched(store: Store, episodeIds: string[], path: string) {
     fail(409, DOWNLOAD_REFUSALS.playing)
 }
 
+function recheckDownloadPlayback(episodeIds: string[], path: string) {
+  return recheckNativePlayback(
+    { fileIds: [downloadFileId(path)], paths: [path], episodeIds },
+    DOWNLOAD_REFUSALS.playing,
+  )
+}
+
 /** Every distinct chosen episode, exactly as named, of this title and season scope. */
 function chosen(store: Store, profile: Profile, proof: Proof, episodeIds: string[]) {
   const title = titleRow(store, profile, proof.titleId)
@@ -611,6 +619,15 @@ export async function inspectCombinedDownload(
     requireDownloadAdmin(store, profile)
     verifyLocal(store, profile, first.proof)
     unwatched(store, [], first.proof.path)
+    const beforeProbe = recheckDownloadPlayback([], first.proof.path)
+    if (beforeProbe) {
+      await beforeProbe
+      profile = fresh()
+      requireDownloadAdmin(store, profile)
+      verifyLocal(store, profile, first.proof)
+      unwatched(store, [], first.proof.path)
+      claim.check()
+    }
     const media = await inspectImportedMedia(store, first.proof.path, claim)
     profile = fresh()
     requireDownloadAdmin(store, profile)
@@ -621,6 +638,8 @@ export async function inspectCombinedDownload(
     requireDownloadAdmin(store, profile)
     verifyLocal(store, profile, first.proof)
     unwatched(store, [], first.proof.path)
+    const beforeWrite = recheckDownloadPlayback([], first.proof.path)
+    if (beforeWrite) await beforeWrite
     const rowId = id()
     const data = {
       timeline,
@@ -750,7 +769,16 @@ export async function reviewCombinedDownload(
   }
   const initial = check()
   return withMediaClaim(store, 'import', sourceScope(owned(initial.proof)), async (claim) => {
-    const state = check()
+    let state = check()
+    const beforeProbe = recheckDownloadPlayback(
+      state.target.episodes.map((e) => e.id),
+      state.proof.path,
+    )
+    if (beforeProbe) {
+      await beforeProbe
+      state = check()
+      claim.check()
+    }
     const data = JSON.parse(state.candidate.data) as CandidateData & { payloadFiles: number }
     const ranges = await reviewRanges(
       store,
@@ -760,7 +788,12 @@ export async function reviewCombinedDownload(
       state.target.episodes,
       claim,
     )
-    check()
+    state = check()
+    const beforeWrite = recheckDownloadPlayback(
+      state.target.episodes.map((e) => e.id),
+      state.proof.path,
+    )
+    if (beforeWrite) await beforeWrite
     return writeReview(store, check, proposal.evidence.trim(), data, ranges, claim)
   })
 }
@@ -956,6 +989,18 @@ export async function confirmCombinedDownload(
       throw error
     }
     if (now.digest !== pending.proof_digest) fail(409, DOWNLOAD_REFUSALS.changed)
+    if (nativeVodSelected()) {
+      const data = JSON.parse(pending.data) as ReviewData
+      try {
+        await recheckDownloadPlayback(
+          data.ranges.map((r) => r.episode.id),
+          proof.path,
+        )
+      } catch (error) {
+        if (confirmedMeanwhile()) return commit(store, fresh, reviewId, wanted, null)
+        throw error
+      }
+    }
     claim.check()
     return commit(store, fresh, reviewId, wanted, {
       claim,

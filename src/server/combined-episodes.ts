@@ -38,6 +38,11 @@ import { resolveLibraries } from './library-sources.ts'
 import { ensureFileBindingSchema } from './file-bindings.ts'
 import { wasCatalogued } from './catalogue-identities.ts'
 import { playbackInvolves, withProcessingSlot } from './playback.ts'
+import {
+  nativeVodSelected,
+  recheckNativePlayback,
+  withNativePlaybackClaim,
+} from './vod-involvement.ts'
 import { withMediaClaim, type MediaClaim } from './media-claims.ts'
 import {
   LOST_SOURCE,
@@ -925,11 +930,11 @@ function targetsUnwatched(store: Store, episodeIds: string[], path: string) {
       (t) => t.path === path || (t.episodeId != null && episodeIds.includes(t.episodeId)),
     )
   )
-    fail(
-      409,
-      'One of these episodes or this file is being played now. Try again after playback ends.',
-    )
+    fail(409, combinedPlaying)
 }
+
+const combinedPlaying =
+  'One of these episodes or this file is being played now. Try again after playback ends.'
 
 export type ReviewData = {
   titleId: string
@@ -1109,6 +1114,17 @@ export async function previewCombined(
   const scope = sourceScope(candidateSource(first.candidate, first.identity))
   return withMediaClaim(store, 'conversion', scope, async (claim) => {
     let state = check()
+    const remote = () =>
+      recheckNativePlayback(
+        { paths: [state.candidate.path], episodeIds: state.target.episodes.map((e) => e.id) },
+        combinedPlaying,
+      )
+    const beforeProbe = remote()
+    if (beforeProbe) {
+      await beforeProbe
+      state = check()
+      claim.check()
+    }
     const stored = JSON.parse(state.candidate.data || '{}').timeline as Timeline | undefined
     const timeline = stored ?? (await probeTimeline(store, state.candidate.path, claim))
     if (!stored) state = check()
@@ -1121,6 +1137,11 @@ export async function previewCombined(
       claim,
     )
     state = check()
+    const beforeWrite = remote()
+    if (beforeWrite) {
+      await beforeWrite
+      state = check()
+    }
     return writeReview(store, state, proposal, timeline, ranges, claim, now)
   })
 }
@@ -1258,8 +1279,24 @@ export function confirmCombined(
   fresh: () => Profile,
   previewId: string,
   input: unknown,
+  now?: number,
+): CombinedReceipt
+export function confirmCombined(
+  store: Store,
+  fresh: () => Profile,
+  previewId: string,
+  input: unknown,
+  now: number,
+  checkPlayback: true,
+): CombinedReceipt | Promise<CombinedReceipt>
+export function confirmCombined(
+  store: Store,
+  fresh: () => Profile,
+  previewId: string,
+  input: unknown,
   now = Date.now(),
-): CombinedReceipt {
+  checkPlayback = false,
+): CombinedReceipt | Promise<CombinedReceipt> {
   ensureSegmentSchema(store)
   if (!tokenPattern.test(previewId))
     fail(404, 'This review is unavailable. Review the ranges again.')
@@ -1281,10 +1318,10 @@ export function confirmCombined(
       now,
     )
     return row && stagedPurpose(row) === 'registration'
-      ? candidateSource(row, row as Identity)
+      ? { row, source: candidateSource(row, row as Identity) }
       : null
   })()
-  return withSourceClaimSync(store, pending, (owner) =>
+  const commit = (owner: { claim: MediaClaim; source: ClaimedSource } | null, involved = false) =>
     store.transaction(() => {
       const profile = fresh()
       requireAdmin(store, profile)
@@ -1324,6 +1361,7 @@ export function confirmCombined(
         target.episodes.map((e) => e.id),
         row.path,
       )
+      if (involved) fail(409, combinedPlaying)
       const t = data.timeline
       if (timelineDigest(t) !== data.timelineDigest)
         fail(409, 'This review does not match. Review the ranges again.')
@@ -1431,8 +1469,25 @@ export function confirmCombined(
         store.one('SELECT * FROM combined_episode_sets WHERE id=?', setId)!,
         false,
       )
-    }),
-  )
+    })
+  if (checkPlayback && pending && nativeVodSelected()) {
+    const { row, source } = pending
+    const data = JSON.parse(row.data) as ReviewData
+    return withNativePlaybackClaim(
+      store,
+      source,
+      {
+        paths: [row.path],
+        episodeIds: data.ranges.map((r) => r.episode.id),
+      },
+      combinedPlaying,
+      (owner, involved) => {
+        now = Math.max(now, Date.now())
+        return commit(owner, involved)
+      },
+    )
+  }
+  return withSourceClaimSync(store, pending?.source ?? null, commit)
 }
 
 /** Read-only registrations of one title for administrators, with current availability. */
@@ -1540,7 +1595,10 @@ export async function routeCombinedEpisodes(context: {
     }
     if (method === 'POST' && parts.length === 3 && parts[2] === 'confirm') {
       const input = await parse(combinedConfirmSchema)
-      return { status: 200, body: confirmConversion(store, fresh, parts[1], input) }
+      return {
+        status: 200,
+        body: await confirmConversion(store, fresh, parts[1], input, Date.now(), true),
+      }
     }
     if (method === 'POST' && parts.length === 3 && parts[2] === 'cancel') {
       await parse(combinedCancelSchema)
@@ -1568,7 +1626,10 @@ export async function routeCombinedEpisodes(context: {
     }
     if (parts.length === 3 && parts[0] === 'previews' && parts[2] === 'confirm') {
       const input = await parse(combinedConfirmSchema)
-      return { status: 200, body: confirmCombined(store, fresh, parts[1], input) }
+      return {
+        status: 200,
+        body: await confirmCombined(store, fresh, parts[1], input, Date.now(), true),
+      }
     }
     if (parts.length === 3 && parts[0] === 'previews' && parts[2] === 'cancel') {
       await parse(combinedCancelSchema)
