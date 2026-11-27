@@ -82,6 +82,12 @@ func helper(mode string, args []string) int {
 		slot, _ := r.Acquire(context.Background())
 		go r.Run(context.Background(), slot, Job{Program: FFprobe, Args: append(Args(helperFlag+"sleep"), InputAt(0)), Inputs: []Input{Source(input)}, Timeout: time.Hour})
 		time.Sleep(time.Hour)
+	case "grandparent":
+		r := New(Config{Programs: map[Program]string{FFprobe: args[0]}})
+		input, _ := os.Open(args[0])
+		slot, _ := r.Acquire(context.Background())
+		go r.Run(context.Background(), slot, Job{Program: FFprobe, Args: append(Args(helperFlag+"grandchild"), InputAt(0)), Inputs: []Input{Source(input)}, Timeout: time.Hour})
+		time.Sleep(time.Hour)
 	}
 	return 0
 }
@@ -653,5 +659,38 @@ func TestADirectChildDiesWhenLanterndIsKilled(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatalf("child %d survived lanternd being killed", child)
 		}
+	}
+}
+
+func TestADescendantOfAKilledLanterndIsNotGuaranteedToDie(t *testing.T) {
+	parent := exec.Command(self(t), helperFlag+"grandparent", self(t))
+	if err := parent.Start(); err != nil {
+		t.Fatal(err)
+	}
+	var child, grandchild int
+	for deadline := time.Now().Add(10 * time.Second); grandchild == 0 && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		for _, c := range childrenOf(parent.Process.Pid) {
+			if grand := childrenOf(c); len(grand) > 0 {
+				child, grandchild = c, grand[0]
+			}
+		}
+	}
+	if grandchild == 0 {
+		parent.Process.Kill()
+		t.Fatal("the job never started its descendant")
+	}
+	t.Cleanup(func() { syscall.Kill(grandchild, syscall.SIGKILL) })
+	if err := parent.Process.Signal(syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	_ = parent.Wait()
+	for deadline := time.Now().Add(5 * time.Second); present(child) && alive(child); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the direct child %d survived lanternd being killed", child)
+		}
+	}
+	time.Sleep(200 * time.Millisecond)
+	if !alive(grandchild) {
+		t.Fatal("the descendant died with lanternd; the runner now guarantees more than its tests state")
 	}
 }
