@@ -28,19 +28,15 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 		return nil, nil, err
 	}
 	deliveryHere := logDeliveryOwner(logger, env, chosen)
-	if !chosen.All && len(chosen.Groups) == 0 {
-		logger.Info("native routes are off; every request is proxied to Node", "LANTERN_NATIVE_ROUTES", cfg.NativeRoutes.String())
-		return nil, func() {}, nil
-	}
 	db, err := store.OpenWith(cfg.Database, store.Limits{WriteWait: cfg.WriteWait, WriteQueue: cfg.WriteQueue, Fairness: store.Fairness{Window: cfg.WriteWindow, BurstWrites: cfg.WriteBurst, BurstHeld: cfg.WriteBurstHeld}})
 	if err != nil {
-		logger.Warn("native routes are off: the database cannot be opened, so every request is proxied to Node", "database", cfg.Database, "error", err)
-		return nil, func() {}, nil
+		logger.Warn("native routes are off: the database cannot be opened, so unclaimed requests are proxied to Node", "database", cfg.Database, "error", err)
+		return routes.UnavailableVODSessions{}, func() {}, nil
 	}
 	if ready, reason := usable(ctx, db); !ready {
-		logger.Warn("native routes are off: "+reason+"; every request is proxied to Node", "database", db.Path())
+		logger.Warn("native routes are off: "+reason+"; unclaimed requests are proxied to Node", "database", db.Path())
 		db.Close()
-		return nil, func() {}, nil
+		return routes.UnavailableVODSessions{}, func() {}, nil
 	}
 	kernel := api.NewKernel(api.Options{
 		Store:         db,
@@ -52,10 +48,10 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 	})
 	router, disabled, err := api.NewRouter(ctx, kernel, all, chosen)
 	if err != nil {
-		logger.Warn("native routes are off: the schema cannot be checked, so every request is proxied to Node", "database", db.Path(), "error", err)
+		logger.Warn("native routes are off: the schema cannot be checked, so unclaimed requests are proxied to Node", "database", db.Path(), "error", err)
 		kernel.Close()
 		db.Close()
-		return nil, func() {}, nil
+		return routes.UnavailableVODSessions{}, func() {}, nil
 	}
 	for _, group := range disabled {
 		if group.NotReady != "" {

@@ -396,6 +396,10 @@ func (v vodRoutes) stream(r *api.Request) (api.Response, error) {
 	if err := r.Read(held); err != nil {
 		return api.Response{}, err
 	}
+	span, ok := parseRange(r.HTTP.Header.Values("Range"), src.identity.Size)
+	if !ok {
+		return invalidVODRange(src.identity.Size), nil
+	}
 	claim, err := r.Kernel().AcquireIOClaim(r.Context(), "playback", []api.ClaimResource{src.resource})
 	if err != nil {
 		return api.Response{}, err
@@ -406,31 +410,31 @@ func (v vodRoutes) stream(r *api.Request) (api.Response, error) {
 		}
 		return held(s)
 	}
-	response, err := v.serveOriginal(r, src, read, check, func() error { return r.Read(check) }, func() { claim.Release() })
-	handed = err == nil && response.Status != http.StatusRequestedRangeNotSatisfiable
+	response, err := v.serveOriginal(r, src, span, read, check, func() error { return r.Read(check) }, func() { claim.Release() })
+	handed = err == nil
 	if !handed {
 		claim.Release()
 	}
 	return response, err
 }
 
-func (v vodRoutes) serveOriginal(r *api.Request, src streamSource, read *vodRead, held func(*api.Scope) error, current func() error, release func()) (api.Response, error) {
+func invalidVODRange(size int64) api.Response {
+	return api.Response{Status: http.StatusRequestedRangeNotSatisfiable, Stream: func(w http.ResponseWriter, status int) {
+		h := w.Header()
+		h.Del("Cache-Control")
+		h.Del("Content-Type")
+		h.Del("X-Content-Type-Options")
+		h.Set("Content-Range", "bytes */"+strconv.FormatInt(size, 10))
+		h.Set("Accept-Ranges", "bytes")
+		w.WriteHeader(status)
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+	}}
+}
+
+func (v vodRoutes) serveOriginal(r *api.Request, src streamSource, span *byteRange, read *vodRead, held func(*api.Scope) error, current func() error, release func()) (api.Response, error) {
 	size := src.identity.Size
-	span, ok := parseRange(r.HTTP.Header.Values("Range"), size)
-	if !ok {
-		return api.Response{Status: http.StatusRequestedRangeNotSatisfiable, Stream: func(w http.ResponseWriter, status int) {
-			h := w.Header()
-			h.Del("Cache-Control")
-			h.Del("Content-Type")
-			h.Del("X-Content-Type-Options")
-			h.Set("Content-Range", "bytes */"+strconv.FormatInt(size, 10))
-			h.Set("Accept-Ranges", "bytes")
-			w.WriteHeader(status)
-			if flusher, ok := w.(http.Flusher); ok {
-				flusher.Flush()
-			}
-		}}, nil
-	}
 	status, length := http.StatusOK, size
 	if span != nil {
 		status, length = http.StatusPartialContent, span.end-span.start+1

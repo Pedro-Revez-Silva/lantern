@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"crypto/sha256"
 	"crypto/subtle"
 	"math"
 	"slices"
@@ -13,7 +14,7 @@ import (
 )
 
 func (m *vodManager) removeLocked(s *vodSession) {
-	delete(m.sessions, s.id)
+	delete(m.sessions, sha256.Sum256([]byte(s.id)))
 	m.draining[s.owner] = s.target
 }
 
@@ -115,17 +116,18 @@ func (v vodRoutes) publish(r *api.Request, s *vodSession, original playbackSourc
 	if m.stopping || s.owner.closed {
 		return nil, api.Fail(499, messageServerStopping)
 	}
-	if m.sessions[s.id] != nil {
+	key := sha256.Sum256([]byte(s.id))
+	if m.sessions[key] != nil {
 		return nil, api.Fail(503, messageSessionLimit)
 	}
 	m.sequence++
 	s.sequence, s.last = m.sequence, r.Now()
-	m.sessions[s.id] = s
+	m.sessions[key] = s
 	delete(m.pending, reservation)
 	s.owner.ended = func() {
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		if m.sessions[s.id] == s {
+		if m.sessions[key] == s {
 			m.removeLocked(s)
 		}
 	}
@@ -135,7 +137,7 @@ func (v vodRoutes) publish(r *api.Request, s *vodSession, original playbackSourc
 func (v vodRoutes) sessionLocked(r *api.Request) (*vodSession, error) {
 	id := r.Param("session")
 	m := v.manager
-	s := m.sessions[id]
+	s := m.sessions[sha256.Sum256([]byte(id))]
 	if s == nil || subtle.ConstantTimeCompare([]byte(s.id), []byte(id))&
 		subtle.ConstantTimeCompare([]byte(s.device), []byte(r.Device))&
 		subtle.ConstantTimeCompare([]byte(s.profile), []byte(r.Profile.ID)) != 1 {

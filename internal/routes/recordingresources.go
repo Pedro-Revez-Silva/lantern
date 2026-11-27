@@ -43,7 +43,9 @@ func errorsIsUnproven(err error) bool {
 	return errors.Is(err, api.ErrUnproven)
 }
 
-func toFixed6(x float64) string {
+func toFixed6(x float64) string { return toFixed(x, 6) }
+
+func toFixed(x float64, places int) string {
 	if math.IsNaN(x) {
 		return "NaN"
 	}
@@ -55,14 +57,14 @@ func toFixed6(x float64) string {
 		sign, x = "-", -x
 	}
 	exact := new(big.Rat).SetFloat64(x)
-	exact.Mul(exact, big.NewRat(1000000, 1))
+	exact.Mul(exact, big.NewRat(int64(math.Pow10(places)), 1))
 	exact.Add(exact, big.NewRat(1, 2))
 	n := new(big.Int).Quo(exact.Num(), exact.Denom())
 	digits := n.String()
-	for len(digits) < 7 {
+	for len(digits) <= places {
 		digits = "0" + digits
 	}
-	return sign + digits[:len(digits)-6] + "." + digits[len(digits)-6:]
+	return sign + digits[:len(digits)-places] + "." + digits[len(digits)-places:]
 }
 
 func jsReplaceTemplate(template string, match []string) string {

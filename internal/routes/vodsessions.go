@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -24,7 +25,6 @@ const (
 	ownershipProtocol        = 1
 	deviceSessionLimit       = 4
 	serverSessionLimit       = 256
-	messageSessionGone       = "This playback session is no longer available. Reopen the player."
 	messageReopenProfile     = "The active profile changed. Reopen playback."
 	messageSourceReopen      = "The source changed. Reopen playback."
 	messageWrongItem         = "This version is not available for this title or episode."
@@ -42,9 +42,7 @@ const (
 	messageAlreadyChecked    = "This playback was already checked against this device. Reopen playback."
 	messageCheckMismatch     = "The device check does not match this playback’s qualities. Reopen playback."
 	messageNoDecodableLevels = "This device reported it cannot decode any Auto quality for this title. Nothing was opened."
-	messageCaptionTrack      = "Choose a caption track in this file."
 	messageBurnInAuto        = "Burned-in captions need Auto. Choose Auto or turn captions off."
-	messageBurnInMode        = "Choose All captions or Forced captions only."
 	messageBurnInModeTrack   = "Choose a burned-in caption track before choosing which of its captions to show."
 	pgsRenderer              = "pgs-burn-v2"
 	segmentContract          = 1
@@ -68,14 +66,12 @@ type vodSession struct {
 	id          string
 	device      string
 	profile     string
-	accountID   string
 	fileID      string
 	path        string
 	fingerprint string
 	binding     string
 	audio       *int
 	video       int
-	metadata    any
 	clock       *vod.Clock
 	mode        string
 	last        int64
@@ -197,7 +193,7 @@ type vodManager struct {
 	mu       sync.Mutex
 	starts   sync.WaitGroup
 	key      []byte
-	sessions map[string]*vodSession
+	sessions map[[sha256.Size]byte]*vodSession
 	pending  map[uint64]playbackTarget
 	draining map[*vodOwner]playbackTarget
 	stopping bool
@@ -207,7 +203,7 @@ type vodManager struct {
 func newVodManager() *vodManager {
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
-	return &vodManager{key: key, sessions: map[string]*vodSession{}, pending: map[uint64]playbackTarget{}, draining: map[*vodOwner]playbackTarget{}}
+	return &vodManager{key: key, sessions: map[[sha256.Size]byte]*vodSession{}, pending: map[uint64]playbackTarget{}, draining: map[*vodOwner]playbackTarget{}}
 }
 
 func fingerprintOf(path string, info syscall.Stat_t) string {
@@ -429,10 +425,14 @@ func (v vodRoutes) startPlayback(r *api.Request, input startInput) (*jsjson.Obje
 		delete(m.pending, reservation)
 		m.mu.Unlock()
 	}()
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	stop := context.AfterFunc(v.life, cancel)
+	defer stop()
 	ref := original.ref()
 	resources := []api.ClaimResource{ref.scope()}
 	owner, err := v.ownership.openClaim(resources, func() (*api.Claim, error) {
-		return r.AcquireClaim(r.Context(), "playback", resources, func(scope *api.Scope) error {
+		return r.AcquireClaim(ctx, "playback", resources, func(scope *api.Scope) error {
 			return v.checkSessionRows(scope, ref, original.target)
 		})
 	})
@@ -466,12 +466,17 @@ func (v vodRoutes) openSession(r *api.Request, input startInput, original playba
 		return nil, err
 	}
 	rawStreams, _ := vod.Field(metadata, "streams")
-	streams, _ := rawStreams.([]any)
+	streams, ok := rawStreams.([]any)
+	if !ok && vod.Truthy(rawStreams) {
+		return nil, api.Fail(500, api.MessageInternal)
+	}
 	var video any
 	for _, s := range streams {
-		if vod.JSEqual(vod.Optional(s, "codec_type"), "video") && !vod.Truthy(vod.Optional(vod.Optional(s, "disposition"), "attached_pic")) {
+		if s == nil {
+			return nil, api.Fail(500, api.MessageInternal)
+		}
+		if video == nil && vod.JSEqual(vod.Optional(s, "codec_type"), "video") && !vod.Truthy(vod.Optional(vod.Optional(s, "disposition"), "attached_pic")) {
 			video = s
-			break
 		}
 	}
 	if video == nil {
@@ -519,6 +524,9 @@ func (v vodRoutes) openSession(r *api.Request, input startInput, original playba
 		if preferences, err = jsjson.Parse(text); err != nil {
 			return err
 		}
+		if preferences == nil {
+			return api.Fail(500, api.MessageInternal)
+		}
 		details, err := firstRow(s, "SELECT details FROM title_metadata WHERE title_id=?", original.file["title_id"].JS())
 		if err != nil {
 			return err
@@ -528,6 +536,9 @@ func (v vodRoutes) openSession(r *api.Request, input startInput, original playba
 			parsed, err := jsjson.Parse(raw)
 			if err != nil {
 				return err
+			}
+			if parsed == nil {
+				return api.Fail(500, api.MessageInternal)
 			}
 			originalLanguage = vod.Optional(parsed, "originalLanguage")
 		}
@@ -702,7 +713,7 @@ func (v vodRoutes) openSession(r *api.Request, input startInput, original playba
 		audioIndex = &index
 	}
 	dto.capabilities = v.capabilities(mode, r.Profile.ID, input, original, vod.Optional(video, "index"), chosen, encoder, frameRate, levels)
-	session := &vodSession{id: sessionID, device: r.Device, profile: r.Profile.ID, accountID: r.Profile.AccountID, fileID: input.fileID, path: original.path, fingerprint: original.fingerprint, binding: original.binding, audio: audioIndex, video: videoIndex, metadata: metadata, clock: clock, mode: mode, target: original.target, encoder: encoder, offered: append([]vod.PlaybackLevel{}, levels...), owner: owner, src: ref, dto: dto, transport: vod.Transport(format), formatStart: formatStart}
+	session := &vodSession{id: sessionID, device: r.Device, profile: r.Profile.ID, fileID: input.fileID, path: original.path, fingerprint: original.fingerprint, binding: original.binding, audio: audioIndex, video: videoIndex, clock: clock, mode: mode, target: original.target, encoder: encoder, offered: append([]vod.PlaybackLevel{}, levels...), owner: owner, src: ref, dto: dto, transport: vod.Transport(format), formatStart: formatStart}
 	return v.publish(r, session, original, reservation)
 }
 

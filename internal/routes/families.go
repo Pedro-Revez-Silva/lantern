@@ -32,6 +32,10 @@ func (f *rateFamily) countDevice(before func(*api.Request) error) *api.Count {
 	return &api.Count{Key: func(r *api.Request) string { return f.Bucket + r.Device }, Limit: f.Limit, Before: before}
 }
 
+func (f *rateFamily) countWhen(applies func(*api.Request) bool) *api.Count {
+	return &api.Count{Key: func(r *api.Request) string { return f.Bucket + r.Device }, Limit: f.Limit, When: applies}
+}
+
 var pairingFamily = rateFamily{Bucket: "tv-pairing", Limit: 10, Group: "tv-pairing", Members: []familyMember{
 	{Node: "http.ts: if (path === 'tv-pairing' && method === 'POST') {", Routes: []string{"POST tv-pairing"}},
 }}

@@ -154,8 +154,8 @@ func masterPlaylist(r *api.Request, s *vodSession) (api.Response, error) {
 			bitrate += float64(vod.AutoAudio.Bitrate)
 			codecs += "," + vod.AutoAudio.Codec
 		}
-		fmt.Fprintf(&text, "#EXT-X-STREAM-INF:BANDWIDTH=%s,AVERAGE-BANDWIDTH=%s,RESOLUTION=%sx%s,FRAME-RATE=%.3f,CODECS=\"%s\"\nlevel/%s.m3u8?profile=%s\n",
-			jsjson.FormatNumber(facts.Bandwidth), jsjson.FormatNumber(bitrate), jsjson.FormatNumber(level.Width), jsjson.FormatNumber(level.VideoHeight), s.dto.frameRate, codecs, level.ID, mustEncode(s.profile))
+		fmt.Fprintf(&text, "#EXT-X-STREAM-INF:BANDWIDTH=%s,AVERAGE-BANDWIDTH=%s,RESOLUTION=%sx%s,FRAME-RATE=%s,CODECS=\"%s\"\nlevel/%s.m3u8?profile=%s\n",
+			jsjson.FormatNumber(facts.Bandwidth), jsjson.FormatNumber(bitrate), jsjson.FormatNumber(level.Width), jsjson.FormatNumber(level.VideoHeight), toFixed(s.dto.frameRate, 3), codecs, level.ID, mustEncode(s.profile))
 	}
 	if count == 0 {
 		return api.Response{}, api.Fail(400, "The quality cap excludes all variants.")
@@ -188,7 +188,7 @@ func mediaPlaylist(s *vodSession, id string) (api.Response, error) {
 		if err != nil {
 			return api.Response{}, vodProcessError(err)
 		}
-		fmt.Fprintf(&text, "#EXTINF:%.6f,\n../segment/%s/%d.ts?profile=%s\n", chunk.Duration, id, i, profile)
+		fmt.Fprintf(&text, "#EXTINF:%s,\n../segment/%s/%d.ts?profile=%s\n", toFixed6(chunk.Duration), id, i, profile)
 	}
 	text.WriteString("#EXT-X-ENDLIST\n")
 	return playlistResponse(text.String()), nil
@@ -227,7 +227,11 @@ func (v vodRoutes) original(r *api.Request, s *vodSession, read *vodRead) (api.R
 	if err := v.currentResource(r, read); err != nil {
 		return api.Response{}, err
 	}
-	return v.serveOriginal(r, source, read, func(scope *api.Scope) error {
+	span, ok := parseRange(r.HTTP.Header.Values("Range"), source.identity.Size)
+	if !ok {
+		return invalidVODRange(source.identity.Size), nil
+	}
+	return v.serveOriginal(r, source, span, read, func(scope *api.Scope) error {
 		if err := s.owner.claim.Check(scope); err != nil {
 			return err
 		}

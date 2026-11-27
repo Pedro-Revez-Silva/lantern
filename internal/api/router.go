@@ -48,6 +48,7 @@ type Route struct {
 }
 
 type Count struct {
+	When   func(*Request) bool
 	Key    func(*Request) string
 	Limit  int
 	Before func(*Request) error
@@ -305,7 +306,7 @@ func (rt *Router) Waiting() []string {
 func (rt *Router) Claim(r *http.Request) (http.Handler, bool) {
 	pathname := nodepath.Pathname(r)
 	path, ok := nodepath.APIPath(pathname)
-	apiPath := ok && nodepath.Decodable(pathname)
+	decodable := ok && nodepath.Decodable(pathname)
 	for _, route := range rt.routes {
 		if route.claimOpen != nil {
 			if !route.matchPath(r) {
@@ -316,7 +317,7 @@ func (rt *Router) Claim(r *http.Request) (http.Handler, bool) {
 			}
 			return route.claimOpen(&Request{HTTP: r, kernel: rt.kernel})
 		}
-		if !apiPath {
+		if !ok || (!decodable && route.gate != nil) {
 			continue
 		}
 		if (route.method != "*" && route.method != r.Method) || slices.Contains(route.except, path) || (route.where != nil && !route.where(path)) {
@@ -325,6 +326,15 @@ func (rt *Router) Claim(r *http.Request) (http.Handler, bool) {
 		params, matched := match(route.segments, strings.Split(path, "/"))
 		if !matched {
 			continue
+		}
+		if !decodable {
+			return http.HandlerFunc(invalidNodeURL), true
+		}
+		if route.gate == nil && r.Method == http.MethodOptions {
+			return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				corsHeaders(w.Header(), true)
+				w.WriteHeader(http.StatusNoContent)
+			}), true
 		}
 		if route.count != nil {
 			return rt.kernel.counted(r, route.access, params, route.count)
@@ -394,4 +404,13 @@ func match(pattern, path []string) (map[string]string, bool) {
 		}
 	}
 	return params, len(path) == len(pattern)
+}
+
+func invalidNodeURL(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=UTF-8")
+	w.Header().Set("Content-Length", "11")
+	w.WriteHeader(http.StatusBadRequest)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write([]byte("Invalid URL"))
+	}
 }

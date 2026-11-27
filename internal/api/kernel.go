@@ -245,6 +245,9 @@ func (k *Kernel) counted(r *http.Request, access Access, params map[string]strin
 	if err != nil {
 		return k.refuse(err), true
 	}
+	if count.When != nil && !count.When(request) {
+		return nil, false
+	}
 	if count.Before != nil {
 		if err := count.Before(request); err != nil {
 			return k.refuse(err), true

@@ -8,6 +8,7 @@ import (
 
 	"lantern/internal/api"
 	"lantern/internal/jsjson"
+	"lantern/internal/nodepath"
 	"lantern/internal/store"
 	"lantern/internal/vod"
 )
@@ -31,6 +32,40 @@ func nativeVODSessionPath(path string) bool {
 	return match != nil && nativeVODSessionID(match[1])
 }
 
+func nodeVODSessionRoute(resources ...string) func(string) bool {
+	return func(path string) bool {
+		match := vodSessionPath.FindStringSubmatch(path)
+		if match == nil || nativeVODSessionID(match[1]) {
+			return false
+		}
+		_, rest, _ := strings.Cut(strings.TrimPrefix(path, "playback/"), "/")
+		for _, resource := range resources {
+			if rest == resource {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+type UnavailableVODSessions struct{}
+
+func (UnavailableVODSessions) Claim(request *http.Request) (http.Handler, bool) {
+	path, ok := nodepath.APIPath(nodepath.Pathname(request))
+	if !ok || !nativeVODSessionPath(path) {
+		return nil, false
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		if r.Method != http.MethodHead {
+			_, _ = w.Write([]byte(`{"error":"Lantern could not complete this request."}`))
+		}
+	}), true
+}
+
 func (v vodRoutes) sessionRoutes() []api.Route {
 	withheld := v.media.NodeRelative()
 	metricsTable := store.Table{Name: "playback_metrics", Columns: []string{"session_id", "profile_id", "title_id", "file_id", "mode", "first_frame_ms", "stalls", "bandwidth", "buffer_seconds", "quality", "dropped_frames", "position", "updated_at"}}
@@ -43,7 +78,11 @@ func (v vodRoutes) sessionRoutes() []api.Route {
 		{Group: "vod", Method: http.MethodPost, Path: "playback", NotReady: vodNotReady, Withheld: withheld, Tables: startTables, Inspect: v.inspectStart, Handle: v.start},
 		{Group: "vod", Method: http.MethodGet, Path: "playback/metrics", NotReady: vodNotReady, Withheld: withheld, Handle: v.recentMetrics},
 		{Group: "vod", Method: http.MethodGet, Path: "playback/status", NotReady: vodNotReady, Withheld: withheld, Handle: v.status},
-		{Group: "vod", Method: http.MethodPost, Path: "media-versions/*", Where: func(path string) bool { return strings.HasSuffix(path, "/playback") }, NotReady: vodNotReady, Count: playbackFamily.count(func(r *api.Request) string { return r.Device })},
+		{Group: "vod", Method: http.MethodPost, Path: "media-versions/*", Where: func(path string) bool { return strings.HasSuffix(path, "/playback") }, NotReady: vodNotReady, Count: playbackFamily.countDevice(nil)},
+		{Group: "vod", Method: http.MethodPost, Path: "playback/:session/...resource", Where: nodeVODSessionRoute("capabilities"), Count: capabilitiesFamily.countDevice(nil)},
+		{Group: "vod", Method: http.MethodPost, Path: "playback/:session/...resource", Where: nodeVODSessionRoute("ownership", "heartbeat"), Count: ownershipFamily.countWhen(func(r *api.Request) bool {
+			return strings.Trim(r.HTTP.URL.RawQuery, "&") == ""
+		})},
 		{Group: "vod", Method: http.MethodPost, Path: "playback/:session/ownership", Always: true, Where: nativeVODSessionPath, Handle: v.confirm},
 		{Group: "vod", Method: http.MethodPost, Path: "playback/:session/heartbeat", Always: true, Where: nativeVODSessionPath, Handle: v.heartbeat},
 		{Group: "vod", Method: http.MethodPost, Path: "playback/:session/capabilities", Always: true, Where: nativeVODSessionPath, Handle: v.capabilityEvidence},
