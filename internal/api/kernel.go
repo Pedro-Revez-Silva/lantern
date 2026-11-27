@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"sync"
 	"time"
 
 	"lantern/internal/jsjson"
@@ -38,6 +39,24 @@ type Kernel struct {
 	limits                  *RateLimiter
 	hasher                  *hasher
 	secureCookies           bool
+	closing                 sync.Mutex
+	closers                 []func()
+}
+
+func (k *Kernel) OnClose(close func()) {
+	k.closing.Lock()
+	defer k.closing.Unlock()
+	k.closers = append(k.closers, close)
+}
+
+func (k *Kernel) Close() {
+	k.closing.Lock()
+	closers := k.closers
+	k.closers = nil
+	k.closing.Unlock()
+	for _, close := range closers {
+		close()
+	}
 }
 
 func NewKernel(options Options) *Kernel {

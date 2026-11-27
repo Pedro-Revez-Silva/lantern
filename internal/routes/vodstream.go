@@ -12,11 +12,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 
 	"lantern/internal/api"
 	"lantern/internal/jsstring"
 	"lantern/internal/media"
+	"lantern/internal/mediaproc"
+	"lantern/internal/nodeenv"
 	"lantern/internal/store"
 )
 
@@ -50,6 +53,42 @@ var (
 type vodRoutes struct {
 	media     media.Options
 	ownership *vodOwnership
+	*vodRuntime
+}
+
+type vodRuntime struct {
+	once     sync.Once
+	playback nodeenv.Playback
+	media    media.Options
+	runner   *mediaproc.Runner
+	cache    *playbackCache
+	probes   *vodProbes
+}
+
+func playbackSlotLimit(configured string) int {
+	n := api.Number(configured)
+	if n == 0 || math.IsNaN(n) {
+		return mediaproc.DefaultSlots
+	}
+	return int(math.Max(1, math.Min(4, math.Floor(n))))
+}
+
+func playbackCacheBytes(configured string) int64 {
+	n := api.Number(configured)
+	if n > 0 {
+		return int64(n * 1048576)
+	}
+	return 0
+}
+
+func (v *vodRuntime) start(kernel *api.Kernel) {
+	v.once.Do(func() {
+		v.runner = mediaproc.New(mediaproc.Config{Slots: playbackSlotLimit(v.playback.Concurrency)})
+		v.cache = newPlaybackCache(v.media, playbackCacheBytes(v.playback.CacheMB), v.runner)
+		v.cache.attach(kernel)
+		v.probes = newVodProbes()
+		kernel.OnClose(v.runner.Close)
+	})
 }
 
 type streamSource struct {
@@ -299,6 +338,7 @@ func (v vodRoutes) openBody(r *api.Request, target string, identity syscall.Stat
 
 func (v vodRoutes) stream(r *api.Request) (api.Response, error) {
 	v.ownership.start(r.Kernel())
+	v.vodRuntime.start(r.Kernel())
 	head := r.HTTP.Method == http.MethodHead
 	var src streamSource
 	if err := r.Read(func(s *api.Scope) error {
@@ -598,7 +638,7 @@ func nodeExtname(path string) string {
 }
 
 func vodGroup(env mediaEnv) []api.Route {
-	v := vodRoutes{media: env.media, ownership: newVodOwnership()}
+	v := vodRoutes{media: env.media, ownership: newVodOwnership(), vodRuntime: &vodRuntime{playback: env.playback, media: env.media}}
 	withheld := env.media.NodeRelative()
 	var routes []api.Route
 	for _, method := range []string{http.MethodGet, http.MethodHead} {
@@ -609,5 +649,6 @@ func vodGroup(env mediaEnv) []api.Route {
 }
 
 type mediaEnv struct {
-	media media.Options
+	media    media.Options
+	playback nodeenv.Playback
 }

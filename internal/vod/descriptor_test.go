@@ -1,0 +1,132 @@
+package vod
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"lantern/internal/mediaproc"
+)
+
+func fixture(t *testing.T, name string, args ...string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	command := exec.Command("ffmpeg", append(append([]string{"-v", "error", "-y"}, args...), path)...)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("fixture %s: %v %s", name, err, output)
+	}
+	return path
+}
+
+func runThrough(t *testing.T, r *mediaproc.Runner, program mediaproc.Program, args []string, inputs []*os.File, whitelisted bool) string {
+	t.Helper()
+	slot, err := r.Acquire(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer slot.Release()
+	out, err := r.Run(context.Background(), slot, mediaproc.Job{Program: program, Args: args, Inputs: inputs, Whitelisted: whitelisted, Timeout: time.Minute, MaxOutput: 50_000_000})
+	if err != nil {
+		t.Fatalf("%s %q: %v", program, args, err)
+	}
+	return out
+}
+
+func TestEveryFamilyWorksThroughTheSourceDescriptor(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Fatal("ffmpeg is required: lanternd runs it for VOD playback")
+	}
+	r := mediaproc.New(mediaproc.Config{Slots: 2})
+	defer r.Close()
+	srt := filepath.Join(t.TempDir(), "caption.srt")
+	os.WriteFile(srt, []byte("1\n00:00:01,000 --> 00:00:02,000\nhello\n"), 0o600)
+	movie := fixture(t, "movie.mkv", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=24:d=8", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=10.5", "-i", srt,
+		"-map", "0:v", "-map", "1:a", "-map", "2:s", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-c:s", "srt")
+	transport := fixture(t, "movie.ts", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=25:d=10", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=10", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-f", "mpegts")
+	open := func(path string) *os.File {
+		file, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { file.Close() })
+		return file
+	}
+	source := open(movie)
+	metadataJSON := runThrough(t, r, mediaproc.FFprobe, append(MetadataArgs(), SourceInput), []*os.File{source}, false)
+	metadata, err := ParseJSON([]byte(metadataJSON))
+	if err != nil || !strings.Contains(metadataJSON, `"codec_type": "subtitle"`) {
+		t.Fatalf("metadata through the descriptor: %v %.200s", err, metadataJSON)
+	}
+	streams, _ := arrayOf(metadata, "streams")
+	video := streams[0]
+	clock, err := VideoClock(metadata, video, true, func(args []string) ([]byte, error) {
+		return []byte(runThrough(t, r, mediaproc.FFprobe, append(args, SourceInput), []*os.File{source}, false)), nil
+	})
+	if err != nil || clock.LastFrame == nil {
+		t.Fatalf("clock with a verified final picture through the descriptor: %+v %v", clock, err)
+	}
+	duration := (clock.End - clock.Phase) / ClockRate
+	audio := 1
+	for index := range 2 {
+		work, err := SegmentArgs(Segment{Clock: &clock, FrameRate: 24, Duration: duration, Index: index, Video: 0, Audio: &audio, Level: Level{Width: 160, VideoHeight: 90, Height: 90, Bitrate: 200000}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if index == 1 && !work.SeparateAudio {
+			t.Fatal("the second segment is not the two-input held tail")
+		}
+		out := runThrough(t, r, mediaproc.FFmpeg, RenderArgs(work.Args), []*os.File{source}, false)
+		if len(out) < 1000 || out[0] != 0x47 {
+			t.Fatalf("segment %d through the descriptor: %d bytes", index, len(out))
+		}
+	}
+	ts := open(transport)
+	tsMetadata, _ := ParseJSON([]byte(runThrough(t, r, mediaproc.FFprobe, append(MetadataArgs(), SourceInput), []*os.File{ts}, false)))
+	tsStreams, _ := arrayOf(tsMetadata, "streams")
+	tsClock, err := VideoClock(tsMetadata, tsStreams[0], false, func(args []string) ([]byte, error) {
+		return []byte(runThrough(t, r, mediaproc.FFprobe, append(args, SourceInput), []*os.File{ts}, false)), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	formatStart, _ := ClockSeconds(optional(optional(tsMetadata, "format"), "start_time"))
+	work, err := SegmentArgs(Segment{Clock: &tsClock, Transport: true, FormatStart: formatStart, FrameRate: 25, Duration: (tsClock.End - tsClock.Phase) / ClockRate, Index: 1, Video: 0, Audio: &audio, Level: Level{Width: 160, VideoHeight: 90, Height: 90, Bitrate: 200000}})
+	if err != nil || !work.Transport {
+		t.Fatalf("transport plan: %+v %v", work, err)
+	}
+	partial, err := os.CreateTemp(t.TempDir(), "part-*.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	segment := runThrough(t, r, mediaproc.FFmpeg, RenderArgs(work.Args), []*os.File{ts}, false)
+	partial.WriteString(segment)
+	partial.Close()
+	written := open(partial.Name())
+	frames := runThrough(t, r, mediaproc.FFprobe, append(TransportVerifyArgs(), SourceInput), []*os.File{written}, false)
+	if err := CheckTransportFrames([]byte(frames), tsClock, 25, work.Start, work.Length); err != nil {
+		t.Fatalf("the transport cut verified through the partial's descriptor: %v", err)
+	}
+	subtitle, err := SubtitleArgs(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if vtt := runThrough(t, r, mediaproc.FFmpeg, RenderArgs(subtitle), []*os.File{source}, false); !strings.Contains(vtt, "WEBVTT") || !strings.Contains(vtt, "hello") {
+		t.Fatalf("subtitle extraction through the descriptor: %q", vtt)
+	}
+	copyArgs := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "file,pipe", "-i", SourceInput, "-map", "0:2", "-c", "copy", "-avoid_negative_ts", "disabled", "-f", "matroska", "pipe:1"}
+	if extracted := runThrough(t, r, mediaproc.FFmpeg, copyArgs, []*os.File{source}, false); len(extracted) < 100 {
+		t.Fatalf("caption stream copy through the descriptor: %d bytes", len(extracted))
+	}
+	seek, _ := RemuxSeekArgs(3)
+	if packets := runThrough(t, r, mediaproc.FFprobe, append(seek, SourceInput), []*os.File{source}, false); !strings.Contains(packets, "pts_time") {
+		t.Fatalf("remux keyframe seek through the descriptor: %.200s", packets)
+	}
+	remux, _ := RemuxArgs(2, 0, &audio)
+	if mp4 := runThrough(t, r, mediaproc.FFmpeg, remux, []*os.File{source}, true); !strings.Contains(mp4[:64], "ftyp") {
+		t.Fatalf("remux through the descriptor: %q", mp4[:min(64, len(mp4))])
+	}
+}

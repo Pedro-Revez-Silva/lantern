@@ -1,0 +1,225 @@
+package routes
+
+import (
+	"context"
+	"errors"
+	"os"
+	"sync"
+	"syscall"
+	"time"
+
+	"lantern/internal/api"
+	"lantern/internal/media"
+	"lantern/internal/mediaproc"
+	"lantern/internal/store"
+	"lantern/internal/vod"
+)
+
+const (
+	messageSourceChanged = "The source file changed. Reopen the player."
+	sharedProbeLimit     = 128
+	probeTimeout         = 15 * time.Second
+	probeOutput          = 2_000_000
+)
+
+type sourceRef struct {
+	fileID    string
+	libraryID string
+	rowPath   string
+	path      string
+	identity  syscall.Stat_t
+}
+
+func (ref sourceRef) scope() api.ClaimResource {
+	return api.FileScope(ref.fileID, ref.libraryID, uint64(ref.identity.Dev), ref.identity.Ino)
+}
+
+func mapped(err error) error {
+	var process *mediaproc.Failure
+	if errors.As(err, &process) {
+		return api.Fail(process.Status, process.Message)
+	}
+	var decided *vod.Failure
+	if errors.As(err, &decided) && decided.Status != 500 {
+		return api.Fail(decided.Status, decided.Message)
+	}
+	return err
+}
+
+func sameLibrary(value store.Value, library string) bool {
+	if value.IsNull() {
+		return library == ""
+	}
+	text, ok := value.Text()
+	return ok && library != "" && text == library
+}
+
+func (v vodRoutes) verifySource(q media.DB, ref sourceRef) error {
+	file, err := firstRow(q, "SELECT path,library_id FROM files WHERE id=? AND present=1", ref.fileID)
+	if err != nil {
+		return err
+	}
+	if file == nil || !jsEqual(file["path"], ref.rowPath) || !sameLibrary(file["library_id"], ref.libraryID) {
+		return api.Fail(409, messageSourceChanged)
+	}
+	resolver := media.NewResolver(v.media, q)
+	path, err := resolver.MediaPath(ref.rowPath)
+	if err != nil || path != ref.path {
+		return api.Fail(409, messageSourceChanged)
+	}
+	now, err := statPath(ref.path)
+	if err != nil || !sameReadIdentity(ref.identity, now) {
+		return api.Fail(409, messageSourceChanged)
+	}
+	allowed, err := resolver.WholeFileAllowed(ref.fileID, ref.path)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return api.Fail(409, messageSourceChanged)
+	}
+	return nil
+}
+
+func (v vodRoutes) openSource(kernel *api.Kernel, ref sourceRef) (*os.File, error) {
+	var file *os.File
+	err := kernel.BackgroundRead(context.Background(), func(b *api.Background) error {
+		opened, err := media.OpenForServing(v.media, b, media.LibraryFile(ref.rowPath))
+		if err != nil {
+			return api.Fail(409, messageSourceChanged)
+		}
+		file = opened
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	var info syscall.Stat_t
+	if err := syscall.Fstat(int(file.Fd()), &info); err != nil || !sameReadIdentity(ref.identity, info) {
+		file.Close()
+		return nil, api.Fail(409, messageSourceChanged)
+	}
+	return file, nil
+}
+
+func (v vodRoutes) metadataProcess(kernel *api.Kernel, ref sourceRef, args []string, maximum int) ([]byte, error) {
+	claim, err := kernel.AcquireClaim(context.Background(), "cache", []api.ClaimResource{ref.scope()})
+	if err != nil {
+		return nil, err
+	}
+	defer claim.Release()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		select {
+		case <-claim.Done():
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	slot, err := v.runner.Acquire(ctx)
+	if err != nil {
+		return nil, mapped(err)
+	}
+	defer slot.Release()
+	if err := kernel.BackgroundRead(context.Background(), func(b *api.Background) error {
+		if err := claim.CheckBackground(b); err != nil {
+			return err
+		}
+		return v.verifySource(b, ref)
+	}); err != nil {
+		return nil, err
+	}
+	file, err := v.openSource(kernel, ref)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	output, err := v.runner.Run(ctx, slot, mediaproc.Job{Program: mediaproc.FFprobe, Args: append(append([]string{}, args...), vod.SourceInput), Inputs: []*os.File{file}, Timeout: probeTimeout, MaxOutput: maximum})
+	if err != nil {
+		return nil, mapped(err)
+	}
+	return []byte(output), nil
+}
+
+type shared[T any] struct {
+	done  chan struct{}
+	value T
+	err   error
+}
+
+type sharedResults[T any] struct {
+	mu      sync.Mutex
+	order   []string
+	results map[string]*shared[T]
+}
+
+func newSharedResults[T any]() *sharedResults[T] {
+	return &sharedResults[T]{results: map[string]*shared[T]{}}
+}
+
+func (s *sharedResults[T]) get(key string, compute func() (T, error)) (T, error) {
+	s.mu.Lock()
+	result := s.results[key]
+	if result == nil {
+		if len(s.order) >= sharedProbeLimit {
+			delete(s.results, s.order[0])
+			s.order = s.order[1:]
+		}
+		result = &shared[T]{done: make(chan struct{})}
+		s.results[key] = result
+		s.order = append(s.order, key)
+		go func() {
+			result.value, result.err = compute()
+			if result.err != nil {
+				s.mu.Lock()
+				if s.results[key] == result {
+					delete(s.results, key)
+					for i, ordered := range s.order {
+						if ordered == key {
+							s.order = append(s.order[:i], s.order[i+1:]...)
+							break
+						}
+					}
+				}
+				s.mu.Unlock()
+			}
+			close(result.done)
+		}()
+	}
+	s.mu.Unlock()
+	<-result.done
+	return result.value, result.err
+}
+
+type vodProbes struct {
+	metadata *sharedResults[any]
+	clocks   *sharedResults[vod.Clock]
+}
+
+func newVodProbes() *vodProbes {
+	return &vodProbes{metadata: newSharedResults[any](), clocks: newSharedResults[vod.Clock]()}
+}
+
+func (v vodRoutes) probe(kernel *api.Kernel, ref sourceRef, key string) (any, error) {
+	return v.probes.metadata.get(key, func() (any, error) {
+		output, err := v.metadataProcess(kernel, ref, vod.MetadataArgs(), probeOutput)
+		if err != nil {
+			return nil, err
+		}
+		return vod.ParseJSON(output)
+	})
+}
+
+func (v vodRoutes) videoClock(kernel *api.Kernel, ref sourceRef, key string, metadata, video any, verifyTail bool) (vod.Clock, error) {
+	clockKey := key
+	if verifyTail {
+		clockKey += "|" + vod.TailVersion
+	}
+	return v.probes.clocks.get(clockKey, func() (vod.Clock, error) {
+		clock, err := vod.VideoClock(metadata, video, verifyTail, func(args []string) ([]byte, error) {
+			return v.metadataProcess(kernel, ref, args, probeOutput)
+		})
+		return clock, mapped(err)
+	})
+}

@@ -81,7 +81,7 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 	}
 	version, _ := db.SQLiteVersion(ctx)
 	logger.Info("native routes", "groups", strings.Join(router.Enabled(), ","), "waiting", strings.Join(router.Waiting(), ","), "available", strings.Join(api.Groups(all), ","), "LANTERN_NATIVE_ROUTES", cfg.NativeRoutes.String(), "database", db.Path(), "sqlite", version, "demo", cfg.Demo, "write_wait", cfg.WriteWait, "write_queue", cfg.WriteQueue)
-	return router, func() { stopDelivery(); db.Close() }, nil
+	return router, func() { stopDelivery(); kernel.Close(); db.Close() }, nil
 }
 
 func logDeliveryOwner(logger *slog.Logger, env nodeenv.Options, chosen api.Selection) bool {
