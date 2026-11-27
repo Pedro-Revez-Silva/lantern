@@ -150,3 +150,24 @@ func TestToUpperKeepsLoneSurrogatesAsNodeDoes(t *testing.T) {
 		}
 	}
 }
+
+func TestEveryDeferredCharactersKeyStillNeedsADeferredCharacter(t *testing.T) {
+	var data struct {
+		CodePoints []codePoint `json:"codePoints"`
+	}
+	load(t, "testdata/node-codepoints.json", &data)
+	checked := 0
+	for _, c := range data.CodePoints {
+		if !c.Deferred {
+			continue
+		}
+		checked++
+		key := textOr(c.Key, string(c.CP))
+		if !Deferred(key) {
+			t.Errorf("U+%04X: Node's key %q has no deferred character, so a native spelling could reach the account a handed-over spelling counts in Node", c.CP, key)
+		}
+	}
+	if checked < 50 {
+		t.Fatalf("only %d deferred code points checked", checked)
+	}
+}
