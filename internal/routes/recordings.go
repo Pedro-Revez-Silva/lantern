@@ -402,9 +402,12 @@ func canManageRecording(q recordingQueries, p api.Profile, r media.Row) (bool, e
 }
 
 func recordingMediaState(q recordingQueries, recording any) (string, error) {
-	table, err := firstRow(q, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='dvr_recording_media'")
-	if err != nil || table == nil {
+	schema, err := firstRow(q, "SELECT type FROM sqlite_master WHERE name='dvr_recording_media'")
+	if err != nil || schema == nil {
 		return "available", err
+	}
+	if kind, _ := schema["type"].Text(); kind != "table" {
+		return "", errMediaState
 	}
 	rows, err := scanRows(q, "SELECT state FROM dvr_recording_media WHERE recording_id=? LIMIT 2", recording)
 	if err != nil {

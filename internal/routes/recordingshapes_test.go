@@ -101,3 +101,13 @@ func TestATrackWithAnUnprovableStartGoesToNodeUnlessItsViewerIsGos(t *testing.T)
 		t.Fatalf("an asset beside the unprovable track: %d", status)
 	}
 }
+
+func TestARecordingMediaSchemaObjectThatIsNotATableFailsAsNodeDoes(t *testing.T) {
+	f := recordingFixture(t)
+	storetest.Exec(t, f.raw, "DROP TABLE IF EXISTS dvr_recording_media")
+	storetest.Exec(t, f.raw, "CREATE VIEW dvr_recording_media AS SELECT id AS recording_id, 'available' AS state FROM dvr_recordings")
+	for _, path := range []string{"/api/recordings", "/api/recordings/" + writeRecording, "/api/recordings/" + writeRecording + "/master.m3u8", "/api/recordings/" + writeRecording + "/asset/" + writeAsset} {
+		status, body := f.send("GET", path, ownerToken, "")
+		expect(t, status, body, 500, failedRequest)
+	}
+}
