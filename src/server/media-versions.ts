@@ -13,7 +13,7 @@ import {
   type MediaVersionResume,
 } from '../lib/media-versions.ts'
 import { Store, fail, id, type Row } from './store.ts'
-import { requireManager, saveProgress, titleRow, writeProgress } from './domain.ts'
+import { requireManager, titleRow, writeProgress } from './domain.ts'
 import { assertFileLibrary, playableLibraryAllowed } from './library-access.ts'
 import { mediaPath, readableMedia } from './media-paths.ts'
 import { ensureLibrarySchema } from './library-sources.ts'
@@ -476,58 +476,60 @@ export function saveVersionProgress(
     )
   }
   if (input.segmentId) return saveSegmentProgress(store, profile, titleId, input, device)
-  const file = store.one(
-    'SELECT title_id,episode_id,library_id FROM files WHERE id=?',
-    input.fileId,
-  )
-  if (file) assertFileLibrary(store, profile, file)
-  // A reviewed part never records progress of its own: only its whole episode does.
-  if (partsMemberByFile(store, input.fileId)) fail(409, PARTS_CLIENT_REFUSAL)
-  if (
-    !file ||
-    claimByFile(store, input.fileId) ||
-    file.title_id !== titleId ||
-    (file.episode_id ?? null) !== episodeId
-  )
-    fail(404, 'This version is not available for this title or episode.')
-  // A history key bound to a reviewed range or joined episode never records another source.
-  if (
-    input.sessionKey &&
-    (viewingSegment(store, profile.id, input.sessionKey) ||
-      viewingParts(store, profile.id, input.sessionKey))
-  )
-    fail(409, 'This viewing session belongs to another version.')
-  const position = Math.max(0, Math.min(input.position, input.duration))
-  // node:sqlite is synchronous: nothing can interleave between these writes.
-  saveProgress(
-    store,
-    profile,
-    titleId,
-    input.itemId,
-    position,
-    input.duration,
-    input.completed,
-    input.sessionKey,
-  )
-  const order =
-    store.one(
-      'SELECT activity_order FROM progress WHERE profile_id=? AND item_id=?',
-      profile.id,
+  store.transaction(() => {
+    const file = store.one(
+      'SELECT title_id,episode_id,library_id FROM files WHERE id=?',
+      input.fileId,
+    )
+    if (file) assertFileLibrary(store, profile, file)
+    // A reviewed part never records progress of its own: only its whole episode does.
+    if (partsMemberByFile(store, input.fileId)) fail(409, PARTS_CLIENT_REFUSAL)
+    if (
+      !file ||
+      claimByFile(store, input.fileId) ||
+      file.title_id !== titleId ||
+      (file.episode_id ?? null) !== episodeId
+    )
+      fail(404, 'This version is not available for this title or episode.')
+    // A history key bound to a reviewed range or joined episode never records another source.
+    if (
+      input.sessionKey &&
+      (viewingSegment(store, profile.id, input.sessionKey) ||
+        viewingParts(store, profile.id, input.sessionKey))
+    )
+      fail(409, 'This viewing session belongs to another version.')
+    if (title.kind === 'movie' && input.itemId !== titleId) fail(400, 'Unknown media item.')
+    const position = Math.max(0, Math.min(input.position, input.duration))
+    writeProgress(
+      store,
+      profile,
+      titleId,
       input.itemId,
-    )?.activity_order ?? 0
-  store.run(
-    `INSERT INTO media_version_progress (profile_id,file_id,title_id,item_id,position,duration,completed,progress_order,updated_at) VALUES (?,?,?,?,?,?,?,?,?)
-     ON CONFLICT(profile_id,file_id) DO UPDATE SET title_id=excluded.title_id,item_id=excluded.item_id,position=excluded.position,duration=excluded.duration,completed=excluded.completed,progress_order=excluded.progress_order,updated_at=excluded.updated_at`,
-    profile.id,
-    input.fileId,
-    titleId,
-    input.itemId,
-    position,
-    input.duration,
-    input.completed ? 1 : 0,
-    order,
-    Date.now(),
-  )
+      position,
+      input.duration,
+      input.completed,
+      input.sessionKey,
+    )
+    const order =
+      store.one(
+        'SELECT activity_order FROM progress WHERE profile_id=? AND item_id=?',
+        profile.id,
+        input.itemId,
+      )?.activity_order ?? 0
+    store.run(
+      `INSERT INTO media_version_progress (profile_id,file_id,title_id,item_id,position,duration,completed,progress_order,updated_at) VALUES (?,?,?,?,?,?,?,?,?)
+       ON CONFLICT(profile_id,file_id) DO UPDATE SET title_id=excluded.title_id,item_id=excluded.item_id,position=excluded.position,duration=excluded.duration,completed=excluded.completed,progress_order=excluded.progress_order,updated_at=excluded.updated_at`,
+      profile.id,
+      input.fileId,
+      titleId,
+      input.itemId,
+      position,
+      input.duration,
+      input.completed ? 1 : 0,
+      order,
+      Date.now(),
+    )
+  })
   return { ok: true as const }
 }
 

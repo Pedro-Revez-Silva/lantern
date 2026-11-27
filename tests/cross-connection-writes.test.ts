@@ -2,8 +2,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
-import { Store, digest, hashPassword } from '../src/server/store.ts'
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
+import { profileDto } from '../src/server/domain.ts'
+import { ensureMediaVersionsSchema, saveVersionProgress } from '../src/server/media-versions.ts'
+import { Store, digest, hashPassword, type Row } from '../src/server/store.ts'
 import { untilNextWrite } from '../src/server/title-identity.ts'
 import { compatFixture, passwords } from './helpers/jellyfin-compat-fixture.ts'
 
@@ -134,4 +136,86 @@ test('a taste committed by another connection survives an unfavourite from a Jel
     )?.signal,
     'hide',
   )
+})
+
+test('version progress and its activity order commit before a second connection can save a newer position', async (t) => {
+  const f = await compatFixture(t)
+  const titleId = f.addTitle({ name: 'Shared Progress', kind: 'movie' })
+  const { fileId } = await f.addFile({ titleId, library: 'movies', name: 'shared-progress.mp4' })
+  const { store } = f
+  ensureMediaVersionsSchema(store)
+  const profile = profileDto(store.one('SELECT * FROM profiles WHERE id=?', f.aliceOwner)!)
+  const other = new DatabaseSync(store.db.location()!)
+  other.exec('PRAGMA busy_timeout = 0')
+  t.after(() => other.close())
+  const saveNewerPosition = () => {
+    other.exec('BEGIN IMMEDIATE')
+    try {
+      other
+        .prepare(
+          'UPDATE progress SET position=9,activity_order=activity_order+1 WHERE profile_id=? AND item_id=?',
+        )
+        .run(profile.id, titleId)
+      other
+        .prepare(
+          'INSERT INTO media_version_progress (profile_id,file_id,title_id,item_id,position,duration,completed,progress_order,updated_at) SELECT profile_id,?,title_id,item_id,position,duration,completed,activity_order,0 FROM progress WHERE profile_id=? AND item_id=? ON CONFLICT(profile_id,file_id) DO UPDATE SET position=excluded.position,progress_order=excluded.progress_order',
+        )
+        .run(fileId, profile.id, titleId)
+      other.exec('COMMIT')
+    } catch (error) {
+      other.exec('ROLLBACK')
+      throw error
+    }
+  }
+  const read = store.one.bind(store)
+  let attempted = false
+  let blocked = false
+  store.one = <T = Row>(sql: string, ...values: SQLInputValue[]) => {
+    const result = read<T>(sql, ...values)
+    if (
+      sql === 'SELECT activity_order FROM progress WHERE profile_id=? AND item_id=?' &&
+      !attempted
+    ) {
+      attempted = true
+      try {
+        saveNewerPosition()
+      } catch (error) {
+        if (
+          !error ||
+          typeof error !== 'object' ||
+          !('errcode' in error) ||
+          (Number(error.errcode) & 255) !== 5
+        )
+          throw error
+        blocked = true
+      }
+    }
+    return result
+  }
+  const assertPosition = (expected: number) => {
+    const saved = store.one(
+      `SELECT p.position,p.activity_order,v.position version_position,v.progress_order
+       FROM progress p JOIN media_version_progress v ON v.profile_id=p.profile_id AND v.item_id=p.item_id
+       WHERE p.profile_id=? AND p.item_id=? AND v.file_id=?`,
+      profile.id,
+      titleId,
+      fileId,
+    )!
+    assert.equal(saved.position, expected)
+    assert.equal(saved.version_position, expected)
+    assert.equal(saved.progress_order, saved.activity_order)
+  }
+  saveVersionProgress(store, profile, titleId, {
+    itemId: titleId,
+    fileId,
+    position: 3,
+    duration: 60,
+    completed: false,
+  })
+  assert.equal(attempted, true)
+  if (blocked) {
+    assertPosition(3)
+    saveNewerPosition()
+  }
+  assertPosition(9)
 })
