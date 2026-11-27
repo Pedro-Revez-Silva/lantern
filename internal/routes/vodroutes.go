@@ -3,6 +3,7 @@ package routes
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 
@@ -78,6 +79,7 @@ func (v vodRoutes) sessionRoutes() []api.Route {
 		{Group: "vod", Method: http.MethodPost, Path: "playback", NotReady: vodNotReady, Withheld: withheld, Tables: startTables, Inspect: v.inspectStart, Handle: v.start},
 		{Group: "vod", Method: http.MethodGet, Path: "playback/metrics", NotReady: vodNotReady, Withheld: withheld, Handle: v.recentMetrics},
 		{Group: "vod", Method: http.MethodGet, Path: "playback/status", NotReady: vodNotReady, Withheld: withheld, Handle: v.status},
+		{Group: "vod", Method: http.MethodPost, Path: "media-versions/:title/:action/*", Where: versionEndpoint("progress"), NotReady: vodNotReady, Withheld: withheld, Ready: versionProgressReady, ReadyReason: "Node creates the media version tables on the first version request", Inspect: v.inspectVersionProgress, Handle: v.saveVersionProgress},
 		{Group: "vod", Method: http.MethodPost, Path: "media-versions/*", Where: func(path string) bool { return strings.HasSuffix(path, "/playback") }, NotReady: vodNotReady, Count: playbackFamily.countDevice(nil)},
 		{Group: "vod", Method: http.MethodPost, Path: "playback/:session/...resource", Where: nodeVODSessionRoute("capabilities"), Count: capabilitiesFamily.countDevice(nil)},
 		{Group: "vod", Method: http.MethodPost, Path: "playback/:session/...resource", Where: nodeVODSessionRoute("ownership", "heartbeat"), Count: ownershipFamily.countWhen(func(r *api.Request) bool {
@@ -92,6 +94,17 @@ func (v vodRoutes) sessionRoutes() []api.Route {
 		{Group: "vod", Method: "*", Path: "playback/:session", Always: true, Where: nativeVODSessionPath, Handle: v.sessionResource},
 	}
 	return routes
+}
+
+func versionEndpoint(action string) func(string) bool {
+	return func(path string) bool {
+		parts := strings.Split(path, "/")
+		if !(len(parts) == 3 || len(parts) == 4 && parts[3] == "") || parts[0] != "media-versions" {
+			return false
+		}
+		decoded, err := url.PathUnescape(parts[2])
+		return err == nil && decoded == action
+	}
 }
 
 func (v vodRoutes) confirm(r *api.Request) (api.Response, error) {
