@@ -62,6 +62,14 @@
     {"name": "issues, signed out", "method": "GET", "path": "/api/issues", "headers": {"Host": "lantern.test"}, "compare": "bytes", "status": 401},
     {"name": "issues, expired", "method": "GET", "path": "/api/issues", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{expired}}"}, "compare": "bytes", "status": 401},
     {"name": "unclaimed: HEAD history", "method": "HEAD", "path": "/api/history", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes"},
-    {"name": "unclaimed: favorites read", "method": "GET", "path": "/api/favorites/{{grown}}", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes"}
+    {"name": "unclaimed: favorites read", "method": "GET", "path": "/api/favorites/{{grown}}", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes"},
+    {"name": "history, owner, undecodable %FF", "method": "GET", "path": "/api/history/%FF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "history, owner, undecodable %C0%AF", "method": "GET", "path": "/api/history/%C0%AF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "accounts, owner, undecodable %FF", "method": "GET", "path": "/api/manage/accounts/%FF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "accounts, owner, undecodable %C0%AF", "method": "GET", "path": "/api/manage/accounts/%C0%AF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "feedback, owner on grown, undecodable %FF", "method": "GET", "path": "/api/recommendations/%FF/feedback", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "feedback, owner on grown, undecodable %C0%AF", "method": "GET", "path": "/api/recommendations/%C0%AF/feedback", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "issues, owner, undecodable %FF", "method": "GET", "path": "/api/issues/%FF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "issues, owner, undecodable %C0%AF", "method": "GET", "path": "/api/issues/%C0%AF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400}
   ]
 }

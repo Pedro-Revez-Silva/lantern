@@ -113,6 +113,12 @@
     {"name": "Jellyfin public system info", "path": "/System/Info/Public", "headers": {"Host": "lantern.test"}, "status": 200},
     {"name": "Jellyfin public system info under /jellyfin", "path": "/jellyfin/System/Info/Public", "headers": {"Host": "lantern.test"}, "status": 200},
     {"name": "Jellyfin sign-in failure", "method": "POST", "path": "/Users/AuthenticateByName", "headers": {"Host": "lantern.test", "X-Emby-Authorization": "MediaBrowser Client=\"parity\", Device=\"parity\", DeviceId=\"parity-1\", Version=\"1.0\""}, "json": {"Username": "{{username}}", "Pw": "not the password"}},
-    {"name": "websocket upgrade is answered as a plain request", "path": "/socket?api_key=none", "headers": {"Connection": "Upgrade", "Upgrade": "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="}}
+    {"name": "websocket upgrade is answered as a plain request", "path": "/socket?api_key=none", "headers": {"Connection": "Upgrade", "Upgrade": "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="}},
+    {"name": "unauthenticated bootstrap, undecodable %FF", "path": "/api/bootstrap/%FF", "compare": "bytes", "status": 400},
+    {"name": "unauthenticated bootstrap, undecodable %C0%AF", "path": "/api/bootstrap/%C0%AF", "compare": "bytes", "status": 400},
+    {"name": "authenticated write, undecodable %FF", "method": "POST", "path": "/api/profiles/select/%FF", "headers": {"Host": "lantern.test", "Origin": "http://lantern.test", "X-Lantern-Request": "1"}, "json": {"profileId": "{{profile}}"}, "jar": "owner", "compare": "bytes", "status": 400},
+    {"name": "authenticated write, undecodable %C0%AF", "method": "POST", "path": "/api/profiles/select/%C0%AF", "headers": {"Host": "lantern.test", "Origin": "http://lantern.test", "X-Lantern-Request": "1"}, "json": {"profileId": "{{profile}}"}, "jar": "owner", "compare": "bytes", "status": 400},
+    {"name": "sign-in failure, undecodable %FF", "method": "POST", "path": "/api/auth/login/%FF", "headers": {"Host": "lantern.test", "Origin": "http://lantern.test", "X-Lantern-Request": "1"}, "json": {"username": "{{username}}", "password": "not the password"}, "compare": "bytes", "status": 400},
+    {"name": "sign-in failure, undecodable %C0%AF", "method": "POST", "path": "/api/auth/login/%C0%AF", "headers": {"Host": "lantern.test", "Origin": "http://lantern.test", "X-Lantern-Request": "1"}, "json": {"username": "{{username}}", "password": "not the password"}, "compare": "bytes", "status": 400}
   ]
 }

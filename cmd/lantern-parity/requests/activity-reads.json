@@ -278,6 +278,16 @@
     {"name": "signed out /api/activity/history", "method": "GET", "path": "/api/activity/history", "headers": {"Host": "lantern.test"}, "compare": "bytes"},
     {"name": "signed out /api/activity/issues/x", "method": "GET", "path": "/api/activity/issues/x", "headers": {"Host": "lantern.test"}, "compare": "bytes"},
     {"name": "signed out /api/history-export", "method": "GET", "path": "/api/history-export", "headers": {"Host": "lantern.test"}, "compare": "bytes"},
-    {"name": "profile header mismatch", "method": "GET", "path": "/api/activity/history", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}", "X-Lantern-Profile": "d144272c71cec94c6bd9c6aa4f2709cd"}, "compare": "bytes"}
+    {"name": "profile header mismatch", "method": "GET", "path": "/api/activity/history", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}", "X-Lantern-Profile": "d144272c71cec94c6bd9c6aa4f2709cd"}, "compare": "bytes"},
+    {"name": "history first page, owner, undecodable %FF", "method": "GET", "path": "/api/activity/history/%FF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "history first page, owner, undecodable %C0%AF", "method": "GET", "path": "/api/activity/history/%C0%AF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "issues first page, owner, undecodable %FF", "method": "GET", "path": "/api/activity/issues/%FF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "issues first page, owner, undecodable %C0%AF", "method": "GET", "path": "/api/activity/issues/%C0%AF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "issue {{issue1}}, owner, undecodable %FF", "method": "GET", "path": "/api/activity/issues/%FF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "issue {{issue1}}, owner, undecodable %C0%AF", "method": "GET", "path": "/api/activity/issues/%C0%AF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "feed, owner, undecodable %FF", "method": "GET", "path": "/api/feed/%FF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "feed, owner, undecodable %C0%AF", "method": "GET", "path": "/api/feed/%C0%AF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "signed out /api/history-export, undecodable %FF", "method": "GET", "path": "/api/history-export/%FF", "headers": {"Host": "lantern.test"}, "compare": "bytes", "status": 400},
+    {"name": "signed out /api/history-export, undecodable %C0%AF", "method": "GET", "path": "/api/history-export/%C0%AF", "headers": {"Host": "lantern.test"}, "compare": "bytes", "status": 400}
   ]
 }

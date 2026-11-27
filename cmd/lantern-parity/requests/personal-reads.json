@@ -151,6 +151,18 @@
     {"name": "playlist entries GET, None", "method": "GET", "path": "/api/playlists/{{pOwner}}/entries", "headers": {"Host": "lantern.test"}, "compare": "bytes"},
     {"name": "playlist trailing slash, None", "method": "GET", "path": "/api/playlists/", "headers": {"Host": "lantern.test"}, "compare": "bytes"},
     {"name": "collections trailing slash, None", "method": "GET", "path": "/api/collections/", "headers": {"Host": "lantern.test"}, "compare": "bytes"},
-    {"name": "signed out allowance, None", "method": "GET", "path": "/api/requests/allowance", "headers": {"Host": "lantern.test"}, "compare": "bytes"}
+    {"name": "signed out allowance, None", "method": "GET", "path": "/api/requests/allowance", "headers": {"Host": "lantern.test"}, "compare": "bytes"},
+    {"name": "collections, owner, undecodable %FF", "method": "GET", "path": "/api/collections/%FF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "collections, owner, undecodable %C0%AF", "method": "GET", "path": "/api/collections/%C0%AF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "collection cOwner, owner, undecodable %FF", "method": "GET", "path": "/api/collections/%FF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "collection cOwner, owner, undecodable %C0%AF", "method": "GET", "path": "/api/collections/%C0%AF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "playlists, owner, undecodable %FF", "method": "GET", "path": "/api/playlists/%FF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "playlists, owner, undecodable %C0%AF", "method": "GET", "path": "/api/playlists/%C0%AF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "playlist pOwner, owner, undecodable %FF", "method": "GET", "path": "/api/playlists/%FF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "playlist pOwner, owner, undecodable %C0%AF", "method": "GET", "path": "/api/playlists/%C0%AF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "allowance, owner, undecodable %FF", "method": "GET", "path": "/api/requests/allowance/%FF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "allowance, owner, undecodable %C0%AF", "method": "GET", "path": "/api/requests/allowance/%C0%AF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "households, owner, undecodable %FF", "method": "GET", "path": "/api/manage/households/%FF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "households, owner, undecodable %C0%AF", "method": "GET", "path": "/api/manage/households/%C0%AF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400}
   ]
 }

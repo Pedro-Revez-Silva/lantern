@@ -98,7 +98,13 @@
     {"name": "disconnect, again", "method": "POST", "path": "/api/tv-devices/disconnect", "headers": {"Host": "lantern.test", "X-Lantern-Request": "1", "Authorization": "LanternDevice {{tv}}"}, "status": 401, "compare": "bytes"},
     {"name": "bootstrap after, owner", "method": "GET", "path": "/api/bootstrap", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "status": 200, "compare": "bytes"},
     {"name": "bootstrap after, both", "method": "GET", "path": "/api/bootstrap", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{both}}"}, "status": 200, "compare": "bytes"},
-    {"name": "bootstrap after, choosy", "method": "GET", "path": "/api/bootstrap", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{choosy}}"}, "status": 200, "compare": "bytes"}
+    {"name": "bootstrap after, choosy", "method": "GET", "path": "/api/bootstrap", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{choosy}}"}, "status": 200, "compare": "bytes"},
+    {"name": "status, pending, undecodable %FF", "method": "GET", "path": "/api/tv-pairing/%FF", "headers": {"Host": "lantern.test", "Authorization": "LanternPair {{pendingToken}}"}, "compare": "bytes", "status": 400},
+    {"name": "status, pending, undecodable %C0%AF", "method": "GET", "path": "/api/tv-pairing/%C0%AF", "headers": {"Host": "lantern.test", "Authorization": "LanternPair {{pendingToken}}"}, "compare": "bytes", "status": 400},
+    {"name": "status, pending, undecodable %FF", "method": "GET", "path": "/api/tv-pairing/status/%FF", "headers": {"Host": "lantern.test", "Authorization": "LanternPair {{pendingToken}}"}, "compare": "bytes", "status": 400},
+    {"name": "status, pending, undecodable %C0%AF", "method": "GET", "path": "/api/tv-pairing/status/%C0%AF", "headers": {"Host": "lantern.test", "Authorization": "LanternPair {{pendingToken}}"}, "compare": "bytes", "status": 400},
+    {"name": "disconnect, browser, undecodable %FF", "method": "POST", "path": "/api/tv-devices/disconnect/%FF", "headers": {"Host": "lantern.test", "X-Lantern-Request": "1", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "disconnect, browser, undecodable %C0%AF", "method": "POST", "path": "/api/tv-devices/disconnect/%C0%AF", "headers": {"Host": "lantern.test", "X-Lantern-Request": "1", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400}
   ]
 }
 

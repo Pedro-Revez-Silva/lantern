@@ -237,8 +237,9 @@ func (rt *Router) Waiting() []string {
 }
 
 func (rt *Router) Claim(r *http.Request) (http.Handler, bool) {
-	path, ok := nodepath.APIPath(nodepath.Pathname(r))
-	if !ok {
+	pathname := nodepath.Pathname(r)
+	path, ok := nodepath.APIPath(pathname)
+	if !ok || !nodepath.Decodable(pathname) {
 		return nil, false
 	}
 	for _, route := range rt.routes {

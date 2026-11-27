@@ -1,7 +1,9 @@
 package nodepath
 
 import (
+	"encoding/json"
 	"net/http"
+	"os"
 	"testing"
 )
 
@@ -32,5 +34,28 @@ func TestPathnameRemovesDotSegmentsLikeTheWHATWGParser(t *testing.T) {
 	}
 	if _, ok := APIPath("/apipreferences"); ok {
 		t.Fatal("a path outside /api/ was accepted")
+	}
+}
+
+func TestDecodableMatchesNodesDecodeURIComponent(t *testing.T) {
+	raw, err := os.ReadFile("testdata/node-decode.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Node  string
+		Cases [][2]any
+	}
+	if err := json.Unmarshal(raw, &file); err != nil {
+		t.Fatal(err)
+	}
+	if file.Node != "v24.22.3" || len(file.Cases) < 3000 {
+		t.Fatalf("unexpected case file: %s with %d cases", file.Node, len(file.Cases))
+	}
+	for _, c := range file.Cases {
+		input, want := c[0].(string), c[1].(bool)
+		if got := Decodable(input); got != want {
+			t.Errorf("%q: Decodable=%v, Node decodeURIComponent succeeds=%v", input, got, want)
+		}
 	}
 }

@@ -798,6 +798,18 @@
     {"name": "catalogue bad percent, little", "method": "GET", "path": "/api/catalogue?q=%E0%A4%A", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{little}}"}, "compare": "bytes"},
     {"name": "titles trailing slash, little", "method": "GET", "path": "/api/titles/{{grown}}/", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{little}}"}, "compare": "bytes"},
     {"name": "titles encoded id, little", "method": "GET", "path": "/api/titles/library%2D1be14bd8919b6583b55a133a", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{little}}"}, "compare": "bytes"},
-    {"name": "no device", "method": "GET", "path": "/api/catalogue/page", "headers": {"Host": "lantern.test"}, "compare": "bytes"}
+    {"name": "no device", "method": "GET", "path": "/api/catalogue/page", "headers": {"Host": "lantern.test"}, "compare": "bytes"},
+    {"name": "catalogue, owner, undecodable %FF", "method": "GET", "path": "/api/catalogue/%FF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "catalogue, owner, undecodable %C0%AF", "method": "GET", "path": "/api/catalogue/%C0%AF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "catalogue page, owner, undecodable %FF", "method": "GET", "path": "/api/catalogue/page/%FF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "catalogue page, owner, undecodable %C0%AF", "method": "GET", "path": "/api/catalogue/page/%C0%AF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "facets, owner, undecodable %FF", "method": "GET", "path": "/api/catalogue/facets/%FF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "facets, owner, undecodable %C0%AF", "method": "GET", "path": "/api/catalogue/facets/%C0%AF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "title grown, owner, undecodable %FF", "method": "GET", "path": "/api/titles/%FF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "title grown, owner, undecodable %C0%AF", "method": "GET", "path": "/api/titles/%C0%AF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "list, owner, undecodable %FF", "method": "GET", "path": "/api/list/%FF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "list, owner, undecodable %C0%AF", "method": "GET", "path": "/api/list/%C0%AF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "library status, owner, undecodable %FF", "method": "GET", "path": "/api/library/status/%FF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400},
+    {"name": "library status, owner, undecodable %C0%AF", "method": "GET", "path": "/api/library/status/%C0%AF", "headers": {"Host": "lantern.test", "Cookie": "lantern_device={{owner}}"}, "compare": "bytes", "status": 400}
   ]
 }
