@@ -1,0 +1,201 @@
+package routes
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"lantern/internal/media"
+	"lantern/internal/nodeenv"
+	"lantern/internal/store/storetest"
+)
+
+func TestByteRangesAreParsedAsNodesParseRangeParsesThem(t *testing.T) {
+	raw, err := os.ReadFile("testdata/node-ranges.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Node  string
+		Cases []struct {
+			Header  *string
+			Size    int64
+			Range   *struct{ Start, End int64 }
+			Refused int
+		}
+	}
+	if err := json.Unmarshal(raw, &file); err != nil || file.Node != "v24.22.3" || len(file.Cases) < 200 {
+		t.Fatalf("case file: %v %s %d", err, file.Node, len(file.Cases))
+	}
+	for _, c := range file.Cases {
+		var values []string
+		if c.Header != nil {
+			values = []string{*c.Header}
+		}
+		got, ok := parseRange(values, c.Size)
+		switch {
+		case c.Refused != 0:
+			if ok {
+				t.Errorf("%q of %d: accepted as %+v, Node refuses with %d", values, c.Size, got, c.Refused)
+			}
+		case c.Range == nil:
+			if !ok || got != nil {
+				t.Errorf("%q of %d: %+v %v, Node reads the whole file", values, c.Size, got, ok)
+			}
+		default:
+			if !ok || got == nil || got.start != c.Range.Start || got.end != c.Range.End {
+				t.Errorf("%q of %d: %+v %v, Node reads %+v", values, c.Size, got, ok, *c.Range)
+			}
+		}
+	}
+}
+
+type vodFixture struct {
+	*fixture
+	movie     []byte
+	moviePath string
+}
+
+func newVodFixture(t *testing.T) *vodFixture {
+	t.Helper()
+	root := t.TempDir()
+	films := filepath.Join(root, "films")
+	if err := os.MkdirAll(films, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	movie := make([]byte, 200_000)
+	for i := range movie {
+		movie[i] = byte(i * 7)
+	}
+	moviePath := filepath.Join(films, "movie.mp4")
+	if err := os.WriteFile(moviePath, movie, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := newFixtureWith(t, nodeenv.Options{Media: media.Options{Libraries: `[{"id":"films","name":"Films","path":"` + films + `","kind":"movies"}]`, PlaybackCacheRoot: filepath.Join(root, "cache", "vod"), LiveCacheRoot: filepath.Join(root, "cache", "live")}})
+	storetest.Exec(t, f.raw, "INSERT INTO titles (id, name, age_rating) VALUES ('film', 'Film', 12)")
+	storetest.Exec(t, f.raw, "INSERT INTO files (id, title_id, path, mime, library_id) VALUES ('movie', 'film', ?, 'video/mp4', 'films')", moviePath)
+	return &vodFixture{fixture: f, movie: movie, moviePath: moviePath}
+}
+
+func (f *vodFixture) get(method, path string, header ...string) (*http.Response, []byte) {
+	f.t.Helper()
+	request, err := http.NewRequest(method, f.server.URL+path, nil)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	request.Header.Set("Cookie", "lantern_device="+ownerToken)
+	for i := 0; i+1 < len(header); i += 2 {
+		request.Header.Set(header[i], header[i+1])
+	}
+	response, err := http.DefaultTransport.RoundTrip(request)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, _ := io.ReadAll(response.Body)
+	return response, body
+}
+
+func wantHeaders(t *testing.T, name string, response *http.Response, want map[string]string) {
+	t.Helper()
+	for header, value := range want {
+		if got := strings.Join(response.Header.Values(header), ", "); got != value {
+			t.Errorf("%s: %s is %q, want %q", name, header, got, value)
+		}
+	}
+}
+
+func TestARawStreamServesWholeFilesAndRangesWithNodesHeaders(t *testing.T) {
+	f := newVodFixture(t)
+	response, body := f.get("GET", "/api/stream/movie")
+	if response.StatusCode != 200 || !bytes.Equal(body, f.movie) {
+		t.Fatalf("whole file: %d, %d bytes", response.StatusCode, len(body))
+	}
+	wantHeaders(t, "whole file", response, map[string]string{"Content-Type": "video/mp4", "Accept-Ranges": "bytes", "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff", "Content-Length": "200000", "Content-Range": ""})
+	response, body = f.get("GET", "/api/stream/movie/anything", "Range", "bytes=65530-131080")
+	if response.StatusCode != 206 || !bytes.Equal(body, f.movie[65530:131081]) {
+		t.Fatalf("range: %d, %d bytes", response.StatusCode, len(body))
+	}
+	wantHeaders(t, "range", response, map[string]string{"Content-Range": "bytes 65530-131080/200000", "Content-Length": "65551"})
+	response, body = f.get("GET", "/api/stream/movie", "Range", "bytes=200000-")
+	if response.StatusCode != 416 || len(body) != 0 {
+		t.Fatalf("unsatisfiable: %d %q", response.StatusCode, body)
+	}
+	wantHeaders(t, "unsatisfiable", response, map[string]string{"Content-Range": "bytes */200000", "Accept-Ranges": "bytes", "Content-Type": "", "Cache-Control": ""})
+	response, body = f.get("HEAD", "/api/stream/movie", "Range", "bytes=-10")
+	if response.StatusCode != 206 || len(body) != 0 {
+		t.Fatalf("HEAD: %d %d bytes", response.StatusCode, len(body))
+	}
+	wantHeaders(t, "HEAD", response, map[string]string{"Content-Range": "bytes 199990-199999/200000", "Content-Length": "10"})
+	response, body = f.get("GET", "/api/stream/nothing")
+	if response.StatusCode != 404 || string(body) != `{"error":"The media file is unavailable."}` {
+		t.Fatalf("unknown file: %d %s", response.StatusCode, body)
+	}
+}
+
+func TestDeliveredRawBytesLeaveAPermanentFenceAndStrictOwnershipRefusesRawReads(t *testing.T) {
+	f := newVodFixture(t)
+	f.get("HEAD", "/api/stream/movie")
+	if n := count(t, f.fixture, "SELECT COUNT(*) FROM media_claims"); n != 0 {
+		t.Fatalf("a HEAD left %d claims", n)
+	}
+	f.get("GET", "/api/stream/movie", "Range", "bytes=0-9")
+	var info syscall.Stat_t
+	if err := syscall.Stat(f.moviePath, &info); err != nil {
+		t.Fatal(err)
+	}
+	var scope, target, device, inode string
+	if err := f.raw.QueryRow("SELECT r.scope,r.target_id,r.device,r.inode FROM media_claims c JOIN media_claim_resources r ON r.claim_id=c.id").Scan(&scope, &target, &device, &inode); err != nil {
+		t.Fatalf("no fence after delivered bytes: %v", err)
+	}
+	if scope != "file" || target != "movie" || device != strconv.FormatUint(uint64(info.Dev), 10) || inode != strconv.FormatUint(info.Ino, 10) {
+		t.Fatalf("fence %s %s %s %s", scope, target, device, inode)
+	}
+	f.get("GET", "/api/stream/movie")
+	if n := count(t, f.fixture, "SELECT COUNT(*) FROM media_claims"); n != 1 {
+		t.Fatalf("%d claims after a second raw read; the fence is shared", n)
+	}
+	storetest.Exec(t, f.raw, "CREATE TABLE recording_lifecycle_policy (id TEXT PRIMARY KEY, state TEXT NOT NULL, revision INTEGER NOT NULL)")
+	storetest.Exec(t, f.raw, "INSERT INTO recording_lifecycle_policy VALUES ('recordings','draining',1)")
+	deadline := time.Now().Add(5 * time.Second)
+	for count(t, f.fixture, "SELECT COUNT(*) FROM media_claims") != 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the cutover never released the fences")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	response, body := f.get("GET", "/api/stream/movie")
+	if response.StatusCode != 409 || string(body) != `{"error":"`+messageVodUntrackedRefused+`"}` {
+		t.Fatalf("raw read after the cutover: %d %s", response.StatusCode, body)
+	}
+}
+
+func TestASubtitleIsServedAsWebVTTAfterItsSourceChecks(t *testing.T) {
+	f := newVodFixture(t)
+	dir := filepath.Dir(f.moviePath)
+	srt := "\uFEFF1\n00:00:01,500 --> 00:00:02,250\nHello\n"
+	if err := os.WriteFile(filepath.Join(dir, "movie.en.srt"), []byte(srt), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	storetest.Exec(t, f.raw, "INSERT INTO subtitles (id, file_id, path, language, label) VALUES ('sub', 'movie', ?, 'en', 'English')", filepath.Join(dir, "movie.en.srt"))
+	response, body := f.get("GET", "/api/subtitles/sub")
+	if response.StatusCode != 200 || string(body) != "WEBVTT\n\n1\n00:00:01.500 --> 00:00:02.250\nHello\n" {
+		t.Fatalf("%d %q", response.StatusCode, body)
+	}
+	wantHeaders(t, "subtitle", response, map[string]string{"Content-Type": "text/vtt; charset=utf-8", "Cache-Control": "private, no-store", "Content-Length": strconv.Itoa(len(body))})
+	if n := count(t, f.fixture, "SELECT COUNT(*) FROM media_claims"); n != 0 {
+		t.Fatalf("%d claims left after a subtitle read", n)
+	}
+	storetest.Exec(t, f.raw, "CREATE TABLE jellyfin_migration_subtitles (id TEXT PRIMARY KEY)")
+	if response, _ := f.get("GET", "/api/subtitles/0123456789abcdef0123456789abcdef"); response.StatusCode != 418 {
+		t.Fatalf("a possibly migrated subtitle was not handed to Node: %d", response.StatusCode)
+	}
+}

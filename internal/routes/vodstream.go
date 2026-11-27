@@ -1,0 +1,610 @@
+package routes
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"math"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+
+	"lantern/internal/api"
+	"lantern/internal/jsstring"
+	"lantern/internal/media"
+	"lantern/internal/store"
+)
+
+const (
+	vodChunk                  = 64 * 1024
+	vodNotReady               = "VOD playback switches on together with the Jellyfin-compatible API (slice 9)"
+	messageFileUnavailable    = "The media file is unavailable."
+	messageFileTooLarge       = "The media file is too large."
+	messageFileBindingChanged = "The media file binding changed. Open it again."
+	messageFileChanged        = "The media file changed. Open it again."
+	messageReadStopped        = "The media read stopped."
+	messageRangeInvalid       = "Invalid byte range."
+	messageSubtitleGone       = "Subtitle unavailable."
+	messageSubtitleTooLarge   = "Subtitle file exceeds the PoC size limit."
+	messageSubtitleChanged    = "The subtitle source changed. Open it again."
+	subtitleLimit             = 2_000_000
+)
+
+var (
+	vodTables = append([]store.Table{
+		{Name: "files", Columns: []string{"id", "title_id", "episode_id", "path", "mime", "library_id", "present"}},
+		{Name: "titles", Columns: []string{"id", "age_rating"}},
+		{Name: "subtitles", Columns: []string{"id", "file_id", "path"}},
+	}, api.ClaimTables...)
+	srtTimestamp  = regexp.MustCompile(`(\d{2}:\d{2}:\d{2}),(\d{3})`)
+	rangeGrammar  = regexp.MustCompile(`^bytes=(\d*)-(\d*)$`)
+	migrationID   = regexp.MustCompile(`^[a-f0-9]{32}$`)
+	bindingFields = []string{"path", "title_id", "episode_id", "library_id"}
+)
+
+type vodRoutes struct {
+	media     media.Options
+	ownership *vodOwnership
+}
+
+type streamSource struct {
+	file     media.Row
+	path     string
+	identity syscall.Stat_t
+	resource api.ClaimResource
+}
+
+func sameReadIdentity(a, b syscall.Stat_t) bool {
+	return b.Mode&syscall.S_IFMT == syscall.S_IFREG && a.Dev == b.Dev && a.Ino == b.Ino && a.Size == b.Size && a.Mtim == b.Mtim
+}
+
+func statPath(path string) (syscall.Stat_t, error) {
+	var info syscall.Stat_t
+	err := syscall.Stat(path, &info)
+	return info, err
+}
+
+func refusal(err error) error {
+	var known *media.Refusal
+	if errors.As(err, &known) {
+		return api.Fail(known.Status, known.Message)
+	}
+	return err
+}
+
+func (v vodRoutes) fileAllowed(s *api.Scope, file media.Row) (bool, error) {
+	restricted, allowed, err := s.LibraryAccess()
+	if err != nil || !restricted {
+		return err == nil, err
+	}
+	library, ok := file["library_id"].Text()
+	return ok && slices.Contains(allowed, library), nil
+}
+
+func (v vodRoutes) fileVisible(s *api.Scope, file media.Row) error {
+	if _, err := s.TitleRow(api.JSString(file["title_id"].JS())); err != nil {
+		return err
+	}
+	allowed, err := v.fileAllowed(s, file)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return api.Fail(404, messageFileUnavailable)
+	}
+	return nil
+}
+
+func (v vodRoutes) excluded(s *api.Scope, fileID any, path string) (bool, error) {
+	allowed, err := media.NewResolver(v.media, s).WholeFileAllowed(api.JSString(fileID), path)
+	return !allowed, err
+}
+
+func presentFile(s *api.Scope, fileID string) (media.Row, error) {
+	return firstRow(s, "SELECT * FROM files WHERE id=? AND present=1", fileID)
+}
+
+func (v vodRoutes) resolveStream(s *api.Scope, fileID string) (streamSource, error) {
+	file, err := presentFile(s, fileID)
+	if err != nil {
+		return streamSource{}, err
+	}
+	if file == nil {
+		return streamSource{}, api.Fail(404, messageFileUnavailable)
+	}
+	if err := v.fileVisible(s, file); err != nil {
+		return streamSource{}, err
+	}
+	stored, _ := file["path"].Text()
+	path, err := media.NewResolver(v.media, s).MediaPath(stored)
+	if err != nil {
+		return streamSource{}, refusal(err)
+	}
+	if excluded, err := v.excluded(s, file["id"].JS(), path); err != nil || excluded {
+		if err == nil {
+			err = api.Fail(404, messageFileUnavailable)
+		}
+		return streamSource{}, err
+	}
+	info, err := statPath(path)
+	if err != nil || info.Mode&syscall.S_IFMT != syscall.S_IFREG {
+		return streamSource{}, api.Fail(404, messageFileUnavailable)
+	}
+	if info.Size > 1<<53-1 {
+		return streamSource{}, api.Fail(413, messageFileTooLarge)
+	}
+	library, _ := file["library_id"].Text()
+	return streamSource{file: file, path: path, identity: info, resource: api.FileScope(api.JSString(file["id"].JS()), library, uint64(info.Dev), info.Ino)}, nil
+}
+
+func sameBinding(a, b media.Row) bool {
+	for _, field := range bindingFields {
+		if !strictlyEqual(a[field], b[field]) {
+			return false
+		}
+	}
+	return true
+}
+
+func (v vodRoutes) revalidateStream(s *api.Scope, src streamSource) error {
+	current, err := presentFile(s, api.JSString(src.file["id"].JS()))
+	if err != nil {
+		return err
+	}
+	if current == nil || !sameBinding(current, src.file) {
+		return api.Fail(409, messageFileBindingChanged)
+	}
+	if err := v.fileVisible(s, current); err != nil {
+		return err
+	}
+	stored, _ := current["path"].Text()
+	path, err := media.NewResolver(v.media, s).MediaPath(stored)
+	if err != nil || path != src.path {
+		return api.Fail(409, messageFileChanged)
+	}
+	info, err := statPath(path)
+	if err != nil || !sameReadIdentity(src.identity, info) {
+		return api.Fail(409, messageFileChanged)
+	}
+	if excluded, err := v.excluded(s, current["id"].JS(), path); err != nil || excluded {
+		if err == nil {
+			err = api.Fail(409, messageFileChanged)
+		}
+		return err
+	}
+	return nil
+}
+
+type byteRange struct {
+	start, end int64
+}
+
+func jsSafeInteger(digits string) (int64, bool) {
+	value, err := strconv.ParseFloat(digits, 64)
+	if err != nil || value > 1<<53-1 {
+		return 0, false
+	}
+	return int64(value), true
+}
+
+func parseRange(values []string, size int64) (*byteRange, bool) {
+	header := strings.Join(values, ", ")
+	if header == "" {
+		return nil, true
+	}
+	match := rangeGrammar.FindStringSubmatch(header)
+	if match == nil || (match[1] == "" && match[2] == "") || size <= 0 {
+		return nil, false
+	}
+	var start, end int64
+	if match[1] == "" {
+		suffix, ok := jsSafeInteger(match[2])
+		if !ok || suffix <= 0 {
+			return nil, false
+		}
+		start, end = max(0, size-suffix), size-1
+	} else {
+		var ok bool
+		if start, ok = jsSafeInteger(match[1]); !ok {
+			return nil, false
+		}
+		end = size - 1
+		if match[2] != "" {
+			last, err := strconv.ParseFloat(match[2], 64)
+			if err != nil {
+				return nil, false
+			}
+			last = math.Min(last, float64(size-1))
+			if last > 1<<53-1 {
+				return nil, false
+			}
+			end = int64(last)
+		}
+	}
+	if start < 0 || start >= size || end < start {
+		return nil, false
+	}
+	return &byteRange{start, end}, true
+}
+
+type fileBody struct {
+	file     *os.File
+	identity syscall.Stat_t
+	position int64
+	end      int64
+}
+
+func (b *fileBody) unchanged() error {
+	var now syscall.Stat_t
+	if err := syscall.Fstat(int(b.file.Fd()), &now); err != nil || !sameReadIdentity(b.identity, now) {
+		return api.Fail(409, messageFileChanged)
+	}
+	return nil
+}
+
+func (b *fileBody) next() ([]byte, error) {
+	if err := b.unchanged(); err != nil {
+		return nil, err
+	}
+	chunk := make([]byte, min(vodChunk, b.end-b.position))
+	n, err := b.file.ReadAt(chunk, b.position)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, api.Fail(409, messageFileChanged)
+	}
+	if err := b.unchanged(); err != nil {
+		return nil, err
+	}
+	if n == 0 {
+		return nil, api.Fail(409, messageFileChanged)
+	}
+	b.position += int64(n)
+	return chunk[:n], nil
+}
+
+func (v vodRoutes) openBody(r *api.Request, target string, identity syscall.Stat_t, check func(*api.Scope) error, span *byteRange) (*fileBody, error) {
+	if err := r.Read(check); err != nil {
+		return nil, err
+	}
+	var file *os.File
+	err := r.Read(func(s *api.Scope) error {
+		opened, err := media.OpenForServing(v.media, s, media.LibraryFile(target))
+		if err != nil {
+			return refusal(err)
+		}
+		file = opened
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	body := &fileBody{file: file, identity: identity, end: identity.Size}
+	if span != nil {
+		body.position, body.end = span.start, span.end+1
+	}
+	if err := body.unchanged(); err != nil {
+		file.Close()
+		return nil, err
+	}
+	if err := r.Read(check); err != nil {
+		file.Close()
+		return nil, err
+	}
+	return body, nil
+}
+
+func (v vodRoutes) stream(r *api.Request) (api.Response, error) {
+	v.ownership.start(r.Kernel())
+	head := r.HTTP.Method == http.MethodHead
+	var src streamSource
+	if err := r.Read(func(s *api.Scope) error {
+		var err error
+		src, err = v.resolveStream(s, r.Param("file"))
+		return err
+	}); err != nil {
+		return api.Response{}, err
+	}
+	read, err := v.ownership.rawRead(src.resource, head)
+	if err != nil {
+		return api.Response{}, err
+	}
+	handed := false
+	defer func() {
+		if !handed {
+			read.done()
+		}
+	}()
+	validate := func(s *api.Scope) error {
+		if err := read.check(); err != nil {
+			return err
+		}
+		return v.revalidateStream(s, src)
+	}
+	if err := r.Read(validate); err != nil {
+		return api.Response{}, err
+	}
+	size := src.identity.Size
+	span, ok := parseRange(r.HTTP.Header.Values("Range"), size)
+	if !ok {
+		return api.Response{Status: http.StatusRequestedRangeNotSatisfiable, Stream: func(w http.ResponseWriter, status int) {
+			h := w.Header()
+			h.Del("Cache-Control")
+			h.Del("Content-Type")
+			h.Del("X-Content-Type-Options")
+			h.Set("Content-Range", "bytes */"+strconv.FormatInt(size, 10))
+			h.Set("Accept-Ranges", "bytes")
+			w.WriteHeader(status)
+		}}, nil
+	}
+	status, length := http.StatusOK, size
+	if span != nil {
+		status, length = http.StatusPartialContent, span.end-span.start+1
+	}
+	headers := func(h http.Header) {
+		h.Set("Accept-Ranges", "bytes")
+		h.Set("Content-Length", strconv.FormatInt(length, 10))
+		if span != nil {
+			h.Set("Content-Range", "bytes "+strconv.FormatInt(span.start, 10)+"-"+strconv.FormatInt(span.end, 10)+"/"+strconv.FormatInt(size, 10))
+		}
+	}
+	contentType := api.JSString(src.file["mime"].JS())
+	claim, err := r.Kernel().AcquireClaim(r.Context(), "playback", []api.ClaimResource{src.resource})
+	if err != nil {
+		return api.Response{}, err
+	}
+	held := func(s *api.Scope) error {
+		if err := claim.Check(s); err != nil {
+			return err
+		}
+		return validate(s)
+	}
+	if head {
+		defer claim.Release()
+		if err := r.Read(held); err != nil {
+			return api.Response{}, err
+		}
+		return api.Response{Status: status, ContentType: contentType, CacheControl: "private, no-store", Stream: func(w http.ResponseWriter, status int) {
+			headers(w.Header())
+			w.WriteHeader(status)
+		}}, nil
+	}
+	body, err := v.openBody(r, api.JSString(src.file["path"].JS()), src.identity, held, span)
+	if err != nil {
+		claim.Release()
+		return api.Response{}, err
+	}
+	handed = true
+	return api.Response{Status: status, ContentType: contentType, CacheControl: "private, no-store", Stream: func(w http.ResponseWriter, status int) {
+		defer read.done()
+		defer claim.Release()
+		defer body.file.Close()
+		headers(w.Header())
+		w.WriteHeader(status)
+		for body.position < body.end {
+			if r.Context().Err() != nil || read.ctx.Err() != nil {
+				panic(http.ErrAbortHandler)
+			}
+			if err := r.Read(held); err != nil {
+				panic(http.ErrAbortHandler)
+			}
+			chunk, err := body.next()
+			if err != nil {
+				panic(http.ErrAbortHandler)
+			}
+			if err := r.Read(held); err != nil {
+				panic(http.ErrAbortHandler)
+			}
+			if err := read.delivered(); err != nil {
+				panic(http.ErrAbortHandler)
+			}
+			if _, err := w.Write(chunk); err != nil {
+				panic(http.ErrAbortHandler)
+			}
+		}
+	}}, nil
+}
+
+func (v vodRoutes) inspectSubtitle(r *api.Request) (bool, error) {
+	id := r.Param("subtitle")
+	if !migrationID.MatchString(id) {
+		return false, nil
+	}
+	toNode := false
+	err := r.Read(func(s *api.Scope) error {
+		present, err := firstRow(s, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='jellyfin_migration_subtitles'")
+		toNode = present != nil
+		return err
+	})
+	return toNode, err
+}
+
+type subtitleSource struct {
+	subtitle, owner     media.Row
+	path, sourcePath    string
+	identity, ownerInfo syscall.Stat_t
+}
+
+func (v vodRoutes) resolveSubtitle(s *api.Scope, id string) (subtitleSource, error) {
+	sub, err := firstRow(s, "SELECT s.*,f.title_id FROM subtitles s JOIN files f ON f.id=s.file_id WHERE s.id=? AND f.present=1", id)
+	if err != nil {
+		return subtitleSource{}, err
+	}
+	if sub == nil {
+		return subtitleSource{}, api.Fail(404, messageSubtitleGone)
+	}
+	if _, err := s.TitleRow(api.JSString(sub["title_id"].JS())); err != nil {
+		return subtitleSource{}, err
+	}
+	owner, err := firstRow(s, "SELECT * FROM files WHERE id=?", sub["file_id"].JS())
+	if err != nil {
+		return subtitleSource{}, err
+	}
+	allowed, err := v.fileAllowed(s, owner)
+	if err != nil {
+		return subtitleSource{}, err
+	}
+	if !allowed {
+		return subtitleSource{}, api.Fail(404, messageFileUnavailable)
+	}
+	ownerPath, _ := owner["path"].Text()
+	if excluded, err := v.excluded(s, sub["file_id"].JS(), ownerPath); err != nil || excluded {
+		if err == nil {
+			err = api.Fail(404, messageSubtitleGone)
+		}
+		return subtitleSource{}, err
+	}
+	resolver := media.NewResolver(v.media, s)
+	stored, _ := sub["path"].Text()
+	path, err := resolver.MediaPath(stored)
+	if err != nil {
+		return subtitleSource{}, refusal(err)
+	}
+	sourcePath, err := resolver.MediaPath(ownerPath)
+	if err != nil {
+		return subtitleSource{}, refusal(err)
+	}
+	info, err := statPath(path)
+	if err != nil {
+		return subtitleSource{}, api.Fail(500, api.MessageInternal)
+	}
+	ownerInfo, err := statPath(sourcePath)
+	if err != nil {
+		return subtitleSource{}, api.Fail(500, api.MessageInternal)
+	}
+	if info.Mode&syscall.S_IFMT != syscall.S_IFREG || ownerInfo.Mode&syscall.S_IFMT != syscall.S_IFREG {
+		return subtitleSource{}, api.Fail(404, messageSubtitleGone)
+	}
+	if info.Size > subtitleLimit {
+		return subtitleSource{}, api.Fail(400, messageSubtitleTooLarge)
+	}
+	return subtitleSource{subtitle: sub, owner: owner, path: path, sourcePath: sourcePath, identity: info, ownerInfo: ownerInfo}, nil
+}
+
+func (v vodRoutes) revalidateSubtitle(s *api.Scope, src subtitleSource) error {
+	current, err := presentFile(s, api.JSString(src.subtitle["file_id"].JS()))
+	if err != nil {
+		return err
+	}
+	currentSub, err := firstRow(s, "SELECT file_id,path FROM subtitles WHERE id=?", src.subtitle["id"].JS())
+	if err != nil {
+		return err
+	}
+	if current == nil || currentSub == nil || !strictlyEqual(currentSub["file_id"], src.subtitle["file_id"]) || !strictlyEqual(currentSub["path"], src.subtitle["path"]) || !sameBinding(current, src.owner) {
+		return api.Fail(409, messageSubtitleChanged)
+	}
+	if _, err := s.TitleRow(api.JSString(src.owner["title_id"].JS())); err != nil {
+		return err
+	}
+	allowed, err := v.fileAllowed(s, src.owner)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return api.Fail(404, messageFileUnavailable)
+	}
+	resolver := media.NewResolver(v.media, s)
+	ownerPath, _ := src.owner["path"].Text()
+	subPath, _ := src.subtitle["path"].Text()
+	sourcePath, sourceErr := resolver.MediaPath(ownerPath)
+	path, pathErr := resolver.MediaPath(subPath)
+	info, statErr := statPath(src.sourcePath)
+	if sourceErr != nil || pathErr != nil || sourcePath != src.sourcePath || path != src.path || statErr != nil || !sameReadIdentity(src.ownerInfo, info) {
+		return api.Fail(409, messageSubtitleChanged)
+	}
+	if excluded, err := v.excluded(s, src.subtitle["file_id"].JS(), src.sourcePath); err != nil || excluded {
+		if err == nil {
+			err = api.Fail(409, messageSubtitleChanged)
+		}
+		return err
+	}
+	claimed, err := resolver.PathClaimed(src.path)
+	if err != nil || claimed {
+		if err == nil {
+			err = api.Fail(409, messageSubtitleChanged)
+		}
+		return err
+	}
+	return nil
+}
+
+func (v vodRoutes) subtitle(r *api.Request) (api.Response, error) {
+	id := r.Param("subtitle")
+	var src subtitleSource
+	if err := r.Read(func(s *api.Scope) error {
+		var err error
+		src, err = v.resolveSubtitle(s, id)
+		return err
+	}); err != nil {
+		return api.Response{}, err
+	}
+	library, _ := src.owner["library_id"].Text()
+	claim, err := r.Kernel().AcquireClaim(r.Context(), "playback", []api.ClaimResource{
+		api.FileScope(api.JSString(src.subtitle["file_id"].JS()), library, uint64(src.ownerInfo.Dev), src.ownerInfo.Ino),
+		api.FileScope("subtitle:"+id, library, uint64(src.identity.Dev), src.identity.Ino),
+	})
+	if err != nil {
+		return api.Response{}, err
+	}
+	defer claim.Release()
+	held := func(s *api.Scope) error {
+		if err := claim.Check(s); err != nil {
+			return err
+		}
+		return v.revalidateSubtitle(s, src)
+	}
+	body, err := v.openBody(r, api.JSString(src.subtitle["path"].JS()), src.identity, held, nil)
+	if err != nil {
+		return api.Response{}, err
+	}
+	defer body.file.Close()
+	var contents bytes.Buffer
+	for body.position < body.end {
+		if err := r.Read(held); err != nil {
+			return api.Response{}, err
+		}
+		chunk, err := body.next()
+		if err != nil {
+			return api.Response{}, err
+		}
+		if err := r.Read(held); err != nil {
+			return api.Response{}, err
+		}
+		contents.Write(chunk)
+	}
+	if err := r.Read(held); err != nil {
+		return api.Response{}, err
+	}
+	text := strings.TrimPrefix(jsstring.DecodeStrippingBOM(contents.Bytes()), "\uFEFF")
+	if strings.ToLower(nodeExtname(src.path)) == ".srt" {
+		text = "WEBVTT\n\n" + srtTimestamp.ReplaceAllString(text, "$1.$2")
+	}
+	return api.Response{Status: http.StatusOK, Payload: []byte(text), ContentType: "text/vtt; charset=utf-8", CacheControl: "private, no-store"}, nil
+}
+
+func nodeExtname(path string) string {
+	base := filepath.Base(path)
+	dot := strings.LastIndexByte(base, '.')
+	if dot <= 0 || strings.Trim(base, ".") == "" {
+		return ""
+	}
+	return base[dot:]
+}
+
+func vodGroup(env mediaEnv) []api.Route {
+	v := vodRoutes{media: env.media, ownership: newVodOwnership()}
+	withheld := env.media.NodeRelative()
+	var routes []api.Route
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		routes = append(routes, api.Route{Group: "vod", Method: method, Path: "stream/:file/*", Tables: vodTables, Withheld: withheld, NotReady: vodNotReady, Handle: v.stream})
+	}
+	routes = append(routes, api.Route{Group: "vod", Method: http.MethodGet, Path: "subtitles/:subtitle/*", Tables: vodTables, Withheld: withheld, NotReady: vodNotReady, Inspect: v.inspectSubtitle, Handle: v.subtitle})
+	return routes
+}
+
+type mediaEnv struct {
+	media media.Options
+}
