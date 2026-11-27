@@ -7,9 +7,9 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
-	"time"
 
 	"lantern/internal/api"
+	"lantern/internal/jsdate"
 	"lantern/internal/jsjson"
 	"lantern/internal/jsunicode"
 	"lantern/internal/store"
@@ -208,7 +208,14 @@ func jellyfinDate(value any) any {
 	if !truthy(value) {
 		return nil
 	}
-	return time.UnixMilli(int64(api.Number(value))).UTC().Format("2006-01-02T15:04:05.000Z")
+	if milliseconds, ok := value.(int64); ok {
+		value = float64(milliseconds)
+	}
+	date, err := jsdate.ISOString(api.Number(value))
+	if err != nil {
+		return nil
+	}
+	return date
 }
 
 func jellyfinObject(value string) *jsjson.Object {
@@ -260,7 +267,7 @@ func (c *jellyfinCall) userDTO(s *api.Scope, profile api.Profile, lastSeen any) 
 		"EnableUserPreferenceAccess": false, "AccessSchedules": []any{},
 		"EnableRemoteControlOfOtherUsers": false, "EnableSharedDeviceControl": false, "EnableRemoteAccess": true,
 		"EnableLiveTvManagement": false, "EnableLiveTvAccess": false, "EnableMediaPlayback": true,
-		"EnableAudioPlaybackTranscoding": false, "EnableVideoPlaybackTranscoding": true, "EnablePlaybackRemuxing": true,
+		"EnableAudioPlaybackTranscoding": false, "EnableVideoPlaybackTranscoding": true, "EnablePlaybackRemuxing": false,
 		"ForceRemoteSourceTranscoding": false, "EnableContentDeletion": false, "EnableContentDeletionFromFolders": []any{},
 		"EnableContentDownloading": false, "EnableSyncTranscoding": false, "EnableMediaConversion": false,
 		"EnabledDevices": []any{}, "EnableAllDevices": true, "EnabledChannels": []any{}, "EnableAllChannels": false,

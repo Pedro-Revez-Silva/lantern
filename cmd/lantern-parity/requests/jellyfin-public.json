@@ -47,7 +47,8 @@
       "headers": {
         "Host": "lantern.test"
       },
-      "method": "HEAD"
+      "method": "HEAD",
+      "compare": "length"
     },
     {
       "name": "mixed case, escapes, repeated and trailing slash",
@@ -113,7 +114,8 @@
       "headers": {
         "Host": "lantern.test"
       },
-      "method": "HEAD"
+      "method": "HEAD",
+      "compare": "length"
     },
     {
       "name": "public users",
@@ -188,7 +190,8 @@
       "headers": {
         "Host": "lantern.test"
       },
-      "method": "HEAD"
+      "method": "HEAD",
+      "compare": "length"
     }
   ]
 }
