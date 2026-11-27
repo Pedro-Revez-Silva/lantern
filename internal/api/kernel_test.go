@@ -1,11 +1,13 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -732,5 +734,20 @@ func TestStoredDataGoHasNotProvenAnswers503SoTheClientRetries(t *testing.T) {
 	got.expect(t, 503, errorJSON(MessageBusy))
 	if got.header.Get("Retry-After") != "1" || got.header.Get("Cache-Control") != "no-store" {
 		t.Fatalf("headers %v", got.header)
+	}
+}
+
+func TestPlaybackCapabilityIsRedactedFromErrorsOnEquivalentPaths(t *testing.T) {
+	var logs bytes.Buffer
+	kernel := NewKernel(Options{Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+	id := "0123456789abcdef0123456789abcdef"
+	for _, prefix := range []string{"/api/playback/", "/api/x/../playback/", "/api/x/%2e%2e/playback/"} {
+		logs.Reset()
+		request := httptest.NewRequest(http.MethodGet, prefix+id+"/original", nil)
+		response := kernel.failure(request, fmt.Errorf("unexpected storage error for %s", id))
+		if response.Status != 500 || !strings.Contains(logs.String(), "Lantern playback request failed") ||
+			strings.Contains(logs.String(), id) {
+			t.Fatal("missing or unredacted playback failure")
+		}
 	}
 }

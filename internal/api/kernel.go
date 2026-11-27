@@ -321,7 +321,7 @@ func (k *Kernel) failure(r *http.Request, err error) Response {
 		return Response{Status: known.Status, Body: body, RetryAfter: known.RetryAfter}
 	}
 	path := r.URL.EscapedPath()
-	if strings.HasPrefix(path, "/api/playback/") {
+	if strings.HasPrefix(nodepath.Pathname(r), "/api/playback/") {
 		k.logger.Error("Lantern playback request failed", "method", r.Method, "error_type", fmt.Sprintf("%T", err))
 	} else {
 		k.logger.Error("Lantern request failed", "method", r.Method, "path", path, "error", err)
