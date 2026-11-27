@@ -16,6 +16,7 @@ import (
 	"lantern/internal/jsjson"
 	"lantern/internal/media"
 	"lantern/internal/nodepath"
+	"lantern/internal/store"
 )
 
 const (
@@ -28,7 +29,11 @@ const (
 	messageCapInvalid      = "Choose a quality cap between 1p and 2160p, or Auto."
 )
 
-var trackURI = regexp.MustCompile(`URI="(track/[^"]+)"`)
+var (
+	trackURI             = regexp.MustCompile(`URI="(track/[^"]+)"`)
+	errMasterNotText     = errors.New("the recording master playlist is not text, so Node's string methods throw")
+	errDurationNotNumber = errors.New("a recording fragment duration is not a number, so Node's toFixed throws")
+)
 
 func base64URL(raw []byte) string {
 	return base64.RawURLEncoding.EncodeToString(raw)
@@ -251,7 +256,7 @@ func (c recordingRoutes) resourceBody(r *api.Request, row media.Row, target reso
 			return nil, "", api.Fail(409, messageRecordingNoMedia)
 		}
 		if !hasMaster {
-			return nil, "", api.ErrUnproven
+			return nil, "", errMasterNotText
 		}
 		text := master
 		if capped {
@@ -268,7 +273,7 @@ func (c recordingRoutes) resourceBody(r *api.Request, row media.Row, target reso
 				return nil, "", api.Fail(403, messageAboveCap)
 			}
 			if !hasMaster {
-				return nil, "", api.ErrUnproven
+				return nil, "", errMasterNotText
 			}
 			_, allowed, err := media.CapPlaylist(master, capValue, true, "recording")
 			if err != nil {
@@ -319,23 +324,18 @@ func (c recordingRoutes) trackPlaylist(r *api.Request, row media.Row, key, base,
 		for _, part := range parts {
 			duration, ok := number(part["duration"])
 			if !ok {
-				return api.ErrUnproven
-			}
-			if _, ok := part["run_id"].Text(); !ok {
-				return api.ErrUnproven
-			}
-			if !part["starts_at"].IsNull() {
-				if _, ok := number(part["starts_at"]); !ok {
-					return api.ErrUnproven
-				}
+				return errDurationNotNumber
 			}
 			longest = math.Max(longest, duration)
 		}
+		if unprovableStart(parts) {
+			return api.ErrUnproven
+		}
 		out.WriteString("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:" + jsjson.FormatNumber(math.Ceil(longest)) + "\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:EVENT\n")
-		previous := ""
+		var previous store.Value
 		for _, part := range parts {
-			run, _ := part["run_id"].Text()
-			if part["discontinuity"].Truthy() || (previous != "" && previous != run) {
+			run := part["run_id"]
+			if part["discontinuity"].Truthy() || (previous.Truthy() && !strictlyEqual(previous, run)) {
 				out.WriteString("#EXT-X-DISCONTINUITY\n")
 			}
 			if part["init_asset"].Truthy() {
@@ -364,6 +364,29 @@ func (c recordingRoutes) trackPlaylist(r *api.Request, row media.Row, key, base,
 		return nil
 	})
 	return []byte(out.String()), err
+}
+
+func unprovableStart(parts []media.Row) bool {
+	for _, part := range parts {
+		if _, ok := number(part["starts_at"]); !ok && !part["starts_at"].IsNull() {
+			return true
+		}
+	}
+	return false
+}
+
+func strictlyEqual(a, b store.Value) bool {
+	switch left := a.JS().(type) {
+	case nil:
+		return b.IsNull()
+	case float64:
+		right, ok := b.JS().(float64)
+		return ok && left == right
+	case string:
+		right, ok := b.JS().(string)
+		return ok && left == right
+	}
+	return false
 }
 
 func (c recordingRoutes) asset(r *api.Request, row media.Row, key string) ([]byte, error) {

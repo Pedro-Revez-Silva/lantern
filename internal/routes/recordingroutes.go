@@ -412,8 +412,8 @@ func (c recordingRoutes) inspectResource(r *api.Request) (bool, error) {
 	}
 	viewers := r.SearchValues("viewer")
 	token := len(viewers) == 1 && viewerToken.MatchString(viewers[0])
-	if token && !c.viewers.known(viewers[0]) {
-		return true, nil
+	if token {
+		return !c.viewers.known(viewers[0]), nil
 	}
 	toNode := false
 	err := r.Read(func(s *api.Scope) error {
@@ -425,14 +425,16 @@ func (c recordingRoutes) inspectResource(r *api.Request) (bool, error) {
 			toNode = true
 			return nil
 		}
-		if !row["master"].IsNull() {
-			if _, ok := row["master"].Text(); !ok {
-				toNode = true
-				return nil
-			}
-		}
 		target := resourcePath(r)
-		if target.kind == "asset" && !token && c.env.recordsConfig && media.ValidAsset(target.key) {
+		if target.kind == "track" && target.hasKey {
+			parts, err := scanRows(s, "SELECT f.starts_at FROM dvr_fragments f JOIN dvr_tracks t ON t.id=f.track_id WHERE t.id=? AND t.recording_id=?", target.key, r.Param("recording"))
+			if err != nil {
+				return err
+			}
+			toNode = unprovableStart(parts)
+			return nil
+		}
+		if target.kind == "asset" && c.env.recordsConfig && media.ValidAsset(target.key) {
 			file, err := media.OpenForServing(c.env.media, s, media.ArchiveAsset(target.key))
 			if file != nil {
 				file.Close()
