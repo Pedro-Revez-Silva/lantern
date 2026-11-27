@@ -1167,10 +1167,7 @@ async function handleApiRequest(store: Store, request: Request): Promise<Respons
       })
       if (result) return json(result.body, result.status, { 'Cache-Control': 'private, no-store' })
     }
-    if (
-      path === 'manage/title-consolidations' ||
-      path === 'manage/title-consolidations/preview'
-    ) {
+    if (path === 'manage/title-consolidations' || path === 'manage/title-consolidations/preview') {
       rateLimit(
         `title-consolidation:${method === 'GET' ? 'read' : 'write'}:${device}`,
         method === 'GET' ? 120 : 30,
@@ -1224,7 +1221,10 @@ async function handleApiRequest(store: Store, request: Request): Promise<Respons
       })
       if (result) return json(result.body, result.status, { 'Cache-Control': 'private, no-store' })
     }
-    if (path === 'manage/jellyfin-organisation' || path.startsWith('manage/jellyfin-organisation/')) {
+    if (
+      path === 'manage/jellyfin-organisation' ||
+      path.startsWith('manage/jellyfin-organisation/')
+    ) {
       rateLimit(
         `jellyfin-organisation:${method === 'GET' ? 'read' : 'write'}:${device}`,
         method === 'GET' ? 240 : 600,
