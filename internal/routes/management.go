@@ -248,6 +248,17 @@ func adminProof(r *api.Request, password string) (proof, error) {
 	}, nil
 }
 
+func stillSelected(s *api.Session, r *api.Request) error {
+	active, err := activeProfileOf(s, r.Device)
+	if err != nil {
+		return err
+	}
+	if active != any(r.Profile.ID) {
+		return api.Fail(409, api.MessageProfileSwitched)
+	}
+	return nil
+}
+
 func activeProfileOf(s *api.Session, device string) (any, error) {
 	var active store.Value
 	err := s.QueryRow("SELECT active_profile_id FROM devices WHERE token=?", device).Scan(&active)
@@ -616,6 +627,9 @@ func (h sessions) changePassword(r *api.Request) (api.Response, error) {
 		return api.Response{}, err
 	}
 	response, err := h.answerBootstrap(r, http.StatusOK, next, func(s *api.Session) error {
+		if err := stillSelected(s, r); err != nil {
+			return err
+		}
 		if _, err := check(s); err != nil {
 			return err
 		}
@@ -690,6 +704,9 @@ func (h sessions) deviceAction(r *api.Request) (api.Response, error) {
 		return api.Response{}, err
 	}
 	return h.answerBootstrap(r, http.StatusOK, r.Device, func(s *api.Session) error {
+		if err := stillSelected(s, r); err != nil {
+			return err
+		}
 		if _, err := check(s); err != nil {
 			return err
 		}
@@ -825,6 +842,9 @@ func (h sessions) createHousehold(r *api.Request) (api.Response, error) {
 		record = *explicit
 	}
 	err = r.WriteSession(func(s *api.Session) error {
+		if err := stillSelected(s, r); err != nil {
+			return err
+		}
 		if _, err := check(s); err != nil {
 			return err
 		}
@@ -890,6 +910,9 @@ func (h sessions) editHousehold(r *api.Request) (api.Response, error) {
 		return api.Response{}, err
 	}
 	return h.answerBootstrap(r, http.StatusOK, r.Device, func(s *api.Session) error {
+		if err := stillSelected(s, r); err != nil {
+			return err
+		}
 		if _, err := check(s); err != nil {
 			return err
 		}
@@ -935,6 +958,9 @@ func (h sessions) resetHouseholdPassword(r *api.Request) (api.Response, error) {
 		return api.Response{}, err
 	}
 	return h.answerBootstrap(r, http.StatusOK, r.Device, func(s *api.Session) error {
+		if err := stillSelected(s, r); err != nil {
+			return err
+		}
 		if _, err := check(s); err != nil {
 			return err
 		}

@@ -84,3 +84,37 @@ func TestHouseholdManagementStaysNativeWhileTheJellyfinCompatibleAPIIsOn(t *test
 		}
 	}
 }
+
+func TestProfileScopedManagementWritesRecheckTheDevicesSelectionInsideTheirTransaction(t *testing.T) {
+	guests := "0123456789abcdef0123456789abcdef"
+	policy := `"name":"Guests","canRequest":true,"ageLimit":null,"isAdmin":false,"disabled":false,"requestLimit":20,"requiresApproval":false`
+	cases := []struct {
+		name, path, body, unchanged string
+	}{
+		{"change the password", "/api/household/password", `{"password":"correct horse battery","newPassword":"another long secret"}`, "SELECT COUNT(*) FROM devices"},
+		{"revoke the other devices", "/api/household/devices", `{"action":"revoke-others","password":"correct horse battery"}`, "SELECT COUNT(*) FROM device_accounts"},
+		{"create a household", "/api/manage/accounts", `{` + policy + `,"username":"newguests","password":"correct horse battery","newPassword":"guest household secret"}`, "SELECT COUNT(*) FROM accounts"},
+		{"edit a household", "/api/manage/accounts/" + guests, `{` + strings.Replace(policy, `"Guests"`, `"Renamed"`, 1) + `,"password":"correct horse battery"}`, "SELECT COUNT(*) FROM accounts WHERE name='Renamed'"},
+		{"reset a household's password", "/api/manage/accounts/" + guests + "/password", `{"password":"correct horse battery","newPassword":"replacement secret"}`, "SELECT COUNT(*) FROM accounts WHERE password='scrypt:x:y'"},
+	}
+	for _, c := range cases {
+		for _, change := range []string{"'member'", "NULL"} {
+			t.Run(c.name+" with the selection set to "+change, func(t *testing.T) {
+				f := newFixture(t)
+				withPassword(t, f)
+				storetest.Exec(t, f.raw, "INSERT INTO accounts (id, username, name, password) VALUES (?, 'guests', 'Guests', 'scrypt:x:y')", guests)
+				storetest.Exec(t, f.raw, "INSERT INTO profiles (id, account_id, name, avatar, is_manager) VALUES ('guest', ?, 'Guests', 'amber', 1)", guests)
+				before := count(t, f, c.unchanged)
+				events := count(t, f, "SELECT COUNT(*) FROM identity_events")
+				got := changedAfterTheVerification(t, f, []string{"UPDATE devices SET active_profile_id=" + change + " WHERE token='" + api.Digest(ownerToken) + "'"}, "POST", c.path, c.body)
+				expect(t, got.status, got.body, 409, `{"error":"`+api.MessageProfileSwitched+`"}`)
+				if after := count(t, f, c.unchanged); after != before {
+					t.Fatalf("the write went ahead after the selection changed: %d then %d", before, after)
+				}
+				if count(t, f, "SELECT COUNT(*) FROM identity_events") != events {
+					t.Fatal("the write was audited after the selection changed")
+				}
+			})
+		}
+	}
+}
