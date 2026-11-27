@@ -12,6 +12,14 @@ var noLongerCased = map[rune]bool{0x0295: true}
 var noLongerIgnorable = map[rune]bool{0x1171E: true}
 
 func NFKC(s string) string {
+	return normalizedNFKC(substituted(s))
+}
+
+func NFKD(s string) string {
+	return encode(decomposed(substituted(s), true), len(s))
+}
+
+func substituted(s string) string {
 	var substituted strings.Builder
 	substituted.Grow(len(s))
 	for i := 0; i < len(s); {
@@ -23,7 +31,7 @@ func NFKC(s string) string {
 		}
 		i += size
 	}
-	return normalizedNFKC(substituted.String())
+	return substituted.String()
 }
 
 func ToLower(s string) string {

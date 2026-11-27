@@ -30,18 +30,18 @@ func TestNameKeysOfLongMarkRunsMatchNode(t *testing.T) {
 	if err := json.NewDecoder(unzipped).Decode(&data); err != nil {
 		t.Fatal(err)
 	}
-	checked := 0
+	checked, deferred := 0, 0
 	for i, c := range data.Cases {
 		input := jsstring.FromUnits(c.Input)
 		if jsunicode.Deferred(input) {
-			continue
+			deferred++
 		}
 		checked++
 		if got, want := NameKey(input), jsstring.FromUnits(c.Name); got != want {
 			t.Errorf("case %d (%s, %d units): name key differs from Node", i, c.Kind, len(c.Input))
 		}
 	}
-	if checked < 3000 {
-		t.Fatalf("only %d cases checked", checked)
+	if checked < 3000 || deferred == 0 {
+		t.Fatalf("%d cases checked, %d with characters usernames defer; name keys are native for both", checked, deferred)
 	}
 }

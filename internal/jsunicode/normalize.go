@@ -132,8 +132,6 @@ func encode(units []normalUnit, capacity int) string {
 
 func NFD(s string) string { return encode(decomposed(s, false), len(s)) }
 
-func NFKD(s string) string { return encode(decomposed(s, true), len(s)) }
-
 func NFC(s string) string { return encode(composed(decomposed(s, false)), len(s)) }
 
 func normalizedNFKC(s string) string { return encode(composed(decomposed(s, true)), len(s)) }
