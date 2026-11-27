@@ -5,7 +5,7 @@ import { setTaste, type Taste } from '../collections.ts'
 import type { RecommendationSignal } from '../../lib/collections.ts'
 import { requireManager } from '../domain.ts'
 import { HttpError, fail, type Row, type Store } from '../store.ts'
-import { libraryScopeInlineSql } from '../library-access.ts'
+import { episodeLibraryScopeSql, libraryScopeInlineSql } from '../library-access.ts'
 import { consolidatedTitleSql } from '../title-consolidation.ts'
 import type { Profile } from '../../lib/types.ts'
 import { compatConfig, normalizeGuid, type JellyfinCompatConfig } from './config.ts'
@@ -316,6 +316,17 @@ function withCredits(context: CompatContext, item: Row, ref: NativeRef) {
   }
 }
 
+function scopedEpisode(context: CompatContext, id: string) {
+  const { store, profile } = context
+  return (
+    store.one<{ title_id: string; season: number }>(
+      `SELECT e.title_id,e.season FROM episodes e WHERE e.id=? AND
+       ${episodeLibraryScopeSql(store, profile, 'e.id')}`,
+      id,
+    ) ?? fail(404, 'Item not found.')
+  )
+}
+
 function itemFor(context: CompatContext, ref: NativeRef): Row {
   if (ref.kind === 'movie' || ref.kind === 'series') {
     const row = titleRow(context.store, context.profile, ref.nativeId)
@@ -331,9 +342,7 @@ function itemFor(context: CompatContext, ref: NativeRef): Row {
     return seasonItem(context, row, title, season.season)
   }
   if (ref.kind === 'episode') {
-    const episode =
-      context.store.one('SELECT title_id FROM episodes WHERE id=?', ref.nativeId) ??
-      fail(404, 'Item not found.')
+    const episode = scopedEpisode(context, ref.nativeId)
     const { row, title } = seriesDetail(context, episode.title_id)
     return episodeItem(context, row, title, ref.nativeId)
   }
@@ -756,13 +765,8 @@ function migratedImage(
 }
 
 function episodeStill(context: CompatContext, episodeId: string) {
-  const episode = context.store.one<{ title_id: string; season: number }>(
-    'SELECT title_id,season FROM episodes WHERE id=?',
-    episodeId,
-  )
-  const sha = episode
-    ? seasonStills(context.store, episode.title_id)(episode.season, episodeId)?.still
-    : null
+  const episode = scopedEpisode(context, episodeId)
+  const sha = seasonStills(context.store, episode.title_id)(episode.season, episodeId)?.still
   return sha ? { slot: 'still', sha, path: stillArtPath(episodeId, sha) } : null
 }
 

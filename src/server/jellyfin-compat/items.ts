@@ -427,7 +427,15 @@ export function libraryViews(context: CompatContext) {
     }))
 }
 
-function sortSql(sortBy: string[], sortOrder: string[]) {
+function scopedProgressSql(store: Store, profile: Profile) {
+  const fileScope = libraryScopeInlineSql(store, profile)
+  return fileScope === '1'
+    ? '1'
+    : `(p.item_id=t.id OR EXISTS (SELECT 1 FROM files f WHERE f.title_id=t.id
+        AND f.episode_id=p.item_id AND f.present=1 AND ${fileScope}))`
+}
+
+function sortSql(sortBy: string[], sortOrder: string[], progressScope: string) {
   const columns: string[] = []
   sortBy.forEach((name, index) => {
     const direction = /^desc/i.test(sortOrder[index] ?? sortOrder[0] ?? '') ? 'DESC' : 'ASC'
@@ -440,7 +448,7 @@ function sortSql(sortBy: string[], sortOrder: string[]) {
           : key === 'runtime'
             ? 't.duration'
             : key === 'dateplayed'
-              ? '(SELECT MAX(p.activity_order) FROM progress p WHERE p.profile_id=? AND p.title_id=t.id)'
+              ? `(SELECT MAX(p.activity_order) FROM progress p WHERE p.profile_id=? AND p.title_id=t.id AND ${progressScope})`
               : key === 'random'
                 ? 'RANDOM()'
                 : 't.name COLLATE NOCASE'
@@ -509,9 +517,10 @@ export function queryTitles(
     where.push(`NOT ${played}`)
     args.push(profile.id, profile.id)
   }
+  const progressScope = scopedProgressSql(store, profile)
   if (filters.has('isresumable')) {
     where.push(
-      'EXISTS (SELECT 1 FROM progress p WHERE p.profile_id=? AND p.title_id=t.id AND p.completed=0 AND p.position>0)',
+      `EXISTS (SELECT 1 FROM progress p WHERE p.profile_id=? AND p.title_id=t.id AND p.completed=0 AND p.position>0 AND ${progressScope})`,
     )
     args.push(profile.id)
   }
@@ -528,7 +537,7 @@ export function queryTitles(
     `SELECT COUNT(*) n FROM titles t WHERE ${clause}`,
     ...args,
   )!.n
-  const order = sortSql(query.sortBy ?? [], query.sortOrder ?? [])
+  const order = sortSql(query.sortBy ?? [], query.sortOrder ?? [], progressScope)
   const orderArgs = order.filter((o) => o.includes('p.profile_id=?')).map(() => profile.id)
   const rows = limit
     ? store.all(

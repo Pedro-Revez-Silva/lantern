@@ -4,7 +4,7 @@ import { titleRow } from './domain.ts'
 import { mediaPath } from './media-paths.ts'
 import { titleIdentity } from './title-identity.ts'
 import { jellyfinMigrationSchemaPresent } from './jellyfin-migration-store.ts'
-import { fileLibraryAllowed } from './library-access.ts'
+import { episodeLibraryScopeSql, fileLibraryAllowed } from './library-access.ts'
 import { validSubtitleText, type Facts } from './jellyfin-migration-apply.ts'
 import { statSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
@@ -180,7 +180,8 @@ const MISSING = 'This artwork is not available.'
 function stillRow(store: Store, profile: Profile, episodeId: string, version: string) {
   const row =
     store.one(
-      `SELECT a.*,e.title_id FROM jellyfin_migration_episode_art a JOIN episodes e ON e.id=a.episode_id WHERE a.episode_id=?`,
+      `SELECT a.*,e.title_id FROM jellyfin_migration_episode_art a JOIN episodes e ON e.id=a.episode_id
+       WHERE a.episode_id=? AND ${episodeLibraryScopeSql(store, profile, 'e.id')}`,
       episodeId,
     ) ?? fail(404, MISSING)
   titleRow(store, profile, row.title_id)

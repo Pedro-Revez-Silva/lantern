@@ -215,6 +215,11 @@ export function libraryScopeInlineSql(store: Store, profile: Profile, alias = 'f
     : '0'
 }
 
+export function episodeLibraryScopeSql(store: Store, profile: Profile, episode: string) {
+  return `(NOT EXISTS (SELECT 1 FROM files WHERE episode_id=${episode}) OR EXISTS
+    (SELECT 1 FROM files f WHERE f.episode_id=${episode} AND ${libraryScopeInlineSql(store, profile)}))`
+}
+
 export function libraryScopeSql(store: Store, profile: Profile, alias = 'f') {
   const allowed = scopeFor(store, profile).allowed
   return allowed === null

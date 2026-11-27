@@ -4,6 +4,7 @@ import { migrationFixture } from './helpers/jellyfin-migration.ts'
 import { handleJellyfinRequest } from '../src/server/jellyfin-compat/router.ts'
 import { active, saveProgress } from '../src/server/domain.ts'
 import { digest } from '../src/server/store.ts'
+import { ensureJellyfinMigrationSchema } from '../src/server/jellyfin-migration-store.ts'
 
 const COMPAT_SERVER = 'abcdefabcdefabcdefabcdefabcdef12'
 
@@ -24,7 +25,14 @@ function compatClient(f: Fixture) {
       '/jellyfin',
     )
     const text = await response.text()
-    return { status: response.status, body: text ? JSON.parse(text) : null }
+    return {
+      status: response.status,
+      body: response.headers.get('Content-Type')?.startsWith('image/')
+        ? text
+        : text
+          ? JSON.parse(text)
+          : null,
+    }
   }
   const login = async (username: string, password: string) => {
     const reply = await compat('/Users/AuthenticateByName', undefined, {
@@ -88,6 +96,69 @@ test('the Jellyfin-compatible API applies the same native library scope as the n
   await set(['series'], 1)
   assert.deepEqual(await names(family), ['Show One', 'Split A', 'Split B'])
   assert.deepEqual(await folders(family), ['Series'])
+})
+
+test('Jellyfin episode and still routes check the episode library within a visible series', async (t) => {
+  const f = await migrationFixture(t, {
+    storeOptions: { jellyfinCompat: { enabled: true, serverId: COMPAT_SERVER } },
+  })
+  const { compat, login } = compatClient(f)
+  const owner = await login('owner', 'fixture owner password')
+  const series = (await compat('/Items?IncludeItemTypes=Series&SearchTerm=Show%20One', owner)).body
+    .Items[0].Id
+  const [shown, hidden] = (await compat(`/Shows/${series}/Episodes`, owner)).body.Items
+  const native = f.store.all<{ id: string }>(
+    'SELECT id FROM episodes WHERE title_id=? ORDER BY season,number',
+    f.titles.show,
+  )[1].id
+  const still = Buffer.from('fixture still')
+  ensureJellyfinMigrationSchema(f.store)
+  f.store.run(
+    "INSERT INTO jellyfin_migration_episode_art VALUES (?,?,'image/png',1,1,?,?,?,?,?,'fixture',0)",
+    native,
+    'a'.repeat(64),
+    still.length,
+    still,
+    COMPAT_SERVER,
+    'hidden',
+    'tag',
+  )
+  f.store.run("UPDATE files SET library_id='films' WHERE episode_id=?", native)
+  const scoped = await f.call('manage/library-access', 'POST', {
+    subject: 'profile',
+    subjectId: f.familyOwner,
+    libraries: ['series'],
+    revision: 0,
+  })
+  assert.equal(scoped.status, 200)
+  const family = await login('family', 'fixture family password')
+  const image = `/Items/${hidden.Id}/Images/Primary`
+  assert.equal((await compat(image, owner)).body, still.toString())
+  assert.equal((await compat(`/Items/${shown.Id}`, family)).status, 200)
+  for (const path of [
+    `/Items/${hidden.Id}`,
+    `/Items/${hidden.Id}/Intros`,
+    `/MediaSegments/${hidden.Id}`,
+    image,
+  ])
+    assert.equal((await compat(path, family)).status, 404, path)
+  const ids = await compat(`/Items?Ids=${shown.Id},${hidden.Id}`, family)
+  assert.equal(ids.body.TotalRecordCount, 1)
+  assert.deepEqual(
+    ids.body.Items.map((item: any) => item.Id),
+    [shown.Id],
+  )
+  const resumable = '/Items?IncludeItemTypes=Series&Filters=IsResumable'
+  const played = '/Items?IncludeItemTypes=Series&SortBy=DatePlayed&SortOrder=Descending'
+  const before = await compat(played, family)
+  f.store.run(
+    "INSERT INTO progress(profile_id,item_id,title_id,position,duration,completed,activity_order,updated_at) VALUES (?,?,?,15,100,0,99,'2026-11-26 15:30:00')",
+    f.familyOwner,
+    native,
+    f.titles.show,
+  )
+  assert.equal((await compat(resumable, family)).body.TotalRecordCount, 0)
+  assert.deepEqual((await compat(played, family)).body, before.body)
 })
 
 test('Jellyfin played filters judge a series only by the episodes the profile may see', async (t) => {
