@@ -124,3 +124,14 @@ func TestSequencesMatchNode(t *testing.T) {
 		t.Errorf("%d of %d cases deferred", deferredCount, len(data.Cases))
 	}
 }
+
+func TestToUpperFollowsNodes17Mapping(t *testing.T) {
+	for in, want := range map[string]string{"eng": "ENG", "straße": "STRASSE", "ǆ": "Ǆ", "ﬀ": "FF", "ŉ": "ʼN", "ΐ": "\u0399\u0308\u0301", "ı": "I", "ǰ": "J̌", "ⓐ": "Ⓐ", "𐐨": "𐐀", "ß-x": "SS-X"} {
+		if got := ToUpper(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+	if len(upperTable) != 1580 {
+		t.Fatalf("the table has %d entries; Node 24.22.3 with Unicode 17.0 has 1580", len(upperTable))
+	}
+}

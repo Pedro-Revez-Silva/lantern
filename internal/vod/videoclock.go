@@ -1,7 +1,6 @@
 package vod
 
 import (
-	"encoding/json"
 	"math"
 	"math/big"
 	"regexp"
@@ -31,15 +30,14 @@ func (f *Failure) Error() string { return f.Message }
 
 type Reader func(args []string) ([]byte, error)
 
-type Object = map[string]any
+type Object = *jsjson.Object
 
 func field(value any, key string) (any, bool) {
 	object, ok := value.(Object)
-	if !ok {
+	if !ok || object == nil {
 		return nil, false
 	}
-	got, present := object[key]
-	return got, present
+	return object.Get(key)
 }
 
 func optional(value any, key string) any {
@@ -135,9 +133,7 @@ func at(list []float64, i int) float64 {
 }
 
 func ParseJSON(output []byte) (any, error) {
-	var value any
-	err := json.Unmarshal(output, &value)
-	return value, err
+	return jsjson.Parse(jsstring.Decode(output))
 }
 
 func arrayOf(value any, key string) ([]any, bool) {

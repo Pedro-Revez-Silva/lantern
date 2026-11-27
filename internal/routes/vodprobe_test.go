@@ -48,7 +48,8 @@ func TestProbesAreSharedHoldACacheClaimAndRefuseAChangedSource(t *testing.T) {
 	if started := v.runner.Started(); started != 1 {
 		t.Fatalf("%d ffprobe runs for ten concurrent probes of one source", started)
 	}
-	streams, _ := results[0].(vod.Object)["streams"].([]any)
+	raw, _ := results[0].(vod.Object).Get("streams")
+	streams, _ := raw.([]any)
 	if len(streams) != 2 {
 		t.Fatalf("metadata %v", results[0])
 	}

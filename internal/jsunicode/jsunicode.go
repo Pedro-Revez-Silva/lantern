@@ -114,3 +114,15 @@ func caseIgnorable(r rune) bool {
 	}
 	return !noLongerIgnorable[r] && unicode.In(r, unicode.Mn, unicode.Me, unicode.Cf, unicode.Lm, unicode.Sk)
 }
+
+func ToUpper(s string) string {
+	var out strings.Builder
+	for _, r := range s {
+		if upper, ok := upperTable[r]; ok {
+			out.WriteString(upper)
+		} else {
+			out.WriteRune(r)
+		}
+	}
+	return out.String()
+}
