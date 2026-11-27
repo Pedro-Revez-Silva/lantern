@@ -143,6 +143,11 @@ func TestARawStreamServesWholeFilesAndRangesWithNodesHeaders(t *testing.T) {
 	if response.StatusCode != 404 || string(body) != `{"error":"The media file is unavailable."}` {
 		t.Fatalf("unknown file: %d %s", response.StatusCode, body)
 	}
+	response, headBody := f.get("HEAD", "/api/stream/nothing")
+	if response.StatusCode != 404 || len(headBody) != 0 {
+		t.Fatalf("HEAD of an unknown file: %d %q", response.StatusCode, headBody)
+	}
+	wantHeaders(t, "HEAD of an unknown file", response, map[string]string{"Content-Length": strconv.Itoa(len(body)), "Content-Type": "application/json"})
 }
 
 func TestDeliveredRawBytesLeaveAPermanentFenceAndStrictOwnershipRefusesRawReads(t *testing.T) {
