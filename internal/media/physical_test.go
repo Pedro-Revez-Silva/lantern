@@ -83,6 +83,26 @@ func TestAHighBitAliasIsRefusedLikeNodesSignedRows(t *testing.T) {
 	if allowed, err := point.WholeFileAllowed("alias", alias); err != nil || allowed {
 		t.Fatalf("a high-bit alias stayed playable by point lookups: allowed=%v %v", allowed, err)
 	}
+	if point.batch.keys != nil || point.batch.lifeLoaded {
+		t.Fatal("the point resolver loaded the catalogue-wide claim or lifecycle indexes")
+	}
+	var originalInfo syscall.Stat_t
+	if err := syscall.Stat(original, &originalInfo); err != nil {
+		t.Fatal(err)
+	}
+	originalInfo.Dev, originalInfo.Ino = device, inode
+	attesting := NewResolver(options, queries{s})
+	attesting.fs.stats[original] = statResult{info: originalInfo}
+	now := identityFrom(originalInfo)
+	text := func(value string) store.Value {
+		var v store.Value
+		v.Scan(value)
+		return v
+	}
+	row := Row{"device": text(signedDevice), "inode": text(signedInode), "size": text(now.size), "mtime": text(now.mtime)}
+	if state, err := attesting.attested(original, row); err != nil || state != "" {
+		t.Fatalf("a set attested with Node's signed device and inode was read as %q: %v", state, err)
+	}
 	other := NewResolver(options, queries{s})
 	info.Ino = 78
 	other.fs.stats[alias] = statResult{info: info}
