@@ -191,6 +191,11 @@ func TestPlayablesMatchNode(t *testing.T) {
 			if err != nil || whole != want.Whole[f.ID] {
 				t.Errorf("%s whole file %v %v, Node %v", f.ID, whole, err, want.Whole[f.ID])
 			}
+			point := NewPointResolver(options, queries{s})
+			whole, err = point.WholeFileAllowed(f.ID, filepath.Join(root, f.Path))
+			if err != nil || whole != want.Whole[f.ID] || point.Readable(filepath.Join(root, f.Path)) != resolver.Readable(filepath.Join(root, f.Path)) {
+				t.Errorf("%s whole file by point lookups %v %v, Node %v", f.ID, whole, err, want.Whole[f.ID])
+			}
 		}
 		got, err := resolver.EpisodePlayables(title.ID, readable)
 		if err != nil {

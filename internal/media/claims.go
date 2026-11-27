@@ -118,6 +118,9 @@ func (r *Resolver) claimByFile(fileID string) (bool, error) {
 	if err != nil || !ready {
 		return false, err
 	}
+	if r.point {
+		return r.pointByFile("combined_episode_sets", fileID)
+	}
 	keys, err := r.claimKeys()
 	if err != nil {
 		return false, err
@@ -142,6 +145,9 @@ func (r *Resolver) claimForPath(path string) (bool, error) {
 	if err != nil || !ready {
 		return false, err
 	}
+	if r.point {
+		return r.pointClaimed("combined_episode_sets", path)
+	}
 	keys, err := r.claimKeys()
 	if err != nil {
 		return false, err
@@ -161,6 +167,9 @@ func (r *Resolver) partsMemberInvolved(fileID, path string) (bool, error) {
 	present, err := r.Table("episode_part_members")
 	if err != nil || !present {
 		return false, err
+	}
+	if r.point {
+		return r.pointMember(fileID, path)
 	}
 	keys, err := r.claimKeys()
 	if err != nil {

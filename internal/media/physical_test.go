@@ -78,6 +78,11 @@ func TestAHighBitAliasIsRefusedLikeNodesSignedRows(t *testing.T) {
 	if err != nil || allowed {
 		t.Fatalf("a link to a reviewed combined file through a high-bit device and inode stayed playable: allowed=%v %v", allowed, err)
 	}
+	point := NewPointResolver(options, queries{s})
+	point.fs.stats[alias] = statResult{info: info}
+	if allowed, err := point.WholeFileAllowed("alias", alias); err != nil || allowed {
+		t.Fatalf("a high-bit alias stayed playable by point lookups: allowed=%v %v", allowed, err)
+	}
 	other := NewResolver(options, queries{s})
 	info.Ino = 78
 	other.fs.stats[alias] = statResult{info: info}

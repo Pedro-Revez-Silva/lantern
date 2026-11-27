@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -262,6 +263,10 @@ func TestFilesystemChecksMatchNode(t *testing.T) {
 				}
 				if resolver.Readable(path) != c.Readable {
 					t.Errorf("readable %q: %v, Node %v", c.Path, !c.Readable, c.Readable)
+				}
+				point, pointErr := NewPointResolver(options, queries{s}).MediaPath(path)
+				if point != actual || fmt.Sprint(pointErr) != fmt.Sprint(err) {
+					t.Errorf("mediaPath %q by point lookups: %q %v, by indexes %q %v", c.Path, hide(point), pointErr, hide(actual), err)
 				}
 			}
 		})

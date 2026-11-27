@@ -34,6 +34,7 @@ type pathResult struct {
 }
 
 type Resolver struct {
+	point      bool
 	options    Options
 	db         DB
 	config     *Configuration
@@ -201,6 +202,9 @@ func (r *Resolver) lifecycleUnavailable(path, device, inode string) (bool, error
 	}
 	if !identities {
 		return true, nil
+	}
+	if r.point {
+		return r.pointLifecycle(path, device, inode)
 	}
 	if _, err := r.lifecycleRows(); err != nil {
 		return false, err

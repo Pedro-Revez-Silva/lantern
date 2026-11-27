@@ -62,7 +62,7 @@ func (v vodRoutes) verifySource(q media.DB, ref sourceRef) error {
 	if file == nil || !jsEqual(file["path"], ref.rowPath) || !sameLibrary(file["library_id"], ref.libraryID) {
 		return api.Fail(409, messageSourceChanged)
 	}
-	resolver := media.NewResolver(v.media, q)
+	resolver := media.NewPointResolver(v.media, q)
 	path, err := resolver.MediaPath(ref.rowPath)
 	if err != nil || path != ref.path {
 		return api.Fail(409, messageSourceChanged)

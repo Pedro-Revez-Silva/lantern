@@ -163,7 +163,7 @@ func (v vodRoutes) fileVisible(s *api.Scope, file media.Row) error {
 }
 
 func (v vodRoutes) excluded(s *api.Scope, fileID any, path string) (bool, error) {
-	allowed, err := media.NewResolver(v.media, s).WholeFileAllowed(api.JSString(fileID), path)
+	allowed, err := media.NewPointResolver(v.media, s).WholeFileAllowed(api.JSString(fileID), path)
 	return !allowed, err
 }
 
@@ -183,7 +183,7 @@ func (v vodRoutes) resolveStream(s *api.Scope, fileID string) (streamSource, err
 		return streamSource{}, err
 	}
 	stored, _ := file["path"].Text()
-	path, err := media.NewResolver(v.media, s).MediaPath(stored)
+	path, err := media.NewPointResolver(v.media, s).MediaPath(stored)
 	if err != nil {
 		return streamSource{}, refusal(err)
 	}
@@ -225,7 +225,7 @@ func (v vodRoutes) revalidateStream(s *api.Scope, src streamSource) error {
 		return err
 	}
 	stored, _ := current["path"].Text()
-	path, err := media.NewResolver(v.media, s).MediaPath(stored)
+	path, err := media.NewPointResolver(v.media, s).MediaPath(stored)
 	if err != nil || path != src.path {
 		return api.Fail(409, messageFileChanged)
 	}
@@ -535,7 +535,7 @@ func (v vodRoutes) resolveSubtitle(s *api.Scope, id string) (subtitleSource, err
 		}
 		return subtitleSource{}, err
 	}
-	resolver := media.NewResolver(v.media, s)
+	resolver := media.NewPointResolver(v.media, s)
 	stored, _ := sub["path"].Text()
 	path, err := resolver.MediaPath(stored)
 	if err != nil {
@@ -584,7 +584,7 @@ func (v vodRoutes) revalidateSubtitle(s *api.Scope, src subtitleSource) error {
 	if !allowed {
 		return api.Fail(404, messageFileUnavailable)
 	}
-	resolver := media.NewResolver(v.media, s)
+	resolver := media.NewPointResolver(v.media, s)
 	ownerPath, _ := src.owner["path"].Text()
 	subPath, _ := src.subtitle["path"].Text()
 	sourcePath, sourceErr := resolver.MediaPath(ownerPath)
