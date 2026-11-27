@@ -70,7 +70,7 @@ func (c *jellyfinCall) writeDevice() (jellyfinResponse, error) {
 		if identity.needsAuthRefresh(s.Now()) {
 			return api.ErrUnproven
 		}
-		if err := c.requireSelf(identity.scope, c.query.text("userId")); err != nil {
+		if err := c.requireRequestUser(identity.scope); err != nil {
 			return err
 		}
 		if prefs {
@@ -106,6 +106,10 @@ func (c *jellyfinCall) writeDevice() (jellyfinResponse, error) {
 		}
 		if current.scope.Profile.ID != identity.scope.Profile.ID {
 			return api.Fail(401, jellyfinInvalidSession)
+		}
+		c.aliases = newJellyfinAliases(c.config)
+		if err := c.requireRequestUser(current.scope); err != nil {
+			return err
 		}
 		if !prefs {
 			_, err := s.Exec("UPDATE jellyfin_compat_devices SET capabilities=? WHERE device_token=?", string(encoded), current.scope.Device)

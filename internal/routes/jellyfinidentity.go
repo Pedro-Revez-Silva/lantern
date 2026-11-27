@@ -118,6 +118,16 @@ func (c *jellyfinCall) requireSelf(s *api.Scope, value string) error {
 	return nil
 }
 
+func (c *jellyfinCall) requireRequestUser(s *api.Scope) error {
+	if err := c.requireSelf(s, c.query.text("userId")); err != nil {
+		return err
+	}
+	if len(c.parts) > 1 && strings.EqualFold(c.parts[0], "users") && jellyfinID(c.parts[1]) != "" {
+		return c.requireSelf(s, c.parts[1])
+	}
+	return nil
+}
+
 func (h jellyfinRoutes) authenticated(c *jellyfinCall) (jellyfinResponse, error) {
 	if !c.hasNativeRead() {
 		return jellyfinResponse{}, api.ErrUnproven
@@ -140,13 +150,8 @@ func (h jellyfinRoutes) authenticated(c *jellyfinCall) (jellyfinResponse, error)
 		}
 		c.deviceKey = identity.device.key
 		device, profile = identity.scope.Device, identity.scope.Profile.ID
-		if err := c.requireSelf(identity.scope, c.query.text("userid")); err != nil {
+		if err := c.requireRequestUser(identity.scope); err != nil {
 			return err
-		}
-		if len(c.parts) > 1 && strings.EqualFold(c.parts[0], "users") && jellyfinID(c.parts[1]) != "" {
-			if err := c.requireSelf(identity.scope, c.parts[1]); err != nil {
-				return err
-			}
 		}
 		answer, err = h.readAuthenticated(c, identity)
 		return err

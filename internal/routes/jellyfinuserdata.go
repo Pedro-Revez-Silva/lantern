@@ -29,13 +29,8 @@ func (h jellyfinRoutes) writeFavorite(c *jellyfinCall, id string) (jellyfinRespo
 		scope = identity.scope
 		c.aliases = newJellyfinAliases(c.config)
 		c.deviceKey = identity.device.key
-		if err := c.requireSelf(scope, c.query.text("userId")); err != nil {
+		if err := c.requireRequestUser(scope); err != nil {
 			return err
-		}
-		if len(c.parts) > 2 && jellyfinID(c.parts[1]) != "" {
-			if err := c.requireSelf(scope, c.parts[1]); err != nil {
-				return err
-			}
 		}
 		ref, err = c.requireRef(scope, id, jellyfinUserDataKinds...)
 		if err != nil {
@@ -68,8 +63,11 @@ func (h jellyfinRoutes) writeFavorite(c *jellyfinCall, id string) (jellyfinRespo
 		if err != nil {
 			return err
 		}
-		ids := newJellyfinAliases(c.config)
-		current, err := ids.resolve(&w.Scope, id, jellyfinUserDataKinds...)
+		c.aliases = newJellyfinAliases(c.config)
+		if err := c.requireRequestUser(&w.Scope); err != nil {
+			return err
+		}
+		current, err := c.aliases.resolve(&w.Scope, id, jellyfinUserDataKinds...)
 		if err != nil {
 			return err
 		}

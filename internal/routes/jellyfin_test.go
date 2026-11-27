@@ -194,6 +194,22 @@ func TestJellyfinPreferencesRecheckRevocationInsideTheWrite(t *testing.T) {
 	}
 }
 
+func TestJellyfinFavoritesRecheckRatingInsideTheWrite(t *testing.T) {
+	f := newCompatFixture(t)
+	storetest.Exec(t, f.db, "INSERT INTO titles(id,name,kind,age_rating) VALUES ('movie','Movie','movie',8)")
+	alias := jellyfinTestAlias(t, f, "movie", "movie")
+	rec := compatWriteRace(t, f, "UPDATE titles SET age_rating=16 WHERE id='movie'", func() *httptest.ResponseRecorder {
+		return f.send("POST", "/UserFavoriteItems/"+alias, jellyfinTestToken, "")
+	})
+	if rec.Code != 404 {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	var count int
+	if err := f.db.QueryRow("SELECT COUNT(*) FROM favorites").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("favorite row count: %v %d", err, count)
+	}
+}
+
 func compatWriteRace(t *testing.T, f *compatFixture, statement string, request func() *httptest.ResponseRecorder) *httptest.ResponseRecorder {
 	t.Helper()
 	holder, err := f.db.Conn(t.Context())
