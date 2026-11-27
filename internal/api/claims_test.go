@@ -390,3 +390,36 @@ func TestAFileClaimConflictsThroughItsPhysicalIdentityAsNodesDoes(t *testing.T) 
 		refusedWith(t, err, 500, messageClaimScope)
 	}
 }
+
+func TestKernelCloseWaitsForRetriedReleasesAndCallsLateClosers(t *testing.T) {
+	f := claimFixture(t)
+	s, k := queueOfOne(t, f)
+	claim, err := k.AcquireClaim(context.Background(), "playback", []ClaimResource{RecordingScope("r1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queue := fillTheWriteQueue(t, s)
+	if claim.Release() {
+		t.Fatal("the release was not queued for retry")
+	}
+	closed := make(chan struct{})
+	go func() {
+		k.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+		t.Fatal("Close returned before the retried release finished")
+	case <-time.After(100 * time.Millisecond):
+	}
+	queue.drain(t)
+	<-closed
+	if n := count(t, f, "SELECT COUNT(*) FROM media_claims"); n != 0 {
+		t.Fatalf("%d claims after Close", n)
+	}
+	called := false
+	k.OnClose(func() { called = true })
+	if !called {
+		t.Fatal("a closer registered after Close was never called")
+	}
+}

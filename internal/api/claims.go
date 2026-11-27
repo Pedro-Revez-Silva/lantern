@@ -259,7 +259,11 @@ func (c *Claim) Release() bool {
 	c.cancel()
 	err := c.remove()
 	if errors.Is(err, store.ErrOverloaded) {
-		go c.releasePastTheLocalQueue()
+		c.kernel.pending.Add(1)
+		go func() {
+			defer c.kernel.pending.Done()
+			c.releasePastTheLocalQueue()
+		}()
 		return false
 	}
 	return err == nil

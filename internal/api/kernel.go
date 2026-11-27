@@ -41,22 +41,31 @@ type Kernel struct {
 	secureCookies           bool
 	closing                 sync.Mutex
 	closers                 []func()
+	closed                  bool
+	pending                 sync.WaitGroup
 }
 
 func (k *Kernel) OnClose(close func()) {
 	k.closing.Lock()
-	defer k.closing.Unlock()
+	if k.closed {
+		k.closing.Unlock()
+		close()
+		return
+	}
 	k.closers = append(k.closers, close)
+	k.closing.Unlock()
 }
 
 func (k *Kernel) Close() {
 	k.closing.Lock()
+	k.closed = true
 	closers := k.closers
 	k.closers = nil
 	k.closing.Unlock()
 	for _, close := range closers {
 		close()
 	}
+	k.pending.Wait()
 }
 
 func NewKernel(options Options) *Kernel {
