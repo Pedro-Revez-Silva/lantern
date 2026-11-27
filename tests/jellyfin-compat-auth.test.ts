@@ -425,3 +425,42 @@ test('a sign-in revoked while its request body is still arriving writes nothing'
     0,
   )
 })
+
+test('a failed sign-in response rolls back the device replacement', async (t) => {
+  const f = await compatFixture(t)
+  const prior = await f.login('alice', passwords.alice)
+  f.store.run("UPDATE profiles SET preferences='null' WHERE id=?", f.aliceOwner)
+  const tokens = f.store.all('SELECT token FROM devices ORDER BY token')
+  const aliases = f.store.all('SELECT alias FROM jellyfin_compat_aliases ORDER BY alias')
+  const result = await f.json('POST', '/Users/AuthenticateByName', {
+    body: { Username: 'alice', Pw: passwords.alice },
+  })
+  assert.equal(result.status, 500)
+  assert.deepEqual(f.store.all('SELECT token FROM devices ORDER BY token'), tokens)
+  assert.deepEqual(f.store.all('SELECT alias FROM jellyfin_compat_aliases ORDER BY alias'), aliases)
+  f.store.run("UPDATE profiles SET preferences='{}' WHERE id=?", f.aliceOwner)
+  assert.equal((await f.json('GET', '/System/Info', { token: prior.AccessToken })).status, 200)
+})
+
+test('a refused user lookup leaves no alias for the signed-in user', async (t) => {
+  const f = await compatFixture(t)
+  const session = await f.login('alice', passwords.alice)
+  const user = session.User.Id
+  f.store.run("DELETE FROM jellyfin_compat_aliases WHERE kind='user' AND native_id=?", f.aliceOwner)
+  const aliases = () => f.store.all('SELECT alias FROM jellyfin_compat_aliases ORDER BY alias')
+  const before = aliases()
+  const other = user === 'f'.repeat(32) ? 'e'.repeat(32) : 'f'.repeat(32)
+  const auth = { token: session.AccessToken }
+  assert.equal((await f.json('GET', `/System/Info?UserId=${other}`, auth)).status, 403)
+  assert.deepEqual(aliases(), before)
+  assert.equal((await f.json('GET', `/Users/${other}?UserId=${user}`, auth)).status, 403)
+  assert.deepEqual(aliases(), before)
+  assert.equal((await f.json('GET', `/System/Info?UserId=${user}`, auth)).status, 200)
+  assert.equal(
+    f.store.one(
+      "SELECT alias FROM jellyfin_compat_aliases WHERE kind='user' AND native_id=?",
+      f.aliceOwner,
+    )!.alias,
+    user,
+  )
+})

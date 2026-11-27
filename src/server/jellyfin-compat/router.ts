@@ -236,7 +236,7 @@ function afterBody(route: Route, context: CompatContext) {
 
 function requireSelf(context: CompatContext, value: string | null | undefined) {
   if (value == null || value === '' || value.toLowerCase() === 'me') return
-  if (normalizeGuid(value) !== context.ids.id('user', context.profile.id))
+  if (!context.ids.matchesUser(context.profile.id, normalizeGuid(value)))
     fail(403, 'This sign-in cannot access another user.')
 }
 
@@ -814,19 +814,21 @@ async function dispatch(route: Route): Promise<Response> {
   if (is('POST', /^users\/authenticatebyname$/)) {
     const body = await readBody(request)
     const client = clientInfo(request, url)
-    const issued = await authenticateByName(
+    return authenticateByName(
       store,
       field(body, 'Username'),
       field(body, 'Pw'),
       client,
+      (issued) => {
+        const context = contextForDevice(store, config, ids, issued.device)
+        return json({
+          User: userDto(store, config, ids, context.profile, Date.now()),
+          SessionInfo: sessionDto(context),
+          AccessToken: issued.raw,
+          ServerId: config.serverId,
+        })
+      },
     )
-    const context = contextForDevice(store, config, ids, issued.device)
-    return json({
-      User: userDto(store, config, ids, context.profile, Date.now()),
-      SessionInfo: sessionDto(context),
-      AccessToken: issued.raw,
-      ServerId: config.serverId,
-    })
   }
   if (is('GET', /^quickconnect\/enabled$/)) return json(config.quickConnect)
   if (is(['GET', 'POST'], /^quickconnect\/initiate$/))
@@ -1270,6 +1272,7 @@ export async function handleJellyfinRequest(
       query: new Query(url),
       basePath,
     })
+    if (response.ok) ids.persistCheckedUsers()
     if (request.method === 'HEAD' && response.body) {
       await response.body.cancel()
       return withCors(new Response(null, { status: response.status, headers: response.headers }))

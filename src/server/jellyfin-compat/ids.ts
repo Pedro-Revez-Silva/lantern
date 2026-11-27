@@ -72,6 +72,7 @@ function current(store: Store, ref: NativeRef): NativeRef {
 
 export class CompatIds {
   private readonly cache = new Map<string, string>()
+  private readonly checkedUsers = new Set<string>()
   readonly store: Store
   readonly config: JellyfinCompatConfig
   constructor(store: Store, config: JellyfinCompatConfig) {
@@ -83,6 +84,20 @@ export class CompatIds {
     const key = `${kind}\0${nativeId}`
     const cached = this.cache.get(key)
     if (cached) return cached
+    const value = this.existingId(kind, nativeId) ?? this.alias(kind, nativeId)
+    this.cache.set(key, value)
+    return value
+  }
+  matchesUser(nativeId: string, expected: string | undefined | null) {
+    const existing = this.cache.get(`user\0${nativeId}`) ?? this.existingId('user', nativeId)
+    if ((existing ?? aliasOf(this.config, 'user', nativeId)) !== expected) return false
+    if (!existing) this.checkedUsers.add(nativeId)
+    return true
+  }
+  persistCheckedUsers() {
+    for (const nativeId of this.checkedUsers) this.id('user', nativeId)
+  }
+  private existingId(kind: CompatKind, nativeId: string) {
     const legacy =
       this.config.legacyServerId && !(COMPAT_ONLY_KINDS as readonly CompatKind[]).includes(kind)
         ? externalIdentitiesForNative(this.store, {
@@ -94,17 +109,16 @@ export class CompatIds {
             .map((binding) => normalizeGuid(binding.externalId))
             .find((value): value is string => !!value)
         : undefined
-    const value = legacy ?? this.alias(kind, nativeId)
-    this.cache.set(key, value)
-    return value
+    return (
+      legacy ??
+      this.store.one<{ alias: string }>(
+        'SELECT alias FROM jellyfin_compat_aliases WHERE kind=? AND native_id=?',
+        kind,
+        nativeId,
+      )?.alias
+    )
   }
   private alias(kind: CompatKind, nativeId: string) {
-    const existing = this.store.one<{ alias: string }>(
-      'SELECT alias FROM jellyfin_compat_aliases WHERE kind=? AND native_id=?',
-      kind,
-      nativeId,
-    )
-    if (existing) return existing.alias
     const alias = aliasOf(this.config, kind, nativeId)
     this.store.run(
       'INSERT OR IGNORE INTO jellyfin_compat_aliases (alias,kind,native_id) VALUES (?,?,?)',

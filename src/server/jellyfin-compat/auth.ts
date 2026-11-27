@@ -219,79 +219,86 @@ function chooseProfile(store: Store, accountId: string, profileName: string | nu
   return matches[0]
 }
 
-export function issueToken(
+function writeToken(
   store: Store,
   accountId: string,
   profileId: string,
   client: ClientInfo,
   kind: 'session' | 'api-key',
   credential?: string,
-  chooseAgain?: () => string,
 ) {
-  if (!client.deviceId) fail(400, 'The client did not identify its device.')
   const raw = id()
   const device = digest(raw)
-  store.transaction(() => {
-    profileId = chooseAgain ? chooseAgain() : profileId
-    const live = store.one('SELECT password,disabled FROM accounts WHERE id=?', accountId)
-    if (!live || live.disabled || (credential && live.password !== credential))
-      fail(401, 'Household access changed. Sign in again.')
-    if (kind === 'session')
-      for (const previous of store.all<{ device_token: string }>(
-        "SELECT device_token FROM jellyfin_compat_devices WHERE profile_id=? AND device_id=? AND kind='session'",
-        profileId,
-        client.deviceId,
-      ))
-        store.run('DELETE FROM devices WHERE token=?', previous.device_token)
-    store.run(
-      'INSERT INTO devices (token,expires_at) VALUES (?,?)',
-      device,
-      Date.now() + SESSION_DURATION,
-    )
-    attachAccount(store, device, accountId)
-    store.run('UPDATE devices SET active_profile_id=? WHERE token=?', profileId, device)
-    if (!profiles(store, device).some((profile) => profile.id === profileId))
-      fail(401, 'This profile cannot sign in.')
-    store.run(
-      'UPDATE account_sessions SET label=? WHERE device_token=? AND account_id=?',
-      `${kind === 'api-key' ? 'Jellyfin API key' : 'Jellyfin'} · ${client.client} · ${client.device}`.slice(
-        0,
-        120,
-      ),
-      device,
-      accountId,
-    )
-    store.run(
-      'INSERT INTO jellyfin_compat_devices (device_token,key_id,kind,profile_id,account_id,client,device_name,device_id,app_version,created_at,last_seen_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-      device,
-      id(),
-      kind,
+  const live = store.one('SELECT password,disabled FROM accounts WHERE id=?', accountId)
+  if (!live || live.disabled || (credential && live.password !== credential))
+    fail(401, 'Household access changed. Sign in again.')
+  if (kind === 'session')
+    for (const previous of store.all<{ device_token: string }>(
+      "SELECT device_token FROM jellyfin_compat_devices WHERE profile_id=? AND device_id=? AND kind='session'",
       profileId,
-      accountId,
-      client.client,
-      client.device,
       client.deviceId,
-      client.version,
-      Date.now(),
-      Date.now(),
-    )
-    identityEvent(
-      store,
-      accountId,
-      profileId,
-      kind === 'api-key' ? 'jellyfin-api-key-created' : 'jellyfin-signed-in',
-      null,
-      { client: client.client, device: client.device },
-    )
-  })
+    ))
+      store.run('DELETE FROM devices WHERE token=?', previous.device_token)
+  store.run(
+    'INSERT INTO devices (token,expires_at) VALUES (?,?)',
+    device,
+    Date.now() + SESSION_DURATION,
+  )
+  attachAccount(store, device, accountId)
+  store.run('UPDATE devices SET active_profile_id=? WHERE token=?', profileId, device)
+  if (!profiles(store, device).some((profile) => profile.id === profileId))
+    fail(401, 'This profile cannot sign in.')
+  store.run(
+    'UPDATE account_sessions SET label=? WHERE device_token=? AND account_id=?',
+    `${kind === 'api-key' ? 'Jellyfin API key' : 'Jellyfin'} · ${client.client} · ${client.device}`.slice(
+      0,
+      120,
+    ),
+    device,
+    accountId,
+  )
+  store.run(
+    'INSERT INTO jellyfin_compat_devices (device_token,key_id,kind,profile_id,account_id,client,device_name,device_id,app_version,created_at,last_seen_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+    device,
+    id(),
+    kind,
+    profileId,
+    accountId,
+    client.client,
+    client.device,
+    client.deviceId,
+    client.version,
+    Date.now(),
+    Date.now(),
+  )
+  identityEvent(
+    store,
+    accountId,
+    profileId,
+    kind === 'api-key' ? 'jellyfin-api-key-created' : 'jellyfin-signed-in',
+    null,
+    { client: client.client, device: client.device },
+  )
   return { raw, device }
 }
 
-export async function authenticateByName(
+export function issueToken(
+  store: Store,
+  accountId: string,
+  profileId: string,
+  client: ClientInfo,
+  kind: 'session' | 'api-key',
+) {
+  if (!client.deviceId) fail(400, 'The client did not identify its device.')
+  return store.transaction(() => writeToken(store, accountId, profileId, client, kind))
+}
+
+export async function authenticateByName<T>(
   store: Store,
   username: unknown,
   password: unknown,
   client: ClientInfo,
+  respond: (issued: ReturnType<typeof writeToken>) => T,
 ) {
   if (typeof username !== 'string' || typeof password !== 'string' || !username.trim())
     return fail(400, 'Enter a username and password.')
@@ -310,16 +317,21 @@ export async function authenticateByName(
       return fail(401, 'The username or password is incorrect.')
     throw error
   }
-  const profile = chooseProfile(store, authenticated.accountId, handle.profileName)
-  return issueToken(
-    store,
-    authenticated.accountId,
-    profile.id,
-    client,
-    'session',
-    authenticated.credential,
-    () => chooseProfile(store, authenticated.accountId, handle.profileName).id,
-  )
+  chooseProfile(store, authenticated.accountId, handle.profileName)
+  if (!client.deviceId) fail(400, 'The client did not identify its device.')
+  return store.transaction(() => {
+    const profile = chooseProfile(store, authenticated.accountId, handle.profileName)
+    return respond(
+      writeToken(
+        store,
+        authenticated.accountId,
+        profile.id,
+        client,
+        'session',
+        authenticated.credential,
+      ),
+    )
+  })
 }
 
 export function logout(store: Store, context: CompatContext) {
