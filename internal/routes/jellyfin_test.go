@@ -129,6 +129,29 @@ func TestJellyfinNamedSelectionAndVerifiedOrigin(t *testing.T) {
 	}
 }
 
+func TestJellyfinDoesNotTakeOverExistingLoginBucketsWhenTablesAppear(t *testing.T) {
+	f := newCompatFixture(t)
+	storetest.Exec(t, f.db, "ALTER TABLE jellyfin_compat_aliases RENAME TO pending_aliases")
+	routes := []api.Route{jellyfinRoute(nodeenv.Options{Compat: nodeenv.Compat{Defined: true, Enabled: "on", ServerID: jellyfinTestServer}})}
+	selection := api.Selection{Groups: []string{"jellyfin"}}
+	router, disabled, err := api.NewRouter(t.Context(), f.kernel, routes, selection)
+	if err != nil || len(disabled) != 1 || len(disabled[0].Missing) == 0 {
+		t.Fatalf("startup group: %v %v", err, disabled)
+	}
+	storetest.Exec(t, f.db, "ALTER TABLE pending_aliases RENAME TO jellyfin_compat_aliases")
+	request := httptest.NewRequest("GET", "/System/Ping", nil)
+	if _, claimed := router.Claim(request); claimed {
+		t.Fatal("the group claimed a request after Node initialized its schema")
+	}
+	restarted, disabled, err := api.NewRouter(t.Context(), f.kernel, routes, selection)
+	if err != nil || len(disabled) != 0 {
+		t.Fatalf("restarted group: %v %v", err, disabled)
+	}
+	if _, claimed := restarted.Claim(request); !claimed {
+		t.Fatal("the restarted group did not claim a request")
+	}
+}
+
 func TestJellyfinScopeFiltersCountDetailsAndImages(t *testing.T) {
 	f := newCompatFixture(t)
 	storetest.Exec(t, f.db, `INSERT INTO library_access_scopes(subject,subject_id,libraries,origin,revision,updated_at)

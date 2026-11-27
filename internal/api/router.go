@@ -36,6 +36,7 @@ type Route struct {
 	ReadyReason string
 	Withheld    string
 	NotReady    string
+	StartupOnly bool
 	Start       func(*Kernel) string
 	Count       *Count
 	Inspect     func(*Request) (bool, error)
@@ -196,8 +197,13 @@ func NewRouter(ctx context.Context, kernel *Kernel, routes []Route, selection Se
 		if err != nil {
 			return nil, nil, err
 		}
+		startupOnly := requiresStartupReadiness(routes, group)
 		if len(missing) > 0 {
 			slices.Sort(missing)
+			if startupOnly {
+				disabled = append(disabled, Disabled{Group: group, Missing: slices.Compact(missing), Reason: "required tables must exist before this group starts"})
+				continue
+			}
 			disabled = append(disabled, Disabled{Group: group, Missing: slices.Compact(missing), Waiting: true})
 			router.waiting = append(router.waiting, group)
 			g.checked = time.Now()
@@ -205,12 +211,21 @@ func NewRouter(ctx context.Context, kernel *Kernel, routes []Route, selection Se
 			g.ready.Store(true)
 			router.enabled = append(router.enabled, group)
 		}
+		reason, ready := readiness(ctx, kernel.store, routes, group)
+		if startupOnly && !ready {
+			disabled = append(disabled, Disabled{Group: group, Reason: reason})
+			continue
+		}
 		for _, route := range routes {
 			if route.Group == group {
-				router.routes = append(router.routes, claimed{group: group, method: route.Method, segments: strings.Split(route.Path, "/"), except: route.Except, where: route.Where, access: route.Access, ready: route.Ready, reason: route.ReadyReason, count: route.Count, inspect: route.Inspect, gate: g, handle: route.Handle, matchPath: route.MatchPath, claimOpen: route.ClaimOpen})
+				routeReady := route.Ready
+				if startupOnly {
+					routeReady = nil
+				}
+				router.routes = append(router.routes, claimed{group: group, method: route.Method, segments: strings.Split(route.Path, "/"), except: route.Except, where: route.Where, access: route.Access, ready: routeReady, reason: route.ReadyReason, count: route.Count, inspect: route.Inspect, gate: g, handle: route.Handle, matchPath: route.MatchPath, claimOpen: route.ClaimOpen})
 			}
 		}
-		if reason, ready := readiness(ctx, kernel.store, routes, group); !ready {
+		if !ready {
 			g.state.Store(readinessProxied)
 			disabled = append(disabled, Disabled{Group: group, Reason: reason, Waiting: true})
 		} else {
@@ -218,6 +233,15 @@ func NewRouter(ctx context.Context, kernel *Kernel, routes []Route, selection Se
 		}
 	}
 	return router, disabled, nil
+}
+
+func requiresStartupReadiness(routes []Route, group string) bool {
+	for _, route := range routes {
+		if route.Group == group && route.StartupOnly {
+			return true
+		}
+	}
+	return false
 }
 
 func readiness(ctx context.Context, q store.Querier, routes []Route, group string) (string, bool) {

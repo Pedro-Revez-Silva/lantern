@@ -72,9 +72,16 @@ type jellyfinRoutes struct {
 
 func jellyfinRoute(env nodeenv.Options) api.Route {
 	h := jellyfinRoutes{options: env}
+	tables := jellyfinTables
+	if jellyfinID(env.Compat.LegacyServerID) != "" {
+		tables = append(slices.Clone(tables), store.Table{Name: "external_identities", Columns: []string{
+			"source", "server_id", "kind", "external_id", "native_id", "created_at",
+		}})
+	}
 	return api.Route{
 		Group: "jellyfin", NotReady: jellyfinNotReady,
-		Tables:      jellyfinTables,
+		StartupOnly: true,
+		Tables:      tables,
 		Ready:       h.ready,
 		ReadyReason: serverIDPending,
 		MatchPath: func(r *http.Request) bool {
@@ -113,7 +120,7 @@ func (h jellyfinRoutes) config(s *api.Session) (jellyfinConfig, error) {
 	if id == "" {
 		if err := s.QueryRow("SELECT value FROM settings WHERE key='jellyfin-compat:server-id'").Scan(&id); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
-				return jellyfinConfig{}, api.ErrUnproven
+				return jellyfinConfig{}, api.Busy()
 			}
 			return jellyfinConfig{}, err
 		}
