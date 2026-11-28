@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -233,9 +234,9 @@ func (d *cacheDirectory) markerVerified() bool {
 	if info.Size != int64(len(nativeCacheMarkerText)) {
 		return false
 	}
-	content := make([]byte, info.Size)
-	n, _ := file.ReadAt(content, 0)
-	return n == len(content) && string(content) == nativeCacheMarkerText
+	var content [len(nativeCacheMarkerText) + 1]byte
+	n, err := file.ReadAt(content[:], 0)
+	return err == io.EOF && n == len(nativeCacheMarkerText) && string(content[:n]) == nativeCacheMarkerText
 }
 
 func (d *cacheDirectory) check() error {
@@ -252,7 +253,7 @@ func (d *cacheDirectory) check() error {
 	if physical, err := d.location(); err != nil || physical != d.physical {
 		return cacheFail(503, messageCacheOwnership)
 	}
-	if marker, err := d.stat(nativeCacheMarker); err != nil || marker.Mode&unix.S_IFMT != unix.S_IFREG {
+	if !d.markerVerified() {
 		return cacheFail(503, messageCacheOwnership)
 	}
 	return nil

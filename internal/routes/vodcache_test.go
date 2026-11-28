@@ -750,3 +750,52 @@ func TestTheNativeCacheRemainsExclusiveAfterRemovingTheLockFile(t *testing.T) {
 	}
 	second.close()
 }
+
+func TestTheRunningCacheRechecksTheMarkerOnHitsAndBeforePublication(t *testing.T) {
+	f := newVodFixture(t)
+	root := filepath.Join(t.TempDir(), "native")
+	c := testCache(t, f.fixture, root, 0)
+	marker := filepath.Join(root, nativeCacheMarker)
+	invalid := []byte(strings.ToUpper(nativeCacheMarkerText))
+	var builds atomic.Int32
+	request := simple(hashOf(1), "warmed", &builds)
+	handle, err := c.get(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle.Close()
+
+	t.Run("cache hit", func(t *testing.T) {
+		if err := os.WriteFile(marker, invalid, 0600); err != nil {
+			t.Fatal(err)
+		}
+		handle, err := c.get(t.Context(), request)
+		if handle != nil {
+			handle.Close()
+		}
+		if errMessage(err) != messageCacheOwnership {
+			t.Errorf("a cache hit accepted a marker with invalid content: %v", err)
+		}
+	})
+	t.Run("publication", func(t *testing.T) {
+		if err := os.WriteFile(marker, []byte(nativeCacheMarkerText), 0600); err != nil {
+			t.Fatal(err)
+		}
+		build := func(ctx context.Context, slot *mediaproc.Slot, partial *os.File) error {
+			if _, err := partial.WriteString("segment"); err != nil {
+				return err
+			}
+			return os.WriteFile(marker, invalid, 0600)
+		}
+		handle, err := c.get(t.Context(), cacheRequest{hash: hashOf(2), extension: "ts", estimate: 1 << 20, build: build})
+		if handle != nil {
+			handle.Close()
+		}
+		if errMessage(err) != messageCacheOwnership {
+			t.Errorf("publication accepted a marker with invalid content: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(root, hashOf(2)+".ts")); !os.IsNotExist(err) {
+			t.Errorf("the segment was published: %v", err)
+		}
+	})
+}
