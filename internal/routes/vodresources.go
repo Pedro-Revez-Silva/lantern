@@ -452,8 +452,8 @@ func (v vodRoutes) cachedVOD(ctx context.Context, ref sourceRef, key, extension 
 	hash := sha256.Sum256([]byte(key))
 	handle, err := v.cache.get(ctx, cacheRequest{
 		hash: hex.EncodeToString(hash[:]), extension: extension, estimate: work.estimate, check: current, pin: work.pin,
-		owner: &CacheSourceOwner{Resources: []api.ClaimResource{ref.scope()}, Verify: func() error {
-			return v.kernel.BackgroundRead(v.life, func(scope *api.Background) error { return v.verifySource(scope, ref) })
+		owner: &CacheSourceOwner{Resources: []api.ClaimResource{ref.scope()}, Verify: func(ctx context.Context) error {
+			return v.kernel.BackgroundRead(ctx, func(scope *api.Background) error { return v.verifySource(scope, ref) })
 		}},
 		build: func(ctx context.Context, slot *mediaproc.Slot, partial *os.File) error {
 			if work.session != nil {

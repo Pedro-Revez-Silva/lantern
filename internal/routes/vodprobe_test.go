@@ -1,12 +1,15 @@
 package routes
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
+	"lantern/internal/nodeenv"
 	"lantern/internal/vod"
 )
 
@@ -68,4 +71,55 @@ func TestProbesAreSharedHoldACacheClaimAndRefuseAChangedSource(t *testing.T) {
 	if _, err := v.probe(f.kernel, ref, "other-key"); errMessage(err) != messageSourceChanged {
 		t.Fatalf("a probe of a replaced source: %v", err)
 	}
+}
+
+func TestCancelledStartDoesNotRunItsQueuedProbe(t *testing.T) {
+	f := newSessionControlWithPlayback(t, nodeenv.Playback{Concurrency: "1"})
+	slot, err := f.v.runner.Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer slot.Release()
+
+	identity, err := statPath(f.moviePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := sourceRef{fileID: "movie", rowPath: f.moviePath, path: f.moviePath,
+		libraryID: "films", identity: identity}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	exited := make(chan error, 1)
+	go func() {
+		_, err := f.v.probeContext(ctx, f.kernel, source, "cancelled-start")
+		exited <- err
+	}()
+	started := f.v.runner.Started()
+	observeVODState(t, func() bool {
+		_, queued := f.v.runner.Load()
+		return queued == 1
+	})
+	f.v.probes.metadata.mu.Lock()
+	work := f.v.probes.metadata.results["cancelled-start"]
+	f.v.probes.metadata.mu.Unlock()
+	if work == nil {
+		t.Fatal("the queued probe had no registered work")
+	}
+	cancel()
+	if err := <-exited; errMessage(err) != messageReadStopped {
+		t.Fatalf("cancelled caller received %v", err)
+	}
+	slot.Release()
+	select {
+	case <-work.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the queued probe did not settle")
+	}
+	if delta := f.v.runner.Started() - started; delta != 0 {
+		t.Fatalf("the runner started %d probe after the only caller cancelled", delta)
+	}
+	if active, queued := f.v.runner.Load(); active != 0 || queued != 0 {
+		t.Fatalf("the cancelled probe retained runner capacity: %d active, %d queued", active, queued)
+	}
+	f.waitForNoClaims("claims after the cancelled probe")
 }

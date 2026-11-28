@@ -600,7 +600,7 @@ func TestAllowanceEvictionAndClaims(t *testing.T) {
 	held[1].Close()
 	var info syscall.Stat_t
 	syscall.Stat(f.moviePath, &info)
-	owner := &CacheSourceOwner{Resources: []api.ClaimResource{api.FileScope("movie", "films", uint64(info.Dev), info.Ino)}, Verify: func() error { return nil }}
+	owner := &CacheSourceOwner{Resources: []api.ClaimResource{api.FileScope("movie", "films", uint64(info.Dev), info.Ino)}, Verify: func(context.Context) error { return nil }}
 	claimed := make(chan int, 1)
 	handle, err = c.get(context.Background(), cacheRequest{hash: hashOf(10), extension: "ts", estimate: 30000, owner: owner, build: func(ctx context.Context, slot *mediaproc.Slot, partial *os.File) error {
 		claimed <- count(t, f.fixture, "SELECT COUNT(*) FROM media_claims WHERE kind='cache'")
@@ -612,7 +612,7 @@ func TestAllowanceEvictionAndClaims(t *testing.T) {
 	}
 	handle.Close()
 	f.waitForNoClaims("claims after the render")
-	refused := &CacheSourceOwner{Resources: owner.Resources, Verify: func() error { return api.Fail(409, "The source file changed. Reopen the player.") }}
+	refused := &CacheSourceOwner{Resources: owner.Resources, Verify: func(context.Context) error { return api.Fail(409, "The source file changed. Reopen the player.") }}
 	if _, err := c.get(context.Background(), cacheRequest{hash: hashOf(11), extension: "ts", estimate: 30000, owner: refused, build: writing([]byte("x"), &builds)}); err == nil || cacheStatus(err) != 409 {
 		t.Fatalf("a changed source was rendered: %v", err)
 	}
@@ -628,7 +628,7 @@ func TestShutdownAndPanicsLeaveNoPartialClaimOrSlot(t *testing.T) {
 	}
 	var info syscall.Stat_t
 	syscall.Stat(f.moviePath, &info)
-	owner := &CacheSourceOwner{Resources: []api.ClaimResource{api.FileScope("movie", "films", uint64(info.Dev), info.Ino)}, Verify: func() error { return nil }}
+	owner := &CacheSourceOwner{Resources: []api.ClaimResource{api.FileScope("movie", "films", uint64(info.Dev), info.Ino)}, Verify: func(context.Context) error { return nil }}
 	if _, err := c.get(context.Background(), cacheRequest{hash: hashOf(1), extension: "ts", estimate: 1 << 20, owner: owner, build: func(ctx context.Context, slot *mediaproc.Slot, partial *os.File) error {
 		partial.Write([]byte("half"))
 		panic("builder bug")
@@ -686,7 +686,7 @@ func TestKernelCloseJoinsEveryVodWorkerBeforeTheDatabaseCloses(t *testing.T) {
 	}
 	var info syscall.Stat_t
 	syscall.Stat(f.moviePath, &info)
-	owner := &CacheSourceOwner{Resources: []api.ClaimResource{api.FileScope("movie", "films", uint64(info.Dev), info.Ino)}, Verify: func() error { return nil }}
+	owner := &CacheSourceOwner{Resources: []api.ClaimResource{api.FileScope("movie", "films", uint64(info.Dev), info.Ino)}, Verify: func(context.Context) error { return nil }}
 	building := make(chan struct{})
 	stopped := make(chan error, 1)
 	go v.cache.get(context.Background(), cacheRequest{hash: hashOf(1), extension: "ts", estimate: 1 << 20, owner: owner, build: func(ctx context.Context, slot *mediaproc.Slot, partial *os.File) error {

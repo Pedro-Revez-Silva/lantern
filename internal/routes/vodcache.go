@@ -370,7 +370,7 @@ type cacheWork struct {
 
 type CacheSourceOwner struct {
 	Resources []api.ClaimResource
-	Verify    func() error
+	Verify    func(context.Context) error
 }
 
 type playbackCache struct {
@@ -727,7 +727,7 @@ func (c *playbackCache) verifyOwner(ctx context.Context, request cacheRequest, c
 		return err
 	}
 	if request.owner != nil {
-		return request.owner.Verify()
+		return request.owner.Verify(ctx)
 	}
 	return nil
 }

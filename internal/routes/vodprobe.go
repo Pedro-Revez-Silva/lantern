@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -142,20 +143,19 @@ func (v vodRoutes) openSource(ctx context.Context, kernel *api.Kernel, ref sourc
 	return file, nil
 }
 
-func (v vodRoutes) metadataProcess(kernel *api.Kernel, ref sourceRef, args []string, maximum int) ([]byte, error) {
-	return v.metadataProcessContext(v.life, kernel, ref, args, maximum)
-}
-
-func (v vodRoutes) metadataProcessContext(request context.Context, kernel *api.Kernel, ref sourceRef, args []string, maximum int) ([]byte, error) {
-	ctx, cancel := kernel.WithCancellation(request, v.life)
-	defer cancel()
+func (v vodRoutes) metadataProcessContext(ctx context.Context, kernel *api.Kernel, ref sourceRef, args []string, maximum int, check func() bool) ([]byte, error) {
+	if check != nil && !check() {
+		return nil, api.Fail(499, messageReadStopped)
+	}
+	ctx, stop := kernel.WithCancellation(ctx, v.life)
+	defer stop()
 	claim, err := kernel.AcquireIOClaim(ctx, "cache", []api.ClaimResource{ref.scope()})
 	if err != nil {
 		return nil, err
 	}
 	defer claim.Release()
-	ctx, cancelProbe := kernel.WithCancellation(ctx, claim.Context())
-	defer cancelProbe()
+	ctx, cancel := kernel.WithCancellation(ctx, claim.Context())
+	defer cancel()
 	slot, err := v.runner.Acquire(ctx)
 	if err != nil {
 		return nil, mapped(err)
@@ -178,6 +178,9 @@ func (v vodRoutes) metadataProcessContext(request context.Context, kernel *api.K
 	if err != nil {
 		return nil, err
 	}
+	if check != nil && !check() {
+		return nil, api.Fail(499, messageReadStopped)
+	}
 	output, err := v.runner.Run(ctx, slot, mediaproc.Job{Program: mediaproc.FFprobe, Args: probeArgs, Inputs: []mediaproc.Input{mediaproc.Source(file)}, Timeout: probeTimeout, MaxOutput: maximum})
 	if err != nil {
 		return nil, mapped(err)
@@ -185,70 +188,130 @@ func (v vodRoutes) metadataProcessContext(request context.Context, kernel *api.K
 	return []byte(output), nil
 }
 
+type preparationWaiter struct{ context.Context }
+
+type vodPreparation struct {
+	cancel  context.CancelFunc
+	waiters map[*preparationWaiter]bool
+}
+
+func newVODPreparation(cancel context.CancelFunc) vodPreparation {
+	return vodPreparation{cancel: cancel, waiters: map[*preparationWaiter]bool{}}
+}
+
+func (p *vodPreparation) join(ctx context.Context) *preparationWaiter {
+	waiter := &preparationWaiter{ctx}
+	p.waiters[waiter] = true
+	return waiter
+}
+
+func (p *vodPreparation) wanted() bool {
+	for waiter := range p.waiters {
+		if waiter.Err() == nil {
+			return true
+		}
+	}
+	return false
+}
+
 type shared[T any] struct {
+	vodPreparation
 	done  chan struct{}
 	value T
 	err   error
 }
 
 type sharedResults[T any] struct {
+	life    context.Context
 	run     func(func()) bool
 	mu      sync.Mutex
 	order   []string
 	results map[string]*shared[T]
 }
 
-func newSharedResults[T any](run func(func()) bool) *sharedResults[T] {
-	return &sharedResults[T]{run: run, results: map[string]*shared[T]{}}
+func newSharedResults[T any](life context.Context, run func(func()) bool) *sharedResults[T] {
+	return &sharedResults[T]{life: life, run: run, results: map[string]*shared[T]{}}
 }
 
-func (s *sharedResults[T]) get(key string, compute func() (T, error)) (T, error) {
-	return s.await(context.Background(), key, compute)
+func (s *sharedResults[T]) retireLocked(key string, result *shared[T]) {
+	if s.results[key] != result {
+		return
+	}
+	delete(s.results, key)
+	if i := slices.Index(s.order, key); i >= 0 {
+		s.order = slices.Delete(s.order, i, i+1)
+	}
 }
 
-func (s *sharedResults[T]) await(ctx context.Context, key string, compute func() (T, error)) (T, error) {
+func (s *sharedResults[T]) wantedLocked(key string, result *shared[T]) bool {
+	if result.wanted() {
+		return true
+	}
+	result.cancel()
+	s.retireLocked(key, result)
+	return false
+}
+
+func (s *sharedResults[T]) await(ctx context.Context, key string, compute func(context.Context, func() bool) (T, error)) (T, error) {
+	var empty T
 	s.mu.Lock()
+	if ctx.Err() != nil {
+		s.mu.Unlock()
+		return empty, api.Fail(499, messageReadStopped)
+	}
 	result := s.results[key]
 	if result == nil {
 		if len(s.order) >= sharedProbeLimit {
 			delete(s.results, s.order[0])
 			s.order = s.order[1:]
 		}
-		result = &shared[T]{done: make(chan struct{})}
+		work, cancel := context.WithCancel(s.life)
+		result = &shared[T]{vodPreparation: newVODPreparation(cancel), done: make(chan struct{})}
 		s.results[key] = result
 		s.order = append(s.order, key)
+		check := func() bool {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return work.Err() == nil && s.wantedLocked(key, result)
+		}
 		if !s.run(func() {
-			result.value, result.err = compute()
-			if result.err != nil {
-				s.mu.Lock()
-				if s.results[key] == result {
-					delete(s.results, key)
-					for i, ordered := range s.order {
-						if ordered == key {
-							s.order = append(s.order[:i], s.order[i+1:]...)
-							break
-						}
-					}
-				}
-				s.mu.Unlock()
+			defer cancel()
+			value, err := compute(work, check)
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if err != nil || work.Err() != nil {
+				s.retireLocked(key, result)
 			}
+			result.value, result.err, result.cancel = value, err, nil
 			close(result.done)
 		}) {
-			delete(s.results, key)
-			s.order = s.order[:len(s.order)-1]
+			cancel()
+			s.retireLocked(key, result)
 			s.mu.Unlock()
-			var empty T
 			return empty, api.Fail(499, messageServerStopping)
 		}
 	}
+	if result.cancel == nil {
+		s.mu.Unlock()
+		return result.value, result.err
+	}
+	waiter := result.join(ctx)
 	s.mu.Unlock()
+
 	select {
 	case <-result.done:
-		return result.value, result.err
 	case <-ctx.Done():
-		var empty T
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(result.waiters, waiter)
+	if result.cancel != nil {
+		s.wantedLocked(key, result)
+	}
+	if ctx.Err() != nil {
 		return empty, api.Fail(499, messageReadStopped)
 	}
+	return result.value, result.err
 }
 
 type vodProbes struct {
@@ -256,8 +319,8 @@ type vodProbes struct {
 	clocks   *sharedResults[vod.Clock]
 }
 
-func newVodProbes(run func(func()) bool) *vodProbes {
-	return &vodProbes{metadata: newSharedResults[any](run), clocks: newSharedResults[vod.Clock](run)}
+func newVodProbes(life context.Context, run func(func()) bool) *vodProbes {
+	return &vodProbes{metadata: newSharedResults[any](life, run), clocks: newSharedResults[vod.Clock](life, run)}
 }
 
 func (v vodRoutes) probe(kernel *api.Kernel, ref sourceRef, key string) (any, error) {
@@ -265,8 +328,8 @@ func (v vodRoutes) probe(kernel *api.Kernel, ref sourceRef, key string) (any, er
 }
 
 func (v vodRoutes) probeContext(ctx context.Context, kernel *api.Kernel, ref sourceRef, key string) (any, error) {
-	return v.probes.metadata.await(ctx, key, func() (any, error) {
-		output, err := v.metadataProcess(kernel, ref, vod.MetadataArgs(), probeOutput)
+	return v.probes.metadata.await(ctx, key, func(work context.Context, check func() bool) (any, error) {
+		output, err := v.metadataProcessContext(work, kernel, ref, vod.MetadataArgs(), probeOutput, check)
 		if err != nil {
 			return nil, err
 		}
@@ -283,9 +346,9 @@ func (v vodRoutes) videoClockContext(ctx context.Context, kernel *api.Kernel, re
 	if verifyTail {
 		clockKey += "|" + vod.TailVersion
 	}
-	return v.probes.clocks.await(ctx, clockKey, func() (vod.Clock, error) {
+	return v.probes.clocks.await(ctx, clockKey, func(work context.Context, check func() bool) (vod.Clock, error) {
 		clock, err := vod.VideoClock(metadata, video, verifyTail, func(args []string) ([]byte, error) {
-			return v.metadataProcess(kernel, ref, args, probeOutput)
+			return v.metadataProcessContext(work, kernel, ref, args, probeOutput, check)
 		})
 		return clock, mapped(err)
 	})

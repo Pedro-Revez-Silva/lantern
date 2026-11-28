@@ -750,7 +750,7 @@ func (v vodRoutes) openSession(r *api.Request, input startInput, original playba
 		if err != nil {
 			return nil, err
 		}
-		output, err := v.metadataProcessContext(r.Context(), kernel, ref, args, 100000)
+		output, err := v.metadataProcessContext(r.Context(), kernel, ref, args, 100000, nil)
 		if err != nil {
 			return nil, err
 		}

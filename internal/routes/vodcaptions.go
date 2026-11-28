@@ -31,7 +31,12 @@ type vodCaptionChoice struct {
 	canvas    *vod.BitmapSize
 }
 
+type vodCaptionLoad func(context.Context, func() bool) (*vod.BitmapTrack, error)
+
 type vodCaptionEntry struct {
+	vodPreparation
+	ctx     context.Context
+	load    vodCaptionLoad
 	key     string
 	done    chan struct{}
 	track   *vod.BitmapTrack
@@ -45,7 +50,8 @@ type vodCaptionIndexes struct {
 	run      func(func()) bool
 	entries  map[string]*vodCaptionEntry
 	order    []*vodCaptionEntry
-	last     <-chan struct{}
+	queue    []*vodCaptionEntry
+	loading  bool
 	bytes    int
 	tracks   int
 	maximum  int
@@ -155,7 +161,7 @@ func (c *vodCaptionIndexes) evictLocked(tracks, memory int) bool {
 	return len(c.order) <= tracks && c.bytes+memory <= c.maximum
 }
 
-func (c *vodCaptionIndexes) acquire(ctx context.Context, key string, load func(context.Context) (*vod.BitmapTrack, error)) (*vodCaptionLease, error) {
+func (c *vodCaptionIndexes) acquire(ctx context.Context, key string, load vodCaptionLoad) (*vodCaptionLease, error) {
 	c.mu.Lock()
 	if c.life.Err() != nil || ctx.Err() != nil {
 		c.mu.Unlock()
@@ -167,20 +173,34 @@ func (c *vodCaptionIndexes) acquire(ctx context.Context, key string, load func(c
 			c.mu.Unlock()
 			return nil, api.Fail(503, "The caption index queue is full. Retry shortly.")
 		}
-		entry = &vodCaptionEntry{key: key, done: make(chan struct{})}
-		previous := c.last
-		if !c.run(func() { c.load(previous, entry, load) }) {
-			c.mu.Unlock()
-			return nil, api.Fail(499, messageServerStopping)
+		if !c.loading {
+			if !c.run(c.loadQueued) {
+				c.mu.Unlock()
+				return nil, api.Fail(499, messageServerStopping)
+			}
+			c.loading = true
 		}
-		c.last = entry.done
+		work, cancel := context.WithCancel(c.life)
+		entry = &vodCaptionEntry{vodPreparation: newVODPreparation(cancel), key: key, done: make(chan struct{}), ctx: work, load: load}
 		c.entries[key] = entry
 		c.order = append(c.order, entry)
+		c.queue = append(c.queue, entry)
 	} else {
 		i := slices.Index(c.order, entry)
 		c.order = append(slices.Delete(c.order, i, i+1), entry)
 	}
 	entry.readers++
+	if entry.cancel != nil {
+		waiter := entry.join(ctx)
+		defer func() {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			delete(entry.waiters, waiter)
+			if entry.cancel != nil {
+				c.wantedLocked(entry)
+			}
+		}()
+	}
 	c.mu.Unlock()
 
 	lease := &vodCaptionLease{indexes: c, entry: entry}
@@ -202,33 +222,73 @@ func (c *vodCaptionIndexes) acquire(ctx context.Context, key string, load func(c
 	}
 }
 
-func (c *vodCaptionIndexes) load(previous <-chan struct{}, entry *vodCaptionEntry, load func(context.Context) (*vod.BitmapTrack, error)) {
-	if previous != nil {
-		<-previous
+func (c *vodCaptionIndexes) wantedLocked(entry *vodCaptionEntry) bool {
+	if entry.ctx.Err() == nil && entry.wanted() {
+		return true
+	}
+	entry.cancel()
+	if c.entries[entry.key] == entry {
+		c.retireLocked(slices.Index(c.order, entry))
+	}
+	if i := slices.Index(c.queue, entry); i >= 0 {
+		c.queue = slices.Delete(c.queue, i, i+1)
+		entry.finish(nil, api.Fail(499, mediaproc.MessageCancelled))
+	}
+	return false
+}
+
+func (entry *vodCaptionEntry) finish(track *vod.BitmapTrack, err error) {
+	entry.cancel()
+	entry.cancel = nil
+	entry.load = nil
+	entry.track, entry.err = track, err
+	close(entry.done)
+}
+
+func (c *vodCaptionIndexes) loadQueued() {
+	for {
+		c.mu.Lock()
+		if len(c.queue) == 0 {
+			c.loading = false
+			c.mu.Unlock()
+			return
+		}
+		entry := c.queue[0]
+		c.queue = slices.Delete(c.queue, 0, 1)
+		c.mu.Unlock()
+		c.load(entry)
+	}
+}
+
+func (c *vodCaptionIndexes) load(entry *vodCaptionEntry) {
+	check := func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return entry.cancel != nil && c.wantedLocked(entry)
 	}
 	var track *vod.BitmapTrack
 	var err error
 	c.mu.Lock()
 	switch {
-	case c.life.Err() != nil:
+	case !c.wantedLocked(entry):
 		err = api.Fail(499, mediaproc.MessageCancelled)
 	case !c.evictLocked(c.tracks, c.perTrack):
 		err = api.Fail(503, "The caption index memory budget is busy. Retry shortly.")
 	}
 	c.mu.Unlock()
 	if err == nil {
-		track, err = load(c.life)
+		track, err = entry.load(entry.ctx, check)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if err != nil {
-		entry.err = err
+	if !c.wantedLocked(entry) {
+		track, err = nil, api.Fail(499, mediaproc.MessageCancelled)
+	} else if err != nil {
 		c.retireLocked(slices.Index(c.order, entry))
 	} else {
-		entry.track = track
 		c.bytes += track.Bytes()
 	}
-	close(entry.done)
+	entry.finish(track, err)
 }
 
 func (choice vodCaptionChoice) key(fingerprint string) string {
@@ -244,8 +304,8 @@ func (choice vodCaptionChoice) key(fingerprint string) string {
 }
 
 func (v vodRoutes) loadCaptions(ctx context.Context, ref sourceRef, fingerprint string, choice vodCaptionChoice) (*vodCaptionLease, error) {
-	return v.captions.acquire(ctx, choice.key(fingerprint), func(ctx context.Context) (*vod.BitmapTrack, error) {
-		data, err := v.extractCaptions(ctx, ref, fingerprint, choice)
+	return v.captions.acquire(ctx, choice.key(fingerprint), func(ctx context.Context, check func() bool) (*vod.BitmapTrack, error) {
+		data, err := v.extractCaptions(ctx, ref, fingerprint, choice, check)
 		if err != nil {
 			return nil, err
 		}
@@ -270,7 +330,7 @@ func (v vodRoutes) loadCaptions(ctx context.Context, ref sourceRef, fingerprint 
 	})
 }
 
-func (v vodRoutes) extractCaptions(ctx context.Context, ref sourceRef, fingerprint string, choice vodCaptionChoice) ([]byte, error) {
+func (v vodRoutes) extractCaptions(ctx context.Context, ref sourceRef, fingerprint string, choice vodCaptionChoice, check func() bool) ([]byte, error) {
 	limit := min(int64(choice.format.TrackBytes()), v.cache.maximum/4)
 	allowance := vod.RenderAllowance(float64(limit))
 	args, err := vod.BitmapExtractionArgs(choice.format, choice.stream)
@@ -282,6 +342,9 @@ func (v vodRoutes) extractCaptions(ctx context.Context, ref sourceRef, fingerpri
 		return nil, vodProcessError(err)
 	}
 	prefix := choice.format.RefusalPrefix()
+	if !check() {
+		return nil, api.Fail(499, mediaproc.MessageCancelled)
+	}
 	resources := []api.ClaimResource{ref.scope()}
 	claim, err := v.kernel.AcquireIOClaim(ctx, "cache", resources)
 	if err != nil {
@@ -291,6 +354,9 @@ func (v vodRoutes) extractCaptions(ctx context.Context, ref sourceRef, fingerpri
 	readContext, cancel := v.kernel.WithCancellation(ctx, claim.Context())
 	defer cancel()
 	verify := func() error {
+		if !check() {
+			return api.Fail(499, mediaproc.MessageCancelled)
+		}
 		return v.kernel.BackgroundRead(readContext, func(scope *api.Background) error {
 			if err := claim.CheckBackground(scope); err != nil {
 				return err
@@ -302,7 +368,7 @@ func (v vodRoutes) extractCaptions(ctx context.Context, ref sourceRef, fingerpri
 	hash := sha256.Sum256([]byte(key))
 	handle, err := v.cache.get(readContext, cacheRequest{
 		hash: hex.EncodeToString(hash[:]), extension: "sup", estimate: float64(allowance), check: verify,
-		owner: &CacheSourceOwner{Resources: resources, Verify: func() error {
+		owner: &CacheSourceOwner{Resources: resources, Verify: func(ctx context.Context) error {
 			return v.kernel.BackgroundRead(ctx, func(scope *api.Background) error { return v.verifySource(scope, ref) })
 		}},
 		build: func(ctx context.Context, slot *mediaproc.Slot, partial *os.File) error {

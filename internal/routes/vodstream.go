@@ -117,8 +117,9 @@ func (v vodRoutes) open(kernel *api.Kernel) string {
 		return "the library lifecycle policy could not be read: " + err.Error()
 	}
 	v.tasks = kernel.Tasks()
-	v.kernel, v.runner, v.cache, v.probes = kernel, runner, cache, newVodProbes(v.tasks.Go)
+	v.kernel, v.runner, v.cache = kernel, runner, cache
 	v.life, v.stop = context.WithCancel(kernel.Context())
+	v.probes = newVodProbes(v.life, v.tasks.Go)
 	v.encoder = newVODEngine(v.playback)
 	if v.encoder.config.backend == "vaapi" {
 		_, _ = v.beginEncoderCheck(false)
