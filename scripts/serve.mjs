@@ -12,6 +12,13 @@ const handler = (await import(pathToFileURL(resolve(entry)).href)).default
 const startup = await handler.fetch(new Request('http://localhost/api/health'))
 if (!startup.ok) throw new Error('Lantern could not initialize its native services.')
 const publicRoot = resolve('dist/client')
+const countedRateFamilies = new Set([
+  'history-export',
+  'notification-delivery',
+  'manage',
+  'login',
+  'registration',
+])
 const mime = {
   '.js': 'text/javascript',
   '.css': 'text/css',
@@ -72,10 +79,7 @@ const server = serve(
       const peer = incoming.socket.remoteAddress
       const loopback = peer === '::1' || peer?.startsWith('127.') || peer?.startsWith('::ffff:127.')
       const marker = loopback ? request.headers.get('X-Lantern-Counted-Rate-Limit') : null
-      const countedRateFamily =
-        marker === 'history-export' || marker === 'notification-delivery' || marker === 'manage'
-          ? marker
-          : undefined
+      const countedRateFamily = countedRateFamilies.has(marker) ? marker : undefined
       return handler.fetch(jellyfinLibraryRequest(request, url), { context: { countedRateFamily } })
     },
   },

@@ -331,7 +331,8 @@ async function handleApiRequest(
 ): Promise<Response> {
   const rateLimit = countedRateFamily
     ? (key: string, maximum?: number) => {
-        if (!key.startsWith(`${countedRateFamily}:`)) hitRateLimit(key, maximum)
+        if (key !== countedRateFamily && !key.startsWith(`${countedRateFamily}:`))
+          hitRateLimit(key, maximum)
       }
     : hitRateLimit
   try {

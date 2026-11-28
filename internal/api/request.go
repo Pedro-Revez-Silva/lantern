@@ -76,9 +76,7 @@ func (r *Request) RateLimit(key string, maximum int) error {
 	if err := r.kernel.limits.Hit(key, maximum); err != nil {
 		return err
 	}
-	if family, _, ok := strings.Cut(key, ":"); ok {
-		r.countedFamily = family
-	}
+	r.countedFamily, _, _ = strings.Cut(key, ":")
 	return nil
 }
 

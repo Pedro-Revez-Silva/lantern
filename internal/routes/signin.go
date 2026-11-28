@@ -106,7 +106,10 @@ func (h sessions) inspectLogin(r *api.Request) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return jsunicode.Deferred(input.username), nil
+	if jsunicode.Deferred(input.username) {
+		return true, nil
+	}
+	return false, loginFamily.hit(r, jsstring.WellFormed(jsunicode.UsernameKey(input.username)))
 }
 
 func (h sessions) inspectRegistration(r *api.Request) (bool, error) {
@@ -117,13 +120,13 @@ func (h sessions) inspectRegistration(r *api.Request) (bool, error) {
 		return false, api.Fail(403, messageSignupDisabled)
 	}
 	input, err := readCredentials(r, registerFields)
-	if err != nil || !jsunicode.Deferred(input.username) {
+	if err != nil {
 		return false, err
 	}
 	if err := registrationFamily.hit(r, ""); err != nil {
 		return false, err
 	}
-	return true, nil
+	return jsunicode.Deferred(input.username), nil
 }
 
 type storedAccount struct {
@@ -138,9 +141,6 @@ func (h sessions) login(r *api.Request) (api.Response, error) {
 		return api.Response{}, err
 	}
 	key := jsunicode.UsernameKey(input.username)
-	if err := loginFamily.hit(r, jsstring.WellFormed(key)); err != nil {
-		return api.Response{}, err
-	}
 	var account storedAccount
 	found, pending := false, false
 	err = r.ReadSession(func(s *api.Session) error {
@@ -208,9 +208,6 @@ func (h sessions) register(r *api.Request) (api.Response, error) {
 	}
 	input, err := readCredentials(r, registerFields)
 	if err != nil {
-		return api.Response{}, err
-	}
-	if err := registrationFamily.hit(r, ""); err != nil {
 		return api.Response{}, err
 	}
 	username := jsunicode.UsernameKey(input.username)

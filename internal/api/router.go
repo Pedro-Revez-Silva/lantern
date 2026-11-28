@@ -45,6 +45,8 @@ type Route struct {
 	Handle      Handler
 	MatchPath   func(*http.Request) bool
 	ClaimOpen   func(*Request) (http.Handler, bool)
+
+	InspectWhenUnready bool
 }
 
 type Count struct {
@@ -118,6 +120,8 @@ type claimed struct {
 	handle     Handler
 	matchPath  func(*http.Request) bool
 	claimOpen  func(*Request) (http.Handler, bool)
+
+	inspectWhenUnready bool
 }
 
 type gate struct {
@@ -227,7 +231,7 @@ func NewRouter(ctx context.Context, kernel *Kernel, routes []Route, selection Se
 				if startupOnly {
 					routeReady = nil
 				}
-				router.routes = append(router.routes, claimed{group: group, method: route.Method, segments: strings.Split(route.Path, "/"), except: route.Except, where: route.Where, access: route.Access, ready: routeReady, reason: route.ReadyReason, count: route.Count, proxyCount: route.ProxyCount, inspect: route.Inspect, gate: g, handle: route.Handle, matchPath: route.MatchPath, claimOpen: route.ClaimOpen})
+				router.routes = append(router.routes, claimed{group: group, method: route.Method, segments: strings.Split(route.Path, "/"), except: route.Except, where: route.Where, access: route.Access, ready: routeReady, reason: route.ReadyReason, count: route.Count, proxyCount: route.ProxyCount, inspect: route.Inspect, inspectWhenUnready: route.InspectWhenUnready, gate: g, handle: route.Handle, matchPath: route.MatchPath, claimOpen: route.ClaimOpen})
 			}
 		}
 		if !ready {
@@ -338,6 +342,9 @@ func (rt *Router) Claim(r *http.Request) (http.Handler, bool) {
 		if !rt.ready(r, route) {
 			if route.proxyCount != nil {
 				return rt.kernel.counted(r, route.access, params, route.proxyCount)
+			}
+			if route.inspectWhenUnready && route.inspect != nil {
+				return rt.kernel.inspected(r, route.access, params, route.inspect, nil)
 			}
 			return nil, false
 		}

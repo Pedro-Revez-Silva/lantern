@@ -270,7 +270,7 @@ func (k *Kernel) inspected(r *http.Request, access Access, params map[string]str
 	if err != nil {
 		return k.refuse(err), true
 	}
-	if toNode {
+	if toNode || handle == nil {
 		request.restoreBody()
 		frontdoor.MarkRateLimitCounted(r, request.countedFamily)
 		return nil, false

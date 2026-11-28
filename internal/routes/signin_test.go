@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"strings"
 	"testing"
 
 	"lantern/internal/nodeenv"
@@ -53,19 +54,34 @@ func TestRegistrationRechecksTheUsernameInsideItsTransaction(t *testing.T) {
 }
 
 func TestAPendingMigrationActivationHandsSignInToNode(t *testing.T) {
-	f := newFixture(t)
+	f := newFixtureWith(t, nodeenv.Options{AllowSignup: true})
 	if status, _ := f.send("POST", "/api/auth/login", "", `{"username":"owner","password":"x"}`); status != 401 {
 		t.Fatalf("sign-in was not native before the activation: %d", status)
 	}
 	storetest.Exec(t, f.raw, "CREATE TABLE jellyfin_migration_activations (account_id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, server_id TEXT NOT NULL, source_user_id TEXT NOT NULL, source_name TEXT NOT NULL, state TEXT NOT NULL, sentinel TEXT NOT NULL, migration_id TEXT NOT NULL, created_at INTEGER NOT NULL, claimed_at INTEGER)")
 	storetest.Exec(t, f.raw, "INSERT INTO jellyfin_migration_activations VALUES ('home', 'owner', 's', 'u', 'Owner', 'pending', 'jellyfin-migration-pending:x', 'm', 1, NULL)")
-	for _, path := range []string{"/api/auth/login", "/api/auth/register"} {
-		if status, _ := f.send("POST", path, "", `{"username":"owner","password":"x"}`); status != 418 {
-			t.Fatalf("%s stayed native while an activation was pending: %d", path, status)
+	for _, tc := range []struct {
+		path, body string
+		remaining  int
+	}{
+		{"login", `{"username":"owner","password":"x"}`, 9},
+		{"register", `{"username":"owner","password":"long enough secret","name":"Home"}`, 10},
+	} {
+		path := "/api/auth/" + tc.path
+		for range tc.remaining {
+			if status, _ := f.send("POST", path, "", tc.body); status != 418 {
+				t.Fatalf("%s stayed native while an activation was pending: %d", path, status)
+			}
+		}
+		if status, body := f.send("POST", path, "", tc.body); status != 429 || !strings.Contains(body, "Too many attempts") {
+			t.Errorf("%s lost its allowance during hand-off: %d %s", path, status, body)
 		}
 	}
 	storetest.Exec(t, f.raw, "UPDATE jellyfin_migration_activations SET state='claimed'")
-	if status, _ := f.send("POST", "/api/auth/login", "", `{"username":"owner","password":"x"}`); status != 401 {
+	if status, _ := f.send("POST", "/api/auth/login", "", `{"username":"owner","password":"x"}`); status != 429 {
+		t.Errorf("the native sign-in window reset when the activation was claimed: %d", status)
+	}
+	if status, _ := f.send("POST", "/api/auth/login", "", `{"username":"unrelated","password":"x"}`); status != 401 {
 		t.Fatalf("sign-in did not return once the activation was claimed: %d", status)
 	}
 }
