@@ -327,14 +327,10 @@ func (rt *Router) Claim(r *http.Request) (http.Handler, bool) {
 		if !matched {
 			continue
 		}
-		if !decodable {
-			return http.HandlerFunc(invalidNodeURL), true
-		}
-		if route.gate == nil && r.Method == http.MethodOptions {
-			return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				corsHeaders(w.Header(), true)
-				w.WriteHeader(http.StatusNoContent)
-			}), true
+		if route.gate == nil {
+			if protocol := ReservedRouteProtocol(r.Method, decodable); protocol != nil {
+				return protocol, true
+			}
 		}
 		if route.count != nil {
 			return rt.kernel.counted(r, route.access, params, route.count)
@@ -404,6 +400,19 @@ func match(pattern, path []string) (map[string]string, bool) {
 		}
 	}
 	return params, len(path) == len(pattern)
+}
+
+func ReservedRouteProtocol(method string, decodable bool) http.Handler {
+	if !decodable {
+		return http.HandlerFunc(invalidNodeURL)
+	}
+	if method == http.MethodOptions {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			corsHeaders(w.Header(), true)
+			w.WriteHeader(http.StatusNoContent)
+		})
+	}
+	return nil
 }
 
 func invalidNodeURL(w http.ResponseWriter, r *http.Request) {

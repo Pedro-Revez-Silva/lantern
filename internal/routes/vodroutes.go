@@ -52,9 +52,13 @@ func nodeVODSessionRoute(resources ...string) func(string) bool {
 type UnavailableVODSessions struct{}
 
 func (UnavailableVODSessions) Claim(request *http.Request) (http.Handler, bool) {
-	path, ok := nodepath.APIPath(nodepath.Pathname(request))
+	pathname := nodepath.Pathname(request)
+	path, ok := nodepath.APIPath(pathname)
 	if !ok || !nativeVODSessionPath(path) {
 		return nil, false
+	}
+	if protocol := api.ReservedRouteProtocol(request.Method, nodepath.Decodable(pathname)); protocol != nil {
+		return protocol, true
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

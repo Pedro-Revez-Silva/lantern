@@ -1,7 +1,9 @@
 package routes
 
 import (
+	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -55,5 +57,49 @@ func TestPathsNodeCannotDecodeAreHandedToNodeOnEveryNativeRoute(t *testing.T) {
 	}
 	if checked < 50 {
 		t.Fatalf("only %d undecodable paths were checked", checked)
+	}
+}
+
+func TestUnavailableVODSessionsPreserveReservedPathProtocol(t *testing.T) {
+	f := newFixture(t)
+	base := "/api/playback/" + newSessionID()
+	for _, tc := range []struct {
+		method, resource string
+		status           int
+		body             string
+	}{
+		{http.MethodGet, "/%FF", http.StatusBadRequest, "Invalid URL"},
+		{http.MethodHead, "/%FF", http.StatusBadRequest, ""},
+		{http.MethodOptions, "/%FF", http.StatusBadRequest, "Invalid URL"},
+		{http.MethodOptions, "/original", http.StatusNoContent, ""},
+	} {
+		t.Run(tc.method+tc.resource, func(t *testing.T) {
+			request := httptest.NewRequest(tc.method, base+tc.resource, nil)
+			healthy, ok := f.router.Claim(request)
+			if !ok {
+				t.Fatal("the normal router did not reserve the Go session path")
+			}
+			fallback, ok := (UnavailableVODSessions{}).Claim(request)
+			if !ok {
+				t.Fatal("the fallback did not reserve the Go session path")
+			}
+			expected, actual := httptest.NewRecorder(), httptest.NewRecorder()
+			healthy.ServeHTTP(expected, request)
+			fallback.ServeHTTP(actual, request)
+			if actual.Code != tc.status || actual.Body.String() != tc.body || !reflect.DeepEqual(actual.Header(), expected.Header()) {
+				t.Fatalf("fallback returned %d %q %v, want %d %q %v", actual.Code, actual.Body.String(),
+					actual.Header(), tc.status, tc.body, expected.Header())
+			}
+		})
+	}
+	get := httptest.NewRequest(http.MethodGet, base+"/original", nil)
+	handler, claimed := (UnavailableVODSessions{}).Claim(get)
+	if !claimed {
+		t.Fatal("the fallback forwarded a Go-issued session")
+	}
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, get)
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("the fallback answered %d for a valid Go request", response.Code)
 	}
 }
