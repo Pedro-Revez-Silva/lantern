@@ -249,11 +249,21 @@ func (o *jellyfinOrganisation) collectionItems(id string) ([]any, error) {
 			return nil, err
 		}
 		rows = append(rows, row)
-		if title.Kind == "movie" && slices.Contains(o.call.query.lowerList("fields"), "mediasources") {
-			return nil, api.ErrUnproven
+	}
+	items, err := o.call.titleItems(o.scope, rows, "")
+	if err != nil {
+		return nil, err
+	}
+	if slices.Contains(o.call.query.lowerList("fields"), "mediasources") {
+		for i, row := range rows {
+			if rowText(row, "kind") == "movie" {
+				if err := o.call.addMediaSources(o.scope, items[i].(jellyfinRow), jellyfinRef{"movie", rowText(row, "id")}); err != nil {
+					return nil, err
+				}
+			}
 		}
 	}
-	return o.call.titleItems(o.scope, rows, "")
+	return items, nil
 }
 
 func (o *jellyfinOrganisation) playlist(id string) (*playlistBody, error) {
@@ -269,21 +279,24 @@ func (h jellyfinRoutes) playlistItems(o *jellyfinOrganisation, id string) ([]any
 		return nil, err
 	}
 	items := make([]any, 0, len(playlist.Entries))
-	fields := o.call.query.lowerList("fields")
+	includeSources := slices.Contains(o.call.query.lowerList("fields"), "mediasources")
 	for _, entry := range playlist.Entries {
 		item := jellyfinRef{kind: api.JSString(entry.Title.Kind), native: api.JSString(entry.Title.ID)}
 		if entry.Episode != nil {
 			item = jellyfinRef{kind: "episode", native: api.JSString(entry.Episode.ID)}
 		}
-		if slices.Contains(fields, "mediasources") && (item.kind == "movie" || item.kind == "episode") {
-			return nil, api.ErrUnproven
-		}
 		dto, err := h.itemFor(o.call, o.scope, item)
 		if err != nil {
 			return nil, err
 		}
-		dto.(jellyfinRow)["PlaylistItemId"] = entry.ID
-		items = append(items, dto)
+		row := dto.(jellyfinRow)
+		if includeSources && (item.kind == "movie" || item.kind == "episode") {
+			if err := o.call.addMediaSources(o.scope, row, item); err != nil {
+				return nil, err
+			}
+		}
+		row["PlaylistItemId"] = entry.ID
+		items = append(items, row)
 	}
 	return items, nil
 }
