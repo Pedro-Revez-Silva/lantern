@@ -12,13 +12,14 @@ import (
 var jellyfinPlaylistItems = regexp.MustCompile(`^playlists/([^/]+)/items$`)
 
 type jellyfinOrganisation struct {
-	call  *jellyfinCall
-	scope *api.Scope
-	model *catalogue.Model
+	call           *jellyfinCall
+	scope          *api.Scope
+	model          *catalogue.Model
+	playlistsReady bool
 }
 
 func (h jellyfinRoutes) organisation(c *jellyfinCall, s *api.Scope) (*jellyfinOrganisation, error) {
-	for _, table := range []string{"playlists", "playlist_entries", "collections", "collection_titles"} {
+	for _, table := range []string{"collections", "collection_titles"} {
 		exists, err := jellyfinTableExists(s, table)
 		if err != nil {
 			return nil, err
@@ -27,17 +28,28 @@ func (h jellyfinRoutes) organisation(c *jellyfinCall, s *api.Scope) (*jellyfinOr
 			return nil, api.ErrUnproven
 		}
 	}
+	playlistsReady := true
+	for _, table := range []string{"playlists", "playlist_entries"} {
+		exists, err := jellyfinTableExists(s, table)
+		if err != nil {
+			return nil, err
+		}
+		playlistsReady = playlistsReady && exists
+	}
 	model, err := catalogue.NewModel(s, h.options.Media)
 	if err != nil {
 		return nil, err
 	}
-	return &jellyfinOrganisation{call: c, scope: s, model: model}, nil
+	return &jellyfinOrganisation{call: c, scope: s, model: model, playlistsReady: playlistsReady}, nil
 }
 
 func (o *jellyfinOrganisation) summaries(view string) ([]media.Row, []any, error) {
 	s := o.scope
 	switch view {
 	case "playlists":
+		if !o.playlistsReady {
+			return nil, nil, nil
+		}
 		rows, err := scanAll(s, "SELECT * FROM playlists WHERE profile_id=? ORDER BY updated_at DESC,id DESC LIMIT ?", s.Profile.ID, playlistsPerProfile)
 		if err != nil {
 			return nil, nil, err
@@ -178,7 +190,7 @@ func (o *jellyfinOrganisation) detail(ref jellyfinRef) (jellyfinRow, error) {
 		}
 		return nil, api.Fail(404, "Item not found.")
 	case "playlist":
-		list, err := newPlaylistView(o.scope, o.model).details(o.scope.Profile.ID, ref.native)
+		list, err := o.playlist(ref.native)
 		if err != nil {
 			return nil, err
 		}
@@ -244,8 +256,15 @@ func (o *jellyfinOrganisation) collectionItems(id string) ([]any, error) {
 	return o.call.titleItems(o.scope, rows, "")
 }
 
+func (o *jellyfinOrganisation) playlist(id string) (*playlistBody, error) {
+	if !o.playlistsReady {
+		return nil, api.Fail(404, messagePlaylistGone)
+	}
+	return newPlaylistView(o.scope, o.model).details(o.scope.Profile.ID, id)
+}
+
 func (h jellyfinRoutes) playlistItems(o *jellyfinOrganisation, id string) ([]any, error) {
-	playlist, err := newPlaylistView(o.scope, o.model).details(o.scope.Profile.ID, id)
+	playlist, err := o.playlist(id)
 	if err != nil {
 		return nil, err
 	}
