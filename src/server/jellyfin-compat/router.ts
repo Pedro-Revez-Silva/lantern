@@ -512,7 +512,7 @@ function resume(context: CompatContext, query: Query) {
   )!.n
   const rows = store.all(
     `SELECT p.item_id,t.id title_id,t.kind FROM progress p JOIN titles t ON t.id=p.title_id WHERE ${where}
-     ORDER BY p.activity_order DESC,p.updated_at DESC LIMIT ? OFFSET ?`,
+     ORDER BY p.activity_order DESC,p.updated_at DESC,p.rowid LIMIT ? OFFSET ?`,
     ...args,
     Math.min(limit, 200),
     start,
@@ -536,7 +536,7 @@ function nextUp(context: CompatContext, query: Query) {
   const candidates = store.all(
     `SELECT t.id FROM titles t JOIN progress p ON p.title_id=t.id AND p.profile_id=?
      WHERE t.kind='series' AND ${visibleSql()} AND (? IS NULL OR t.id=?) AND ${ownedTitleSql(store, 't', profile)}
-     GROUP BY t.id ORDER BY MAX(p.activity_order) DESC LIMIT 100`,
+     GROUP BY t.id ORDER BY MAX(p.activity_order) DESC,t.id LIMIT 100`,
     profile.id,
     ...visibleArgs(profile),
     series,

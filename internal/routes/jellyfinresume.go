@@ -44,16 +44,13 @@ func (h jellyfinRoutes) resume(c *jellyfinCall, s *api.Scope) (jellyfinResponse,
 	if err := s.QueryRow("SELECT COUNT(*)"+filter, args...).Scan(&total); err != nil {
 		return jellyfinResponse{}, err
 	}
-	rows, err := scanAll(s, "SELECT p.item_id,t.id title_id,t.kind,COUNT(*) OVER (PARTITION BY p.activity_order,p.updated_at) ties"+filter+
+	rows, err := scanAll(s, "SELECT p.item_id,t.id title_id,t.kind"+filter+
 		" ORDER BY p.activity_order DESC,p.updated_at DESC,p.rowid LIMIT ? OFFSET ?", append(args, page.limit, page.start)...)
 	if err != nil {
 		return jellyfinResponse{}, err
 	}
 	items := []any{}
 	for _, row := range rows {
-		if api.Number(row["ties"].JS()) > 1 {
-			return jellyfinResponse{}, api.ErrUnproven
-		}
 		ref := jellyfinRef{kind: "movie", native: rowText(row, "title_id")}
 		if rowText(row, "kind") != "movie" {
 			ref = jellyfinRef{kind: "episode", native: rowText(row, "item_id")}
@@ -102,7 +99,7 @@ func (h jellyfinRoutes) nextUp(c *jellyfinCall, s *api.Scope) (jellyfinResponse,
 	if s.DemoFlag() == 1 {
 		sources += ",'demo'"
 	}
-	rows, err := scanAll(s, `SELECT t.id,MAX(p.activity_order) activity_order,COUNT(*) OVER (PARTITION BY MAX(p.activity_order)) ties FROM titles t JOIN progress p
+	rows, err := scanAll(s, `SELECT t.id,MAX(p.activity_order) activity_order FROM titles t JOIN progress p
 		ON p.title_id=t.id AND p.profile_id=? WHERE t.kind='series' AND `+ageClause+
 		" AND (? IS NULL OR t.id=?) AND "+titleScope+
 		" AND EXISTS (SELECT 1 FROM files f WHERE f.title_id=t.id AND f.present=1 AND f.source IN ("+sources+") AND "+fileScope+
@@ -113,9 +110,6 @@ func (h jellyfinRoutes) nextUp(c *jellyfinCall, s *api.Scope) (jellyfinResponse,
 	}
 	items := []any{}
 	for _, row := range rows {
-		if api.Number(row["ties"].JS()) > 1 {
-			return jellyfinResponse{}, api.ErrUnproven
-		}
 		detail, title, err := h.series(c, s, rowText(row, "id"))
 		if err != nil {
 			return jellyfinResponse{}, err

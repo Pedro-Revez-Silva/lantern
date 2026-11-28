@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -456,5 +457,55 @@ func TestJellyfinResumeSerializesTheNodePlayedPercentage(t *testing.T) {
 	}
 	if got := string(page.Items[0].UserData.PlayedPercentage); got != "16.666666666666664" {
 		t.Errorf("played percentage was %s", got)
+	}
+}
+
+func jellyfinPageNames(t *testing.T, f *compatFixture, path string, total int) []string {
+	t.Helper()
+	response := f.send("GET", path, jellyfinTestToken, "")
+	var page struct {
+		Items            []struct{ Name string }
+		TotalRecordCount int
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil || response.Code != 200 || page.TotalRecordCount != total {
+		t.Fatalf("%s: got %d %s (%v), want total %d", path, response.Code, response.Body.String(), err, total)
+	}
+	names := make([]string, 0, len(page.Items))
+	for _, item := range page.Items {
+		names = append(names, item.Name)
+	}
+	return names
+}
+
+func TestJellyfinScopedResumeAndNextUpPageTiedActivity(t *testing.T) {
+	f, root := newScopedCompatMediaFixture(t)
+	for _, show := range []struct {
+		id, library string
+		age         int
+	}{
+		{"z", "kids", 7}, {"a", "kids", 7}, {"age-excluded", "kids", 18}, {"library-excluded", "movies", 7},
+	} {
+		storetest.Exec(t, f.db, "INSERT INTO titles(id,name,kind,age_rating) VALUES (?,?,'series',?)", show.id, show.id, show.age)
+		episode := "episode-" + show.id
+		storetest.Exec(t, f.db, "INSERT INTO episodes VALUES (?,?,1,1,?)", episode, show.id, episode)
+		addCompatMediaFile(t, f, root, show.library, "file-"+show.id, show.id, episode)
+		storetest.Exec(t, f.db, `INSERT INTO progress(profile_id,item_id,title_id,position,duration,activity_order,updated_at)
+			VALUES ('viewer',?,?,15,90,1,'2026-11-26 15:30:00')`, episode, show.id)
+	}
+	for _, tc := range []struct {
+		path string
+		want []string
+	}{
+		{"/UserItems/Resume", []string{"episode-z", "episode-a"}},
+		{"/Shows/NextUp", []string{"episode-a", "episode-z"}},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			for i, name := range tc.want {
+				path := fmt.Sprintf("%s?Limit=1&StartIndex=%d", tc.path, i)
+				if got := jellyfinPageNames(t, f, path, 2); !slices.Equal(got, []string{name}) {
+					t.Errorf("%s: got %v, want %s", path, got, name)
+				}
+			}
+		})
 	}
 }

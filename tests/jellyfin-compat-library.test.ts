@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { checkImage, ensureArtworkSchema, publishArtwork } from '../src/server/artwork-store.ts'
 import { bindExternalIdentity } from '../src/server/external-identities.ts'
 import { digest } from '../src/server/store.ts'
+import { ensureLibraryAccessSchema } from '../src/server/library-access.ts'
 import {
   SERVER_ID,
   compatFixture,
@@ -555,5 +556,52 @@ test('SortName applies Lantern name order before paging and respects other sort 
       ]),
       [[name, year]],
     )
+  }
+})
+
+test('scoped Resume and Next Up page tied activity with stable ordering', async (t) => {
+  const f = await compatFixture(t)
+  ensureLibraryAccessSchema(f.store)
+  f.store.run(
+    `INSERT INTO library_access_scopes(subject,subject_id,libraries,origin,revision,updated_at)
+     VALUES ('profile',?,'["shows"]','native',1,1)`,
+    f.kids,
+  )
+  f.store.run('DROP INDEX progress_profile')
+  f.store.run(
+    'CREATE INDEX fixture_progress_order ON progress(profile_id,activity_order DESC,updated_at DESC,item_id ASC)',
+  )
+  const { AccessToken: token } = await f.login('alice/Kids', passwords.alice)
+  for (const [id, age, library] of [
+    ['z', 7, 'shows'],
+    ['a', 7, 'shows'],
+    ['age-excluded', 18, 'shows'],
+    ['library-excluded', 7, 'movies'],
+  ] as const) {
+    const titleId = f.addTitle({ id, name: id, kind: 'series', age })
+    const episodeId = 'episode-' + id
+    f.store.run('INSERT INTO episodes VALUES (?,?,1,1,?)', episodeId, titleId, episodeId)
+    await f.addFile({ titleId, episodeId, library, name: id + '.mp4' })
+    f.store.run(
+      `INSERT INTO progress(profile_id,item_id,title_id,position,duration,activity_order,updated_at)
+       VALUES (?,?,?,15,90,1,'2026-11-26 15:30:00')`,
+      f.kids,
+      episodeId,
+      titleId,
+    )
+  }
+  for (const [route, names] of [
+    ['/UserItems/Resume', ['episode-z', 'episode-a']],
+    ['/Shows/NextUp', ['episode-a', 'episode-z']],
+  ] as const) {
+    for (const [offset, name] of names.entries()) {
+      const got = await f.json('GET', `${route}?Limit=1&StartIndex=${offset}`, { token })
+      assert.equal(got.status, 200)
+      assert.equal(got.body.TotalRecordCount, 2)
+      assert.deepEqual(
+        got.body.Items.map((item: { Name: string }) => item.Name),
+        [name],
+      )
+    }
   }
 })
