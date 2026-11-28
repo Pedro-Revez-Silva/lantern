@@ -7,8 +7,28 @@ import (
 	"path/filepath"
 	"testing"
 
+	"lantern/internal/api"
 	"lantern/internal/nodeenv"
 )
+
+func assertInvolvementReply(t *testing.T, path, body, want string) {
+	t.Helper()
+	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := io.WriteString(conn, body); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(conn)
+	if err != nil || string(got) != want {
+		t.Errorf("involvement returned %q (%v), want %q", got, err, want)
+	}
+}
 
 func TestVODInvolvementSocketReportsPendingLiveAndDrainingWork(t *testing.T) {
 	root, err := os.MkdirTemp("", "vod-sock-")
@@ -31,21 +51,7 @@ func TestVODInvolvementSocketReportsPendingLiveAndDrainingWork(t *testing.T) {
 	}
 	request := func(body, want string) {
 		t.Helper()
-		conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: path, Net: "unix"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer conn.Close()
-		if _, err := io.WriteString(conn, body); err != nil {
-			t.Fatal(err)
-		}
-		if err := conn.CloseWrite(); err != nil {
-			t.Fatal(err)
-		}
-		got, err := io.ReadAll(conn)
-		if err != nil || string(got) != want {
-			t.Fatalf("involvement returned %q (%v), want %q", got, err, want)
-		}
+		assertInvolvementReply(t, path, body, want)
 	}
 	request(`{"fileIds":["movie"]}`, "no\n")
 	request(`{"fileIds":["movie"],"extra":true}`, "")
@@ -76,6 +82,43 @@ func TestVODInvolvementSocketReportsPendingLiveAndDrainingWork(t *testing.T) {
 	if _, err := os.Lstat(path); !os.IsNotExist(err) {
 		t.Fatalf("socket survived kernel shutdown: %v", err)
 	}
+}
+
+func TestVODInvolvementSocketReportsExpiredSessionsUntilTheirReadsClose(t *testing.T) {
+	root, err := os.MkdirTemp("", "vod-sock-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(root) })
+	path := filepath.Join(root, "private", "involves")
+	f := newSessionControlWithPlayback(t, nodeenv.Playback{InvolvementSocket: path})
+	session := f.session("direct")
+	if response := f.mutate(session, "ownership"); response.Code != 200 {
+		t.Fatal(response.Body.String())
+	}
+	read, err := f.v.ownership.admit(func(*api.Claim) error { return nil }, session.owner, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer read.done()
+	query := `{"fileIds":["movie"]}`
+	m := f.v.manager
+	func() {
+		session.mu.Lock()
+		defer session.mu.Unlock()
+		m.mu.Lock()
+		session.dto.expiresAt = float64(f.kernel.Now() - 1)
+		m.mu.Unlock()
+		assertInvolvementReply(t, path, query, "yes\n")
+	}()
+	m.mu.Lock()
+	releases := f.v.expireLocked(f.kernel.Now())
+	m.mu.Unlock()
+	run(releases)
+	assertInvolvementReply(t, path, query, "yes\n")
+	read.done()
+	<-session.owner.settled
+	assertInvolvementReply(t, path, query, "no\n")
 }
 
 func TestVODInvolvementSocketOnlyReplacesAStaleListener(t *testing.T) {

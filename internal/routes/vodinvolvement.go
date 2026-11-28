@@ -50,11 +50,14 @@ func (query involvementQuery) matches(target playbackTarget) bool {
 	return slices.Contains(query.FileIDs, target.fileID) || slices.Contains(query.Paths, target.path) || slices.Contains(query.EpisodeIDs, episode)
 }
 
-func (m *vodManager) involves(now int64, query involvementQuery) bool {
+func (v vodRoutes) involves(now int64, query involvementQuery) bool {
+	m := v.manager
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	v.ownership.mu.Lock()
+	defer v.ownership.mu.Unlock()
 	for _, session := range m.sessions {
-		if session.dto.expiresAt < float64(now) {
+		if session.dto.expiresAt < float64(now) && session.owner.reads == 0 {
 			continue
 		}
 		if session.parts == nil {
@@ -227,7 +230,7 @@ func (v vodRoutes) answerInvolvement(conn *net.UnixConn) {
 		return
 	}
 	answer := "no\n"
-	if v.manager.involves(v.kernel.Now(), query) {
+	if v.involves(v.kernel.Now(), query) {
 		answer = "yes\n"
 	}
 	_, _ = io.WriteString(conn, answer)
