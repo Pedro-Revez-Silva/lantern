@@ -1,6 +1,4 @@
-package catalogue
-
-const nameUnicode = "17.0"
+package nameorder
 
 var nameDecompositions = map[rune]string{
 	0xA7F1:  "\U00000053",

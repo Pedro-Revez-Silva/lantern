@@ -479,7 +479,7 @@ func jellyfinSort(q jellyfinQuery, profile, fileScope string, fileArgs []any) (s
 	var order []string
 	var args []any
 	for i, field := range fields {
-		column := "t.name COLLATE NOCASE"
+		column := "t.name COLLATE lantern_name"
 		switch field {
 		case "productionyear", "premieredate":
 			column = "t.year"
@@ -507,7 +507,7 @@ func jellyfinSort(q jellyfinQuery, profile, fileScope string, fileArgs []any) (s
 		order = append(order, column+direction)
 	}
 	if len(order) == 0 {
-		return "t.name COLLATE NOCASE ASC", nil
+		return "t.name COLLATE lantern_name ASC", nil
 	}
 	return strings.Join(order, ","), args
 }

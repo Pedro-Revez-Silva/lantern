@@ -458,7 +458,7 @@ type sortable struct {
 }
 
 func compareSortNames(a, b sortName) int {
-	if order := compareUnitSlices(a.key, b.key); order != 0 {
+	if order := slices.Compare(a.key, b.key); order != 0 {
 		return order
 	}
 	return compareUnits(a.name, b.name)

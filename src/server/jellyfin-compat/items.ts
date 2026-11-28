@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import type { SQLInputValue } from 'node:sqlite'
 import { titleDto, titleRow } from '../domain.ts'
+import { nameKey } from '../name-order.ts'
 import { resolveLibraries, ensureLibrarySchema } from '../library-sources.ts'
 import { allowedLibraryIds, libraryScopeInlineSql } from '../library-access.ts'
 import { artworkSchemaPresent, artworkUrl } from '../artwork-store.ts'
@@ -435,6 +436,22 @@ function scopedProgressSql(store: Store, profile: Profile) {
         AND f.episode_id=p.item_id AND f.present=1 AND ${fileScope}))`
 }
 
+const nameSortRegistered = new WeakSet<Store>()
+
+function registerNameSort(store: Store) {
+  if (nameSortRegistered.has(store)) return
+  store.db.function('lantern_name', { deterministic: true }, (name, normalized) => {
+    const text = Buffer.from(name as Uint8Array).toString()
+    return Buffer.from(normalized ? nameKey(text) : text, 'utf16le').swap16()
+  })
+  nameSortRegistered.add(store)
+}
+
+const nameSortSql = (direction: string) => [
+  `lantern_name(CAST(t.name AS BLOB), 1) ${direction}`,
+  `lantern_name(CAST(t.name AS BLOB), 0) ${direction}`,
+]
+
 function sortSql(sortBy: string[], sortOrder: string[], progressScope: string) {
   const columns: string[] = []
   sortBy.forEach((name, index) => {
@@ -451,10 +468,10 @@ function sortSql(sortBy: string[], sortOrder: string[], progressScope: string) {
               ? `(SELECT MAX(p.activity_order) FROM progress p WHERE p.profile_id=? AND p.title_id=t.id AND ${progressScope})`
               : key === 'random'
                 ? 'RANDOM()'
-                : 't.name COLLATE NOCASE'
-    columns.push(`${column} ${direction}`)
+                : null
+    columns.push(...(column ? [`${column} ${direction}`] : nameSortSql(direction)))
   })
-  return columns.length ? columns : ['t.name COLLATE NOCASE ASC']
+  return columns.length ? columns : nameSortSql('ASC')
 }
 
 export function boundedPage(query: ItemQuery) {
@@ -538,6 +555,7 @@ export function queryTitles(
     ...args,
   )!.n
   const order = sortSql(query.sortBy ?? [], query.sortOrder ?? [], progressScope)
+  if (order.some((column) => column.startsWith('lantern_name('))) registerNameSort(store)
   const orderArgs = order.filter((o) => o.includes('p.profile_id=?')).map(() => profile.id)
   const rows = limit
     ? store.all(

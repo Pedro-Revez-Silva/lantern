@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"modernc.org/sqlite"
+
+	"lantern/internal/nameorder"
 )
 
 const (
@@ -69,7 +71,7 @@ func OpenWith(path string, limits Limits) (*Store, error) {
 	}
 	dsn := (&url.URL{Scheme: "file", Path: absolute, RawQuery: "mode=rw"}).String()
 	s := &Store{path: absolute, limits: limits, slot: make(chan struct{}, 1), budget: budget{fairness: limits.Fairness}}
-	s.read = sql.OpenDB(connector{store: s, driver: newDriver(true), dsn: dsn})
+	s.read = sql.OpenDB(connector{store: s, driver: readDriver, dsn: dsn})
 	s.read.SetMaxOpenConns(readConnections)
 	s.read.SetMaxIdleConns(readConnections)
 	s.write = sql.OpenDB(connector{store: s, driver: newDriver(false), dsn: dsn})
@@ -190,6 +192,14 @@ func (c *pooledConnection) Close() error {
 	defer c.store.connections.Delete(c)
 	return c.sqliteConnection.Close()
 }
+
+var readDriver = func() *sqlite.Driver {
+	d := newDriver(true)
+	d.MustRegisterCollationUtf8("lantern_name", func(a, b string) int {
+		return nameorder.CompareNames(nodeText(a), nodeText(b))
+	})
+	return d
+}()
 
 func newDriver(readOnly bool) *sqlite.Driver {
 	d := &sqlite.Driver{}

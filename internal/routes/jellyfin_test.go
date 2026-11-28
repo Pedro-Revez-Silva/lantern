@@ -363,3 +363,43 @@ wait:
 		return nil
 	}
 }
+
+func TestJellyfinSortNameUsesLanternOrderBeforePaging(t *testing.T) {
+	f := newCompatFixture(t)
+	for _, film := range []struct {
+		id, name string
+		year     int
+	}{
+		{"zulu", "Zulu", 2000}, {"accented", "Éclair", 2000}, {"later", "Éclair", 2001},
+	} {
+		storetest.Exec(t, f.db, "INSERT INTO titles(id,name,kind,age_rating,year) VALUES (?,?,'movie',7,?)", film.id, film.name, film.year)
+		storetest.Exec(t, f.db, "INSERT INTO files(id,title_id,path,mime) VALUES (?,?,?,'video/mp4')", film.id, film.id, "/fixture/"+film.id)
+	}
+	for _, tc := range []struct {
+		query string
+		name  string
+		year  int
+	}{
+		{"", "Éclair", 2000},
+		{"&SortBy=SortName,ProductionYear&SortOrder=Ascending,Descending", "Éclair", 2001},
+		{"&SortBy=ProductionYear,SortName&SortOrder=Ascending,Descending", "Zulu", 2000},
+		{"&SortBy=SortName&SortOrder=Descending&StartIndex=1", "Éclair", 2000},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			response := f.send("GET", "/Items?Recursive=true&Limit=1"+tc.query, jellyfinTestToken, "")
+			var body struct {
+				Items []struct {
+					Name           string
+					ProductionYear int
+				}
+				TotalRecordCount int
+			}
+			if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || response.Code != 200 {
+				t.Fatalf("got %d %s (%v)", response.Code, response.Body.String(), err)
+			}
+			if body.TotalRecordCount != 3 || len(body.Items) != 1 || body.Items[0].Name != tc.name || body.Items[0].ProductionYear != tc.year {
+				t.Errorf("got %+v, want one item %s (%d) with total 3", body, tc.name, tc.year)
+			}
+		})
+	}
+}

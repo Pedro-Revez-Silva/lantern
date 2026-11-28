@@ -8,6 +8,7 @@ import (
 
 	"lantern/internal/jsstring"
 	"lantern/internal/jsunicode"
+	"lantern/internal/nameorder"
 )
 
 func TestNameKeysOfLongMarkRunsMatchNode(t *testing.T) {
@@ -37,7 +38,7 @@ func TestNameKeysOfLongMarkRunsMatchNode(t *testing.T) {
 			deferred++
 		}
 		checked++
-		if got, want := NameKey(input), jsstring.FromUnits(c.Name); got != want {
+		if got, want := nameorder.NameKey(input), jsstring.FromUnits(c.Name); got != want {
 			t.Errorf("case %d (%s, %d units): name key differs from Node", i, c.Kind, len(c.Input))
 		}
 	}

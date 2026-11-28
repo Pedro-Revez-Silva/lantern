@@ -527,3 +527,33 @@ test('owned artwork is served through signed per-device tags and live authorizat
     401,
   )
 })
+
+test('SortName applies Lantern name order before paging and respects other sort keys', async (t) => {
+  const f = await compatFixture(t)
+  for (const [id, name, year] of [
+    ['zulu', 'Zulu', 2000],
+    ['accented', 'Éclair', 2000],
+    ['later', 'Éclair', 2001],
+  ] as const) {
+    const titleId = f.addTitle({ id, name, year, kind: 'movie' })
+    await f.addFile({ titleId, library: 'movies', name: id + '.mp4' })
+  }
+  const { AccessToken: token } = await f.login('alice', passwords.alice)
+  for (const [query, name, year] of [
+    ['', 'Éclair', 2000],
+    ['&SortBy=SortName,ProductionYear&SortOrder=Ascending,Descending', 'Éclair', 2001],
+    ['&SortBy=ProductionYear,SortName&SortOrder=Ascending,Descending', 'Zulu', 2000],
+    ['&SortBy=SortName&SortOrder=Descending&StartIndex=1', 'Éclair', 2000],
+  ]) {
+    const got = await f.json('GET', '/Items?Recursive=true&Limit=1' + query, { token })
+    assert.equal(got.status, 200)
+    assert.equal(got.body.TotalRecordCount, 3)
+    assert.deepEqual(
+      got.body.Items.map((item: { Name: string; ProductionYear: number }) => [
+        item.Name,
+        item.ProductionYear,
+      ]),
+      [[name, year]],
+    )
+  }
+})
