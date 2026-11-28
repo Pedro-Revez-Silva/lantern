@@ -694,3 +694,51 @@ func TestADescendantOfAKilledLanterndIsNotGuaranteedToDie(t *testing.T) {
 		t.Fatal("the descendant died with lanternd; the runner now guarantees more than its tests state")
 	}
 }
+
+func TestSuccessfulChildExitPreservesUnreadStreamBytes(t *testing.T) {
+	r := testRunner(t, 1)
+	slot, err := r.Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer slot.Release()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	stream := make(chan []byte)
+	job := probeJob(t, "flood", "4096")
+	job.Stream = stream
+	job.Timeout = 5 * time.Second
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.Run(ctx, slot, job)
+		done <- err
+	}()
+
+	select {
+	case err := <-done:
+		t.Fatalf("runner returned %v before delivering any output", err)
+	case <-time.After(1500 * time.Millisecond):
+	}
+	size := 0
+	for chunk := range stream {
+		size += len(chunk)
+	}
+	if err := <-done; err != nil || size != 4096 {
+		t.Fatalf("read %d of 4096 output bytes, err=%v", size, err)
+	}
+}
+
+func TestAStreamStillTimesOutIfItsChildExitsBeforeTheConsumerReads(t *testing.T) {
+	r := testRunner(t, 1)
+	slot, err := r.Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer slot.Release()
+	stream := make(chan []byte)
+	job := probeJob(t, "flood", "4096")
+	job.Stream = stream
+	job.Timeout = 2 * time.Second
+	_, err = r.Run(t.Context(), slot, job)
+	failure(t, err, 503, MessageTooSlow)
+}

@@ -169,8 +169,9 @@ type Runner struct {
 	mu       sync.Mutex
 	active   int
 	queue    []*waiter
-	children map[*child]bool
+	children int
 	closed   bool
+	stopping chan struct{}
 	jobs     sync.WaitGroup
 
 	spawns      chan spawnRequest
@@ -184,11 +185,6 @@ type waiter struct {
 	handed bool
 }
 
-type child struct {
-	pid  int
-	done chan struct{}
-}
-
 type spawnRequest struct {
 	cmd    *exec.Cmd
 	result chan error
@@ -199,7 +195,7 @@ func New(cfg Config) *Runner {
 	if lookup == nil {
 		lookup = os.LookupEnv
 	}
-	r := &Runner{programs: map[Program]pinned{}, missing: map[Program]error{}, directory: cfg.Directory, limit: max(1, min(4, cfg.Slots)), children: map[*child]bool{}, spawns: make(chan spawnRequest)}
+	r := &Runner{programs: map[Program]pinned{}, missing: map[Program]error{}, directory: cfg.Directory, limit: max(1, min(4, cfg.Slots)), stopping: make(chan struct{}), spawns: make(chan spawnRequest)}
 	if cfg.Slots == 0 {
 		r.limit = DefaultSlots
 	}
@@ -566,6 +562,9 @@ func (r *Runner) RunEncoderCheck(ctx context.Context, slot *Slot, job Job) (stri
 }
 
 func (r *Runner) run(ctx context.Context, slot *Slot, job Job, diagnostics *encoderLog) (string, error) {
+	if job.Stream != nil {
+		defer close(job.Stream)
+	}
 	if slot == nil || !slot.begin(r) {
 		return "", ErrSlot
 	}
@@ -579,9 +578,6 @@ func (r *Runner) run(ctx context.Context, slot *Slot, job Job, diagnostics *enco
 	maxOutput := job.MaxOutput
 	if maxOutput <= 0 {
 		maxOutput = 2_000_000
-	}
-	if job.Stream != nil {
-		defer close(job.Stream)
 	}
 	if ctx.Err() != nil {
 		return "", fail(499, MessageCancelled)
@@ -660,18 +656,22 @@ func (r *Runner) run(ctx context.Context, slot *Slot, job Job, diagnostics *enco
 		}
 		return "", missingProgram(job.Program)
 	}
-	running := &child{pid: cmd.Process.Pid, done: make(chan struct{})}
-	r.children[running] = true
+	r.children++
 	r.started.Add(1)
 	r.mu.Unlock()
 	defer r.jobs.Done()
 	cleanupPipes()
 	pid := cmd.Process.Pid
 	var failure failures
-	killGroup := func() { _ = syscall.Kill(-pid, syscall.SIGKILL) }
 	stop := make(chan struct{})
 	var stopping sync.Once
 	halt := func() { stopping.Do(func() { close(stop) }) }
+	abort := func(err error, override bool) {
+		failure.set(err, override)
+		halt()
+		reader.Close()
+	}
+	defer reader.Close()
 	var workers sync.WaitGroup
 	defer workers.Wait()
 	if stdinWriter != nil {
@@ -683,7 +683,7 @@ func (r *Runner) run(ctx context.Context, slot *Slot, job Job, diagnostics *enco
 	output := make(chan error, 1)
 	var captured []byte
 	workers.Go(func() {
-		output <- r.consume(reader, job, maxOutput, diagnostics != nil, &captured, &failure, killGroup, halt, stop)
+		output <- r.consume(reader, job, maxOutput, diagnostics != nil, &captured, &failure, halt, stop)
 	})
 	exited := make(chan struct{})
 	workers.Go(func() {
@@ -699,34 +699,41 @@ func (r *Runner) run(ctx context.Context, slot *Slot, job Job, diagnostics *enco
 	select {
 	case <-exited:
 	case <-ctx.Done():
-		failure.set(fail(499, MessageCancelled), true)
-		killGroup()
-		<-exited
+		abort(fail(499, MessageCancelled), true)
 	case <-deadline.C:
-		failure.set(fail(503, MessageTooSlow), false)
-		killGroup()
-		<-exited
+		abort(fail(503, MessageTooSlow), false)
+	case <-r.stopping:
+		abort(fail(499, MessageStopping), false)
 	case <-stop:
-		killGroup()
-		<-exited
 	}
-	killGroup()
-	halt()
+	_ = syscall.Kill(-pid, syscall.SIGKILL)
+	<-exited
 	if stdinWriter != nil {
 		stdinWriter.Close()
 	}
-	r.mu.Lock()
-	delete(r.children, running)
-	r.mu.Unlock()
 	exit := cmd.Wait()
-	close(running.done)
-	drained := time.NewTimer(drainBound)
-	defer drained.Stop()
+	r.mu.Lock()
+	r.children--
+	r.mu.Unlock()
+	var drainDeadline <-chan time.Time
+	if job.Stream == nil {
+		drained := time.NewTimer(drainBound)
+		defer drained.Stop()
+		drainDeadline = drained.C
+	}
 	select {
-	case <-output:
-	case <-drained.C:
-		reader.Close()
-		<-output
+	case err := <-output:
+		if err != nil {
+			failure.set(fail(503, MessageNotConverted), false)
+		}
+	case <-ctx.Done():
+		abort(fail(499, MessageCancelled), true)
+	case <-deadline.C:
+		abort(fail(503, MessageTooSlow), false)
+	case <-r.stopping:
+		abort(fail(499, MessageStopping), false)
+	case <-drainDeadline:
+		abort(fail(503, MessageTooSlow), false)
 	}
 	reader.Close()
 	if err := failure.get(); err != nil {
@@ -741,7 +748,7 @@ func (r *Runner) run(ctx context.Context, slot *Slot, job Job, diagnostics *enco
 	return string(captured), nil
 }
 
-func (r *Runner) consume(reader *os.File, job Job, maxOutput int, raw bool, captured *[]byte, failure *failures, kill func(), halt func(), stop <-chan struct{}) error {
+func (r *Runner) consume(reader *os.File, job Job, maxOutput int, raw bool, captured *[]byte, failure *failures, halt func(), stop <-chan struct{}) error {
 	buffer := make([]byte, readChunk)
 	var written int64
 	units := 0
@@ -767,14 +774,12 @@ func (r *Runner) consume(reader *os.File, job Job, maxOutput int, raw bool, capt
 				if written > job.Destination.Maximum {
 					full = true
 					failure.set(fail(503, MessageSegmentNoRoom), false)
-					kill()
 					halt()
 					break
 				}
 				if _, err := job.Destination.File.Write(chunk); err != nil {
 					full = true
 					failure.set(fail(503, MessageSegmentNoRoom), false)
-					kill()
 					halt()
 				}
 			default:
@@ -802,13 +807,12 @@ func (r *Runner) consume(reader *os.File, job Job, maxOutput int, raw bool, capt
 				if units > maxOutput {
 					full = true
 					failure.set(fail(503, MessageOutputTooLarge), true)
-					kill()
 					halt()
 				}
 			}
 		}
 		if err != nil {
-			if errors.Is(err, io.EOF) || errors.Is(err, os.ErrClosed) {
+			if errors.Is(err, io.EOF) {
 				return nil
 			}
 			return err
@@ -823,18 +827,12 @@ func (r *Runner) Close() {
 		return
 	}
 	r.closed = true
+	close(r.stopping)
 	queued := r.queue
 	r.queue = nil
-	var running []*child
-	for c := range r.children {
-		running = append(running, c)
-	}
 	r.mu.Unlock()
 	for _, w := range queued {
 		w.ready <- fail(499, MessageQueueCancelled)
-	}
-	for _, c := range running {
-		_ = syscall.Kill(-c.pid, syscall.SIGKILL)
 	}
 	r.jobs.Wait()
 	close(r.spawns)
@@ -857,5 +855,5 @@ func (r *Runner) Started() int64 { return r.started.Load() }
 func (r *Runner) Children() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return len(r.children)
+	return r.children
 }

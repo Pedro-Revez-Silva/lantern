@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -577,18 +578,17 @@ func (v vodRoutes) remux(r *api.Request, s *vodSession, read *vodRead) (api.Resp
 		defer slot.Release()
 		defer file.Close()
 		chunks := make(chan []byte)
-		done := make(chan error, 1)
+		done := make(chan struct{})
+		var runErr error
 		if !v.tasks.Go(func() {
-			_, err := v.runner.Run(ctx, slot, mediaproc.Job{Program: mediaproc.FFmpeg, Args: processArgs, Inputs: []mediaproc.Input{mediaproc.Source(file)}, Stream: chunks, Timeout: timeout})
-			done <- err
+			_, runErr = v.runner.Run(ctx, slot, mediaproc.Job{Program: mediaproc.FFmpeg, Args: processArgs, Inputs: []mediaproc.Input{mediaproc.Source(file)}, Stream: chunks, Timeout: timeout})
+			close(done)
 		}) {
 			panic(http.ErrAbortHandler)
 		}
 		defer func() {
 			cancel()
-			if err := <-done; err != nil {
-				panic(http.ErrAbortHandler)
-			}
+			<-done
 		}()
 		w.WriteHeader(status)
 		controller := http.NewResponseController(w)
@@ -596,10 +596,16 @@ func (v vodRoutes) remux(r *api.Request, s *vodSession, read *vodRead) (api.Resp
 			if ctx.Err() != nil || current() != nil || read.delivered(ctx, current) != nil {
 				panic(http.ErrAbortHandler)
 			}
-			if _, err := w.Write(chunk); err != nil {
+			if n, err := w.Write(chunk); err != nil || n != len(chunk) {
 				panic(http.ErrAbortHandler)
 			}
-			_ = controller.Flush()
+			if err := controller.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+				panic(http.ErrAbortHandler)
+			}
+		}
+		<-done
+		if runErr != nil {
+			panic(http.ErrAbortHandler)
 		}
 	}}, nil
 }
