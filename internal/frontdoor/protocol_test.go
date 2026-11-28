@@ -51,6 +51,22 @@ func TestLiteralBackslashIsRejectedBeforeRouting(t *testing.T) {
 	}
 }
 
+func TestAsteriskOptionsIsRejectedByTheFrontDoor(t *testing.T) {
+	upstream := &recordingUpstream{}
+	back := httptest.NewServer(upstream)
+	t.Cleanup(back.Close)
+	logger := quietLogger()
+	handler := New(Options{Config: testConfig(t, back.URL), Logger: logger})
+	front := httptest.NewUnstartedServer(handler)
+	front.Config = NewServer(handler, logger)
+	front.Start()
+	t.Cleanup(front.Close)
+	response, _ := rawExchange(t, hostOf(front), "OPTIONS * HTTP/1.1\r\nHost: lantern.test\r\nConnection: close\r\n\r\n")
+	if response.StatusCode != http.StatusBadRequest || upstream.count() != 0 {
+		t.Fatalf("status %d, upstream requests %d", response.StatusCode, upstream.count())
+	}
+}
+
 func hostOf(server *httptest.Server) string {
 	return strings.TrimPrefix(server.URL, "http://")
 }

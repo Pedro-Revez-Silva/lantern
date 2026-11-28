@@ -15,11 +15,12 @@ var ErrShutdownForced = errors.New("in-flight requests were still running at the
 
 func NewServer(handler http.Handler, logger *slog.Logger) *http.Server {
 	return &http.Server{
-		Handler:           handler,
-		ConnContext:       connectionContext,
-		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       5 * time.Minute,
-		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
+		Handler:                      handler,
+		DisableGeneralOptionsHandler: true,
+		ConnContext:                  connectionContext,
+		ReadHeaderTimeout:            10 * time.Second,
+		IdleTimeout:                  5 * time.Minute,
+		ErrorLog:                     slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 	}
 }
 
