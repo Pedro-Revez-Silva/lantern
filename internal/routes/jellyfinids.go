@@ -168,8 +168,8 @@ func (ids *jellyfinAliases) loadTitleIDs(s *api.Scope, titles []media.Row) error
 	return nil
 }
 
-func (ids *jellyfinAliases) flush(r *api.Request, device, profile string) error {
-	if len(ids.pending) == 0 {
+func (ids *jellyfinAliases) flush(r *api.Request, previous jellyfinIdentity, renew bool) error {
+	if !renew && len(ids.pending) == 0 {
 		return nil
 	}
 	batch, err := ids.encodePending()
@@ -177,12 +177,21 @@ func (ids *jellyfinAliases) flush(r *api.Request, device, profile string) error 
 		return err
 	}
 	return r.WriteOpen(func(s *api.Session) error {
-		identity, err := jellyfinDeviceScope(s, device)
+		identity, err := jellyfinDeviceScope(s, previous.scope.Device)
 		if err != nil {
 			return err
 		}
-		if identity.scope.Profile.ID != profile {
+		if identity.scope.Profile.ID != previous.scope.Profile.ID || identity.device.key != previous.device.key ||
+			identity.device.kind != previous.device.kind {
 			return api.Fail(401, jellyfinInvalidSession)
+		}
+		if renew {
+			if err := renewJellyfinKey(s, identity); err != nil {
+				return err
+			}
+		}
+		if len(ids.pending) == 0 {
+			return nil
 		}
 		return insertJellyfinAliases(s, batch)
 	})

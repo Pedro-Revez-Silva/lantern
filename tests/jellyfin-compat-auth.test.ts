@@ -464,3 +464,32 @@ test('a refused user lookup leaves no alias for the signed-in user', async (t) =
     user,
   )
 })
+
+test('catalogue requests renew both API key expiries only for a live profile', async (t) => {
+  const f = await compatFixture(t)
+  const { AccessToken: token } = await f.login('alice', passwords.alice)
+  const device = digest(token)
+  const shortened = Date.now() + 86400000
+  f.store.run("UPDATE jellyfin_compat_devices SET kind='api-key' WHERE device_token=?", device)
+  const shorten = () => {
+    f.store.run('UPDATE devices SET expires_at=? WHERE token=?', shortened, device)
+    f.store.run('UPDATE account_sessions SET expires_at=? WHERE device_token=?', shortened, device)
+  }
+  const expiries = () => [
+    f.store.one('SELECT expires_at FROM devices WHERE token=?', device)!.expires_at,
+    f.store.one('SELECT expires_at FROM account_sessions WHERE device_token=?', device)!.expires_at,
+  ]
+  shorten()
+  assert.equal((await f.request('GET', '/Items?Recursive=true', { token })).status, 200)
+  assert.ok(expiries().every((expiry) => expiry > shortened + 28 * 86400000))
+
+  shorten()
+  const transaction = f.store.transaction.bind(f.store)
+  f.store.transaction = <T>(fn: () => T) => {
+    f.store.transaction = transaction
+    f.store.run('UPDATE profiles SET disabled=1 WHERE id=?', f.aliceOwner)
+    return transaction(fn)
+  }
+  assert.equal((await f.request('GET', '/Items?Recursive=true', { token })).status, 401)
+  assert.deepEqual(expiries(), [shortened, shortened])
+})

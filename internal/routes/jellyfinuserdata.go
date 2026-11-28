@@ -122,6 +122,9 @@ func (h jellyfinRoutes) writeFavorite(c *jellyfinCall, id string) (jellyfinRespo
 		if err := answer.encode(); err != nil {
 			return err
 		}
+		if err := renewJellyfinKey(s, identity); err != nil {
+			return err
+		}
 		return c.aliases.insertPending(s)
 	})
 	if errors.Is(err, api.ErrUnproven) {

@@ -162,9 +162,10 @@ export function authenticateRequest(
   if (context.row.last_seen_at == null || context.row.last_seen_at < now - 60000)
     withoutWaiting(store, () =>
       store.run(
-        'UPDATE jellyfin_compat_devices SET last_seen_at=? WHERE device_token=?',
+        'UPDATE jellyfin_compat_devices SET last_seen_at=? WHERE device_token=? AND (last_seen_at IS NULL OR last_seen_at<?)',
         now,
         context.device,
+        now - 60000,
       ),
     )
   return context
@@ -183,7 +184,15 @@ function renewApiKey(store: Store, context: CompatContext) {
   if (!apiKeyRenewalDue(store, context)) return
   withoutWaiting(store, () =>
     store.transaction(() => {
-      if (!apiKeyRenewalDue(store, context)) return
+      const current = contextForDevice(store, context.config, context.ids, context.device)
+      if (
+        current.row.kind !== 'api-key' ||
+        current.row.key_id !== context.row.key_id ||
+        current.profile.id !== context.profile.id ||
+        current.profile.accountId !== context.profile.accountId
+      )
+        fail(401, 'This Jellyfin sign-in is no longer valid.')
+      if (!apiKeyRenewalDue(store, current)) return
       store.run(
         'UPDATE devices SET expires_at=? WHERE token=?',
         Date.now() + SESSION_DURATION,

@@ -97,11 +97,35 @@ func jellyfinDeviceScope(s *api.Session, device string) (jellyfinIdentity, error
 	return jellyfinIdentity{scope: scope, device: row}, nil
 }
 
-func (identity jellyfinIdentity) needsAuthRefresh(now int64) bool {
+func (identity jellyfinIdentity) needsActivityRefresh(now int64) bool {
 	d := identity.device
 	return d.lastSeen.IsNull() || api.Number(d.lastSeen.JS()) < float64(now-60000) ||
-		d.grantSeen.IsNull() || api.Number(d.grantSeen.JS()) < float64(now-60000) ||
-		d.kind == "api-key" && min(api.Number(d.expiry.JS()), api.Number(d.grantExpiry.JS())) <= float64(now+sessionDuration-7*86400000)
+		d.grantSeen.IsNull() || api.Number(d.grantSeen.JS()) < float64(now-60000)
+}
+
+func (identity jellyfinIdentity) needsKeyRenewal(now int64) bool {
+	d := identity.device
+	return d.kind == "api-key" &&
+		min(api.Number(d.expiry.JS()), api.Number(d.grantExpiry.JS())) <= float64(now+sessionDuration-7*86400000)
+}
+
+func renewJellyfinKey(s *api.Session, identity jellyfinIdentity) error {
+	now := s.Now()
+	if !identity.needsKeyRenewal(now) {
+		return nil
+	}
+	device := identity.scope.Device
+	expiry := now + sessionDuration
+	if _, err := s.Exec("UPDATE devices SET expires_at=? WHERE token=?", expiry, device); err != nil {
+		return err
+	}
+	if _, err := s.Exec(`UPDATE account_sessions SET last_seen_at=?,expires_at=?
+		WHERE device_token=? AND account_id=?`, now, expiry, device, identity.scope.Profile.AccountID); err != nil {
+		return err
+	}
+	_, err := s.Exec(`UPDATE jellyfin_compat_devices SET last_seen_at=?
+		WHERE device_token=? AND (last_seen_at IS NULL OR last_seen_at<?)`, now, device, now-60000)
+	return err
 }
 
 func (c *jellyfinCall) requireSelf(s *api.Scope, value string) error {
@@ -148,8 +172,8 @@ func (c *jellyfinCall) authenticatedRead(
 	render func(jellyfinIdentity) (jellyfinResponse, error),
 ) (jellyfinResponse, error) {
 	var answer jellyfinResponse
-	var device, profile string
-	var refresh bool
+	var authenticated jellyfinIdentity
+	var refresh, renew bool
 	c.aliases = newJellyfinAliases(c.config)
 	err := c.request.ReadOpen(func(s *api.Session) error {
 		identity, err := identify(s)
@@ -169,7 +193,7 @@ func (c *jellyfinCall) authenticatedRead(
 			privateContent = restricted || scope.Profile.AgeLimit != nil
 		}
 		c.deviceKey = identity.device.key
-		device, profile = scope.Device, scope.Profile.ID
+		authenticated = identity
 		answer, err = render(identity)
 		if errors.Is(err, api.ErrUnproven) && content && (privateContent || !c.visibleTarget) {
 			return api.Busy()
@@ -177,7 +201,9 @@ func (c *jellyfinCall) authenticatedRead(
 		if err != nil {
 			return err
 		}
-		refresh = !content && identity.needsAuthRefresh(s.Now())
+		now := s.Now()
+		renew = c.token() != "" && identity.needsKeyRenewal(now)
+		refresh = !content && !renew && identity.needsActivityRefresh(now)
 		return nil
 	})
 	if err != nil {
@@ -189,7 +215,7 @@ func (c *jellyfinCall) authenticatedRead(
 	if refresh {
 		return jellyfinResponse{}, api.ErrUnproven
 	}
-	return answer, c.aliases.flush(c.request, device, profile)
+	return answer, c.aliases.flush(c.request, authenticated, renew)
 }
 
 func (c *jellyfinCall) hasNativeRead() bool {

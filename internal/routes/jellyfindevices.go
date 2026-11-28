@@ -125,6 +125,9 @@ func (c *jellyfinCall) writeDevice() (jellyfinResponse, error) {
 		} else if err := c.savePreferences(s, current, body); err != nil {
 			return err
 		}
+		if err := renewJellyfinKey(s, current); err != nil {
+			return err
+		}
 		return c.aliases.insertPending(s)
 	})
 	if errors.Is(err, api.ErrUnproven) {
