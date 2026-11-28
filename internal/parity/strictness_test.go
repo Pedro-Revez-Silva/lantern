@@ -152,6 +152,8 @@ func TestWriteComparisonsNeedTwoServersAndTwoDatabases(t *testing.T) {
 	}
 	for _, file := range []string{
 		`{"requests":[{"path":"/api/tv-pairing/status"}]}`,
+		`{"requests":[{"path":"/api/tv-pairing/./status"}]}`,
+		`{"requests":[{"path":"/api/tv-pairing/unused/%2E%2e/status?x=1"}]}`,
 		`{"requests":[{"path":"/jellyfin/QuickConnect/Initiate?x=1"}]}`,
 		`{"requests":[{"path":"/QuickConnect/Initiate"}]}`,
 		`{"requests":[{"path":"/api/auth/oidc/callback?code=1"}]}`,

@@ -8,9 +8,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
+
+	"lantern/internal/nodepath"
 )
 
 type Spec struct {
@@ -241,7 +244,11 @@ func (r Request) changesState() bool {
 	}
 	switch r.Method {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
-		path, _, _ := strings.Cut(r.Path, "?")
+		target, err := url.Parse("http://lantern.invalid" + r.Path)
+		if err != nil {
+			return false
+		}
+		path := nodepath.Pathname(&http.Request{URL: target})
 		return stateChangingReads[strings.TrimSuffix(strings.ToLower(path), "/")]
 	}
 	return true
