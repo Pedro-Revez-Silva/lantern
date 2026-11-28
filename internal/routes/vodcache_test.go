@@ -723,3 +723,30 @@ func TestKernelCloseJoinsEveryVodWorkerBeforeTheDatabaseCloses(t *testing.T) {
 		}
 	}
 }
+
+func TestTheNativeCacheRemainsExclusiveAfterRemovingTheLockFile(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "native")
+	options := media.Options{NativeCacheRoot: root}
+	first, err := openCacheDirectory(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(first.close)
+	if err := os.Remove(filepath.Join(root, nativeCacheLock)); err != nil {
+		t.Fatal(err)
+	}
+	second, err := openCacheDirectory(options)
+	if err == nil {
+		second.close()
+		t.Fatal("a second owner opened the active cache directory")
+	}
+	if err := first.check(); err != nil {
+		t.Fatalf("the active owner lost access: %v", err)
+	}
+	first.close()
+	second, err = openCacheDirectory(options)
+	if err != nil {
+		t.Fatalf("the directory could not be reopened after release: %v", err)
+	}
+	second.close()
+}

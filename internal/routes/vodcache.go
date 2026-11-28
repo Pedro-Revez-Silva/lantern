@@ -140,16 +140,16 @@ func (d *cacheDirectory) claim(separate []media.SeparateRoot) error {
 		return err
 	}
 	d.physical = physical
+	if err := lockCache(d.fd, physical); err != nil {
+		return err
+	}
 	lock, err := d.openat(nativeCacheLock, unix.O_RDWR|unix.O_CREAT|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
 	if err != nil {
 		return fmt.Errorf("the native playback cache lock in %s could not be opened: %w", physical, err)
 	}
 	d.lock = lock
-	if err := unix.Flock(lock, unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		if errors.Is(err, unix.EWOULDBLOCK) {
-			return fmt.Errorf("another process holds the native playback cache lock in %s", physical)
-		}
-		return fmt.Errorf("the native playback cache lock in %s could not be taken: %w", physical, err)
+	if err := lockCache(lock, physical); err != nil {
+		return err
 	}
 	names, err := d.names()
 	if err != nil {
@@ -167,6 +167,17 @@ func (d *cacheDirectory) claim(separate []media.SeparateRoot) error {
 	}
 	if !d.markerVerified() {
 		return fmt.Errorf("the native playback cache marker in %s could not be verified", physical)
+	}
+	return nil
+}
+
+func lockCache(fd int, path string) error {
+	err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)
+	if errors.Is(err, unix.EWOULDBLOCK) {
+		return fmt.Errorf("another process holds the native playback cache lock in %s", path)
+	}
+	if err != nil {
+		return fmt.Errorf("the native playback cache lock in %s could not be taken: %w", path, err)
 	}
 	return nil
 }
