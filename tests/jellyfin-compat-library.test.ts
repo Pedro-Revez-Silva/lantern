@@ -605,3 +605,46 @@ test('scoped Resume and Next Up page tied activity with stable ordering', async 
     }
   }
 })
+
+test('Next Up ranks only activity from episodes within the profile libraries', async (t) => {
+  const f = await compatFixture(t)
+  ensureLibraryAccessSchema(f.store)
+  f.store.run(
+    `INSERT INTO library_access_scopes(subject,subject_id,libraries,origin,revision,updated_at)
+     VALUES ('profile',?,'["shows"]','native',1,1)`,
+    f.kids,
+  )
+  const { AccessToken: token } = await f.login('alice/Kids', passwords.alice)
+  const started = f.addTitle({ name: 'Started', kind: 'series', age: 7 })
+  const startedEpisode = f.addEpisode(started, 1, 1, 'Continue here')
+  await f.addFile({
+    titleId: started,
+    episodeId: startedEpisode,
+    library: 'shows',
+    name: 'started.mp4',
+  })
+  const setProgress = (titleId: string, episodeId: string, order: number) =>
+    f.store.run(
+      'INSERT INTO progress(profile_id,item_id,title_id,position,duration,activity_order) VALUES (?,?,?,15,90,?)',
+      f.kids,
+      episodeId,
+      titleId,
+      order,
+    )
+  setProgress(started, startedEpisode, 1)
+  for (let i = 0; i < 100; i++) {
+    const titleId = f.addTitle({ name: 'Mixed ' + i, kind: 'series', age: 7 })
+    const allowed = f.addEpisode(titleId, 1, 1, 'Allowed')
+    const excluded = f.addEpisode(titleId, 1, 2, 'Excluded')
+    await f.addFile({ titleId, episodeId: allowed, library: 'shows', name: i + '-allowed.mp4' })
+    await f.addFile({ titleId, episodeId: excluded, library: 'movies', name: i + '-excluded.mp4' })
+    setProgress(titleId, excluded, i + 2)
+  }
+  const got = await f.json('GET', '/Shows/NextUp?Limit=5', { token })
+  assert.equal(got.status, 200)
+  assert.equal(got.body.TotalRecordCount, 1)
+  assert.deepEqual(
+    got.body.Items.map((item: { Name: string }) => item.Name),
+    ['Continue here'],
+  )
+})

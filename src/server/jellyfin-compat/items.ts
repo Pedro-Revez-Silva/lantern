@@ -428,7 +428,7 @@ export function libraryViews(context: CompatContext) {
     }))
 }
 
-function scopedProgressSql(store: Store, profile: Profile) {
+export function scopedProgressSql(store: Store, profile: Profile) {
   const fileScope = libraryScopeInlineSql(store, profile)
   return fileScope === '1'
     ? '1'

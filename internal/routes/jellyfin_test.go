@@ -509,3 +509,23 @@ func TestJellyfinScopedResumeAndNextUpPageTiedActivity(t *testing.T) {
 		})
 	}
 }
+
+func TestJellyfinNextUpRanksOnlyActivityFromAllowedEpisodes(t *testing.T) {
+	f, root := newScopedCompatMediaFixture(t)
+	storetest.Exec(t, f.db, "INSERT INTO titles(id,name,kind,age_rating) VALUES ('started','Started','series',7)")
+	storetest.Exec(t, f.db, "INSERT INTO episodes VALUES ('started-1','started',1,1,'Continue here')")
+	addCompatMediaFile(t, f, root, "kids", "started", "started", "started-1")
+	storetest.Exec(t, f.db, "INSERT INTO progress(profile_id,item_id,title_id,position,duration,activity_order) VALUES ('viewer','started-1','started',15,90,1)")
+	for i := 0; i < 100; i++ {
+		series := fmt.Sprintf("mixed-%03d", i)
+		allowed, excluded := series+"-allowed", series+"-excluded"
+		storetest.Exec(t, f.db, "INSERT INTO titles(id,name,kind,age_rating) VALUES (?,?,'series',7)", series, series)
+		storetest.Exec(t, f.db, "INSERT INTO episodes VALUES (?,?,1,1,'Allowed'),(?,?,1,2,'Excluded')", allowed, series, excluded, series)
+		addCompatMediaFile(t, f, root, "kids", allowed, series, allowed)
+		addCompatMediaFile(t, f, root, "movies", excluded, series, excluded)
+		storetest.Exec(t, f.db, "INSERT INTO progress(profile_id,item_id,title_id,position,duration,activity_order) VALUES ('viewer',?,?,15,90,?)", excluded, series, i+2)
+	}
+	if got := jellyfinPageNames(t, f, "/Shows/NextUp?Limit=5", 1); !slices.Equal(got, []string{"Continue here"}) {
+		t.Errorf("got %v, want only the episode with visible activity", got)
+	}
+}

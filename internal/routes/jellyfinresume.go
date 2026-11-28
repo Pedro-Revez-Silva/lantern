@@ -99,12 +99,14 @@ func (h jellyfinRoutes) nextUp(c *jellyfinCall, s *api.Scope) (jellyfinResponse,
 	if s.DemoFlag() == 1 {
 		sources += ",'demo'"
 	}
+	args := append([]any{s.Profile.ID, s.Profile.AgeLimit, s.Profile.AgeLimit, series, series}, titleArgs...)
+	args = append(args, fileArgs...)
+	args = append(args, fileArgs...)
 	rows, err := scanAll(s, `SELECT t.id,MAX(p.activity_order) activity_order FROM titles t JOIN progress p
 		ON p.title_id=t.id AND p.profile_id=? WHERE t.kind='series' AND `+ageClause+
 		" AND (? IS NULL OR t.id=?) AND "+titleScope+
 		" AND EXISTS (SELECT 1 FROM files f WHERE f.title_id=t.id AND f.present=1 AND f.source IN ("+sources+") AND "+fileScope+
-		") GROUP BY t.id ORDER BY activity_order DESC,t.id LIMIT 100",
-		append(append([]any{s.Profile.ID, s.Profile.AgeLimit, s.Profile.AgeLimit, series, series}, titleArgs...), fileArgs...)...)
+		") AND "+jellyfinScopedProgress(fileScope)+" GROUP BY t.id ORDER BY activity_order DESC,t.id LIMIT 100", args...)
 	if err != nil {
 		return jellyfinResponse{}, err
 	}

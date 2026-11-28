@@ -64,6 +64,7 @@ import {
   nativeSeason,
   ownedTitleSql,
   queryTitles,
+  scopedProgressSql,
   seasonItem,
   seasonListing,
   seriesDetail,
@@ -536,6 +537,7 @@ function nextUp(context: CompatContext, query: Query) {
   const candidates = store.all(
     `SELECT t.id FROM titles t JOIN progress p ON p.title_id=t.id AND p.profile_id=?
      WHERE t.kind='series' AND ${visibleSql()} AND (? IS NULL OR t.id=?) AND ${ownedTitleSql(store, 't', profile)}
+       AND ${scopedProgressSql(store, profile)}
      GROUP BY t.id ORDER BY MAX(p.activity_order) DESC,t.id LIMIT 100`,
     profile.id,
     ...visibleArgs(profile),
