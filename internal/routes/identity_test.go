@@ -3,11 +3,36 @@ package routes
 import (
 	"encoding/json"
 	"os"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"lantern/internal/api"
+	"lantern/internal/nodeenv"
 	"lantern/internal/store/storetest"
 )
+
+func TestProfileSelectionBuildsBootstrapAfterCommit(t *testing.T) {
+	var f *fixture
+	var committed atomic.Bool
+	f = newFixtureWithClock(t, nodeenv.Options{}, func() time.Time {
+		if f != nil {
+			var selected string
+			err := f.raw.QueryRow("SELECT active_profile_id FROM devices WHERE token=?", api.Digest(ownerToken)).Scan(&selected)
+			committed.Store(err == nil && selected == "member")
+		}
+		return time.UnixMilli(now)
+	})
+	status, body := f.send("POST", "/api/profiles/select", ownerToken, `{"profileId":"member"}`)
+	if status != 200 {
+		t.Fatalf("select profile: %d %s", status, body)
+	}
+	if !committed.Load() {
+		t.Fatal("the profile selection was invisible to another connection when bootstrap read its profiles")
+	}
+	status, snapshot := f.send("GET", "/api/bootstrap", ownerToken, "")
+	expect(t, status, snapshot, 200, body)
+}
 
 func nodeHash(t *testing.T, secret string) string {
 	t.Helper()

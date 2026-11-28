@@ -3,6 +3,7 @@ package routes
 import (
 	"database/sql"
 	"errors"
+	"net/http"
 
 	"lantern/internal/api"
 	"lantern/internal/nodeenv"
@@ -29,15 +30,26 @@ type sessions struct {
 }
 
 func (h sessions) bootstrap(r *api.Request) (api.Response, error) {
+	return h.readBootstrap(r, http.StatusOK, r.Device)
+}
+
+func (h sessions) readBootstrap(r *api.Request, status int, device string) (api.Response, error) {
 	var body bootstrapBody
-	err := r.ReadSession(func(s *api.Session) (err error) {
-		body, err = bootstrapOf(s, h.env, r.Device)
+	err := r.ReadOpen(func(s *api.Session) (err error) {
+		body, err = bootstrapOf(s, h.env, device)
 		return err
 	})
 	if err != nil {
 		return api.Response{}, err
 	}
-	return api.JSON(body), nil
+	return api.Response{Status: status, Body: body}, nil
+}
+
+func (h sessions) answerBootstrap(r *api.Request, status int, device string, work func(*api.Session) error) (api.Response, error) {
+	if err := r.WriteSession(work); err != nil {
+		return api.Response{}, err
+	}
+	return h.readBootstrap(r, status, device)
 }
 
 func (h sessions) selectProfile(r *api.Request) (api.Response, error) {
@@ -82,8 +94,7 @@ func (h sessions) selectProfile(r *api.Request) (api.Response, error) {
 			return api.Response{}, api.Fail(403, messageProfilePIN)
 		}
 	}
-	var answer bootstrapBody
-	err = r.WriteSession(func(s *api.Session) error {
+	return h.answerBootstrap(r, http.StatusOK, r.Device, func(s *api.Session) error {
 		visible, err := profileVisible(s, r.Device, profileID)
 		if err != nil {
 			return err
@@ -96,16 +107,9 @@ func (h sessions) selectProfile(r *api.Request) (api.Response, error) {
 		if !visible || errors.Is(err, sql.ErrNoRows) || !sameValue(live, stored) {
 			return api.Fail(403, messageProfileMoved)
 		}
-		if _, err := s.Exec("UPDATE devices SET active_profile_id=? WHERE token=?", profileID, r.Device); err != nil {
-			return err
-		}
-		answer, err = bootstrapOf(s, h.env, r.Device)
+		_, err = s.Exec("UPDATE devices SET active_profile_id=? WHERE token=?", profileID, r.Device)
 		return err
 	})
-	if err != nil {
-		return api.Response{}, err
-	}
-	return api.JSON(answer), nil
 }
 
 func sameValue(a, b store.Value) bool {
@@ -131,22 +135,13 @@ func profileVisible(s *api.Session, device, profileID string) (bool, error) {
 }
 
 func (h sessions) clearProfile(r *api.Request) (api.Response, error) {
-	var answer bootstrapBody
-	err := r.WriteSession(func(s *api.Session) error {
+	return h.answerBootstrap(r, http.StatusOK, r.Device, func(s *api.Session) error {
 		if s.Device != r.Device {
 			return api.Fail(401, api.MessageSignIn)
 		}
-		if _, err := s.Exec("UPDATE devices SET active_profile_id=NULL WHERE token=?", r.Device); err != nil {
-			return err
-		}
-		var err error
-		answer, err = bootstrapOf(s, h.env, r.Device)
+		_, err := s.Exec("UPDATE devices SET active_profile_id=NULL WHERE token=?", r.Device)
 		return err
 	})
-	if err != nil {
-		return api.Response{}, err
-	}
-	return api.JSON(answer), nil
 }
 
 func (h sessions) logout(r *api.Request) (api.Response, error) {
@@ -166,8 +161,7 @@ func (h sessions) logout(r *api.Request) (api.Response, error) {
 	}
 	value, _ := input.Get("accountId")
 	accountID := value.(string)
-	var answer bootstrapBody
-	err = r.WriteSession(func(s *api.Session) error {
+	return h.answerBootstrap(r, http.StatusOK, r.Device, func(s *api.Session) error {
 		var granted any
 		err := s.QueryRow("SELECT account_id FROM device_accounts WHERE device_token=? AND account_id=?", r.Device, accountID).Scan(&granted)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -180,17 +174,10 @@ func (h sessions) logout(r *api.Request) (api.Response, error) {
 			if _, err := s.Exec("DELETE FROM device_accounts WHERE device_token=? AND account_id=?", r.Device, accountID); err != nil {
 				return err
 			}
-			if err := identityEvent(s, accountID, nil, "signed-out", nil, emptyDetail{}); err != nil {
-				return err
-			}
+			return identityEvent(s, accountID, nil, "signed-out", nil, emptyDetail{})
 		}
-		answer, err = bootstrapOf(s, h.env, r.Device)
-		return err
+		return nil
 	})
-	if err != nil {
-		return api.Response{}, err
-	}
-	return api.JSON(answer), nil
 }
 
 func (h sessions) demo(r *api.Request) (api.Response, error) {

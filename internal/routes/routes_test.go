@@ -47,6 +47,11 @@ func newFixture(t *testing.T) *fixture {
 
 func newFixtureWith(t *testing.T, env nodeenv.Options) *fixture {
 	t.Helper()
+	return newFixtureWithClock(t, env, func() time.Time { return time.UnixMilli(now) })
+}
+
+func newFixtureWithClock(t *testing.T, env nodeenv.Options, clock func() time.Time) *fixture {
+	t.Helper()
 	if env.Media == (media.Options{}) {
 		root := t.TempDir()
 		env.Media = media.Options{PlaybackCacheRoot: root + "/cache/vod", LiveCacheRoot: root + "/cache/live"}
@@ -107,7 +112,7 @@ func newFixtureWith(t *testing.T, env nodeenv.Options) *fixture {
 	kernel := api.NewKernel(api.Options{
 		Store:  s,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Clock:  func() time.Time { return time.UnixMilli(now) },
+		Clock:  clock,
 		Origin: func(*http.Request) origin.Origin { return origin.Origin{Scheme: "http", Host: "lantern.test"} },
 	})
 	f.kernel = kernel

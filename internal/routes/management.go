@@ -318,22 +318,6 @@ func clearHousehold(s *api.Session, accountID string) error {
 	return err
 }
 
-func (h sessions) answerBootstrap(r *api.Request, status int, device string, work func(*api.Session) error) (api.Response, error) {
-	var answer bootstrapBody
-	err := r.WriteSession(func(s *api.Session) error {
-		if err := work(s); err != nil {
-			return err
-		}
-		var err error
-		answer, err = bootstrapOf(s, h.env, device)
-		return err
-	})
-	if err != nil {
-		return api.Response{}, err
-	}
-	return api.Response{Status: status, Body: answer}, nil
-}
-
 type profileCreated struct {
 	Name string `json:"name"`
 }

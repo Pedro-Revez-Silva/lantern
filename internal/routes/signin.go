@@ -255,8 +255,7 @@ func (h sessions) register(r *api.Request) (api.Response, error) {
 func (h sessions) openSession(r *api.Request, accountID string, credential *string, before func(*api.Session) error) (api.Response, error) {
 	raw := randomHex(16) + randomHex(16)
 	device := api.Digest(raw)
-	var answer bootstrapBody
-	err := r.WriteSession(func(s *api.Session) error {
+	response, err := h.answerBootstrap(r, http.StatusOK, device, func(s *api.Session) error {
 		if before != nil {
 			if err := before(s); err != nil {
 				return err
@@ -279,14 +278,11 @@ func (h sessions) openSession(r *api.Request, accountID string, credential *stri
 		if err := attachAccount(s, s, device, accountID); err != nil {
 			return err
 		}
-		if err := identityEvent(s, accountID, nil, "signed-in", nil, emptyDetail{}); err != nil {
-			return err
-		}
-		answer, err = bootstrapOf(s, h.env, device)
-		return err
+		return identityEvent(s, accountID, nil, "signed-in", nil, emptyDetail{})
 	})
 	if err != nil {
 		return api.Response{}, err
 	}
-	return api.Response{Status: http.StatusOK, Body: answer, SetCookie: r.SessionCookie(raw)}, nil
+	response.SetCookie = r.SessionCookie(raw)
+	return response, nil
 }
