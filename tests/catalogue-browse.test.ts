@@ -126,3 +126,19 @@ test('page bounds and duplicate or unknown parameters are refused without readin
   const expected = titleDto(f.store, profile, titleRow(f.store, profile, 'title-000'))
   assert.deepEqual(await f.get('catalogue?q=title-000'), [JSON.parse(JSON.stringify(expected))])
 })
+
+test('oldest-first pages use Lantern name order between titles from the same year', async (t) => {
+  const f = await catalogueFixture(t)
+  f.store.run(
+    "INSERT INTO titles(id,name,kind,age_rating,year) VALUES ('eclair','Éclair','movie',7,2000),('zulu','Zulu','movie',7,2000),('earlier','Earlier','movie',7,1999)",
+  )
+  for (const [offset, id] of ['earlier', 'eclair', 'zulu'].entries()) {
+    const page = (await f.get(
+      `catalogue/page?limit=1&sort=oldest&offset=${offset}`,
+    )) as CataloguePage
+    assert.deepEqual(
+      page.items.map((item) => item.id),
+      [id],
+    )
+  }
+})

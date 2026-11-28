@@ -825,7 +825,7 @@ function catalogueCandidates(
       filters.sort === 'name'
         ? compareNames(a.name, b.name)
         : filters.sort === 'oldest'
-          ? a.year - b.year
+          ? a.year - b.year || compareNames(a.name, b.name)
           : b.year - a.year || compareNames(a.name, b.name),
     )
 }

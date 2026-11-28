@@ -467,23 +467,16 @@ func compareSortNames(a, b sortName) int {
 func sortCandidates(list []*candidate, mode string, names nameKeys) {
 	items := make([]sortable, len(list))
 	for i, c := range list {
-		items[i] = sortable{c: c, year: api.Number(js(c.row, "year"))}
-		if mode != "oldest" {
-			items[i].name = names.of(api.JSString(js(c.row, "name")))
-		}
+		items[i] = sortable{c: c, year: api.Number(js(c.row, "year")), name: names.of(api.JSString(js(c.row, "name")))}
 	}
 	slices.SortStableFunc(items, func(a, b sortable) int {
 		var order float64
 		switch mode {
-		case "name":
-			order = float64(compareSortNames(a.name, b.name))
 		case "oldest":
 			order = a.year - b.year
+		case "name":
 		default:
 			order = b.year - a.year
-			if order == 0 || math.IsNaN(order) {
-				order = float64(compareSortNames(a.name, b.name))
-			}
 		}
 		switch {
 		case order < 0:
@@ -491,7 +484,7 @@ func sortCandidates(list []*candidate, mode string, names nameKeys) {
 		case order > 0:
 			return 1
 		}
-		return 0
+		return compareSortNames(a.name, b.name)
 	})
 	for i, item := range items {
 		list[i] = item.c

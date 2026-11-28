@@ -2,6 +2,7 @@ package routes
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -234,6 +235,17 @@ func TestCatalogueClaimsNodeTitleReadAliases(t *testing.T) {
 		status, body := f.send("GET", "/api/titles/fixture/"+suffix, ownerToken, "")
 		if status != 418 {
 			t.Errorf("presentation route %s: got %d %s, want upstream", suffix, status, body)
+		}
+	}
+}
+
+func TestCatalogueOldestOrdersEqualYearsByNameBeforePaging(t *testing.T) {
+	f := newFixture(t)
+	storetest.Exec(t, f.raw, "INSERT INTO titles(id,name,kind,age_rating,year) VALUES ('eclair','Éclair','movie',7,2000),('zulu','Zulu','movie',7,2000),('earlier','Earlier','movie',7,1999)")
+	for offset, want := range []string{"earlier", "eclair", "zulu"} {
+		page := decode[cataloguePage](t, f, fmt.Sprintf("/api/catalogue/page?limit=1&sort=oldest&offset=%d", offset), ownerToken)
+		if got := pageIDs(page); !slices.Equal(got, []string{want}) {
+			t.Errorf("offset %d: got %v, want %s", offset, got, want)
 		}
 	}
 }
