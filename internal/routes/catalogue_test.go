@@ -218,3 +218,22 @@ func TestLanternOrdersTitlesTiedOnYearAndNameByRowid(t *testing.T) {
 		}
 	}
 }
+
+func TestCatalogueClaimsNodeTitleReadAliases(t *testing.T) {
+	f := newFixture(t)
+	storetest.Exec(t, f.raw, "INSERT INTO titles(id,name,kind,age_rating) VALUES ('fixture','Fixture','movie',7)")
+	status, original := f.send("GET", "/api/titles/fixture", ownerToken, "")
+	if status != 200 {
+		t.Fatalf("canonical title read: %d %s", status, original)
+	}
+	for _, suffix := range []string{"extra", "presentation/extra", "presentation/seasons/1234"} {
+		status, body := f.send("GET", "/api/titles/fixture/"+suffix, ownerToken, "")
+		expect(t, status, body, 200, original)
+	}
+	for _, suffix := range []string{"presentation", "presentation/seasons/2"} {
+		status, body := f.send("GET", "/api/titles/fixture/"+suffix, ownerToken, "")
+		if status != 418 {
+			t.Errorf("presentation route %s: got %d %s, want upstream", suffix, status, body)
+		}
+	}
+}

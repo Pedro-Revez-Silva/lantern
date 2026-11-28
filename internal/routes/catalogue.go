@@ -37,7 +37,10 @@ const (
 
 var pageKeys = map[string]bool{"q": true, "kind": true, "available": true, "genre": true, "favorite": true, "liked": true, "watched": true, "sort": true, "year": true, "library": true, "sourceLibrary": true, "offset": true, "limit": true}
 
-var pageNumber = regexp.MustCompile(`^(0|[1-9][0-9]*)$`)
+var (
+	pageNumber            = regexp.MustCompile(`^(0|[1-9][0-9]*)$`)
+	titlePresentationPath = regexp.MustCompile(`^titles/[^/]+/presentation(/seasons/[0-9]{1,3})?$`)
+)
 
 type catalogueRoutes struct {
 	media       media.Options
@@ -56,11 +59,13 @@ func (c catalogueRoutes) routes(env nodeenv.Options) []api.Route {
 	route := func(path string, handle func(*api.Request) (api.Response, error)) api.Route {
 		return api.Route{Group: "catalogue", Method: "GET", Path: path, Tables: catalogueTables, Withheld: withheld, Handle: handle}
 	}
+	title := route("titles/:title/*", c.title)
+	title.Where = func(path string) bool { return !titlePresentationPath.MatchString(path) }
 	return []api.Route{
 		route("catalogue", c.catalogue),
 		route("catalogue/page", c.page),
 		route("catalogue/facets", c.facets),
-		route("titles/:title", c.title),
+		title,
 		route("list", c.watchlist),
 		route("library/status", c.status),
 	}
