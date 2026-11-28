@@ -24,6 +24,9 @@ import {
   editAccount,
   createManagedAccount,
   managedAccounts,
+  changePassword,
+  deviceAction,
+  resetAccountPassword,
 } from '../src/server/identity.ts'
 import { detachGrant } from '../src/server/sessions.ts'
 import { approvedScope } from '../src/server/acquisition.ts'
@@ -98,6 +101,43 @@ async function fixture(t: TestContext, persistent = false) {
   return { store, root, alice, bob, actor, friend, control, tv, owner, device, req, call }
 }
 const cookie = (r: Response) => r.headers.get('Set-Cookie')!.split(';')[0]
+
+test('profile-scoped household writes recheck the device selection after password verification', async (t) => {
+  const operations: Record<string, (f: Awaited<ReturnType<typeof fixture>>) => Promise<unknown>> = {
+    'change password': (f) =>
+      changePassword(f.store, f.tv.token, f.actor, passwords.alice, passwords.new, id()),
+    'revoke devices': (f) =>
+      deviceAction(f.store, f.tv.token, f.actor, passwords.alice, 'revoke-others'),
+    'create account': (f) =>
+      createManagedAccount(f.store, f.tv.token, f.actor, passwords.alice, {
+        ...policy,
+        username: 'friends',
+        newPassword: passwords.new,
+      }),
+    'edit account': (f) =>
+      editAccount(f.store, f.tv.token, f.actor, passwords.alice, f.bob, policy),
+    'reset account password': (f) =>
+      resetAccountPassword(f.store, f.tv.token, f.actor, passwords.alice, f.bob, passwords.new),
+  }
+  for (const [name, write] of Object.entries(operations)) {
+    for (const selection of ['cleared', 'switched']) {
+      await t.test(`${name}, selection ${selection}`, async (t) => {
+        const f = await fixture(t)
+        const pending = write(f)
+        f.store.run(
+          'UPDATE devices SET active_profile_id=? WHERE token=?',
+          selection === 'cleared' ? null : f.friend.id,
+          f.tv.token,
+        )
+        const tables = ['accounts', 'profiles', 'devices', 'account_sessions', 'identity_events']
+        const snapshot = () => tables.map((table) => f.store.all(`SELECT * FROM ${table}`))
+        const before = snapshot()
+        await assert.rejects(pending, { status: 409, message: 'The active profile changed.' })
+        assert.deepEqual(snapshot(), before)
+      })
+    }
+  }
+})
 
 test('household device IDs are public metadata, grants stay independent and revocation preserves personal history', async (t) => {
   const f = await fixture(t)

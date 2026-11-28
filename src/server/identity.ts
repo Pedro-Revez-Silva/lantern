@@ -46,8 +46,13 @@ async function adminProof(store: Store, device: string, profile: Profile, passwo
   const owner = await ownerProof(store, device, profile.accountId, password)
   return () => {
     owner()
+    requireSelectedProfile(store, device, profile)
     return realAdmin(store, profile)
   }
+}
+function requireSelectedProfile(store: Store, device: string, profile: Profile) {
+  const selection = store.one('SELECT active_profile_id FROM devices WHERE token=?', device)
+  if (selection?.active_profile_id !== profile.id) fail(409, 'The active profile changed.')
 }
 function sameProfile(store: Store, accountId: string, profileId: string) {
   return (
@@ -196,6 +201,7 @@ export async function changePassword(
     encoded = await hashPassword(newPassword)
   store.transaction(() => {
     proof()
+    requireSelectedProfile(store, device, profile)
     requireManager(store, profile)
     store.run('UPDATE accounts SET password=? WHERE id=?', encoded, profile.accountId)
     revokeHousehold(store, profile.accountId, device)
@@ -224,6 +230,7 @@ export async function deviceAction(
   const proof = await ownerProof(store, device, profile.accountId, password)
   store.transaction(() => {
     proof()
+    requireSelectedProfile(store, device, profile)
     requireManager(store, profile)
     if (action === 'revoke-others') {
       revokeHousehold(store, profile.accountId, device)
