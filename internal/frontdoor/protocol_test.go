@@ -34,6 +34,23 @@ func rawExchange(t *testing.T, address, request string) (*http.Response, []byte)
 	return response, body
 }
 
+func TestLiteralBackslashIsRejectedBeforeRouting(t *testing.T) {
+	upstream := &recordingUpstream{}
+	front, _ := frontFor(t, upstream)
+	for _, path := range []string{`/api\bootstrap`, `/api/unused\../bootstrap`} {
+		response, _ := rawExchange(t, hostOf(front), "GET "+path+" HTTP/1.1\r\nHost: lantern.test\r\nConnection: close\r\n\r\n")
+		if response.StatusCode != http.StatusBadRequest || upstream.count() != 0 {
+			t.Fatalf("%s: status %d, upstream requests %d", path, response.StatusCode, upstream.count())
+		}
+	}
+	for _, path := range []string{`/api%5Cbootstrap`, `/api/bootstrap?q=\`} {
+		response, _ := rawExchange(t, hostOf(front), "GET "+path+" HTTP/1.1\r\nHost: lantern.test\r\nConnection: close\r\n\r\n")
+		if response.StatusCode != http.StatusOK || upstream.last(t).uri != path {
+			t.Fatalf("%s: status %d, request target changed", path, response.StatusCode)
+		}
+	}
+}
+
 func hostOf(server *httptest.Server) string {
 	return strings.TrimPrefix(server.URL, "http://")
 }
@@ -106,23 +123,19 @@ func TestBodyLimitsFollowTheRouteNodeWillChoose(t *testing.T) {
 		method, path string
 		status       int
 	}{
-		{"POST", "/api/history-import/previews", 200},
-		{"POST", "/api/history-import/./previews", 200},
-		{"POST", "/api/history-import/x/../previews/", 200},
-		{"POST", "/api/history-import/%2e/previews", 200},
-		{"POST", `/api\history-import\previews`, 413},
+		{"POST", "/api/history-import/previews", 100},
+		{"POST", "/api/history-import/./previews", 100},
+		{"POST", "/api/history-import/x/../previews/", 100},
+		{"POST", "/api/history-import/%2e/previews", 100},
+		{"POST", `/api\history-import\previews`, 400},
 		{"POST", "/api/history-import/previews/../../auth/login", 413},
 		{"POST", "/api/history-import/previews/abc/commit", 413},
 		{"PUT", "/api/history-import/previews", 413},
 		{"POST", "/api/history-import/previews%2F", 413},
 	} {
 		response, _ := rawExchange(t, hostOf(front), fmt.Sprintf("%s %s HTTP/1.1\r\nHost: lantern.test\r\nContent-Length: %d\r\nExpect: 100-continue\r\n\r\n", check.method, check.path, upload))
-		want := http.StatusContinue
-		if check.status == 413 {
-			want = http.StatusRequestEntityTooLarge
-		}
-		if response.StatusCode != want {
-			t.Fatalf("%s %s: status %d, want %d", check.method, check.path, response.StatusCode, want)
+		if response.StatusCode != check.status {
+			t.Fatalf("%s %s: status %d, want %d", check.method, check.path, response.StatusCode, check.status)
 		}
 	}
 }

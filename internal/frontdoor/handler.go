@@ -4,6 +4,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"lantern/internal/config"
@@ -97,6 +98,11 @@ func (h *Handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	control := http.NewResponseController(rw)
 	w := newProgressWriter(rw, control, h.deadlines.WriteProgress)
 	defer h.reportStall(w, r)
+	targetPath, _, _ := strings.Cut(r.RequestURI, "?")
+	if strings.Contains(targetPath, `\`) {
+		h.refuse(w, r, control, http.StatusBadRequest, "Invalid URL")
+		return
+	}
 	if name, nominated := nominatedProtectedHeader(r.Header); nominated {
 		h.refuse(w, r, control, http.StatusBadRequest, "The Connection header lists "+name+", which must reach Lantern.")
 		return
