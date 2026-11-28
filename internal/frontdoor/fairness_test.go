@@ -183,12 +183,18 @@ func TestSingleSignOnStartFailsClosedWithoutAVerifiedCallback(t *testing.T) {
 	if tailnet.count() != 1 {
 		t.Fatal("tailnet single sign-on start no longer reaches Node")
 	}
-	verified := &recordingUpstream{}
+	verified := &recordingUpstream{respond: func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Origin") != "" {
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
+		w.WriteHeader(http.StatusBadRequest)
+	}}
 	recorder := throughFrontDoor(t, verified, func(c *config.Config) {
 		publicHTTPS(c)
 		c.SingleSignOnOrigin = origin.Origin{Scheme: "https", Host: publicHost}
 	}, publicCall("POST", "/api/auth/oidc/start", map[string][]string{"Origin": {publicOrigin}}))
-	if recorder.Code != http.StatusOK || verified.count() != 1 || verified.last(t).header.Get("Origin") != "" {
+	if recorder.Code != http.StatusBadRequest || verified.count() != 1 || verified.last(t).header.Get("Origin") != "" {
 		t.Fatalf("verified single sign-on start: %d with %d upstream requests", recorder.Code, verified.count())
 	}
 }
