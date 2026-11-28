@@ -129,6 +129,38 @@ func TestOnlyTheKnownModulesShareNodesLimiter(t *testing.T) {
 	}
 }
 
+func TestNodeRecognizesEveryCountedRouteFamily(t *testing.T) {
+	source, err := os.ReadFile("../../scripts/serve.mjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, list, ok := strings.Cut(string(source), "const countedRateFamilies = new Set([")
+	list, _, closed := strings.Cut(list, "])")
+	if !ok || !closed {
+		t.Fatal("could not find the production Node entry's rate-limit allowlist")
+	}
+
+	accepted := map[string]bool{}
+	for _, match := range regexp.MustCompile("'([a-z-]+)'").FindAllStringSubmatch(list, -1) {
+		accepted[match[1]] = true
+	}
+
+	keys := []string{loginFamily.Bucket, registrationFamily.Bucket}
+	for _, route := range All(nodeenv.Options{}) {
+		for _, count := range []*api.Count{route.Count, route.ProxyCount} {
+			if count != nil {
+				keys = append(keys, count.Key(&api.Request{Device: "fixture"}))
+			}
+		}
+	}
+	for _, key := range keys {
+		family, _, _ := strings.Cut(key, ":")
+		if !accepted[family] {
+			t.Errorf("the production Node entry does not accept requests counted by Go for %q", family)
+		}
+	}
+}
+
 func routeName(route api.Route) string {
 	return route.Method + " " + route.Path
 }
