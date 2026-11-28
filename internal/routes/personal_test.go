@@ -200,3 +200,29 @@ func TestAPlaylistEditIsStoredEvenWhenItsResponseCannotBeBuiltLikeNode(t *testin
 		t.Fatalf("stored %q at revision %d (%v); Node commits the edit before building the response", name, revision, err)
 	}
 }
+
+func TestNativeRoutesClaimNodeWriteAliases(t *testing.T) {
+	f := newFixture(t)
+	storetest.Exec(t, f.raw, "INSERT INTO titles(id,name,kind,age_rating) VALUES ('fixture','Fixture','movie',7)")
+	storetest.Exec(t, f.raw, "INSERT INTO interests(id,profile_id,title_id) VALUES ('fixture-request','member','fixture')")
+	for _, tc := range []struct {
+		path, body string
+	}{
+		{"/api/watched/fixture", `{"watched":true}`},
+		{"/api/manage/review/fixture-request", `{"state":"approved"}`},
+		{"/api/manage/policy/home", `{"requiresApproval":true}`},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			for _, suffix := range []string{"", "/extra", "//extra/again"} {
+				status, body := f.send("POST", tc.path+suffix, ownerToken, tc.body)
+				expect(t, status, body, 200, `{"ok":true}`)
+			}
+		})
+	}
+	for _, path := range []string{"/api/manage/review//extra", "/api/manage/policy//extra"} {
+		status, body := f.send("POST", path, ownerToken, `{"state":"approved","requiresApproval":true}`)
+		if status != 404 {
+			t.Errorf("empty target for %s: %d %s", path, status, body)
+		}
+	}
+}

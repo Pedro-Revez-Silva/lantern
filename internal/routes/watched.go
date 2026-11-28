@@ -50,7 +50,7 @@ type watchedRoutes struct {
 }
 
 func (wr watchedRoutes) routes(env nodeenv.Options) []api.Route {
-	return []api.Route{{Group: "watched", Method: "POST", Path: "watched/:title", Tables: watchedTables, Withheld: catalogueWithheld(env), Handle: wr.mark}}
+	return []api.Route{{Group: "watched", Method: "POST", Path: "watched/:title/*", Tables: watchedTables, Withheld: catalogueWithheld(env), Handle: wr.mark}}
 }
 
 type watchItem struct {

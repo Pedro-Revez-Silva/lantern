@@ -3,10 +3,11 @@ package routes
 import (
 	"database/sql"
 	"errors"
-	"lantern/internal/jsdate"
 	"math"
+	"strings"
 
 	"lantern/internal/api"
+	"lantern/internal/jsdate"
 	"lantern/internal/jsstring"
 	"lantern/internal/store"
 )
@@ -41,8 +42,8 @@ func requestRoutes() []api.Route {
 	return []api.Route{
 		{Group: "request-review", Method: "GET", Path: "requests/allowance", Tables: requestTables, Inspect: inspectAllowance, Handle: requestAllowance},
 		{Group: "request-review", Method: "GET", Path: "manage/households", Tables: requestTables, Handle: requestHouseholds},
-		{Group: "request-review", Method: "POST", Path: "manage/policy/:account", Tables: requestTables, Handle: setRequestPolicy},
-		{Group: "request-review", Method: "POST", Path: "manage/review/:interest", Tables: requestTables, Inspect: reviewHeld, Handle: reviewRequest},
+		{Group: "request-review", Method: "POST", Path: "manage/policy/...target", Tables: requestTables, Handle: setRequestPolicy},
+		{Group: "request-review", Method: "POST", Path: "manage/review/...target", Tables: requestTables, Inspect: reviewHeld, Handle: reviewRequest},
 	}
 }
 
@@ -185,12 +186,17 @@ func requestHouseholds(r *api.Request) (api.Response, error) {
 	return api.JSON(out), nil
 }
 
+func requestManagementTarget(r *api.Request) string {
+	id, _, _ := strings.Cut(r.Param("target"), "/")
+	return id
+}
+
 func setRequestPolicy(r *api.Request) (api.Response, error) {
 	input, err := shaped(r, false, approvalFields)
 	if err != nil {
 		return api.Response{}, err
 	}
-	accountID := r.Param("account")
+	accountID := requestManagementTarget(r)
 	err = r.Write(func(w *api.Writing) error {
 		if _, err := w.RequireAdministrator(); err != nil {
 			return err
@@ -223,7 +229,7 @@ func reviewHeld(r *api.Request) (bool, error) {
 	held := false
 	err := r.Read(func(s *api.Scope) error {
 		var err error
-		held, err = pendingHold(s, r.Param("interest"))
+		held, err = pendingHold(s, requestManagementTarget(r))
 		return err
 	})
 	return held, err
@@ -236,7 +242,7 @@ func reviewRequest(r *api.Request) (api.Response, error) {
 	}
 	state := input.text("state")
 	note := jsstring.Trim(optionalText(input, "note"))
-	interestID := r.Param("interest")
+	interestID := requestManagementTarget(r)
 	err = r.Write(func(w *api.Writing) error {
 		if _, err := w.RequireAdministrator(); err != nil {
 			return err
