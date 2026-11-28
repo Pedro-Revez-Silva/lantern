@@ -208,7 +208,7 @@ func jellyfinUserData(id string, state media.Row, favorite bool) (jellyfinRow, e
 	if !completed {
 		data["PlaybackPositionTicks"] = math.Floor(position*jellyfinTicks + 0.5)
 		if duration > 0 {
-			data["PlayedPercentage"] = min(100, 100*position/duration)
+			data["PlayedPercentage"] = min(100, (position/duration)*100)
 		}
 	}
 	played, err := jellyfinStoredISO(state["updated_at"].JS())

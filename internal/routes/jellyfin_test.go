@@ -4,10 +4,13 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -35,6 +38,11 @@ type compatFixture struct {
 }
 
 func newCompatFixture(t *testing.T) *compatFixture {
+	t.Helper()
+	return newCompatFixtureWithMedia(t, media.Options{})
+}
+
+func newCompatFixtureWithMedia(t *testing.T, options media.Options) *compatFixture {
 	t.Helper()
 	path := storetest.NewDatabase(t)
 	raw := storetest.Raw(t, path)
@@ -69,8 +77,8 @@ func newCompatFixture(t *testing.T) *compatFixture {
 			return origin.Origin{Host: "lantern.test", Scheme: "https"}
 		}})
 	t.Cleanup(kernel.Close)
-	options := nodeenv.Options{Compat: nodeenv.Compat{Defined: true, Enabled: "on", ServerID: jellyfinTestServer}, Media: media.Options{}}
-	router, disabled, err := api.NewRouter(t.Context(), kernel, []api.Route{jellyfinRoute(options)}, api.Selection{Groups: []string{"jellyfin"}})
+	env := nodeenv.Options{Compat: nodeenv.Compat{Defined: true, Enabled: "on", ServerID: jellyfinTestServer}, Media: options}
+	router, disabled, err := api.NewRouter(t.Context(), kernel, []api.Route{jellyfinRoute(env)}, api.Selection{Groups: []string{"jellyfin"}})
 	if err != nil || len(disabled) != 0 {
 		t.Fatalf("ready route: %v %v", err, disabled)
 	}
@@ -401,5 +409,52 @@ func TestJellyfinSortNameUsesLanternOrderBeforePaging(t *testing.T) {
 				t.Errorf("got %+v, want one item %s (%d) with total 3", body, tc.name, tc.year)
 			}
 		})
+	}
+}
+
+func newScopedCompatMediaFixture(t *testing.T) (*compatFixture, string) {
+	t.Helper()
+	root := t.TempDir()
+	for _, library := range []string{"kids", "movies"} {
+		if err := os.Mkdir(filepath.Join(root, library), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	libraries := fmt.Sprintf(`[{"id":"kids","name":"Kids","kind":"mixed","path":%q},{"id":"movies","name":"Movies","kind":"mixed","path":%q}]`,
+		filepath.Join(root, "kids"), filepath.Join(root, "movies"))
+	f := newCompatFixtureWithMedia(t, media.Options{Libraries: libraries})
+	storetest.Exec(t, f.db, `INSERT INTO library_access_scopes(subject,subject_id,libraries,origin,revision,updated_at)
+		VALUES ('profile','viewer','["kids"]','native',1,1)`)
+	return f, root
+}
+
+func addCompatMediaFile(t *testing.T, f *compatFixture, root, library, id, title string, episode any) {
+	t.Helper()
+	path := filepath.Join(root, library, id+".mp4")
+	if err := os.WriteFile(path, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	storetest.Exec(t, f.db, `INSERT INTO files(id,title_id,episode_id,path,mime,duration,resolution,library_id)
+		VALUES (?,?,?,?,'video/mp4',90,'720p',?)`, id, title, episode, path, library)
+}
+
+func TestJellyfinResumeSerializesTheNodePlayedPercentage(t *testing.T) {
+	f, root := newScopedCompatMediaFixture(t)
+	storetest.Exec(t, f.db, "INSERT INTO titles(id,name,kind,age_rating) VALUES ('show','Show','series',7)")
+	storetest.Exec(t, f.db, "INSERT INTO episodes VALUES ('episode','show',1,1,'Episode')")
+	addCompatMediaFile(t, f, root, "kids", "file", "show", "episode")
+	storetest.Exec(t, f.db, `INSERT INTO progress(profile_id,item_id,title_id,position,duration,activity_order)
+		VALUES ('viewer','episode','show',15,90,1)`)
+	response := f.send("GET", "/UserItems/Resume?Limit=2", jellyfinTestToken, "")
+	var page struct {
+		Items []struct {
+			UserData struct{ PlayedPercentage json.RawMessage }
+		}
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil || response.Code != 200 || len(page.Items) != 1 {
+		t.Fatalf("got %d %s (%v)", response.Code, response.Body.String(), err)
+	}
+	if got := string(page.Items[0].UserData.PlayedPercentage); got != "16.666666666666664" {
+		t.Errorf("played percentage was %s", got)
 	}
 }
