@@ -1,0 +1,227 @@
+{
+  "headers": [
+    {
+      "name": "Content-Type"
+    },
+    {
+      "name": "Cache-Control"
+    }
+  ],
+  "rows": [
+    {
+      "table": "combined_episode_staging",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "combined_episode_sets",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "files",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "catalogued_file_identities",
+      "orderBy": [
+        "file_id",
+        "path",
+        "device",
+        "inode",
+        "size",
+        "mtime"
+      ]
+    },
+    {
+      "table": "library_probes",
+      "orderBy": [
+        "path"
+      ]
+    },
+    {
+      "table": "file_binding_corrections",
+      "orderBy": [
+        "id"
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "name": "anonymous cannot browse",
+      "method": "GET",
+      "path": "/api/manage/combined-episodes/libraries",
+      "headers": {
+        "X-Lantern-Request": "1"
+      },
+      "status": 401
+    },
+    {
+      "name": "household member cannot browse",
+      "method": "GET",
+      "path": "/api/manage/combined-episodes/libraries",
+      "headers": {
+        "X-Lantern-Request": "1",
+        "Cookie": "lantern_device={{member}}"
+      },
+      "status": 403
+    },
+    {
+      "name": "issue a root token through a decoded alias",
+      "method": "GET",
+      "path": "/api/manage/combined-episodes//%6cibraries/",
+      "headers": {
+        "X-Lantern-Request": "1",
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "status": 200,
+      "fields": [
+        {
+          "path": "libraries.*.root",
+          "match": "^[a-f0-9]{32}$"
+        }
+      ],
+      "changesState": true
+    },
+    {
+      "name": "invalid directory token",
+      "method": "GET",
+      "path": "/api/manage/combined-episodes/directories/unknown",
+      "headers": {
+        "X-Lantern-Request": "1",
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "status": 404
+    },
+    {
+      "name": "invalid cursor",
+      "method": "GET",
+      "path": "/api/manage/combined-episodes/directories/{{root}}?cursor=1x",
+      "headers": {
+        "X-Lantern-Request": "1",
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "status": 400
+    },
+    {
+      "name": "list root and issue reviewed file tokens",
+      "method": "GET",
+      "path": "/api/manage/combined-episodes/directories/{{root}}",
+      "headers": {
+        "X-Lantern-Request": "1",
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "status": 200,
+      "fields": [
+        {
+          "path": "expiresAt",
+          "match": "^\\d{13}$"
+        }
+      ],
+      "changesState": true
+    },
+    {
+      "name": "read the next page",
+      "method": "GET",
+      "path": "/api/manage/combined-episodes/directories/{{root}}?cursor=100",
+      "headers": {
+        "X-Lantern-Request": "1",
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "status": 200,
+      "fields": [
+        {
+          "path": "expiresAt",
+          "match": "^\\d{13}$"
+        }
+      ],
+      "changesState": true
+    },
+    {
+      "name": "read a nested directory and issue parent token",
+      "method": "GET",
+      "path": "/api/manage/combined-episodes/directories/{{child}}",
+      "headers": {
+        "X-Lantern-Request": "1",
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "status": 200,
+      "fields": [
+        {
+          "path": "expiresAt",
+          "match": "^\\d{13}$"
+        },
+        {
+          "path": "parent",
+          "match": "^[a-f0-9]{32}$"
+        }
+      ],
+      "changesState": true
+    },
+    {
+      "name": "reject unknown review fields",
+      "method": "POST",
+      "path": "/api/manage/combined-episodes/previews/{{pending}}/cancel",
+      "headers": {
+        "X-Lantern-Request": "1",
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "status": 400,
+      "json": {
+        "extra": true
+      }
+    },
+    {
+      "name": "cancel registration preview",
+      "method": "POST",
+      "path": "/api/manage/combined-episodes/previews/{{pending}}/cancel",
+      "headers": {
+        "X-Lantern-Request": "1",
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "status": 200,
+      "json": {},
+      "changesState": true
+    },
+    {
+      "name": "retry cancellation through conversion route",
+      "method": "POST",
+      "path": "/api/manage/combined-episodes/conversions/{{pending}}/cancel",
+      "headers": {
+        "X-Lantern-Request": "1",
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "status": 200,
+      "json": {},
+      "changesState": true
+    },
+    {
+      "name": "keep confirmed receipts",
+      "method": "POST",
+      "path": "/api/manage/combined-episodes/previews/{{confirmed}}/cancel",
+      "headers": {
+        "X-Lantern-Request": "1",
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "status": 200,
+      "json": {},
+      "changesState": true
+    },
+    {
+      "name": "keep other profiles’ pending reviews",
+      "method": "POST",
+      "path": "/api/manage/combined-episodes/conversions/{{foreign}}/cancel",
+      "headers": {
+        "X-Lantern-Request": "1",
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "status": 200,
+      "json": {},
+      "changesState": true
+    }
+  ]
+}

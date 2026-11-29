@@ -79,7 +79,8 @@ func (scanner *libraryScanner) routes(env nodeenv.Options) []api.Route {
 		Group: LibraryScanGroup, Method: http.MethodGet, Path: "library/status",
 		Withheld: withheld, NotReady: libraryScanNotReady, Handle: status.status,
 	}, fileBindingRoutes{media: env.Media}.route(withheld)}
-	return append(definitions, consolidationRoutes(withheld)...)
+	definitions = append(definitions, consolidationRoutes(withheld)...)
+	return append(definitions, combinedRoutes{media: env.Media}.browseRoutes(withheld)...)
 }
 
 func (s *libraryScanner) start(kernel *api.Kernel) string {
