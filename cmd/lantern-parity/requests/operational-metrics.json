@@ -68,6 +68,7 @@
       "path": "/api/manage/metrics",
       "method": "HEAD",
       "status": 405,
+      "compare": "bytes",
       "headers": {
         "Cookie": "lantern_device={{owner}}"
       }
