@@ -47,6 +47,9 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 	if err := chosen.Validate(all); err != nil {
 		return nil, nil, err
 	}
+	if slices.Contains(chosen.Groups, routes.VersionLabelsGroup) && !chosen.All && !slices.Contains(chosen.Groups, "household-management") {
+		return nil, nil, errors.New("version-labels requires household-management for their shared request limit")
+	}
 	if err := validateFileRecords(env, chosen); err != nil {
 		return nil, nil, err
 	}

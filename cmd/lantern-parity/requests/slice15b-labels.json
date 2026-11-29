@@ -1,0 +1,188 @@
+{
+  "headers": [
+    {
+      "name": "Content-Type"
+    },
+    {
+      "name": "Cache-Control"
+    },
+    {
+      "name": "X-Content-Type-Options"
+    }
+  ],
+  "rows": [
+    {
+      "table": "media_version_labels",
+      "orderBy": [
+        "file_id"
+      ],
+      "ignore": [
+        "updated_at"
+      ]
+    },
+    {
+      "table": "media_version_events",
+      "orderBy": [
+        "rowid"
+      ],
+      "ignore": [
+        "at",
+        "id"
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "name": "member cannot label",
+      "method": "POST",
+      "path": "/api/media-versions/film/labels/film-file",
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "label": "Label",
+        "edition": null,
+        "expectedRevision": 0
+      },
+      "status": 403,
+      "compare": "bytes"
+    },
+    {
+      "name": "cannot label another file",
+      "method": "POST",
+      "path": "/api/media-versions/film/labels/absent",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "label": "Label",
+        "edition": null,
+        "expectedRevision": 0
+      },
+      "status": 404,
+      "compare": "bytes"
+    },
+    {
+      "name": "rejects label control characters",
+      "method": "POST",
+      "path": "/api/media-versions/film/labels/film-file",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "label": "Label\n",
+        "edition": null,
+        "expectedRevision": 0
+      },
+      "status": 400,
+      "compare": "bytes"
+    },
+    {
+      "name": "writes label and note",
+      "method": "POST",
+      "path": "/api/media-versions/film/labels/film-file",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "label": " Archive ",
+        "edition": "extended",
+        "note": " Note ",
+        "expectedRevision": 0
+      },
+      "status": 200,
+      "fields": [
+        {
+          "path": "items.*.files.*.labelledAt"
+        },
+        {
+          "path": "items.*.files.*.history.*.at"
+        }
+      ]
+    },
+    {
+      "name": "identical label is a no-op",
+      "method": "POST",
+      "path": "/api/media-versions/film/labels/film-file",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "label": "Archive",
+        "edition": "extended",
+        "note": "Note",
+        "expectedRevision": 1
+      },
+      "status": 200,
+      "fields": [
+        {
+          "path": "items.*.files.*.labelledAt"
+        },
+        {
+          "path": "items.*.files.*.history.*.at"
+        }
+      ]
+    },
+    {
+      "name": "stale label fails",
+      "method": "POST",
+      "path": "/api/media-versions/film/labels/film-file",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "label": null,
+        "edition": null,
+        "expectedRevision": 0
+      },
+      "status": 409,
+      "compare": "bytes"
+    },
+    {
+      "name": "a note requires an edition or name",
+      "method": "POST",
+      "path": "/api/media-versions/film/labels/film-file",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "label": null,
+        "edition": null,
+        "note": "Note",
+        "expectedRevision": 1
+      },
+      "status": 400,
+      "compare": "bytes"
+    },
+    {
+      "name": "clearing records label history",
+      "method": "POST",
+      "path": "/api/media-versions/film/labels/film-file",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "label": null,
+        "edition": null,
+        "expectedRevision": 1
+      },
+      "status": 200,
+      "fields": [
+        {
+          "path": "items.*.files.*.labelledAt"
+        },
+        {
+          "path": "items.*.files.*.history.*.at"
+        }
+      ]
+    }
+  ]
+}
