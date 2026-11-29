@@ -198,15 +198,15 @@ export function saveSeriesSource(
   const group = input.group.toLowerCase(),
     indexer = input.kind === 'library' ? 0 : input.indexerId
   if (input.kind === 'prowlarr' && indexer < 1) fail(400, 'Choose a Prowlarr indexer ID.')
-  const previous = store.one(
-      'SELECT * FROM series_sources WHERE title_id=? AND kind=? AND indexer_id=? AND release_group=?',
-      title.id,
-      input.kind,
-      indexer,
-      group,
-    ),
-    sourceId = previous?.id ?? id()
   store.transaction(() => {
+    const previous = store.one(
+        'SELECT * FROM series_sources WHERE title_id=? AND kind=? AND indexer_id=? AND release_group=?',
+        title.id,
+        input.kind,
+        indexer,
+        group,
+      ),
+      sourceId = previous?.id ?? id()
     store.run(
       `INSERT INTO series_sources (id,title_id,kind,indexer_id,release_group,name,mode,evidence,revision,actor_id) VALUES (?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(title_id,kind,indexer_id,release_group) DO UPDATE SET name=excluded.name,mode=excluded.mode,evidence=excluded.evidence,revision=excluded.revision,actor_id=excluded.actor_id,updated_at=CURRENT_TIMESTAMP`,
@@ -240,35 +240,35 @@ export function saveEpisodeAlias(
     evidence: string
   },
 ) {
-  sourceRow(store, titleId, input.sourceId)
-  if (
-    input.episodeId &&
-    !store.one('SELECT id FROM episodes WHERE id=? AND title_id=?', input.episodeId, titleId)
-  )
-    fail(400, 'Choose an existing native episode of this series.')
-  if (
-    input.episodeId &&
-    store.one(
-      'SELECT source_id FROM episode_aliases WHERE source_id=? AND episode_id=? AND (season<>? OR number<>?)',
-      input.sourceId,
-      input.episodeId,
-      input.season,
-      input.number,
-    )
-  )
-    fail(
-      409,
-      'Another source coordinate already maps to this native episode. Combined or split episodes need segment review.',
-    )
-  const coordinate = input.episodeId
-    ? coordinateTargetConflict(store, input.sourceId, input.episodeId)
-    : null
-  if (coordinate)
-    fail(
-      409,
-      `${coordinate} of this source already maps to this native episode. Combined or split episodes need segment review.`,
-    )
   store.transaction(() => {
+    sourceRow(store, titleId, input.sourceId)
+    if (
+      input.episodeId &&
+      !store.one('SELECT id FROM episodes WHERE id=? AND title_id=?', input.episodeId, titleId)
+    )
+      fail(400, 'Choose an existing native episode of this series.')
+    if (
+      input.episodeId &&
+      store.one(
+        'SELECT source_id FROM episode_aliases WHERE source_id=? AND episode_id=? AND (season<>? OR number<>?)',
+        input.sourceId,
+        input.episodeId,
+        input.season,
+        input.number,
+      )
+    )
+      fail(
+        409,
+        'Another source coordinate already maps to this native episode. Combined or split episodes need segment review.',
+      )
+    const coordinate = input.episodeId
+      ? coordinateTargetConflict(store, input.sourceId, input.episodeId)
+      : null
+    if (coordinate)
+      fail(
+        409,
+        `${coordinate} of this source already maps to this native episode. Combined or split episodes need segment review.`,
+      )
     const previous = store.one(
       'SELECT * FROM episode_aliases WHERE source_id=? AND season=? AND number=?',
       input.sourceId,
@@ -302,8 +302,8 @@ export function saveSourceSeason(
   actorId: string,
   input: { sourceId: string; season: number; episodeCount: number; evidence: string },
 ) {
-  sourceRow(store, titleId, input.sourceId)
   store.transaction(() => {
+    sourceRow(store, titleId, input.sourceId)
     const previous = store.one(
       'SELECT * FROM series_source_seasons WHERE source_id=? AND season=?',
       input.sourceId,

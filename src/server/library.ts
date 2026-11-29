@@ -195,6 +195,7 @@ type Discovered = {
   } | null
   /** Bound by a reviewed absolute/date alias to this existing episode; rechecked at commit. */
   coordinate?: { titleId: string; episodeId: string; filename: string }
+  numberingFilename?: string
 }
 
 /**
@@ -722,7 +723,9 @@ async function scanOne(
               : 'Local catalogue numbering from filename; provider linking remains a separate explicit review.',
           }
         : null
-    if (!reviewed && !coordinate && episode && !knownFile?.episode_id) {
+    const numberingFilename =
+      !reviewed && !coordinate && episode && !knownFile?.episode_id ? filename : undefined
+    if (numberingFilename !== undefined && episode) {
       const source = findSeriesSource(store, titleId, 'library', 0, filename),
         provider = store.one('SELECT title_id FROM title_metadata WHERE title_id=?', titleId)
       if (source || provider) {
@@ -762,6 +765,7 @@ async function scanOne(
       episodeId,
       subtitles,
       numbering,
+      numberingFilename,
       duration: info.duration,
       resolution: info.resolution,
       identity,
@@ -861,10 +865,14 @@ async function scanOne(
         item.coordinate && numbers?.kind === 'coordinate'
           ? matchLibraryCoordinate(store, item.coordinate.filename, numbers)
           : null
+      const selected =
+        item.numberingFilename !== undefined
+          ? findSeriesSource(store, item.titleId, 'library', 0, item.numberingFilename)
+          : null
       const changed =
-        (sourceId &&
-          store.one('SELECT revision FROM series_sources WHERE id=?', sourceId)?.revision !==
-            item.numbering!.revision) ||
+        (item.numberingFilename !== undefined &&
+          ((selected?.id ?? null) !== (sourceId ?? null) ||
+            (selected?.revision ?? null) !== (item.numbering?.revision ?? null))) ||
         (item.coordinate &&
           (!currentCoordinate ||
             currentCoordinate.source.id !== sourceId ||

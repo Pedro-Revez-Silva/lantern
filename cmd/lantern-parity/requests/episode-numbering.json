@@ -1,0 +1,330 @@
+{
+  "headers": [
+    {
+      "name": "Content-Type"
+    },
+    {
+      "name": "Content-Length"
+    },
+    {
+      "name": "Cache-Control"
+    },
+    {
+      "name": "X-Content-Type-Options"
+    },
+    {
+      "name": "Access-Control-Allow-Origin"
+    },
+    {
+      "name": "Access-Control-Allow-Methods"
+    },
+    {
+      "name": "Access-Control-Allow-Headers"
+    },
+    {
+      "name": "Access-Control-Max-Age"
+    }
+  ],
+  "rows": [
+    {
+      "table": "episode_coordinate_previews",
+      "orderBy": [
+        "title_id"
+      ],
+      "ignore": [
+        "id",
+        "digest",
+        "created_at",
+        "expires_at"
+      ]
+    },
+    {
+      "table": "episode_coordinate_aliases",
+      "orderBy": [
+        "source_id",
+        "scheme",
+        "coordinate"
+      ]
+    },
+    {
+      "table": "episode_coordinate_changes",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "series_sources",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "episode_aliases",
+      "orderBy": [
+        "source_id",
+        "season",
+        "number"
+      ]
+    },
+    {
+      "table": "files",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "background_jobs",
+      "orderBy": [
+        "id"
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "name": "matching context before a review",
+      "method": "GET",
+      "path": "/api/series/numbering-show/matching",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "compare": "bytes"
+    },
+    {
+      "name": "matching context for a movie",
+      "method": "GET",
+      "path": "/api/series/numbering-movie/matching",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 400,
+      "compare": "bytes"
+    },
+    {
+      "name": "matching context for missing title",
+      "method": "GET",
+      "path": "/api/series/missing/matching",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 404,
+      "compare": "bytes"
+    },
+    {
+      "name": "matching context denied to a member",
+      "method": "GET",
+      "path": "/api/series/numbering-show/matching",
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 403,
+      "compare": "bytes"
+    },
+    {
+      "name": "check first episode coordinate",
+      "method": "POST",
+      "path": "/api/series/numbering-show/matching/coordinates/previews/",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 201,
+      "json": {
+        "sourceId": "numbering-source",
+        "sourceRevision": "10000000000000000000000000000000",
+        "kind": "absolute",
+        "value": " 0013 ",
+        "episodeId": "numbering-episode",
+        "evidence": "  Checked broadcast numbering  "
+      },
+      "fields": [
+        {
+          "path": "id",
+          "match": "^[a-f0-9]{32}$"
+        },
+        {
+          "path": "digest",
+          "match": "^[a-f0-9]{64}$"
+        },
+        {
+          "path": "createdAt"
+        },
+        {
+          "path": "expiresAt"
+        }
+      ]
+    },
+    {
+      "name": "wrong source revision",
+      "method": "POST",
+      "path": "/api/series/numbering-show/matching/coordinates/previews",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 409,
+      "json": {
+        "sourceId": "numbering-source",
+        "sourceRevision": "00000000000000000000000000000000",
+        "kind": "absolute",
+        "value": " 0013 ",
+        "episodeId": "numbering-episode",
+        "evidence": "  Checked broadcast numbering  "
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "invalid leap year",
+      "method": "POST",
+      "path": "/api/series/numbering-show/matching/coordinates/previews",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 400,
+      "json": {
+        "sourceId": "numbering-source",
+        "sourceRevision": "10000000000000000000000000000000",
+        "kind": "date",
+        "value": "1900-02-29",
+        "episodeId": "numbering-episode",
+        "evidence": "  Checked broadcast numbering  "
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "absent target episode",
+      "method": "POST",
+      "path": "/api/series/numbering-show/matching/coordinates/previews",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 400,
+      "json": {
+        "sourceId": "numbering-source",
+        "sourceRevision": "10000000000000000000000000000000",
+        "kind": "absolute",
+        "value": " 0013 ",
+        "episodeId": "other-episode",
+        "evidence": "  Checked broadcast numbering  "
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "malformed preview id before invalid JSON",
+      "method": "POST",
+      "path": "/api/series/numbering-show/matching/coordinates/previews/incorrect/confirm",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 404,
+      "body": "{",
+      "compare": "bytes"
+    },
+    {
+      "name": "absent valid preview id",
+      "method": "POST",
+      "path": "/api/series/numbering-show/matching/coordinates/previews/ffffffffffffffffffffffffffffffff/confirm",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 404,
+      "json": {
+        "digest": "0000000000000000000000000000000000000000000000000000000000000000",
+        "acknowledge": true
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "unknown numbering endpoint",
+      "method": "POST",
+      "path": "/api/series/numbering-show/matching/coordinates/previews/extra",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 404,
+      "json": {},
+      "compare": "bytes"
+    },
+    {
+      "name": "unknown numbering endpoint with HEAD",
+      "method": "HEAD",
+      "path": "/api/series/numbering-show/matching/coordinates/previews/extra",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 404,
+      "compare": "bytes"
+    },
+    {
+      "name": "coordinate preflight",
+      "method": "OPTIONS",
+      "path": "/api/series/numbering-show/matching/coordinates/previews",
+      "headers": {},
+      "status": 204,
+      "compare": "bytes"
+    },
+    {
+      "name": "series source rejects zero for Prowlarr",
+      "method": "POST",
+      "path": "/api/series/numbering-show/matching/sources",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 400,
+      "json": {
+        "kind": "prowlarr",
+        "indexerId": 0,
+        "name": "Source",
+        "mode": "aliases",
+        "evidence": "Recorded evidence"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "alias source is absent",
+      "method": "POST",
+      "path": "/api/series/numbering-show/matching/aliases",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 404,
+      "json": {
+        "sourceId": "nobody",
+        "season": 1,
+        "number": 2,
+        "episodeId": null,
+        "evidence": "Recorded evidence"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "season count exceeds limit",
+      "method": "POST",
+      "path": "/api/series/numbering-show/matching/seasons",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 400,
+      "json": {
+        "sourceId": "numbering-source",
+        "season": 1,
+        "episodeCount": 501,
+        "evidence": "Recorded evidence"
+      },
+      "compare": "bytes"
+    }
+  ]
+}

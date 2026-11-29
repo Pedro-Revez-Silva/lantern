@@ -48,6 +48,17 @@ func (s *Scope) RequireAdministrator() (Account, error) {
 	return account, nil
 }
 
+func (s *Scope) RequireAcquisitionAdministrator() error {
+	account, err := s.RequireAdministrator()
+	if err != nil {
+		return err
+	}
+	if account.Key() == DemoHousehold && !s.kernel.allowDemoAcquisition {
+		return Fail(403, "Demo profiles cannot access configured acquisition services. Use a native administrator account.")
+	}
+	return nil
+}
+
 func (s *Scope) RequireNonDemoAdministrator() (Account, error) {
 	account, err := s.RequireAdministrator()
 	if err != nil {

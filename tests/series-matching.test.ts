@@ -655,3 +655,129 @@ test('automatic import cannot validate a concat wrapper that follows media outsi
   assert.equal(queue(f.store).state, 'review')
   assert.equal(f.store.one('SELECT COUNT(*) n FROM files')!.n, 0)
 })
+
+test('numbering rule edits re-read earlier rules and alias targets after acquiring the writer lock', async (t) => {
+  const f = await setup(t, true)
+  const other = new Store(join(f.root, 'native.sqlite'), f.store.options)
+  t.after(() => other.close())
+  const source = rule(f, 'native', 'library')
+  const transaction = f.store.transaction.bind(f.store)
+  const title = titleRow(f.store, f.pedro, 'film-club')
+  const sourceInput = {
+    kind: 'library',
+    indexerId: 0,
+    group: '',
+    name: 'Updated library rule',
+    mode: 'aliases',
+    evidence: 'Observed numbering rules.',
+  } as const
+  f.store.transaction = (write) => {
+    other.run(
+      "UPDATE series_sources SET evidence='Committed by another writer' WHERE id=?",
+      source.id,
+    )
+    return transaction(write)
+  }
+  const updated = saveSeriesSource(f.store, title, f.pedro.id, sourceInput)
+  assert.equal(
+    JSON.parse(updated.audit[0].details).previous.evidence,
+    'Committed by another writer',
+  )
+  f.store.transaction = (write) => {
+    other.run(
+      'INSERT INTO episode_aliases VALUES (?,?,?,?,?)',
+      source.id,
+      2,
+      3,
+      'film-club-1',
+      'Committed under another coordinate',
+    )
+    return transaction(write)
+  }
+  assert.throws(
+    () =>
+      saveEpisodeAlias(f.store, title.id, f.pedro.id, {
+        sourceId: source.id,
+        season: 2,
+        number: 4,
+        episodeId: 'film-club-1',
+        evidence: 'Observed source numbering.',
+      }),
+    /Another source coordinate already maps to this native episode/,
+  )
+  assert.equal(
+    f.store.one('SELECT COUNT(*) n FROM episode_aliases WHERE source_id=?', source.id)?.n,
+    1,
+  )
+  f.store.transaction = (write) => {
+    const replace = other.transaction.bind(other)
+    replace(() => {
+      other.run('DELETE FROM episode_aliases WHERE source_id=?', source.id)
+      other.run('DELETE FROM series_matching_audit WHERE source_id=?', source.id)
+      other.run('DELETE FROM series_sources WHERE id=?', source.id)
+    })
+    return transaction(write)
+  }
+  assert.throws(
+    () =>
+      saveSourceSeason(f.store, title.id, f.pedro.id, {
+        sourceId: source.id,
+        season: 2,
+        episodeCount: 12,
+        evidence: 'Observed source numbering.',
+      }),
+    /This series source is unavailable/,
+  )
+})
+
+test('new season and episode classifications recheck the winning library source before committing', async (t) => {
+  for (const existingRule of [false, true]) {
+    await t.test(
+      existingRule ? 'a group rule replaces a generic rule' : 'the first rule is added',
+      async (t) => {
+        const f = await setup(t, true)
+        const secondWriter = new Store(join(f.root, 'native.sqlite'), f.store.options)
+        t.after(() => secondWriter.close())
+        const root = join(f.root, 'library')
+        await mkdir(root)
+        f.store.options.mediaRoot = root
+        f.store.options.downloadRoot = join(f.root, 'downloads')
+        await mkdir(f.store.options.downloadRoot, { recursive: true })
+        episode(f, 'numbering-fence-episode', 6, 13)
+        if (existingRule) rule(f, 'native', 'library')
+        await video(root, 'eng', 'Blender Film Club S06E13-GROUP.mp4')
+        const all = f.store.all.bind(f.store)
+        let changed = false
+        f.store.all = ((sql: string, ...values: never[]) => {
+          const rows = all(sql, ...values)
+          if (
+            !changed &&
+            sql.startsWith('SELECT * FROM series_sources WHERE title_id=? AND kind=?')
+          ) {
+            changed = true
+            secondWriter.run(
+              'INSERT INTO series_sources (id,title_id,kind,release_group,name,mode,evidence,revision,actor_id) VALUES (?,?,?,?,?,?,?,?,?)',
+              'new-group-rule',
+              'film-club',
+              'library',
+              'group',
+              'New rule',
+              'review',
+              'Review needed for this group.',
+              'new-revision',
+              f.pedro.id,
+            )
+          }
+          return rows
+        }) as typeof f.store.all
+        await assert.rejects(
+          scanLibrary(f.store),
+          /Episode numbering for a series .* changed during the scan/,
+        )
+        assert.equal(changed, true)
+        assert.equal(f.store.one('SELECT COUNT(*) n FROM files')?.n, 0)
+        assert.equal(f.store.one('SELECT COUNT(*) n FROM file_episode_sources')?.n, 0)
+      },
+    )
+  }
+})
