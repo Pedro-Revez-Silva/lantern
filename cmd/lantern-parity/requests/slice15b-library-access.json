@@ -1,0 +1,232 @@
+{
+  "headers": [
+    {
+      "name": "Content-Type"
+    },
+    {
+      "name": "Cache-Control"
+    },
+    {
+      "name": "X-Content-Type-Options"
+    }
+  ],
+  "rows": [
+    {
+      "table": "library_access_scopes",
+      "orderBy": [
+        "subject",
+        "subject_id"
+      ],
+      "ignore": [
+        "updated_at"
+      ]
+    },
+    {
+      "table": "library_access_events",
+      "orderBy": [
+        "rowid"
+      ],
+      "ignore": [
+        "at",
+        "id"
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "name": "initial policy",
+      "method": "GET",
+      "path": "/api/manage/library-access",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "restricted profile sees film before library change",
+      "method": "GET",
+      "path": "/api/titles/film",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "initial restricted catalogue",
+      "method": "GET",
+      "path": "/api/catalogue/page",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "administrator account cannot be restricted",
+      "method": "POST",
+      "path": "/api/manage/library-access",
+      "status": 409,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "subject": "account",
+        "subjectId": "owner",
+        "libraries": [],
+        "revision": 0
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "rejects an unknown library",
+      "method": "POST",
+      "path": "/api/manage/library-access",
+      "status": 400,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "subject": "account",
+        "subjectId": "member",
+        "libraries": [
+          "not-a-library"
+        ],
+        "revision": 0
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "restrict account to zero libraries",
+      "method": "POST",
+      "path": "/api/manage/library-access",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "subject": "account",
+        "subjectId": "member",
+        "libraries": [],
+        "revision": 0
+      },
+      "fields": [
+        {
+          "path": "scopes.*.updatedAt"
+        }
+      ]
+    },
+    {
+      "name": "film disappears from restricted catalogue",
+      "method": "GET",
+      "path": "/api/titles/film",
+      "status": 404,
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "restricted catalogue after limit",
+      "method": "GET",
+      "path": "/api/catalogue/page",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "stale clearing fails",
+      "method": "POST",
+      "path": "/api/manage/library-access",
+      "status": 409,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "subject": "account",
+        "subjectId": "member",
+        "libraries": null,
+        "revision": 0
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "clears restriction",
+      "method": "POST",
+      "path": "/api/manage/library-access",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "subject": "account",
+        "subjectId": "member",
+        "libraries": null,
+        "revision": 1
+      },
+      "fields": [
+        {
+          "path": "scopes.*.updatedAt"
+        }
+      ]
+    },
+    {
+      "name": "film returns for restricted profile",
+      "method": "GET",
+      "path": "/api/titles/film",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "restricted catalogue after clearing",
+      "method": "GET",
+      "path": "/api/catalogue/page",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "profile cannot read policy",
+      "method": "GET",
+      "path": "/api/manage/library-access",
+      "status": 403,
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "unsupported patch",
+      "method": "PATCH",
+      "path": "/api/manage/library-access",
+      "status": 405,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {},
+      "compare": "bytes"
+    }
+  ]
+}

@@ -117,7 +117,7 @@ func newFixtureWithClock(t *testing.T, env nodeenv.Options, clock func() time.Ti
 	})
 	f.kernel = kernel
 	t.Cleanup(kernel.Close)
-	router, disabled, err := api.NewRouter(t.Context(), kernel, All(env), api.Selection{All: true, Groups: []string{"vod", numberingGroup, requestReviewGroup, legacyProgressGroup}})
+	router, disabled, err := api.NewRouter(t.Context(), kernel, All(env), api.Selection{All: true, Groups: []string{"vod", numberingGroup, requestReviewGroup, legacyProgressGroup, libraryAccessGroup}})
 	disabled = slices.DeleteFunc(disabled, func(group api.Disabled) bool { return group.NotReady != "" })
 	if err != nil || len(disabled) != 0 {
 		t.Fatal(err, disabled)
