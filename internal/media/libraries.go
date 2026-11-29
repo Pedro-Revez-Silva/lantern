@@ -269,6 +269,22 @@ func (o Options) protectedRoots(fs walker) []protectedRoot {
 	return roots
 }
 
+func (o Options) SeparateFromMedia(path string) bool {
+	fs := system{}
+	physical := physicalOf(path, fs)
+	roots := append(o.quarantinePaths(), parseDescriptors(o.Libraries).paths...)
+	roots = append(roots, o.MediaRoot, o.DownloadRoot)
+	if o.Demo {
+		roots = append(roots, ".data/demo-media")
+	}
+	for _, root := range roots {
+		if root != "" && (overlaps(root, path) || overlaps(physicalOf(root, fs), physical)) {
+			return false
+		}
+	}
+	return true
+}
+
 func (o Options) quarantinePaths() []string {
 	value, err := jsjson.Parse(o.Libraries)
 	if o.Libraries == "" || err != nil {

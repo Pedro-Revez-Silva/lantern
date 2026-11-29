@@ -43,6 +43,10 @@ export function lockNodeFileRecords(database: string): () => void {
   return lockNodeDatabaseOwner(database, '.file-records-lock', 'file record')
 }
 
+export function lockNodeSubtitleOwner(database: string): () => void {
+  return lockNodeDatabaseOwner(database, '.subtitle-owner-lock', 'subtitle request')
+}
+
 export function lockNodeDatabaseOwner(database: string, suffix: string, work: string): () => void {
   if (database === ':memory:') return () => {}
   const path = resolve(database)

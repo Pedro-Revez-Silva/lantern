@@ -75,7 +75,12 @@ import { routeArr } from './arr-http.ts'
 import { routeSubtitleEvidence, subtitleEvidenceOptionsFromEnv } from './subtitle-evidence.ts'
 // subtitle-owner island import (docs/subtitle-owner.md)
 import { routeSubtitleOwner } from './subtitle-owner-http.ts'
-import { subtitleOwnerOptionsFromEnv } from './subtitle-owner.ts'
+import { ensureSubtitleOwnerSchema, subtitleOwnerOptionsFromEnv } from './subtitle-owner.ts'
+import {
+  protectSubtitleRequests,
+  requireNodeSubtitleRequests,
+  subtitleRequestOwner,
+} from './subtitle-request-owner.ts'
 import {
   notificationWebhookOptionsFromEnv,
   routeNotificationDelivery,
@@ -145,6 +150,7 @@ import {
   checkNodeFileRecordRoute,
   fileRecordOwner,
   lockNodeFileRecords,
+  lockNodeSubtitleOwner,
   protectFileRecords,
 } from './file-record-owner.ts'
 import { ensureFileBindingSchema } from './file-bindings.ts'
@@ -677,6 +683,7 @@ async function handleApiRequest(
     // BEGIN subtitle-owner island (src/server/subtitle-owner-http.ts). Off by default;
     // native administrators only. Reviewed exact-file owner requests; never a path.
     if (path === 'manage/subtitle-owner' || path.startsWith('manage/subtitle-owner/')) {
+      requireNodeSubtitleRequests(store)
       rateLimit(
         `subtitle-owner:${method === 'GET' ? 'read' : 'write'}:${device}`,
         method === 'GET' ? 120 : 20,
@@ -2367,6 +2374,7 @@ export function getStore() {
       const demo = process.env.LANTERN_DEMO !== 'false'
       const fileOwner = fileRecordOwner(process.env)
       const tunerOwner = tvOwnership(process.env)
+      const subtitleOwner = subtitleRequestOwner(process.env)
       const database = process.env.LANTERN_DB || resolve('.data/lantern.sqlite')
       const options: StoreOptions = {
         demo,
@@ -2374,6 +2382,7 @@ export function getStore() {
         tvTunerOwner: tunerOwner.tuner,
         nativeTVGuide: tunerOwner.guide,
         nativeDVRCapture: tunerOwner.capture,
+        subtitleRequestOwner: subtitleOwner,
         mediaRoot: process.env.LANTERN_MEDIA_ROOT,
         libraries: process.env.LANTERN_LIBRARIES,
         libraryScanMaxFiles: process.env.LANTERN_SCAN_MAX_FILES,
@@ -2448,9 +2457,11 @@ export function getStore() {
       let tvLocks: ReturnType<typeof configureTVTunerOwner> = {}
       let unlock: (() => void) | undefined
       let unlockJobs: (() => void) | undefined
+      let unlockSubtitle: (() => void) | undefined
       try {
         tvLocks = configureTVTunerOwner(database, tunerOwner)
         if (fileOwner === 'node') unlock = lockNodeFileRecords(database)
+        if (subtitleOwner === 'node') unlockSubtitle = lockNodeSubtitleOwner(database)
         unlockJobs = lockNodeBackgroundWork(database)
         store = new Store(database, {
           ...options,
@@ -2470,6 +2481,7 @@ export function getStore() {
       } catch (error) {
         store?.close()
         unlockJobs?.()
+        unlockSubtitle?.()
         unlock?.()
         tvLocks.guide?.close()
         tvLocks.tuner?.close()
@@ -2477,6 +2489,7 @@ export function getStore() {
       }
       if (unlockJobs) process.once('exit', unlockJobs)
       if (unlock) store.disposers.add(unlock)
+      if (unlockSubtitle) store.disposers.add(unlockSubtitle)
       if (demo) {
         await seedDemo(store)
         registerDemoFiles(store)
@@ -2487,6 +2500,8 @@ export function getStore() {
       provisionCombinedConversionSchema(store)
       provisionCombinedDownloadsSchema(store)
       ensureTorrentIdentitySchema(store)
+      ensureSubtitleOwnerSchema(store)
+      protectSubtitleRequests(store)
       ensureDownloaderBindingSchema(store)
       ensureHistoryImportSchema(store)
       ensureAcquisitionUpgradeSchema(store)

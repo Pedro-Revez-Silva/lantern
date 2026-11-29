@@ -49,6 +49,18 @@ func validateFileRecords(env nodeenv.Options, chosen api.Selection) error {
 	return nil
 }
 
+func validateSubtitleOwner(env nodeenv.Options, chosen api.Selection) error {
+	switch env.SubtitleOwner.Owner {
+	case "", "node", "lanternd":
+	default:
+		return fmt.Errorf("%s must be node or lanternd", nodeenv.SubtitleRequestOwnerVariable)
+	}
+	if slices.Contains(chosen.Groups, routes.SubtitleOwnerGroup) != (env.SubtitleOwner.Owner == "lanternd") {
+		return fmt.Errorf("%s and %s=lanternd must be selected together", routes.SubtitleOwnerGroup, nodeenv.SubtitleRequestOwnerVariable)
+	}
+	return nil
+}
+
 func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (frontdoor.Native, func(), error) {
 	return startNativeRoutes(ctx, cfg, logger, (*routes.Services).PrepareBackground)
 }
@@ -71,6 +83,10 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 	if err := validateFileRecords(env, chosen); err != nil {
 		return nil, nil, err
 	}
+	if err := validateSubtitleOwner(env, chosen); err != nil {
+		return nil, nil, err
+	}
+	subtitleHere := env.SubtitleOwner.Owner == "lanternd"
 	tv, err := tvOwnership(env, chosen)
 	if err != nil {
 		return nil, nil, err
@@ -92,7 +108,7 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 		if env.LanterndOwnsFileRecords() {
 			return nil, nil, fmt.Errorf("file records cannot move to lanternd: %w", err)
 		}
-		if tvHere || backgroundHere {
+		if tvHere || backgroundHere || subtitleHere {
 			return nil, nil, err
 		}
 		logger.Warn("native routes are off: the database cannot be opened, so unclaimed requests are proxied to Node", "database", cfg.Database, "error", err)
@@ -107,7 +123,7 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 		Hashes:        api.HashLimits{Concurrent: cfg.Hashes, Queue: api.DefaultHashLimits.Queue, Wait: api.DefaultHashLimits.Wait},
 	})
 	var owner, guideWriter *livetv.OwnerLock
-	var releaseFileRecords, releaseBackground func()
+	var releaseFileRecords, releaseBackground, releaseSubtitleOwner func()
 	closeRoutes := sync.OnceFunc(func() {
 		kernel.Close()
 		if guideWriter != nil {
@@ -122,6 +138,9 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 		}
 		if releaseBackground != nil {
 			releaseBackground()
+		}
+		if releaseSubtitleOwner != nil {
+			releaseSubtitleOwner()
 		}
 	})
 	started := false
@@ -162,6 +181,12 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 			return nil, nil, err
 		}
 	}
+	if subtitleHere {
+		releaseSubtitleOwner, err = store.LockSubtitleOwner(ctx, db.Path())
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 	if !backgroundHere {
 		if err := rejectUnownedBackgroundJobs(ctx, kernel, env.LanterndOwnsFileRecords(), tv.guide); err != nil {
 			return nil, nil, err
@@ -189,7 +214,7 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 		if env.LanterndOwnsFileRecords() {
 			return nil, nil, fmt.Errorf("file records cannot move to lanternd: %w", err)
 		}
-		if tvHere || backgroundHere {
+		if tvHere || backgroundHere || subtitleHere {
 			return nil, nil, err
 		}
 		logger.Warn("native routes are off: the schema cannot be checked, so unclaimed requests are proxied to Node", "database", db.Path(), "error", err)
@@ -209,10 +234,12 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 	if slices.Contains(chosen.Groups, routes.CombinedReviewGroup) {
 		for _, group := range []string{"vod", "jellyfin", routes.CombinedReviewGroup} {
 			if !slices.Contains(router.Enabled(), group) {
-				closeRoutes()
 				return nil, nil, fmt.Errorf("%s cannot start because %s is unavailable", routes.CombinedReviewGroup, group)
 			}
 		}
+	}
+	if subtitleHere && !slices.Contains(router.Enabled(), routes.SubtitleOwnerGroup) {
+		return nil, nil, errors.New("subtitle owner schema is unavailable")
 	}
 	if tv.guide && !slices.Contains(router.Enabled(), routes.TVRefreshGroup) {
 		return nil, nil, errors.New("tv-dvr schema is unavailable")

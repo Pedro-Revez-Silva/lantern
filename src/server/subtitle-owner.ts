@@ -153,12 +153,7 @@ function setup(store: Store): Setup | null | 'invalid' {
 
 // ------------------------------------------------------------------- schema
 
-const ready = new WeakSet<Store>()
-export function ensureSubtitleOwnerSchema(store: Store) {
-  if (ready.has(store)) return
-  if (store.db.isTransaction)
-    fail(503, 'Subtitle owner requests must be initialized before this transaction.')
-  store.db.exec(`
+const SUBTITLE_OWNER_SCHEMA = `
     CREATE TABLE IF NOT EXISTS subtitle_owner_policy (
       id INTEGER PRIMARY KEY CHECK(id=1), state TEXT NOT NULL CHECK(state IN ('off','on')),
       revision INTEGER NOT NULL, owner_revision TEXT, reason TEXT,
@@ -189,7 +184,14 @@ export function ensureSubtitleOwnerSchema(store: Store) {
     );
     CREATE TRIGGER IF NOT EXISTS subtitle_owner_events_immutable BEFORE UPDATE ON subtitle_owner_events
       BEGIN SELECT RAISE(ABORT, 'subtitle owner events are immutable'); END;
-  `)
+  `
+
+const ready = new WeakSet<Store>()
+export function ensureSubtitleOwnerSchema(store: Store) {
+  if (ready.has(store)) return
+  if (store.db.isTransaction)
+    fail(503, 'Subtitle owner requests must be initialized before this transaction.')
+  store.db.exec(SUBTITLE_OWNER_SCHEMA)
   ready.add(store)
 }
 

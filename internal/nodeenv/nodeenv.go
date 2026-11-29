@@ -12,6 +12,7 @@ import (
 )
 
 const FileRecordOwnerVariable = "LANTERN_FILE_RECORD_OWNER"
+const SubtitleRequestOwnerVariable = "LANTERN_SUBTITLE_REQUEST_OWNER"
 
 func (o Options) LanterndOwnsFileRecords() bool { return o.FileRecordOwner == "lanternd" }
 
@@ -36,6 +37,11 @@ type Options struct {
 	Playback             Playback
 	CompletedDownloader  CompletedDownloader
 	SubtitleEvidence     SubtitleEvidence
+	SubtitleOwner        SubtitleOwner
+}
+
+type SubtitleOwner struct {
+	Owner, Command, Config, State, PathMap, Environment string
 }
 
 type SubtitleEvidence struct {
@@ -97,6 +103,12 @@ func Load(lookup func(string) (string, bool)) Options {
 	enabled, compat := lookup("LANTERN_JELLYFIN_COMPAT")
 	quick, quickDefined := lookup("LANTERN_JELLYFIN_COMPAT_QUICK_CONNECT")
 	return Options{
+		SubtitleOwner: SubtitleOwner{
+			Owner:   text(SubtitleRequestOwnerVariable),
+			Command: text("LANTERN_SUBTITLE_OWNER_COMMAND"), Config: text("LANTERN_SUBTITLE_OWNER_CONFIG"),
+			State: text("LANTERN_SUBTITLE_OWNER_STATE"), PathMap: text("LANTERN_SUBTITLE_OWNER_PATH_MAP"),
+			Environment: text("LANTERN_SUBTITLE_OWNER_ENV"),
+		},
 		SubtitleEvidence: SubtitleEvidence{Catalogue: text("LANTERN_SUBTITLER_CATALOGUE"), PathMap: text("LANTERN_SUBTITLER_PATH_MAP")},
 		CompletedDownloader: CompletedDownloader{
 			Kind:  text("LANTERN_DOWNLOADER"),

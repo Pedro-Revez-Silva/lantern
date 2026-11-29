@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
+	"math/big"
 	"os"
 	"regexp"
 	"strconv"
@@ -34,8 +35,10 @@ func descriptorIdentity(file *os.File) (Identity, bool) {
 }
 
 func statIdentity(stat syscall.Stat_t) (Identity, bool) {
+	mtime := new(big.Int).Mul(big.NewInt(stat.Mtim.Sec), big.NewInt(1_000_000_000))
+	mtime.Add(mtime, big.NewInt(stat.Mtim.Nsec))
 	return Identity{strconv.FormatUint(stat.Dev, 10), strconv.FormatUint(stat.Ino, 10), strconv.FormatInt(stat.Size, 10),
-		strconv.FormatInt(stat.Mtim.Nano(), 10)}, stat.Mode&syscall.S_IFMT == syscall.S_IFREG
+		mtime.String()}, stat.Mode&syscall.S_IFMT == syscall.S_IFREG
 }
 
 var decimal = regexp.MustCompile(`^[0-9]{1,20}$`)

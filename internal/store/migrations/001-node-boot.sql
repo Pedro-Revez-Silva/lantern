@@ -909,3 +909,34 @@ CREATE TABLE IF NOT EXISTS job_event_retention (
   CREATE INDEX IF NOT EXISTS background_events_retention ON background_events(job_id,at,id);
 
 INSERT INTO settings (key,value) VALUES ('notification_delivery_runtime','off');
+
+CREATE TABLE IF NOT EXISTS subtitle_owner_policy (
+      id INTEGER PRIMARY KEY CHECK(id=1), state TEXT NOT NULL CHECK(state IN ('off','on')),
+      revision INTEGER NOT NULL, owner_revision TEXT, reason TEXT,
+      profile_id TEXT, account_id TEXT, updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS subtitle_owner_policy_events (
+      id TEXT PRIMARY KEY, revision INTEGER NOT NULL, action TEXT NOT NULL, state TEXT NOT NULL,
+      owner_revision TEXT, profile_id TEXT, account_id TEXT, reason TEXT, at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS subtitle_owner_requests (
+      id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, account_id TEXT NOT NULL,
+      title_id TEXT NOT NULL, episode_id TEXT, file_id TEXT NOT NULL, caption_id TEXT,
+      action TEXT NOT NULL, language TEXT NOT NULL, reason TEXT NOT NULL, methods TEXT NOT NULL,
+      paid_allowed INTEGER NOT NULL, ceiling_microusd TEXT NOT NULL,
+      input_digest TEXT NOT NULL, owner_request TEXT NOT NULL, owner_digest TEXT,
+      binding TEXT NOT NULL, review TEXT, digest TEXT,
+      state TEXT NOT NULL CHECK(state IN ('previewing','reviewed','running','completed','failed','refused','cancelled','interrupted','unknown','expired')),
+      outcome TEXT, receipt TEXT, held INTEGER NOT NULL DEFAULT 0,
+      claim_id TEXT, claim_owner TEXT,
+      created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, confirmed_at INTEGER,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS subtitle_owner_requests_file ON subtitle_owner_requests(file_id, created_at);
+    CREATE INDEX IF NOT EXISTS subtitle_owner_requests_state ON subtitle_owner_requests(state);
+    CREATE TABLE IF NOT EXISTS subtitle_owner_events (
+      id TEXT PRIMARY KEY, request_id TEXT NOT NULL, at INTEGER NOT NULL, kind TEXT NOT NULL,
+      state TEXT NOT NULL, profile_id TEXT, detail TEXT NOT NULL
+    );
+    CREATE TRIGGER IF NOT EXISTS subtitle_owner_events_immutable BEFORE UPDATE ON subtitle_owner_events
+      BEGIN SELECT RAISE(ABORT, 'subtitle owner events are immutable'); END;

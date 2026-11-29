@@ -131,7 +131,7 @@ func (k *Kernel) AcquireIOClaim(ctx context.Context, kind string, resources []Cl
 }
 
 func (k *Kernel) acquireUnscopedClaim(ctx context.Context, kind string, resources []ClaimResource, releaseOnClose bool) (*Claim, error) {
-	return k.acquireClaim(ctx, kind, resources, releaseOnClose, func(work func(*Writing) error) error {
+	return k.acquireClaim(ctx, kind, resources, releaseOnClose, nil, func(work func(*Writing) error) error {
 		return k.store.WriteEphemeral(ctx, func(tx *store.Tx) error {
 			return work(&Writing{Scope: Scope{ctx: ctx, q: tx, kernel: k}, tx: tx})
 		})
@@ -139,7 +139,7 @@ func (k *Kernel) acquireUnscopedClaim(ctx context.Context, kind string, resource
 }
 
 func (r *Request) AcquireClaim(ctx context.Context, kind string, resources []ClaimResource, check func(*Scope) error) (*Claim, error) {
-	return r.kernel.acquireClaim(ctx, kind, resources, false, func(work func(*Writing) error) error {
+	return r.kernel.acquireClaim(ctx, kind, resources, false, nil, func(work func(*Writing) error) error {
 		return r.writeContext(ctx, r.kernel.store.WriteEphemeral, func(w *Writing) error {
 			if err := check(&w.Scope); err != nil {
 				return err
@@ -149,7 +149,22 @@ func (r *Request) AcquireClaim(ctx context.Context, kind string, resources []Cla
 	})
 }
 
-func (k *Kernel) acquireClaim(ctx context.Context, kind string, resources []ClaimResource, releaseOnClose bool, write func(func(*Writing) error) error) (*Claim, error) {
+type ClaimReference struct {
+	ID, Owner string
+}
+
+func (r *Request) AcquireRecordedClaim(ctx context.Context, kind string, resources []ClaimResource, check func(*Scope) error, record func(*Writing, ClaimReference) error) (*Claim, error) {
+	return r.kernel.acquireClaim(ctx, kind, resources, false, record, func(work func(*Writing) error) error {
+		return r.writeContext(ctx, r.kernel.store.Write, func(w *Writing) error {
+			if err := check(&w.Scope); err != nil {
+				return err
+			}
+			return work(w)
+		})
+	})
+}
+
+func (k *Kernel) acquireClaim(ctx context.Context, kind string, resources []ClaimResource, releaseOnClose bool, record func(*Writing, ClaimReference) error, write func(func(*Writing) error) error) (*Claim, error) {
 	if err := checkedResources(resources); err != nil {
 		return nil, err
 	}
@@ -177,6 +192,9 @@ func (k *Kernel) acquireClaim(ctx context.Context, kind string, resources []Clai
 				return err
 			}
 		}
+		if record != nil {
+			return record(w, ClaimReference{c.id, c.owner})
+		}
 		return nil
 	})
 	if errors.Is(err, store.ErrOverloaded) || errors.Is(err, store.ErrLocked) {
@@ -190,7 +208,11 @@ func (k *Kernel) acquireClaim(ctx context.Context, kind string, resources []Clai
 	k.claims[c] = releaseOnClose
 	k.closing.Unlock()
 	if !k.Go(func(context.Context) { c.renewLoop() }) {
-		c.Release()
+		if record != nil {
+			c.Abandon()
+		} else {
+			c.Release()
+		}
 		return nil, Fail(499, messageStopping)
 	}
 	return c, nil
@@ -305,6 +327,13 @@ func (c *Claim) renewLoop() {
 			}
 		}
 	}
+}
+
+func (c *Claim) Abandon() {
+	c.cancel()
+	c.kernel.closing.Lock()
+	delete(c.kernel.claims, c)
+	c.kernel.closing.Unlock()
 }
 
 func (c *Claim) Release() bool {

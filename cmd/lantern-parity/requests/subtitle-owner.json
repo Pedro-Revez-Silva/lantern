@@ -1,0 +1,523 @@
+{
+  "headers": [
+    {
+      "name": "Content-Type"
+    },
+    {
+      "name": "Cache-Control"
+    }
+  ],
+  "requests": [
+    {
+      "name": "read disabled policy",
+      "method": "GET",
+      "path": "/api/manage/subtitle-owner",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      }
+    },
+    {
+      "name": "refuse a nonadministrator",
+      "method": "GET",
+      "path": "/api/manage/subtitle-owner",
+      "status": 403,
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Profile": "member",
+        "X-Lantern-Request": "1"
+      }
+    },
+    {
+      "name": "refuse duplicate query parameters",
+      "method": "GET",
+      "path": "/api/manage/subtitle-owner/files?title=caption-film&file=caption-source&file=another-source",
+      "status": 400,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      }
+    },
+    {
+      "name": "refuse files while owner policy is off",
+      "method": "GET",
+      "path": "/api/manage/subtitle-owner/files?title=caption-film&file=caption-source",
+      "status": 409,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      }
+    },
+    {
+      "name": "enable reviewed policy",
+      "method": "POST",
+      "path": "/api/manage/subtitle-owner/policy",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "state": "on",
+        "expectedRevision": 0
+      }
+    },
+    {
+      "name": "refuse stale policy revision",
+      "method": "POST",
+      "path": "/api/manage/subtitle-owner/policy",
+      "status": 409,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "state": "off",
+        "expectedRevision": 0
+      }
+    },
+    {
+      "name": "read owner capabilities",
+      "method": "GET",
+      "path": "/api/manage/subtitle-owner",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      }
+    },
+    {
+      "name": "read owner captions by language",
+      "method": "GET",
+      "path": "/api/manage/subtitle-owner/files?title=caption-film&file=caption-source",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      }
+    },
+    {
+      "name": "prepare subtitle generation",
+      "method": "POST",
+      "path": "/api/manage/subtitle-owner/reviews",
+      "status": 201,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "requestId": "11111111111111111111111111111111",
+        "titleId": "caption-film",
+        "episodeId": null,
+        "fileId": "caption-source",
+        "action": "generate",
+        "language": "pt-PT",
+        "captionId": null,
+        "reason": "missing",
+        "methods": [
+          "existing",
+          "providers"
+        ],
+        "paid": {
+          "allowed": false,
+          "ceilingMicrousd": "0"
+        }
+      }
+    },
+    {
+      "name": "replay the same generation review",
+      "method": "POST",
+      "path": "/api/manage/subtitle-owner/reviews",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "requestId": "11111111111111111111111111111111",
+        "titleId": "caption-film",
+        "episodeId": null,
+        "fileId": "caption-source",
+        "action": "generate",
+        "language": "pt-PT",
+        "captionId": null,
+        "reason": "missing",
+        "methods": [
+          "existing",
+          "providers"
+        ],
+        "paid": {
+          "allowed": false,
+          "ceilingMicrousd": "0"
+        }
+      }
+    },
+    {
+      "name": "refuse a different intent with the same id",
+      "method": "POST",
+      "path": "/api/manage/subtitle-owner/reviews",
+      "status": 409,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "requestId": "11111111111111111111111111111111",
+        "titleId": "caption-film",
+        "episodeId": null,
+        "fileId": "caption-source",
+        "action": "generate",
+        "language": "en",
+        "captionId": null,
+        "reason": "missing",
+        "methods": [
+          "existing",
+          "providers"
+        ],
+        "paid": {
+          "allowed": false,
+          "ceilingMicrousd": "0"
+        }
+      }
+    },
+    {
+      "name": "refuse a stale digest",
+      "method": "POST",
+      "path": "/api/manage/subtitle-owner/requests/11111111111111111111111111111111/confirm",
+      "status": 409,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "digest": "0000000000000000000000000000000000000000000000000000000000000000",
+        "acknowledge": true,
+        "paidAcknowledge": false
+      }
+    },
+    {
+      "name": "confirm reviewed generation",
+      "method": "POST",
+      "path": "/api/manage/subtitle-owner/requests/11111111111111111111111111111111/confirm",
+      "status": 202,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "digest": "{{digest1}}",
+        "acknowledge": true,
+        "paidAcknowledge": false
+      }
+    },
+    {
+      "name": "read completed subtitle request",
+      "method": "GET",
+      "path": "/api/manage/subtitle-owner/requests/11111111111111111111111111111111",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      }
+    },
+    {
+      "name": "replay confirmed generation",
+      "method": "POST",
+      "path": "/api/manage/subtitle-owner/requests/11111111111111111111111111111111/confirm",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "digest": "{{digest1}}",
+        "acknowledge": true,
+        "paidAcknowledge": false
+      }
+    },
+    {
+      "name": "prepare exact caption repair",
+      "method": "POST",
+      "path": "/api/manage/subtitle-owner/reviews",
+      "status": 201,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "requestId": "22222222222222222222222222222222",
+        "titleId": "caption-film",
+        "episodeId": null,
+        "fileId": "caption-source",
+        "action": "repair",
+        "language": "en",
+        "captionId": "caption-en",
+        "reason": "out_of_sync",
+        "methods": [
+          "existing",
+          "providers"
+        ],
+        "paid": {
+          "allowed": false,
+          "ceilingMicrousd": "0"
+        }
+      }
+    },
+    {
+      "name": "cancel prepared caption repair",
+      "method": "POST",
+      "path": "/api/manage/subtitle-owner/requests/22222222222222222222222222222222/cancel",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "digest": "{{digest2}}"
+      }
+    },
+    {
+      "name": "read file request history",
+      "method": "GET",
+      "path": "/api/manage/subtitle-owner/requests?file=caption-source",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      }
+    },
+    {
+      "name": "prepare request for owner interruption",
+      "method": "POST",
+      "path": "/api/manage/subtitle-owner/reviews",
+      "status": 201,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "requestId": "33333333333333333333333333333333",
+        "titleId": "another-film",
+        "episodeId": null,
+        "fileId": "another-source",
+        "action": "generate",
+        "language": "en",
+        "captionId": null,
+        "reason": "missing",
+        "methods": [
+          "existing",
+          "providers"
+        ],
+        "paid": {
+          "allowed": false,
+          "ceilingMicrousd": "0"
+        }
+      }
+    },
+    {
+      "name": "confirm request for owner interruption",
+      "method": "POST",
+      "path": "/api/manage/subtitle-owner/requests/33333333333333333333333333333333/confirm",
+      "status": 202,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "digest": "{{digest3}}",
+        "acknowledge": true,
+        "paidAcknowledge": false
+      }
+    },
+    {
+      "name": "read unknown owner outcome",
+      "method": "GET",
+      "path": "/api/manage/subtitle-owner/requests/33333333333333333333333333333333",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      }
+    },
+    {
+      "name": "refuse replaced lifetime inode",
+      "method": "POST",
+      "path": "/api/manage/subtitle-owner/requests/33333333333333333333333333333333/reconcile",
+      "status": 409,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "digest": "{{digest3}}"
+      }
+    },
+    {
+      "name": "reconcile the exact interrupted owner request",
+      "method": "POST",
+      "path": "/api/manage/subtitle-owner/requests/33333333333333333333333333333333/reconcile",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "digest": "{{digest3}}"
+      }
+    },
+    {
+      "name": "prepare a review before policy withdrawal",
+      "method": "POST",
+      "path": "/api/manage/subtitle-owner/reviews",
+      "status": 201,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "requestId": "44444444444444444444444444444444",
+        "titleId": "another-film",
+        "episodeId": null,
+        "fileId": "another-source",
+        "action": "generate",
+        "language": "pt-PT",
+        "captionId": null,
+        "reason": "missing",
+        "methods": [
+          "existing",
+          "providers"
+        ],
+        "paid": {
+          "allowed": false,
+          "ceilingMicrousd": "0"
+        }
+      }
+    },
+    {
+      "name": "withdraw the reviewed policy",
+      "method": "POST",
+      "path": "/api/manage/subtitle-owner/policy",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "state": "off",
+        "expectedRevision": 1
+      }
+    },
+    {
+      "name": "refuse confirmation while policy is off",
+      "method": "POST",
+      "path": "/api/manage/subtitle-owner/requests/44444444444444444444444444444444/confirm",
+      "status": 409,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "digest": "{{digest4}}",
+        "acknowledge": true,
+        "paidAcknowledge": false
+      }
+    },
+    {
+      "name": "expire a pending subtitle review",
+      "method": "GET",
+      "path": "/api/manage/subtitle-owner/requests/44444444444444444444444444444444",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      }
+    }
+  ],
+  "rows": [
+    {
+      "table": "subtitle_owner_requests",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "subtitle_owner_events",
+      "orderBy": [
+        "request_id",
+        "at",
+        "rowid"
+      ]
+    },
+    {
+      "table": "subtitle_owner_policy",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "subtitle_owner_policy_events",
+      "orderBy": [
+        "revision"
+      ]
+    },
+    {
+      "table": "media_claims",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "media_claim_resources",
+      "orderBy": [
+        "claim_id",
+        "ordinal"
+      ]
+    },
+    {
+      "table": "files",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "subtitles",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "catalogued_file_identities",
+      "orderBy": [
+        "file_id",
+        "path"
+      ]
+    }
+  ]
+}
