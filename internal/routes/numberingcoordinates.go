@@ -296,6 +296,21 @@ func previewNumberingCoordinate(r *api.Request, raw any) (api.Response, error) {
 		preview, err = storeCoordinatePreview(w, title, input, coordinate, r.Now())
 		return err
 	})
+	if err != nil {
+		return api.Response{}, err
+	}
+	err = r.Read(func(s *api.Scope) error {
+		if err := s.RequireAcquisitionAdministrator(); err != nil {
+			return err
+		}
+		if _, err := numberingTitle(s, preview.TitleID); err != nil {
+			return err
+		}
+		effects, err := coordinatePreviewEffects(s, preview.TitleID, preview.Source.ID, preview.Coordinate,
+			numberingValue(input, "episodeId"), preview.Source.Mode == "review")
+		preview.Effects = effects
+		return err
+	})
 	return api.Response{Status: http.StatusCreated, Body: preview}, err
 }
 
@@ -350,10 +365,6 @@ func storeCoordinatePreview(w *api.Writing, title api.Title, input *jsjson.Objec
 	if err != nil {
 		return coordinatePreview{}, err
 	}
-	effects, err := coordinatePreviewEffects(&w.Scope, title.ID, sourceID, coordinate, episodeID, source["mode"].JS() == "review")
-	if err != nil {
-		return coordinatePreview{}, err
-	}
 	if err := pruneCoordinatePreviews(w, now); err != nil {
 		return coordinatePreview{}, err
 	}
@@ -365,7 +376,11 @@ func storeCoordinatePreview(w *api.Writing, title api.Title, input *jsjson.Objec
 		return coordinatePreview{}, err
 	}
 	summary := coordinateSource{sourceID, source["name"].JS(), source["kind"].JS(), source["indexer_id"].JS(), source["release_group"].JS(), source["mode"].JS(), revision}
-	return coordinatePreview{id, digest, now, expiresAt, title.ID, title.Name.JS(), summary, coordinate, current, proposed, evidence, effects}, nil
+	return coordinatePreview{
+		ID: id, Digest: digest, CreatedAt: now, ExpiresAt: expiresAt, TitleID: title.ID,
+		TitleName: title.Name.JS(), Source: summary, Coordinate: coordinate, Current: current,
+		Proposed: proposed, Evidence: evidence,
+	}, nil
 }
 
 func coordinatePreviewEffects(s *api.Scope, titleID string, sourceID any, coordinate sourceCoordinate, episodeID any, paused bool) (coordinateEffects, error) {
