@@ -54,7 +54,7 @@ type UnavailableVODSessions struct{}
 func (UnavailableVODSessions) Claim(request *http.Request) (http.Handler, bool) {
 	pathname := nodepath.Pathname(request)
 	path, ok := nodepath.APIPath(pathname)
-	if !ok || !nativeVODSessionPath(path) {
+	if !ok || (!nativeVODSessionPath(path) && !liveUnavailablePath(request)) {
 		return nil, false
 	}
 	if protocol := api.ReservedRouteProtocol(request.Method, nodepath.Decodable(pathname)); protocol != nil {

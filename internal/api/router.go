@@ -326,7 +326,7 @@ func (rt *Router) Claim(r *http.Request) (http.Handler, bool) {
 		if !ok || (!decodable && route.gate != nil) {
 			continue
 		}
-		if (route.method != "*" && route.method != r.Method) || slices.Contains(route.except, path) || (route.where != nil && !route.where(path)) {
+		if (route.method != "*" && route.method != r.Method) || slices.Contains(route.except, path) || (route.where != nil && !route.where(path)) || (route.matchPath != nil && !route.matchPath(r)) {
 			continue
 		}
 		params, matched := match(route.segments, strings.Split(path, "/"))

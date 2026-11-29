@@ -1,0 +1,32 @@
+{
+  "headers": [{ "name": "Content-Type" }, { "name": "Cache-Control" }],
+  "requests": [
+    {
+      "name": "unknown channel",
+      "method": "POST",
+      "path": "/api/tv/playback/unknown",
+      "status": 404,
+      "headers": { "Cookie": "lantern_device={{owner}}", "X-Lantern-Request": "1" }
+    },
+    {
+      "name": "restricted channel",
+      "method": "POST",
+      "path": "/api/tv/playback/{{adult}}",
+      "status": 404,
+      "headers": { "Cookie": "lantern_device={{child}}", "X-Lantern-Request": "1" }
+    },
+    {
+      "name": "legacy stream opens a provider HLS manifest",
+      "path": "/api/tv/stream/{{family}}?cap=240",
+      "status": 200,
+      "headers": { "Cookie": "lantern_device={{owner}}" }
+    },
+    {
+      "name": "duplicate caps fail validation",
+      "path": "/api/tv/stream/{{family}}?cap=240&cap=240",
+      "status": 400,
+      "headers": { "Cookie": "lantern_device={{owner}}" }
+    }
+  ],
+  "tables": ["tv_channels", "tv_programmes", "tv_programme_ratings", "tv_channel_mapping"]
+}

@@ -2,55 +2,36 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
-	"fmt"
-	"io"
-	"net"
-	"path/filepath"
-	"runtime"
 	"slices"
 
 	"lantern/internal/api"
+	"lantern/internal/nodeenv"
 	"lantern/internal/routes"
 )
 
-func tvDVRSelection(owner string, selection api.Selection) (bool, error) {
-	selected := slices.Contains(selection.Groups, routes.TVRefreshGroup)
-	switch owner {
-	case "", "node":
-		if selected {
-			return false, errors.New("selecting tv-dvr requires LANTERN_TV_TUNER_OWNER=lanternd")
-		}
-	case "lanternd":
-		if !selected || slices.Contains(selection.Groups, "tv-guide") {
-			return false, errors.New("LANTERN_TV_TUNER_OWNER=lanternd requires explicit tv-dvr selection without tv-guide")
-		}
-		return true, nil
-	default:
-		return false, errors.New("LANTERN_TV_TUNER_OWNER must be node or lanternd")
-	}
-	return false, nil
+type tvSelection struct {
+	playback bool
+	guide    bool
 }
 
-func acquireTunerOwner(path string) (io.Closer, error) {
-	if runtime.GOOS != "linux" {
-		return nil, errors.New("native TV ownership requires Linux")
+func tvOwnership(env nodeenv.Options, selection api.Selection) (tvSelection, error) {
+	tv := tvSelection{
+		playback: slices.Contains(selection.Groups, routes.TVPlaybackGroup),
+		guide:    slices.Contains(selection.Groups, routes.TVRefreshGroup),
 	}
-	canonical, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return nil, fmt.Errorf("cannot resolve the TV and DVR database: %w", err)
+	switch env.TV.TunerOwner {
+	case "", "node", "lanternd":
+	default:
+		return tv, errors.New("LANTERN_TV_TUNER_OWNER must be node or lanternd")
 	}
-	canonical, err = filepath.Abs(canonical)
-	if err != nil {
-		return nil, err
+	if (tv.playback || tv.guide) != (env.TV.TunerOwner == "lanternd") {
+		return tv, errors.New("TV ownership conflict: LANTERN_TV_TUNER_OWNER=lanternd requires explicit tv-playback or tv-dvr selection, and vice versa")
 	}
-	name := fmt.Sprintf("@lantern-tv-dvr-%x", sha256.Sum256([]byte(canonical)))
-	listener, err := net.Listen("unix", name)
-	if err != nil {
-		return nil, errors.New("cannot acquire TV and DVR ownership for this database")
+	if tv.guide && slices.Contains(selection.Groups, "tv-guide") {
+		return tv, errors.New("TV ownership conflict: tv-dvr and the Node-backed tv-guide cannot be selected together")
 	}
-	return listener, nil
+	return tv, routes.ValidateTVPlayback(env, tv.playback)
 }
 
 func refusePendingCaptures(ctx context.Context, kernel *api.Kernel) error {

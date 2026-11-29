@@ -1,0 +1,268 @@
+package routes
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"lantern/internal/api"
+)
+
+const liveLeaseMillis = 45_000
+
+type liveRegistry struct {
+	mu       sync.Mutex
+	kernel   *api.Kernel
+	life     context.Context
+	sessions map[string]*liveSession
+	slots    map[liveSource]*liveSlot
+}
+
+type liveSlot struct {
+	id      string
+	source  liveSource
+	ctx     context.Context
+	cancel  context.CancelFunc
+	viewers int
+	reads   int
+}
+
+type liveSession struct {
+	request  api.Request
+	id       string
+	device   string
+	profile  string
+	source   liveSource
+	slot     *liveSlot
+	ctx      context.Context
+	cancel   context.CancelFunc
+	implicit bool
+	last     int64
+}
+
+func newLiveRegistry() *liveRegistry {
+	return &liveRegistry{sessions: map[string]*liveSession{}, slots: map[liveSource]*liveSlot{}}
+}
+
+func (m *liveRegistry) start(k *api.Kernel, check func(context.Context, *liveSession) error) {
+	m.kernel, m.life = k, k.Context()
+	k.Go(func(ctx context.Context) {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				m.sweep(ctx, check)
+			}
+		}
+	})
+}
+
+func (m *liveRegistry) sweep(ctx context.Context, check func(context.Context, *liveSession) error) {
+	m.mu.Lock()
+	sessions := make([]*liveSession, 0, len(m.sessions))
+	for _, session := range m.sessions {
+		if !m.expiredLocked(session, m.kernel.Now()) {
+			sessions = append(sessions, session)
+		}
+	}
+	m.mu.Unlock()
+	for _, session := range sessions {
+		if ctx.Err() != nil {
+			return
+		}
+		if session.ctx.Err() == nil && check(ctx, session) != nil {
+			m.release(session)
+		}
+	}
+}
+
+func (m *liveRegistry) claim(r *api.Request, source liveSource, limit int, implicit bool) (*liveSession, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.life == nil || m.life.Err() != nil || r.Context().Err() != nil {
+		return nil, api.Fail(503, "Live playback is unavailable.")
+	}
+	for _, session := range m.sessions {
+		if m.expiredLocked(session, r.Now()) {
+			continue
+		}
+		if implicit && session.implicit && session.source == source && session.device == r.Device && session.profile == r.Profile.ID {
+			session.last = r.Now()
+			return session, nil
+		}
+	}
+	if len(m.sessions) >= 256 {
+		return nil, api.Fail(503, "Too many live viewers are connected.")
+	}
+	slot := m.slots[source]
+	if slot != nil && slot.ctx.Err() != nil {
+		return nil, api.Fail(503, "This channel is stopping. Retry shortly.")
+	}
+	if slot == nil {
+		if len(m.slots) >= limit {
+			return nil, api.Fail(409, "All live TV tuners are busy. Stop another channel and retry.")
+		}
+		if source.group.ID != "" {
+			count := 0
+			for active := range m.slots {
+				if active.group.ID == source.group.ID {
+					count++
+				}
+			}
+			if count >= source.group.Limit {
+				return nil, api.Fail(409, "All live TV tuners for this channel’s provider are busy. Stop another channel from this provider and retry.")
+			}
+		}
+		ctx, cancel := context.WithCancel(m.life)
+		slot = &liveSlot{id: newSessionID(), source: source, ctx: ctx, cancel: cancel}
+		m.slots[source] = slot
+	}
+	ctx, cancel := context.WithCancel(slot.ctx)
+	admitted := *r
+	admitted.HTTP = nil
+	session := &liveSession{
+		id: newSessionID(), device: r.Device, profile: r.Profile.ID, source: source, slot: slot, request: admitted,
+		ctx: ctx, cancel: cancel, implicit: implicit, last: r.Now(),
+	}
+	m.sessions[session.id] = session
+	slot.viewers++
+	return session, nil
+}
+
+func (m *liveRegistry) find(r *api.Request, id, channel string, heartbeat bool) (*liveSession, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	session := m.sessions[id]
+	if session == nil || m.expiredLocked(session, r.Now()) {
+		return nil, api.Fail(410, liveExpired)
+	}
+	if session.device != r.Device || session.profile != r.Profile.ID || channel != "" && session.source.channel != channel {
+		if channel != "" {
+			return session, api.Fail(403, liveWrongSource)
+		}
+		return session, api.Fail(403, liveWrongViewer)
+	}
+	if heartbeat {
+		session.last = r.Now()
+	}
+	return session, nil
+}
+
+func (m *liveRegistry) expiredLocked(session *liveSession, now int64) bool {
+	if now-session.last <= liveLeaseMillis && session.ctx.Err() == nil {
+		return false
+	}
+	m.releaseLocked(session)
+	return true
+}
+
+func (m *liveRegistry) touch(session *liveSession) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.kernel.Now()
+	if m.expiredLocked(session, now) {
+		return false
+	}
+	session.last = now
+	return true
+}
+
+func (m *liveRegistry) release(session *liveSession) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.releaseLocked(session)
+}
+
+func (m *liveRegistry) releaseLocked(session *liveSession) {
+	if m.sessions[session.id] != session {
+		return
+	}
+	delete(m.sessions, session.id)
+	session.cancel()
+	slot := session.slot
+	slot.viewers--
+	if slot.viewers == 0 {
+		slot.cancel()
+		if slot.reads == 0 {
+			delete(m.slots, slot.source)
+		}
+	}
+}
+
+func (m *liveRegistry) borrow(r *api.Request, session *liveSession) (context.Context, func(), error) {
+	m.mu.Lock()
+	if m.expiredLocked(session, r.Now()) {
+		m.mu.Unlock()
+		return nil, nil, api.Fail(410, liveExpired)
+	}
+	slot := session.slot
+	if slot.reads >= 512 {
+		m.mu.Unlock()
+		return nil, nil, api.Fail(503, "Too many live requests are open. Retry shortly.")
+	}
+	slot.reads++
+	m.mu.Unlock()
+
+	ctx, cancel := context.WithCancel(r.Context())
+	stop := context.AfterFunc(session.ctx, cancel)
+	settled := make(chan struct{})
+	done := func() {
+		stop()
+		cancel()
+		m.mu.Lock()
+		slot.reads--
+		if slot.viewers == 0 && slot.reads == 0 {
+			delete(m.slots, slot.source)
+		}
+		m.mu.Unlock()
+		close(settled)
+	}
+	if !m.kernel.Go(func(context.Context) { <-settled }) {
+		done()
+		return nil, nil, api.Fail(503, "Live playback is unavailable.")
+	}
+	return ctx, done, nil
+}
+
+func (m *liveRegistry) slotViewers(slot *liveSlot) []*liveSession {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var viewers []*liveSession
+	for _, session := range m.sessions {
+		if session.slot == slot && !m.expiredLocked(session, m.kernel.Now()) {
+			viewers = append(viewers, session)
+		}
+	}
+	return viewers
+}
+
+func (l *liveRoutes) authorize(ctx context.Context, session *liveSession, renew bool) error {
+	if err := session.ctx.Err(); err != nil {
+		return api.Fail(410, liveExpired)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := l.check(ctx, session); err != nil {
+		if ctx.Err() == nil {
+			l.viewers.release(session)
+		}
+		return err
+	}
+	if renew && !l.viewers.touch(session) || session.ctx.Err() != nil {
+		return api.Fail(410, liveExpired)
+	}
+	return nil
+}
+
+func (l *liveRoutes) checkSlot(ctx context.Context, slot *liveSlot) error {
+	for _, session := range l.viewers.slotViewers(slot) {
+		if l.authorize(ctx, session, false) == nil {
+			return nil
+		}
+	}
+	return api.Fail(499, "Live playback was cancelled.")
+}

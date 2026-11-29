@@ -454,13 +454,15 @@ export async function refreshTv(store: Store, force = false) {
       checkpoint(store)
       if (sourceSignature(store) !== signature)
         fail(409, 'The IPTV configuration changed during refresh.')
+      for (const c of channels)
+        streams.set(`tv-${digest(`${c.guideId}:${c.name}`).slice(0, 24)}`, c.url)
+      const playbackRevision = digest(JSON.stringify([...streams].sort()))
       const generation = state.guideBridge ? newId() : null
       store.transaction(() => {
         if (guide) saveGuideDocument(store, guide)
         store.run('UPDATE tv_channels SET present=0 WHERE sample=0')
         for (const c of channels) {
           const id = `tv-${digest(`${c.guideId}:${c.name}`).slice(0, 24)}`
-          streams.set(id, c.url)
           if (c.catchup) catchups.set(id, c.catchup)
           store.run(
             `INSERT INTO tv_channels (id,guide_id,name,number,channel_group,source_key) VALUES (?,?,?,?,?,?)
@@ -474,6 +476,10 @@ export async function refreshTv(store: Store, force = false) {
           )
         }
         rebuildGuide(store)
+        store.run(
+          "INSERT INTO settings (key,value) VALUES ('tv_playback_catalog_revision',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+          playbackRevision,
+        )
         store.run(
           "INSERT INTO settings (key,value) VALUES ('tv_updated_at',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
           new Date().toISOString(),

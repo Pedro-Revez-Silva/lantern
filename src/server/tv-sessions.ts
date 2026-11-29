@@ -17,6 +17,7 @@ import {
   type TunerPlanningSnapshot,
 } from './dvr-tuner-planning.ts'
 import { TUNER_PREEMPTED_CODE, TUNER_PREEMPTED_MESSAGE } from '../lib/dvr-tuner-policy.ts'
+import { requireNodeTVTuners } from './tv-tuner-owner.ts'
 /**
  * `group` is the server-assigned provider tuner group of the channel's original
  * configured address (null: unmatched or unconfigured). It is never taken from
@@ -210,6 +211,7 @@ class LiveManager {
     return used
   }
   claim(identity: LiveIdentity, check: () => void, implicit = false, options: ClaimOptions = {}) {
+    requireNodeTVTuners(this.store)
     this.sweep()
     check()
     // An invalid group setting refuses every claim before any provider open;

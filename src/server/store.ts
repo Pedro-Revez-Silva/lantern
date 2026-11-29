@@ -83,6 +83,7 @@ export type StoreOptions = {
   iptvPlaylist?: string
   iptvGuide?: string
   iptvAllowedOrigins?: string[]
+  tvTunerOwner?: 'node' | 'lanternd'
   iptvTuners?: number
   /** Raw LANTERN_IPTV_TUNER_GROUPS JSON; see docs/tuner-groups.md. Invalid values fail live/DVR opens. */
   iptvTunerGroups?: string

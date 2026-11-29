@@ -27,6 +27,7 @@ import { checkTunerPolicyAuthority } from './dvr-tuner-policy.ts'
 import { borrowRecordingViewer, recordingViewerBody } from './recording-viewers.ts'
 import { recordingMediaState } from './recording-media.ts'
 import { recordingMediaScope } from './archive-claims.ts'
+import { nodeOwnsTVTuners } from './tv-tuner-owner.ts'
 
 const terminal = ['complete', 'partial', 'failed', 'cancelled', 'blocked']
 /**
@@ -635,7 +636,8 @@ export class DvrWorker {
   }
   async tick() {
     const store = this.store
-    if (store.closed || this.stopped || !store.options.recordingsRoot) return
+    if (store.closed || this.stopped || !store.options.recordingsRoot || !nodeOwnsTVTuners(store))
+      return
     // A tuner policy whose confirming administrator lost authority is paused
     // promptly (docs/dvr-tuner-policy.md); restored rights never resume it.
     checkTunerPolicyAuthority(store)
@@ -1037,7 +1039,7 @@ export function startDvr(store: Store) {
     workers.set(store, w)
     liveWorkers.add(w)
     store.disposers.add(() => liveWorkers.delete(w!))
-    w.start()
+    if (nodeOwnsTVTuners(store)) w.start()
   }
   return w
 }

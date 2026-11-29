@@ -54,6 +54,7 @@ type TV struct {
 	VideoMode         string
 	TimeshiftMinutes  string
 	CacheMB           string
+	Catchup           string
 }
 
 type Compat struct {
@@ -126,7 +127,8 @@ func loadTV(lookup func(string) (string, bool)) TV {
 	mode, _ := lookup("LANTERN_IPTV_VIDEO_MODE")
 	timeshift, _ := lookup("LANTERN_IPTV_TIMESHIFT_MINUTES")
 	cache, _ := lookup("LANTERN_IPTV_CACHE_MB")
-	return TV{Playlist: playlist, PlaylistDefined: playlistDefined, Guide: guide, GuideDefined: guideDefined, ProgramSelections: selections, RecordingsMB: megabytes, GuideSocket: socket, AllowedOrigins: origins, TunerOwner: owner, Tuners: tuners, TunerGroups: groups, VideoMode: mode, TimeshiftMinutes: timeshift, CacheMB: cache}
+	catchup, _ := lookup("LANTERN_IPTV_CATCHUP")
+	return TV{Playlist: playlist, PlaylistDefined: playlistDefined, Guide: guide, GuideDefined: guideDefined, ProgramSelections: selections, RecordingsMB: megabytes, GuideSocket: socket, AllowedOrigins: origins, TunerOwner: owner, Tuners: tuners, TunerGroups: groups, VideoMode: mode, TimeshiftMinutes: timeshift, CacheMB: cache, Catchup: catchup}
 }
 
 func downloader(value string) string {

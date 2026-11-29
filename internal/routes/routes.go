@@ -8,6 +8,7 @@ import (
 
 	"lantern/internal/api"
 	"lantern/internal/delivery"
+	"lantern/internal/livetv"
 	"lantern/internal/nodeenv"
 	"lantern/internal/store"
 )
@@ -31,6 +32,10 @@ func bootstrapReady(env nodeenv.Options) func(context.Context, store.Querier) (b
 }
 
 func All(env nodeenv.Options) []api.Route {
+	return AllWithTVTuner(env, nil)
+}
+
+func AllWithTVTuner(env nodeenv.Options, owner *livetv.OwnerLock) []api.Route {
 	h := sessions{env: env}
 	ready := bootstrapReady(env)
 	withheld := ""
@@ -56,6 +61,7 @@ func All(env nodeenv.Options) []api.Route {
 	playbackRoutes := append(recordingGroup(env), vod.routes()...)
 	playbackRoutes = append(playbackRoutes, newTVGuideRoutes(env)...)
 	playbackRoutes = append(playbackRoutes, newTVRefreshRoutes(env)...)
+	playbackRoutes = append(playbackRoutes, newTVPlaybackRoutes(env, owner)...)
 	return handBackUnprovenDates(append([]api.Route{
 		{Group: "preferences", Method: http.MethodGet, Path: "preferences", Tables: preferenceTables, Handle: readPreferences},
 		{Group: "preferences", Method: http.MethodPost, Path: "preferences", Tables: preferenceTables, Handle: savePreferences},

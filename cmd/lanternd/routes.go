@@ -13,6 +13,7 @@ import (
 	"lantern/internal/config"
 	"lantern/internal/delivery"
 	"lantern/internal/frontdoor"
+	"lantern/internal/livetv"
 	"lantern/internal/nodeenv"
 	"lantern/internal/routes"
 	"lantern/internal/store"
@@ -41,15 +42,12 @@ func validateFileRecords(env nodeenv.Options, chosen api.Selection) error {
 
 func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (frontdoor.Native, func(), error) {
 	env := nodeenv.Load(os.LookupEnv)
-	all := routes.All(env)
 	chosen := selection(cfg)
-	if err := chosen.Validate(all); err != nil {
-		return nil, nil, err
-	}
 	if err := validateFileRecords(env, chosen); err != nil {
 		return nil, nil, err
 	}
-	tvHere, err := tvDVRSelection(env.TV.TunerOwner, chosen)
+	tv, err := tvOwnership(env, chosen)
+	tvHere := tv.playback || tv.guide
 	if err != nil {
 		return nil, nil, err
 	}
@@ -96,16 +94,16 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 			return nil, nil, err
 		}
 	}
-	releaseTV := func() {}
+	var owner *livetv.OwnerLock
 	if tvHere {
-		owner, err := acquireTunerOwner(db.Path())
+		owner, err = livetv.ClaimOwner(db.Path())
 		if err != nil {
 			releaseFileRecords()
 			db.Close()
 			return nil, nil, err
 		}
-		releaseTV = func() { owner.Close() }
 	}
+	all := routes.AllWithTVTuner(env, owner)
 	kernel := api.NewKernel(api.Options{
 		Store:         db,
 		Demo:          cfg.Demo,
@@ -118,7 +116,9 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 		kernel.Close()
 		db.Close()
 		releaseFileRecords()
-		releaseTV()
+		if owner != nil {
+			owner.Close()
+		}
 	}
 	router, disabled, err := api.NewRouter(ctx, kernel, all, chosen)
 	if err != nil {
@@ -147,9 +147,13 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 		}
 		return nil, nil, fmt.Errorf("file records cannot move to lanternd: the scanner is unavailable")
 	}
-	if tvHere && !slices.Contains(router.Enabled(), routes.TVRefreshGroup) {
+	if tv.guide && !slices.Contains(router.Enabled(), routes.TVRefreshGroup) {
 		closeRoutes()
 		return nil, nil, errors.New("tv-dvr schema is unavailable")
+	}
+	if tv.playback && !slices.Contains(router.Enabled(), routes.TVPlaybackGroup) {
+		closeRoutes()
+		return nil, nil, errors.New("tv-playback schema is unavailable")
 	}
 	if tvHere {
 		if err := refusePendingCaptures(ctx, kernel); err != nil {
