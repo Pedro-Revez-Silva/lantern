@@ -69,9 +69,9 @@
       }
     },
     {
-      "name": "reject malformed title encoding",
+      "name": "reject a title with an encoded slash",
       "method": "GET",
-      "path": "/api/subtitle-evidence/%E0%A4%A?file=evidence-film",
+      "path": "/api/subtitle-evidence/proof%2Fmissing?file=evidence-film",
       "status": 404,
       "headers": {
         "Cookie": "lantern_device={{owner}}",
