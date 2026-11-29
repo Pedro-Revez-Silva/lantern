@@ -27,11 +27,9 @@ import { routeLibraryRetention } from './library-retention-http.ts'
 import { applyRecordingLifecycleAtStartup } from './recording-lifecycle.ts'
 import { routeFileBindings } from './file-bindings.ts'
 import { ensureAcquisitionUpgradeSchema, routeAcquisitionUpgrades } from './acquisition-upgrades.ts'
-import { UPGRADE_PROGRESS_REFUSAL, upgradeManagedItem } from './acquisition-upgrade-defaults.ts'
 import { routeCombinedEpisodes } from './combined-episodes.ts'
 import { routeCombinedDownloads } from './combined-downloads.ts'
 import { routeEpisodeParts } from './episode-parts-review.ts'
-import { partsManaged } from './episode-parts-store.ts'
 import {
   confirmPartsOwnership,
   isPartsSession,
@@ -41,7 +39,7 @@ import {
   renewPartsOwnership,
   stopPartsPlayback,
 } from './episode-parts-playback.ts'
-import { ensureSegmentSchema, segmentManaged } from './episode-segments.ts'
+import { ensureSegmentSchema } from './episode-segments.ts'
 import { routeSourceCoordinates } from './source-coordinates.ts'
 import { routeMetadataAttachment } from './metadata-attachment.ts'
 import { routeAttachmentExtension } from './metadata-attachment-extensions.ts'
@@ -2306,24 +2304,9 @@ async function handleApiRequest(
             .optional(),
         }),
       )
-      // A reviewed episode range saves only through its own source-bound route.
-      if (segmentManaged(store, input.itemId))
-        fail(
-          409,
-          'This episode plays from a reviewed range of a combined file. Update Lantern on this device to save its progress.',
-        )
-      // So does a joined episode: bare item progress cannot name the complete source.
-      if (partsManaged(store, input.itemId))
-        fail(
-          409,
-          'This episode is joined from separate files. Update Lantern on this device to save its progress.',
-        )
-      // After a reviewed upgrade changed this item's default, bare progress
-      // cannot name the source it played (acquisition-upgrade-defaults.ts).
-      if (upgradeManagedItem(store, itemId, input.itemId)) fail(409, UPGRADE_PROGRESS_REFUSAL)
       saveProgress(
         store,
-        current,
+        checkedProfile,
         itemId,
         input.itemId,
         input.position,

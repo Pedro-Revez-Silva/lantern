@@ -388,15 +388,7 @@ func writeVersionProgress(w *api.Writing, title string, input versionProgressInp
 	spec := versionProgressSpecs[kind]
 	now := w.Now()
 	profile := w.Profile.ID
-	if position != 0 || input.completed {
-		if err := writeVersionViewing(w, title, input, position); err != nil {
-			return err
-		}
-	}
-	if _, err := w.Exec(`INSERT INTO progress (profile_id,item_id,title_id,position,duration,completed,activity_order)
-		VALUES (?,?,?,?,?,?,(SELECT COALESCE(MAX(activity_order),0)+1 FROM progress))
-		ON CONFLICT(profile_id,item_id) DO UPDATE SET position=excluded.position,duration=excluded.duration,completed=excluded.completed,activity_order=excluded.activity_order,updated_at=CURRENT_TIMESTAMP`,
-		profile, input.item, title, position, input.duration, input.completed); err != nil {
+	if err := writeItemProgress(w, title, input, position); err != nil {
 		return err
 	}
 	if bind && (position != 0 || input.completed) {
@@ -412,6 +404,19 @@ func writeVersionProgress(w *api.Writing, title string, input versionProgressInp
 	query := "INSERT INTO " + spec.progress + " (profile_id," + spec.key + ",title_id,item_id,position,duration,completed,progress_order,updated_at)" +
 		" VALUES (?,?,?,?,?,?,?,(SELECT activity_order FROM progress WHERE profile_id=? AND item_id=?),?) ON CONFLICT(profile_id," + spec.key + ") DO UPDATE SET " + updates
 	_, err := w.Exec(query, profile, id, title, input.item, position, input.duration, input.completed, profile, input.item, now)
+	return err
+}
+
+func writeItemProgress(w *api.Writing, title string, input versionProgressInput, position float64) error {
+	if position != 0 || input.completed {
+		if err := writeVersionViewing(w, title, input, position); err != nil {
+			return err
+		}
+	}
+	_, err := w.Exec(`INSERT INTO progress (profile_id,item_id,title_id,position,duration,completed,activity_order)
+		VALUES (?,?,?,?,?,?,(SELECT COALESCE(MAX(activity_order),0)+1 FROM progress))
+		ON CONFLICT(profile_id,item_id) DO UPDATE SET position=excluded.position,duration=excluded.duration,completed=excluded.completed,activity_order=excluded.activity_order,updated_at=CURRENT_TIMESTAMP`,
+		w.Profile.ID, input.item, title, position, input.duration, input.completed)
 	return err
 }
 

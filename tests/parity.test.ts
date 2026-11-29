@@ -495,6 +495,30 @@ test('approval policy, reasoned decisions and re-requesting are native and admin
   withdrawRequest(store, sofia, 'agent-327')
   assert.throws(() => reviewRequest(store, pedro, request.id, 'approved', ''), /withdrawn/)
 })
+test('legacy progress verifies the active profile after acquiring the write lock', async (t) => {
+  const { store, cookie, device } = await fixture(t)
+  const before = store.all("SELECT * FROM progress WHERE item_id='sintel' ORDER BY profile_id")
+  const transaction = store.transaction.bind(store)
+  store.transaction = (work) => {
+    store.run("UPDATE devices SET active_profile_id='sofia' WHERE token=?", device)
+    return transaction(work)
+  }
+  const response = await handleRequest(
+    store,
+    req('progress/sintel', cookie, 'POST', {
+      itemId: 'sintel',
+      position: 10,
+      duration: 100,
+      completed: false,
+    }),
+  )
+  assert.equal(response.status, 409)
+  assert.deepEqual(await response.json(), { error: 'The active profile changed.' })
+  assert.deepEqual(
+    store.all("SELECT * FROM progress WHERE item_id='sintel' ORDER BY profile_id"),
+    before,
+  )
+})
 test('review and withdrawal recheck interest state after acquiring the write lock', async (t) => {
   const { store, pedro, sofia } = await fixture(t)
   requestTitle(store, sofia, 'agent-327')

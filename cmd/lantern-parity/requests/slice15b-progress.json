@@ -1,0 +1,173 @@
+{
+  "headers": [
+    {
+      "name": "Content-Type"
+    },
+    {
+      "name": "Cache-Control"
+    },
+    {
+      "name": "X-Content-Type-Options"
+    }
+  ],
+  "rows": [
+    {
+      "table": "progress",
+      "orderBy": [
+        "profile_id",
+        "item_id"
+      ],
+      "ignore": [
+        "updated_at"
+      ]
+    },
+    {
+      "table": "viewing_sessions",
+      "orderBy": [
+        "profile_id",
+        "session_key"
+      ],
+      "ignore": [
+        "id",
+        "started_at",
+        "updated_at"
+      ]
+    },
+    {
+      "table": "media_version_progress",
+      "orderBy": [
+        "profile_id",
+        "file_id"
+      ],
+      "ignore": []
+    }
+  ],
+  "requests": [
+    {
+      "name": "clamps the saved position",
+      "method": "POST",
+      "path": "/api/progress/film",
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "itemId": "film",
+        "position": 150,
+        "duration": 100,
+        "completed": false,
+        "sessionKey": "parity-legacy-session"
+      },
+      "compare": "bytes",
+      "status": 200
+    },
+    {
+      "name": "saves progress independently",
+      "method": "POST",
+      "path": "/api/progress/film",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "itemId": "film",
+        "position": 8,
+        "duration": 100,
+        "completed": false,
+        "sessionKey": "parity-legacy-session"
+      },
+      "compare": "bytes",
+      "status": 200
+    },
+    {
+      "name": "rejects an unknown episode",
+      "method": "POST",
+      "path": "/api/progress/show",
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "itemId": "unknown",
+        "position": 8,
+        "duration": 100,
+        "completed": false,
+        "sessionKey": "parity-legacy-session"
+      },
+      "compare": "bytes",
+      "status": 400
+    },
+    {
+      "name": "rejects an item from another title",
+      "method": "POST",
+      "path": "/api/progress/film",
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "itemId": "episode",
+        "position": 8,
+        "duration": 100,
+        "completed": false,
+        "sessionKey": "parity-legacy-session"
+      },
+      "compare": "bytes",
+      "status": 400
+    },
+    {
+      "name": "enforces age ceiling",
+      "method": "POST",
+      "path": "/api/progress/adult",
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "itemId": "adult",
+        "position": 8,
+        "duration": 100,
+        "completed": false,
+        "sessionKey": "parity-legacy-session"
+      },
+      "compare": "bytes",
+      "status": 404
+    },
+    {
+      "name": "validates positive duration",
+      "method": "POST",
+      "path": "/api/progress/film",
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "itemId": "film",
+        "position": 8,
+        "duration": 0,
+        "completed": false,
+        "sessionKey": "parity-legacy-session"
+      },
+      "compare": "bytes",
+      "status": 400
+    },
+    {
+      "name": "prevents session reuse on another item",
+      "method": "POST",
+      "path": "/api/progress/show",
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "itemId": "episode",
+        "position": 8,
+        "duration": 100,
+        "completed": false,
+        "sessionKey": "parity-legacy-session"
+      },
+      "compare": "bytes",
+      "status": 409
+    }
+  ]
+}

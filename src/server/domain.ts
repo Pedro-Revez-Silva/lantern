@@ -5,12 +5,20 @@ import { acquisitionMissing } from './acquisition-config.ts'
 import { recordViewing } from './history.ts'
 import { metadataRecord } from './metadata-record.ts'
 import { completeSeriesScope, selectSeriesEpisode } from '../lib/series.ts'
-import { episodePlayables, wholeFileAllowed } from './episode-segments.ts'
+import {
+  episodePlayables,
+  ensureSegmentSchema,
+  segmentManaged,
+  wholeFileAllowed,
+} from './episode-segments.ts'
 import {
   effectiveUpgradedFile,
   preferUpgraded,
   promotionsFor,
+  upgradeManagedItem,
+  UPGRADE_PROGRESS_REFUSAL,
 } from './acquisition-upgrade-defaults.ts'
+import { partsManaged } from './episode-parts-store.ts'
 import { fileVersionKey, isPlayable, type Playable } from '../lib/combined-episodes.ts'
 import { attachGrant } from './sessions.ts'
 import type {
@@ -1459,7 +1467,7 @@ export function previewAcquisition(
 }
 export function saveProgress(
   store: Store,
-  profile: Profile,
+  selected: Profile | (() => Profile),
   titleId: string,
   itemId: string,
   position: number,
@@ -1467,16 +1475,31 @@ export function saveProgress(
   completed: boolean,
   sessionKey?: string,
 ) {
-  const row = titleRow(store, profile, titleId)
-  if (
-    row.kind === 'series' &&
-    !store.one('SELECT id FROM episodes WHERE id=? AND title_id=?', itemId, titleId)
-  )
-    fail(400, 'Unknown episode.')
-  if (row.kind === 'movie' && itemId !== titleId) fail(400, 'Unknown media item.')
-  store.transaction(() =>
-    writeProgress(store, profile, titleId, itemId, position, duration, completed, sessionKey),
-  )
+  if (typeof selected === 'function') ensureSegmentSchema(store)
+  store.transaction(() => {
+    const profile = typeof selected === 'function' ? selected() : selected
+    if (typeof selected === 'function') {
+      if (segmentManaged(store, itemId))
+        fail(
+          409,
+          'This episode plays from a reviewed range of a combined file. Update Lantern on this device to save its progress.',
+        )
+      if (partsManaged(store, itemId))
+        fail(
+          409,
+          'This episode is joined from separate files. Update Lantern on this device to save its progress.',
+        )
+      if (upgradeManagedItem(store, titleId, itemId)) fail(409, UPGRADE_PROGRESS_REFUSAL)
+    }
+    const row = titleRow(store, profile, titleId)
+    if (
+      row.kind === 'series' &&
+      !store.one('SELECT id FROM episodes WHERE id=? AND title_id=?', itemId, titleId)
+    )
+      fail(400, 'Unknown episode.')
+    if (row.kind === 'movie' && itemId !== titleId) fail(400, 'Unknown media item.')
+    writeProgress(store, profile, titleId, itemId, position, duration, completed, sessionKey)
+  })
 }
 /**
  * The writes of `saveProgress` without its checks or transaction, for callers
