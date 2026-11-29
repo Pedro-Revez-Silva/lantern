@@ -171,7 +171,7 @@ func (r *Resolver) mediaPath(path string) (string, error) {
 			return "", &Refusal{403, MessageOutside}
 		}
 	}
-	unavailable, err := r.lifecycleUnavailable(actual, identity.device, identity.inode)
+	unavailable, err := r.LifecycleUnavailable(actual, identity.device, identity.inode)
 	if err != nil {
 		return "", err
 	}
@@ -191,7 +191,7 @@ func (r *Resolver) Readable(path string) bool {
 	return err == nil
 }
 
-func (r *Resolver) lifecycleUnavailable(path, device, inode string) (bool, error) {
+func (r *Resolver) LifecycleUnavailable(path, device, inode string) (bool, error) {
 	present, err := r.Table("media_file_availability")
 	if err != nil || !present {
 		return false, err

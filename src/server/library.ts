@@ -1,3 +1,4 @@
+import { requireNodeFileRecords } from './file-record-owner.ts'
 import { mediaPath, inside, LOCAL_MEDIA_FORMATS } from './media-paths.ts'
 import { checkpoint, executionSignal } from './execution.ts'
 import {
@@ -244,6 +245,7 @@ export async function scanLibrary(
   store: Store,
   options: { libraryId?: string } = {},
 ): Promise<LibraryScanResult> {
+  requireNodeFileRecords(store)
   ensureLibrarySchema(store)
   const config = resolveLibraries(store)
   if (!config.libraries.length)

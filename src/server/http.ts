@@ -133,6 +133,14 @@ import {
   titleRow,
   withdrawRequest,
 } from './domain.ts'
+import {
+  checkNodeFileRecordRoute,
+  fileRecordOwner,
+  protectFileRecords,
+} from './file-record-owner.ts'
+import { ensureFileBindingSchema } from './file-bindings.ts'
+import { ensureCoordinateSchema } from './source-coordinates.ts'
+import { ensureMediaClaimSchema } from './media-claims.ts'
 import { libraryStatus, scanLibrary, streamFile, subtitleFile } from './library.ts'
 import { ensureLibrarySchema, libraryScanRequest, resolveLibraries } from './library-sources.ts'
 import {
@@ -1181,6 +1189,7 @@ async function handleApiRequest(
       })
       if (result) return json(result.body, result.status, { 'Cache-Control': 'private, no-store' })
     }
+    checkNodeFileRecordRoute(store, path)
     if (path === 'manage/title-consolidations' || path === 'manage/title-consolidations/preview') {
       rateLimit(
         `title-consolidation:${method === 'GET' ? 'read' : 'write'}:${device}`,
@@ -2348,8 +2357,10 @@ export function getStore() {
   if (!globalStore.__lanternStore)
     globalStore.__lanternStore = (async () => {
       const demo = process.env.LANTERN_DEMO !== 'false'
+      const fileOwner = fileRecordOwner(process.env)
       const store = new Store(process.env.LANTERN_DB || resolve('.data/lantern.sqlite'), {
         demo,
+        fileRecordOwner: fileOwner,
         mediaRoot: process.env.LANTERN_MEDIA_ROOT,
         libraries: process.env.LANTERN_LIBRARIES,
         libraryScanMaxFiles: process.env.LANTERN_SCAN_MAX_FILES,
@@ -2432,7 +2443,14 @@ export function getStore() {
       ensureHistoryImportSchema(store)
       ensureAcquisitionUpgradeSchema(store)
       // Before any media opens: an enabled reviewed lifecycle policy refuses older players again.
-      applyLifecyclePolicyAtStartup(store)
+      if (fileOwner === 'lanternd') {
+        ensureFileBindingSchema(store)
+        ensureCoordinateSchema(store)
+        ensureMediaClaimSchema(store)
+        protectFileRecords(store)
+      } else {
+        applyLifecyclePolicyAtStartup(store)
+      }
       applyRecordingLifecycleAtStartup(store)
       startBackgroundJobs(store)
       // Establish configured hardware availability early; failures stay visible in Server status.

@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { ensureSegmentSchema } from '../src/server/episode-segments.ts'
+import { ensureFileBindingSchema } from '../src/server/file-bindings.ts'
+import { fileRecordOwner, protectFileRecords } from '../src/server/file-record-owner.ts'
+import { handleRequest } from '../src/server/http.ts'
+import { BackgroundWorker } from '../src/server/jobs.ts'
+import { scanLibrary } from '../src/server/library.ts'
+import { ensureLibrarySchema } from '../src/server/library-sources.ts'
+import { ensureCoordinateSchema } from '../src/server/source-coordinates.ts'
+import { Store } from '../src/server/store.ts'
+import { tvFixture } from './helpers/tv.ts'
+
+test('Node refuses inconsistent file record ownership at startup', () => {
+  assert.equal(fileRecordOwner({}), 'node')
+  assert.equal(fileRecordOwner({ LANTERN_NATIVE_ROUTES: 'all' }), 'node')
+  const selected = { LANTERN_NATIVE_ROUTES: 'all, library-scanning', LANTERN_DEMO: 'false' }
+  assert.throws(() => fileRecordOwner(selected), /must be selected together/)
+  assert.throws(
+    () => fileRecordOwner({ LANTERN_FILE_RECORD_OWNER: 'lanternd' }),
+    /selected together/,
+  )
+  assert.throws(
+    () => fileRecordOwner({ ...selected, LANTERN_FILE_RECORD_OWNER: 'go' }),
+    /must be node or lanternd/,
+  )
+  assert.throws(
+    () =>
+      fileRecordOwner({ ...selected, LANTERN_FILE_RECORD_OWNER: 'lanternd', LANTERN_DEMO: 'true' }),
+    /requires LANTERN_DEMO=false/,
+  )
+  assert.equal(fileRecordOwner({ ...selected, LANTERN_FILE_RECORD_OWNER: 'lanternd' }), 'lanternd')
+})
+
+test('cutover fences Node SQL on shared records and keeps other connections writable', async (t) => {
+  const f = await tvFixture(t, true)
+  const root = join(f.root, 'movies')
+  await mkdir(root)
+  const media = join(root, 'Film.mp4')
+  await writeFile(media, 'physical media')
+  f.store.run("INSERT INTO titles (id,name,kind) VALUES ('film','Film','movie')")
+  f.store.run(
+    "INSERT INTO files(id,title_id,path,mime) VALUES ('file','film',?,'video/mp4')",
+    media,
+  )
+  f.store.options.fileRecordOwner = 'lanternd'
+  ensureLibrarySchema(f.store)
+  ensureFileBindingSchema(f.store)
+  ensureCoordinateSchema(f.store)
+  ensureSegmentSchema(f.store)
+  assert.equal(f.store.one('SELECT COUNT(*) n FROM catalogued_file_identities')?.n, 0)
+  protectFileRecords(f.store)
+  assert.throws(
+    () => f.store.run("UPDATE files SET present=0 WHERE id='file'"),
+    /owned by lanternd/,
+  )
+  assert.throws(() => f.store.run("DELETE FROM files WHERE id='file'"), /owned by lanternd/)
+  assert.throws(
+    () =>
+      f.store.run(
+        "INSERT OR IGNORE INTO files(id,title_id,path,mime) VALUES ('file','film',?,'video/mp4')",
+        media,
+      ),
+    /owned by lanternd/,
+  )
+  assert.throws(
+    () => f.store.run("UPDATE titles SET name='new' WHERE id='film'"),
+    /owned by lanternd/,
+  )
+  const independent = new Store(f.path)
+  t.after(() => independent.close())
+  independent.run("UPDATE files SET present=0 WHERE id='file'")
+  assert.equal(f.store.one("SELECT present FROM files WHERE id='file'")?.present, 0)
+})
+
+test('cutover leaves scheduled scan leases for Go and refuses the Node scan', async (t) => {
+  const f = await tvFixture(t)
+  f.store.options.fileRecordOwner = 'lanternd'
+  f.store.run(
+    "INSERT INTO settings VALUES ('automation',?)",
+    JSON.stringify({ library: true, revision: 'scheduled', actorId: f.owner.id }),
+  )
+  f.store.run(
+    "INSERT INTO background_jobs (id,kind,target,signature) VALUES ('pending-scan','library','default','scheduled')",
+  )
+  const worker = new BackgroundWorker(f.store)
+  t.after(() => worker.stop())
+  assert.equal(await worker.runOnce(), false)
+  assert.deepEqual(
+    { ...f.store.one("SELECT state,owner,attempts FROM background_jobs WHERE id='pending-scan'") },
+    { state: 'queued', owner: null, attempts: 0 },
+  )
+  await assert.rejects(() => scanLibrary(f.store), { status: 503, message: /owned by lanternd/ })
+  for (const [route, method] of [
+    ['library/scan', 'POST'],
+    ['manage/file-bindings/targets', 'GET'],
+    ['manage/title-consolidations/preview', 'POST'],
+    ['manage/combined-episodes/libraries', 'GET'],
+    ['manage/episode-parts/inspect', 'POST'],
+  ]) {
+    const response = await handleRequest(f.store, f.request(route, method))
+    assert.equal(response.status, 503, await response.clone().text())
+  }
+})

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"slices"
@@ -20,6 +21,23 @@ func selection(cfg config.Config) api.Selection {
 	return api.Selection{All: cfg.NativeRoutes.All, Groups: cfg.NativeRoutes.Groups}
 }
 
+func validateFileRecords(env nodeenv.Options, chosen api.Selection) error {
+	switch env.FileRecordOwner {
+	case "", "node", "lanternd":
+	default:
+		return fmt.Errorf("%s must be node or lanternd", nodeenv.FileRecordOwnerVariable)
+	}
+	if slices.Contains(chosen.Groups, routes.LibraryScanGroup) != env.LanterndOwnsFileRecords() {
+		return fmt.Errorf("%s and %s=lanternd must be selected together", routes.LibraryScanGroup, nodeenv.FileRecordOwnerVariable)
+	}
+	if env.LanterndOwnsFileRecords() {
+		if reason := env.Media.NodeRelative(); reason != "" {
+			return fmt.Errorf("file records cannot move to lanternd: %s", reason)
+		}
+	}
+	return nil
+}
+
 func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (frontdoor.Native, func(), error) {
 	env := nodeenv.Load(os.LookupEnv)
 	all := routes.All(env)
@@ -27,13 +45,23 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 	if err := chosen.Validate(all); err != nil {
 		return nil, nil, err
 	}
+	if err := validateFileRecords(env, chosen); err != nil {
+		return nil, nil, err
+	}
 	deliveryHere := logDeliveryOwner(logger, env, chosen)
 	db, err := store.OpenWith(cfg.Database, store.Limits{WriteWait: cfg.WriteWait, WriteQueue: cfg.WriteQueue, Fairness: store.Fairness{Window: cfg.WriteWindow, BurstWrites: cfg.WriteBurst, BurstHeld: cfg.WriteBurstHeld}})
 	if err != nil {
+		if env.LanterndOwnsFileRecords() {
+			return nil, nil, fmt.Errorf("file records cannot move to lanternd: %w", err)
+		}
 		logger.Warn("native routes are off: the database cannot be opened, so unclaimed requests are proxied to Node", "database", cfg.Database, "error", err)
 		return routes.UnavailableVODSessions{}, func() {}, nil
 	}
 	if ready, reason := usable(ctx, db); !ready {
+		if env.LanterndOwnsFileRecords() {
+			db.Close()
+			return nil, nil, fmt.Errorf("file records cannot move to lanternd: %s", reason)
+		}
 		logger.Warn("native routes are off: "+reason+"; unclaimed requests are proxied to Node", "database", db.Path())
 		db.Close()
 		return routes.UnavailableVODSessions{}, func() {}, nil
@@ -48,10 +76,25 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 	})
 	router, disabled, err := api.NewRouter(ctx, kernel, all, chosen)
 	if err != nil {
+		if env.LanterndOwnsFileRecords() {
+			kernel.Close()
+			db.Close()
+			return nil, nil, fmt.Errorf("file records cannot move to lanternd: %w", err)
+		}
 		logger.Warn("native routes are off: the schema cannot be checked, so unclaimed requests are proxied to Node", "database", db.Path(), "error", err)
 		kernel.Close()
 		db.Close()
 		return routes.UnavailableVODSessions{}, func() {}, nil
+	}
+	if env.LanterndOwnsFileRecords() && !slices.Contains(router.Enabled(), routes.LibraryScanGroup) {
+		kernel.Close()
+		db.Close()
+		for _, group := range disabled {
+			if group.Group == routes.LibraryScanGroup {
+				return nil, nil, fmt.Errorf("file records cannot move to lanternd: %s (%s)", group.Reason, strings.Join(group.Missing, ", "))
+			}
+		}
+		return nil, nil, fmt.Errorf("file records cannot move to lanternd: the scanner is unavailable")
 	}
 	for _, group := range disabled {
 		if group.NotReady != "" {

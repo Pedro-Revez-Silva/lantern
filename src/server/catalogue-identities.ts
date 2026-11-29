@@ -59,7 +59,9 @@ export function ensureCatalogueIdentitySchema(store: Store) {
   `)
   // Older databases can attest files that still exist. A missing historical
   // file has no recoverable inode; never invent evidence for it.
-  for (const file of store.all('SELECT id,path FROM files')) {
+  const existing =
+    store.options.fileRecordOwner === 'lanternd' ? [] : store.all('SELECT id,path FROM files')
+  for (const file of existing) {
     let identity: CatalogueIdentity
     try {
       identity = catalogueIdentity(file.path)

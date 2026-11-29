@@ -9,7 +9,13 @@ import (
 	"lantern/internal/media"
 )
 
+const FileRecordOwnerVariable = "LANTERN_FILE_RECORD_OWNER"
+
+func (o Options) LanterndOwnsFileRecords() bool { return o.FileRecordOwner == "lanternd" }
+
 type Options struct {
+	FileRecordOwner      string
+	LibraryScanMaxFiles  string
 	Demo                 bool
 	AllowSignup          bool
 	JellyfinMigration    bool
@@ -65,6 +71,8 @@ func Load(lookup func(string) (string, bool)) Options {
 	enabled, compat := lookup("LANTERN_JELLYFIN_COMPAT")
 	quick, quickDefined := lookup("LANTERN_JELLYFIN_COMPAT_QUICK_CONNECT")
 	return Options{
+		FileRecordOwner:      text(FileRecordOwnerVariable),
+		LibraryScanMaxFiles:  text("LANTERN_SCAN_MAX_FILES"),
 		Demo:                 demo,
 		AllowSignup:          signup == "true" || (demo && signup != "false"),
 		JellyfinMigration:    set("JELLYFIN_URL"),

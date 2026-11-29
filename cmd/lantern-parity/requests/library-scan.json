@@ -1,0 +1,282 @@
+{
+  "headers": [
+    {
+      "name": "Content-Type"
+    },
+    {
+      "name": "Content-Length"
+    },
+    {
+      "name": "Cache-Control"
+    },
+    {
+      "name": "X-Content-Type-Options"
+    },
+    {
+      "name": "Accept-Ranges"
+    },
+    {
+      "name": "Content-Range"
+    }
+  ],
+  "rows": [
+    {
+      "table": "library_sources",
+      "orderBy": [
+        "id"
+      ],
+      "ignore": [
+        "scanned_at",
+        "succeeded_at"
+      ]
+    },
+    {
+      "table": "library_probes",
+      "orderBy": [
+        "path"
+      ],
+      "ignore": [
+        "probed_at"
+      ]
+    },
+    {
+      "table": "titles",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "episodes",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "files",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "subtitles",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "catalogued_file_identities",
+      "orderBy": [
+        "file_id",
+        "path",
+        "device",
+        "inode",
+        "size",
+        "mtime"
+      ]
+    },
+    {
+      "table": "file_episode_sources",
+      "orderBy": [
+        "file_id"
+      ],
+      "ignore": [
+        "created_at"
+      ]
+    },
+    {
+      "table": "file_episode_coordinates",
+      "orderBy": [
+        "file_id"
+      ],
+      "ignore": [
+        "created_at"
+      ]
+    },
+    {
+      "table": "file_binding_current",
+      "orderBy": [
+        "file_id"
+      ],
+      "ignore": [
+        "correction_id",
+        "updated_at"
+      ]
+    },
+    {
+      "table": "file_binding_corrections",
+      "orderBy": [
+        "file_id",
+        "revision"
+      ],
+      "ignore": [
+        "id",
+        "at"
+      ]
+    },
+    {
+      "table": "settings",
+      "orderBy": [
+        "key"
+      ],
+      "ignore": [
+        "value"
+      ]
+    },
+    {
+      "table": "media_claims",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "media_claim_resources",
+      "orderBy": [
+        "claim_id",
+        "ordinal"
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "name": "reject a member before starting work",
+      "method": "POST",
+      "path": "/api/library/scan",
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 403,
+      "json": {},
+      "changesState": true
+    },
+    {
+      "name": "reject an unknown library",
+      "method": "POST",
+      "path": "/api/library/scan",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 404,
+      "json": {
+        "library": "unknown"
+      },
+      "changesState": true
+    },
+    {
+      "name": "reject non-library fields",
+      "method": "POST",
+      "path": "/api/library/scan",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 400,
+      "json": {
+        "path": "/elsewhere"
+      },
+      "changesState": true
+    },
+    {
+      "name": "scan a mixed library with reviewed numbering and sidecars",
+      "method": "POST",
+      "path": "/api/library/scan",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "json": {
+        "library": "media"
+      },
+      "changesState": true
+    },
+    {
+      "name": "rescan, reusing the probes for unchanged containers",
+      "method": "POST",
+      "path": "/api/library/scan",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "json": {
+        "library": "media"
+      },
+      "changesState": true
+    },
+    {
+      "name": "administrator watches the last outcome",
+      "method": "GET",
+      "path": "/api/library/status",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "fields": [
+        {
+          "path": "lastScan",
+          "match": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+        },
+        {
+          "path": "libraries.*.lastScan",
+          "match": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+        },
+        {
+          "path": "libraries.*.lastSuccess",
+          "match": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+        }
+      ]
+    },
+    {
+      "name": "member watches the aggregate status",
+      "method": "GET",
+      "path": "/api/library/status",
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "fields": [
+        {
+          "path": "lastScan",
+          "match": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+        }
+      ]
+    },
+    {
+      "name": "serve the raw range of a scanned file",
+      "method": "GET",
+      "path": "/api/stream/{{file}}",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1",
+        "Range": "bytes=0-31"
+      },
+      "status": 206,
+      "compare": "bytes"
+    },
+    {
+      "name": "serve raw header without a body",
+      "method": "HEAD",
+      "path": "/api/stream/{{file}}",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200
+    },
+    {
+      "name": "refuse an invalid raw range",
+      "method": "GET",
+      "path": "/api/stream/{{file}}",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1",
+        "Range": "bytes=9000000-"
+      },
+      "status": 416
+    }
+  ]
+}

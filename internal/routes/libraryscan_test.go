@@ -1,0 +1,342 @@
+package routes
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"lantern/internal/api"
+	"lantern/internal/media"
+	"lantern/internal/nodeenv"
+	"lantern/internal/store/storetest"
+)
+
+func newScanFixture(t *testing.T, budget string, withEmpty bool) (*fixture, string, *libraryScanner) {
+	t.Helper()
+	base := t.TempDir()
+	root := filepath.Join(base, "films")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	libraries := fmt.Sprintf(`[{"id":"films","name":"Films","path":%q,"kind":"mixed"}]`, root)
+	if withEmpty {
+		libraries = strings.TrimSuffix(libraries, "]") + fmt.Sprintf(`,{"id":"offline","name":"Offline","path":%q}]`, filepath.Join(base, "offline"))
+	}
+	env := nodeenv.Options{
+		FileRecordOwner: "lanternd", LibraryScanMaxFiles: budget,
+		Media: media.Options{Libraries: libraries, PlaybackCacheRoot: base + "/playback", LiveCacheRoot: base + "/live"},
+	}
+	f := newFixtureWith(t, env)
+	ddl, err := os.ReadFile("testdata/library-scan-bindings.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	storetest.Exec(t, f.raw, string(ddl))
+	scanner := &libraryScanner{media: env.Media, budget: budget}
+	routes := libraryScanRoutes(env)
+	routes[0].Start, routes[0].Handle = scanner.start, scanner.handle
+	r, disabled, err := api.NewRouter(t.Context(), f.kernel, routes, api.Selection{Groups: []string{LibraryScanGroup}})
+	if err != nil || len(disabled) != 0 || !slices.Contains(r.Enabled(), LibraryScanGroup) {
+		t.Fatal(err, disabled)
+	}
+	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		if handler, ok := r.Claim(request); ok {
+			handler.ServeHTTP(w, request)
+			return
+		}
+		w.WriteHeader(http.StatusTeapot)
+	}))
+	t.Cleanup(f.server.Close)
+	return f, root, scanner
+}
+
+func scanWriteFixture(t *testing.T, root, name string) string {
+	t.Helper()
+	path := filepath.Join(root, name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func scanPost(t *testing.T, f *fixture, input string, status int) string {
+	t.Helper()
+	return numberingPost(t, f, "/api/library/scan", input, status)
+}
+
+func scanGetResult(t *testing.T, body string) scanResult {
+	t.Helper()
+	var result scanResult
+	if err := json.Unmarshal([]byte(body), &result); err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+func scanAssertCount(t *testing.T, f *fixture, query string, count int, args ...any) {
+	t.Helper()
+	var actual int
+	if err := f.raw.QueryRow(query, args...).Scan(&actual); err != nil || actual != count {
+		t.Fatalf("%s: got %d, want %d (%v)", query, actual, count, err)
+	}
+}
+
+func TestLibraryScannerWalksAndKeepsPerLibraryAtomicity(t *testing.T) {
+	f, root, _ := newScanFixture(t, "", true)
+	title := scanWriteFixture(t, root, "Élan._🌈 (2025).mkv")
+	scanWriteFixture(t, root, "Élan._🌈 (2025).eng.srt")
+	scanWriteFixture(t, root, "Élan._🌈 (2025).subtitler.pt-PT.pt.srt")
+	scanWriteFixture(t, root, "Élan._🌈 (2025).pt-BR.srt")
+	scanWriteFixture(t, root, "Show!/Show! - S03E17 - Part 2.mp4")
+	scanWriteFixture(t, root, "Show!/Show! - S03E17-E18.mp4")
+	scanWriteFixture(t, root, ".hidden/Other.mp4")
+	deep := strings.Repeat("nested/", 13) + "Too deep.mp4"
+	scanWriteFixture(t, root, deep)
+	if err := os.Symlink(title, filepath.Join(root, "Fake.mp4")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Dir(root), filepath.Join(root, "loop")); err != nil {
+		t.Fatal(err)
+	}
+	raw := scanPost(t, f, "{}", 503)
+	if !strings.Contains(raw, "The other libraries were scanned.") {
+		t.Fatal(raw)
+	}
+	scanAssertCount(t, f, "SELECT count(*) FROM files WHERE present=1", 2)
+	scanAssertCount(t, f, "SELECT count(*) FROM subtitles", 2)
+	scanAssertCount(t, f, "SELECT count(*) FROM episodes WHERE season=3 AND number=17", 1)
+	scanAssertCount(t, f, "SELECT count(*) FROM catalogued_file_identities", 2)
+	scanAssertCount(t, f, "SELECT count(*) FROM library_sources WHERE state='offline'", 1)
+	scanAssertCount(t, f, "SELECT count(*) FROM media_claims", 0)
+	if status, body := f.send("GET", "/api/library/status", ownerToken, ""); status != 200 || !strings.Contains(body, `"skipped":1`) || strings.Contains(body, root) {
+		t.Fatal(status, body)
+	}
+	if status, _ := f.send("POST", "/api/library/scan", memberToken, "{}"); status != 403 {
+		t.Fatal(status)
+	}
+	scanPost(t, f, `{"library":"unknown"}`, 404)
+	scanPost(t, f, `{"library":"films","limit":500}`, 400)
+	if err := os.Remove(title); err != nil {
+		t.Fatal(err)
+	}
+	repeat := scanGetResult(t, scanPost(t, f, `{"library":"films"}`, 200))
+	if repeat.Files != 1 || repeat.Libraries[0].Missing != 1 || repeat.Libraries[0].Skipped != 1 {
+		t.Fatalf("repeat: %+v", repeat)
+	}
+	invalid := scanWriteFixture(t, root, "malformed\xffname.mp4")
+	scanPost(t, f, `{"library":"films"}`, 404)
+	scanAssertCount(t, f, "SELECT count(*) FROM files WHERE present=1", 1)
+	scanAssertCount(t, f, "SELECT count(*) FROM library_sources WHERE id='films' AND state='failed' AND discovered=1", 1)
+	if err := os.Remove(invalid); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLibraryScannerLargeWalkStopsBeforeAnyFileWrite(t *testing.T) {
+	f, root, _ := newScanFixture(t, "5000", false)
+	for n := range 5001 {
+		scanWriteFixture(t, root, fmt.Sprintf("season-%d/Film %d.MP4", n/100, n))
+	}
+	reply := scanPost(t, f, "{}", 400)
+	if !strings.Contains(reply, "has more than 5000 video files") {
+		t.Fatal(reply)
+	}
+	for _, table := range []string{"titles", "episodes", "files", "subtitles", "library_probes", "catalogued_file_identities", "media_claims"} {
+		scanAssertCount(t, f, "SELECT count(*) FROM "+table, 0)
+	}
+}
+
+func TestLibraryScannerReusesProbesAndCarriesReviewedBinding(t *testing.T) {
+	f, root, _ := newScanFixture(t, "", false)
+	path := scanWriteFixture(t, root, "before/Numbering show - 07.mkv")
+	seedNumbering(f)
+	storetest.Exec(t, f.raw, `INSERT INTO episode_coordinate_aliases
+		(source_id,scheme,coordinate,episode_id,evidence,change_id,actor_id,updated_at)
+		VALUES ('numbering-source','absolute','7','numbering-episode','Verified alias','review','owner',1)`)
+	result := scanGetResult(t, scanPost(t, f, "{}", 200))
+	if result.Files != 1 || result.Libraries[0].Probed != 1 {
+		t.Fatalf("first: %+v", result)
+	}
+	oldID := "file-" + digestText(path)[:24]
+	scanAssertCount(t, f, "SELECT count(*) FROM file_episode_coordinates WHERE file_id=? AND episode_id='numbering-episode'", 1, oldID)
+	storetest.Exec(t, f.raw, "UPDATE library_probes SET ok=1,duration=45,resolution='720p' WHERE path=?", path)
+	storetest.Exec(t, f.raw, `INSERT INTO file_binding_corrections
+		(id,file_id,action,revision,base_revision,from_title_id,from_episode_id,to_title_id,to_episode_id,device,inode,size,mtime,origin,library_id,provenance,at)
+		SELECT 'correction',f.id,'correct',1,0,f.title_id,f.episode_id,f.title_id,f.episode_id,p.device,p.inode,p.size,p.mtime,'library','films','{}',1
+		FROM files f JOIN library_probes p ON p.path=f.path WHERE f.id=?`, oldID)
+	storetest.Exec(t, f.raw, "INSERT INTO file_binding_current VALUES (?,1,'numbering-show','numbering-episode','correction',1)", oldID)
+	after := filepath.Join(root, "after", filepath.Base(path))
+	if err := os.Mkdir(filepath.Dir(after), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path, after); err != nil {
+		t.Fatal(err)
+	}
+	result = scanGetResult(t, scanPost(t, f, "{}", 200))
+	if result.Files != 1 || result.Libraries[0].Reused != 1 || result.Libraries[0].Missing != 1 {
+		t.Fatalf("move: %+v", result)
+	}
+	newID := "file-" + digestText(after)[:24]
+	scanAssertCount(t, f, "SELECT count(*) FROM file_binding_corrections WHERE action='carry' AND file_id=? AND carried_from=?", 1, newID, oldID)
+	scanAssertCount(t, f, "SELECT count(*) FROM file_episode_coordinates WHERE file_id=? AND episode_id='numbering-episode'", 1, newID)
+	scanAssertCount(t, f, "SELECT count(*) FROM files WHERE id=? AND duration=45 AND resolution='720p' AND present=1", 1, newID)
+	scanAssertCount(t, f, "SELECT count(*) FROM library_probes", 1)
+}
+
+func TestMain(m *testing.M) {
+	if os.Args[0] == "ffprobe" {
+		source, err := os.Readlink("/proc/self/fd/3")
+		if err != nil {
+			os.Exit(1)
+		}
+		ready := filepath.Join(filepath.Dir(source), "ready")
+		if err := os.WriteFile(ready, nil, 0o600); err != nil {
+			os.Exit(1)
+		}
+		resume := filepath.Join(filepath.Dir(source), "resume")
+		for {
+			if _, err := os.Stat(resume); err == nil {
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
+		fmt.Print(`{"format":{"duration":"30"}}`)
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+func TestLibraryScannerRefusesFileChangedDuringProbe(t *testing.T) {
+	root := t.TempDir()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	program, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "ffprobe"), program, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", root+":"+os.Getenv("PATH"))
+	f, library, _ := newScanFixture(t, "", false)
+	ready, resume := filepath.Join(library, "ready"), filepath.Join(library, "resume")
+	target := scanWriteFixture(t, library, "Replace.mp4")
+	done := make(chan string, 1)
+	go func() {
+		request, _ := http.NewRequest(http.MethodPost, f.server.URL+"/api/library/scan", strings.NewReader("{}"))
+		request.Header.Set("Cookie", "lantern_device="+ownerToken)
+		request.Header.Set("X-Lantern-Request", "1")
+		resp, err := http.DefaultClient.Do(request)
+		if err != nil {
+			done <- err.Error()
+			return
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		done <- fmt.Sprintf("%d %s", resp.StatusCode, body)
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	defer func() { _ = os.WriteFile(resume, nil, 0o600) }()
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		select {
+		case <-ticker.C:
+		case result := <-done:
+			t.Fatalf("scan finished before probing: %s", result)
+		case <-ctx.Done():
+			t.Fatal("ffprobe did not open the original descriptor")
+		}
+	}
+	replacement := scanWriteFixture(t, library, "replacement")
+	if err := os.Rename(replacement, target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(resume, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case result := <-done:
+		if !strings.HasPrefix(result, "409 ") || !strings.Contains(result, messageFileChanged) {
+			t.Fatal(result)
+		}
+	case <-ctx.Done():
+		t.Fatal("scan did not finish")
+	}
+	scanAssertCount(t, f, "SELECT count(*) FROM files", 0)
+	scanAssertCount(t, f, "SELECT count(*) FROM media_claims", 0)
+}
+
+func TestLibraryScannerUsesNodeJobLeaseAndSchedule(t *testing.T) {
+	f, root, scanner := newScanFixture(t, "", false)
+	scanWriteFixture(t, root, "Film.mp4")
+	storetest.Exec(t, f.raw, "INSERT INTO settings VALUES ('automation',?)", `{"library":true,"libraryMinutes":42,"actorId":"owner","revision":"r12"}`)
+	storetest.Exec(t, f.raw, `INSERT INTO background_jobs (id,kind,target,state,signature,owner,lease_until) VALUES ('scan','library','default','running','r12','worker',?)`, now+100000)
+	if _, err := scanner.runJob(t.Context(), f.kernel, "scan", "wrong", "r12"); err == nil {
+		t.Fatal("accepted the wrong lease owner")
+	}
+	scanAssertCount(t, f, "SELECT count(*) FROM files", 0)
+	delay, err := scanner.runJob(t.Context(), f.kernel, "scan", "worker", "r12")
+	if err != nil || delay != 42*time.Minute {
+		t.Fatal(delay, err)
+	}
+	scanAssertCount(t, f, "SELECT count(*) FROM files WHERE present=1", 1)
+	scanAssertCount(t, f, "SELECT count(*) FROM background_jobs WHERE state='running' AND owner='worker'", 1)
+}
+
+func TestLibraryScannerValidatesBudgets(t *testing.T) {
+	for _, raw := range []string{"0", "50001", "+5", "1.0", "1e2", "0003"} {
+		_, err := scanBudget(raw)
+		var failure *api.Error
+		if !errors.As(err, &failure) || failure.Status != 409 || failure.Message != scanBudgetError {
+			t.Fatal(raw, err)
+		}
+	}
+	for raw, want := range map[string]int{"": 500, " \t": 500, " 50000 ": 50000, "1": 1} {
+		if got, err := scanBudget(raw); err != nil || got != want {
+			t.Fatal(raw, got, err)
+		}
+	}
+}
+
+func TestLibraryProbeReadsContainerDurationAndHeight(t *testing.T) {
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg is required to make the scanner fixture")
+	}
+	f, root, _ := newScanFixture(t, "", false)
+	path := filepath.Join(root, "Real video.mov")
+	cmd := exec.CommandContext(t.Context(), ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=black:s=320x180:r=5", "-t", "1", "-c:v", "mpeg4", path)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+	first := scanGetResult(t, scanPost(t, f, "{}", 200))
+	if first.Libraries[0].Unprobed != 0 || first.Libraries[0].Probed != 1 {
+		t.Fatalf("first scan: %+v", first)
+	}
+	scanAssertCount(t, f, "SELECT count(*) FROM files WHERE duration=1 AND resolution='180p'", 1)
+	second := scanGetResult(t, scanPost(t, f, "{}", 200))
+	if second.Libraries[0].Reused != 1 || second.Libraries[0].Probed != 0 {
+		t.Fatalf("second scan: %+v", second)
+	}
+}

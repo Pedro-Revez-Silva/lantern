@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"lantern/internal/jsstring"
+	"lantern/internal/jsunicode"
 	"lantern/internal/nameorder"
 )
 
@@ -29,4 +30,8 @@ func (k nameKeys) of(name string) sortName {
 
 func (k nameKeys) compare(a, b string) int {
 	return compareSortNames(k.of(a), k.of(b))
+}
+
+func LibraryNameKey(name string) string {
+	return jsunicode.ToLower(name)
 }

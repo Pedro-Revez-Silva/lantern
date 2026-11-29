@@ -61,14 +61,17 @@ func (c catalogueRoutes) routes(env nodeenv.Options) []api.Route {
 	}
 	title := route("titles/:title/*", c.title)
 	title.Where = func(path string) bool { return !titlePresentationPath.MatchString(path) }
-	return []api.Route{
+	routes := []api.Route{
 		route("catalogue", c.catalogue),
 		route("catalogue/page", c.page),
 		route("catalogue/facets", c.facets),
 		title,
 		route("list", c.watchlist),
-		route("library/status", c.status),
 	}
+	if !env.LanterndOwnsFileRecords() {
+		routes = append(routes, route("library/status", c.status))
+	}
+	return routes
 }
 
 func filters(r *api.Request) catalogue.Filters {

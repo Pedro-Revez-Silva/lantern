@@ -216,7 +216,7 @@ export function startBackgroundJobs(store: Store) {
   // Reviewed recording retention: reads only until an administrator confirms a policy.
   startRecordingRetention(store)
   // BEGIN library-retention island: reads only until an administrator confirms a policy.
-  startLibraryRetention(store)
+  if (store.options.fileRecordOwner !== 'lanternd') startLibraryRetention(store)
   // END library-retention island
   startOperationalMetrics(store)
   let worker = workers.get(store)
@@ -334,6 +334,10 @@ export class BackgroundWorker {
   }
   private synchronize(config: Configuration) {
     const store = this.store
+    if (store.options.fileRecordOwner === 'lanternd') {
+      this.enqueue('iptv', 'default', null, config.revision, config.iptv)
+      return
+    }
     let actor: Profile | undefined
     try {
       actor = actorFor(store, config.actorId)
@@ -389,13 +393,15 @@ export class BackgroundWorker {
     if (this.stopped || store.closed) return false
     const config = automationSettings(store)
     this.synchronize(config)
+    const ownerIsGo = store.options.fileRecordOwner === 'lanternd'
     const now = Date.now(),
       owner = id()
     const row: Row | undefined = store.transaction(() => {
       const due = store.one(
-        `SELECT * FROM background_jobs WHERE ((state IN ('queued','waiting','retry') AND next_at<=?) OR (state='running' AND lease_until<=?)) ORDER BY next_at,updated_at,rowid LIMIT 1`,
+        `SELECT * FROM background_jobs WHERE ((state IN ('queued','waiting','retry') AND next_at<=?) OR (state='running' AND lease_until<=?)) AND (?=0 OR kind NOT IN ('library','acquire','upgrade')) ORDER BY next_at,updated_at,rowid LIMIT 1`,
         now,
         now,
+        Number(ownerIsGo),
       )
       if (!due) return undefined
       store.run(

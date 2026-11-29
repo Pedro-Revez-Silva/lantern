@@ -29,7 +29,7 @@ func (target LibraryFile) open(options Options, db DB) (*os.File, error) {
 	if err != nil {
 		return nil, gone
 	}
-	file, err := os.OpenFile(actual, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	file, err := os.OpenFile(actual, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, gone
 	}
