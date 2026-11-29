@@ -165,6 +165,24 @@ LANTERN_IMAGE=lantern:node-only-backup \
   docker compose --env-file /srv/lantern/node-only.env -f compose.node-only.yaml up -d --no-build --force-recreate lantern
 ```
 
+### Standalone evaluation image
+
+Build with `docker build --build-arg LANTERN_IMAGE_VARIANT=standalone -t lantern:standalone .`.
+Run the image with a separate volume for `/data` and reach it through the published port. It serves
+the web client and native routes on container port 4317. The image uses the numeric UID and GID
+1000 for the database and mounted media.
+
+The opt-in image is for evaluating the Go runtime while the remaining API and worker ports land.
+It defaults to `LANTERN_SCHEMA_OWNER=lanternd`, `LANTERN_UPSTREAM=none`, and
+`LANTERN_STATIC_CLIENT_DIR=/app/client`. The existing Compose service uses the two-process
+image and supplies a Node upstream. For a direct run outside the image, build the web client with
+`bun run build:static` and set `LANTERN_STATIC_CLIENT_DIR` to `dist/static/client`.
+
+Go can create a fresh non-demo database or adopt one already on the current boot schema. If
+adoption reports an older layout, start the same release's Node deployment with
+`LANTERN_SCHEMA_OWNER=node` to apply its upgrades. Stop that deployment before starting the Go
+owner with the same volume. The schema ownership lock is stored beside the SQLite file.
+
 ## Back up and restore
 
 Optional [subtitle check evidence](subtitle-evidence.md) needs an explicitly mounted existing Subtitler state directory and `LANTERN_SUBTITLER_CATALOGUE` in the private runtime environment. Mount the directory read-only, including its live SQLite WAL/SHM files, alongside the existing read-only media roots. `LANTERN_SUBTITLER_PATH_MAP` maps exact owner/local prefixes when their namespaces differ. No state directory is mounted or created by default. Different device/inode identities, including mergerfs backing-branch fingerprints, fail closed; a path mapping does not override physical identity. Lantern does not run the owner or generate/replace captions.
