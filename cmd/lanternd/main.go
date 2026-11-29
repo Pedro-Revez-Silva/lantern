@@ -89,11 +89,12 @@ func run(logger *slog.Logger) error {
 		}
 		defer static.Close()
 	}
-	releaseSchema, err := store.PrepareSchema(ctx, cfg.Database, cfg.SchemaOwner == config.SchemaOwnerGo)
+	database, releaseSchema, err := store.PrepareSchema(ctx, cfg.Database, cfg.SchemaOwner == config.SchemaOwnerGo)
 	if err != nil {
 		return fmt.Errorf("%s: %w", config.SchemaOwnerVariable, err)
 	}
 	defer releaseSchema()
+	cfg.Database = database
 	native, closeNative, err := nativeRoutes(ctx, cfg, logger)
 	if err != nil {
 		return fmt.Errorf("invalid configuration:\nLANTERN_NATIVE_ROUTES: %w", err)

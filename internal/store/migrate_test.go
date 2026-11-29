@@ -17,7 +17,7 @@ import (
 func TestSchemaMigrationPreservesAnExistingDatabase(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "lantern.sqlite")
-	release, err := PrepareSchema(ctx, path, true)
+	_, release, err := PrepareSchema(ctx, path, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func TestSchemaMigrationPreservesAnExistingDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	release, err = PrepareSchema(ctx, path, true)
+	_, release, err = PrepareSchema(ctx, path, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestSchemaMigrationRefusesAnOldDatabase(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	release, err := PrepareSchema(ctx, path, true)
+	_, release, err := PrepareSchema(ctx, path, true)
 	if err == nil {
 		release()
 		t.Fatal("an old database was adopted")

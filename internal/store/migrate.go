@@ -16,11 +16,7 @@ var migration001 string
 
 const upgradeWithNode = "start the Node deployment from this Lantern release with LANTERN_SCHEMA_OWNER=node to upgrade the database, then stop it before starting lanternd"
 
-func migrate(ctx context.Context, database string) error {
-	path, err := canonicalDatabase(database)
-	if err != nil {
-		return err
-	}
+func migrate(ctx context.Context, path string) error {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err == nil {
 		if err := file.Close(); err != nil {

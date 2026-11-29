@@ -140,11 +140,12 @@ export class Store {
   checkConsolidatedReferences?: () => void
   constructor(path: string, options: StoreOptions = {}) {
     this.options = options
-    this.unlockSchema = lockNodeSchema(path)
+    const lease = lockNodeSchema(path)
+    this.unlockSchema = lease.release
     try {
-      this.db = new DatabaseSync(path)
+      this.db = new DatabaseSync(lease.path)
       try {
-        if (path !== ':memory:') chmodSync(path, 0o600)
+        if (lease.path !== ':memory:') chmodSync(lease.path, 0o600)
         this.initialize()
       } catch (error) {
         this.db.close()

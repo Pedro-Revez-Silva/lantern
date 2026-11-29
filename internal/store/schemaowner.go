@@ -10,26 +10,26 @@ import (
 	"path/filepath"
 )
 
-func PrepareSchema(ctx context.Context, database string, owner bool) (func(), error) {
-	release, err := lockSchema(ctx, database, owner)
+func PrepareSchema(ctx context.Context, database string, owner bool) (string, func(), error) {
+	path, err := canonicalDatabase(database)
 	if err != nil {
-		return nil, err
+		return "", nil, err
+	}
+	release, err := lockSchema(ctx, path, owner)
+	if err != nil {
+		return "", nil, err
 	}
 	if owner {
-		if err := migrate(ctx, database); err != nil {
+		if err := migrate(ctx, path); err != nil {
 			release()
-			return nil, err
+			return "", nil, err
 		}
 	}
-	return release, nil
+	return path, release, nil
 }
 
 func lockSchema(ctx context.Context, database string, exclusive bool) (func(), error) {
-	path, err := canonicalDatabase(database)
-	if err != nil {
-		return nil, err
-	}
-	path += ".schema-lock"
+	path := database + ".schema-lock"
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDONLY, 0o600)
 	if err != nil {
 		return nil, err

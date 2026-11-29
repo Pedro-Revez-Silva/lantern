@@ -7,7 +7,7 @@ export function lockNodeSchema(database: string) {
   if (owner === 'lanternd')
     throw new Error('LANTERN_SCHEMA_OWNER=lanternd requires Node to be stopped.')
   if (owner !== 'node') throw new Error('LANTERN_SCHEMA_OWNER must be node or lanternd.')
-  if (database === ':memory:') return () => {}
+  if (database === ':memory:') return { path: database, release: () => {} }
   const absolute = resolve(database)
   mkdirSync(dirname(absolute), { recursive: true, mode: 0o700 })
   let canonical: string
@@ -37,5 +37,5 @@ export function lockNodeSchema(database: string) {
       { cause },
     )
   }
-  return () => lock.close()
+  return { path: canonical, release: () => lock.close() }
 }
