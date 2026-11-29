@@ -3,7 +3,6 @@ package routes
 import (
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"lantern/internal/api"
@@ -89,20 +88,15 @@ func (c *combinedRoutes) facts(s *api.Scope, row media.Row, timeline vod.Reviewe
 	}
 	t := timeline
 	video := t.Video
-	n, d := strconv.FormatInt(video.FPSNum, 10), strconv.FormatInt(video.FPSDen, 10)
-	rate := n + " fps"
-	if video.FPSDen != 1 {
-		rate = jsjson.FormatFixed(t.FPS(), 3) + " fps (" + n + "/" + d + ")"
-	}
 	response := combinedCandidateFacts{
 		CandidateID: row["id"].JS(), Name: row["relative"].JS(), LibraryName: library.Name, SizeBytes: api.Number(row["size"].JS()),
-		Duration: t.Duration, FrameRate: rate, Frames: video.Frames, Width: video.Width, Height: video.Height, VideoCodec: video.Codec,
+		Duration: t.Duration, FrameRate: combinedFrameRate(t), Frames: video.Frames, Width: video.Width, Height: video.Height, VideoCodec: video.Codec,
 		Audio: make([]combinedCandidateAudio, 0, len(t.Audio)), SidecarCaptions: len(sidecars), ExpiresAt: row["expires_at"].JS(),
 	}
 	for _, a := range t.Audio {
 		response.Audio = append(response.Audio, combinedCandidateAudio{
 			Index: a.Index, Language: "und", Codec: a.Codec,
-			Label: a.Codec + " · " + strconv.Itoa(a.Channels) + " channels · " + strconv.Itoa(a.SampleRate) + " Hz",
+			Label: combinedAudioLabel(a),
 		})
 	}
 	for _, subtitle := range t.Subtitles {

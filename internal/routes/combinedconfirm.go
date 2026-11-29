@@ -230,7 +230,7 @@ func saveCombinedRegistration(w *api.Writing, source combinedSource, review comb
 	if err != nil {
 		return "", err
 	}
-	setID, err := saveCombinedSet(w, source, review.row, data, eligibility, now)
+	setID, err := saveCombinedSet(w, source, review.row, scanText(review.row, "library_digest"), data, eligibility, now)
 	if err != nil {
 		return "", err
 	}
@@ -244,7 +244,7 @@ func saveCombinedRegistration(w *api.Writing, source combinedSource, review comb
 	return setID, err
 }
 
-func saveCombinedSet(w *api.Writing, source combinedSource, stage media.Row, data combinedReviewData, eligibility []byte, now int64) (string, error) {
+func saveCombinedSet(w *api.Writing, source combinedSource, stage media.Row, libraryDigest string, data combinedReviewData, eligibility []byte, now int64) (string, error) {
 	fileID := source.scope().ID
 	setID := randomID()
 	timeline := data.Timeline
@@ -253,7 +253,7 @@ func saveCombinedSet(w *api.Writing, source combinedSource, stage media.Row, dat
 		return "", err
 	}
 	identity := scanIdentityOf(source.stat)
-	args := []any{setID, fileID, data.TitleID, source.library.ID, stage["library_digest"].JS(), source.path()}
+	args := []any{setID, fileID, data.TitleID, source.library.ID, libraryDigest, source.path()}
 	args = append(args, identity.args()...)
 	args = append(args, string(timelineJSON), data.TimelineDigest, 1, w.Profile.ID, w.Profile.AccountID,
 		stage["id"].JS(), data.Evidence, string(eligibility), now)

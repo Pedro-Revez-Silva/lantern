@@ -95,7 +95,7 @@ func (scanner *libraryScanner) routes(env nodeenv.Options, vod *vodRoutes) []api
 	definitions = append(definitions, combined.browseRoutes(withheld)...)
 	definitions = append(definitions, combined.reviewRoutes(withheld)...)
 	definitions = append(definitions, (partsAdmin{combined}).routes()...)
-	return append(definitions, (combinedDownloadAdmin{combined}).routes()...)
+	return append(definitions, (combinedDownloadAdmin{combined, newCompletedDownloader(env.CompletedDownloader)}).routes()...)
 }
 
 func (s *libraryScanner) start(kernel *api.Kernel) string {

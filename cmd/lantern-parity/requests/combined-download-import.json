@@ -1,0 +1,224 @@
+{
+  "headers": [
+    {
+      "name": "Content-Type"
+    },
+    {
+      "name": "Cache-Control"
+    }
+  ],
+  "requests": [
+    {
+      "name": "inspect completed download",
+      "method": "GET",
+      "path": "/api/manage/combined-downloads/jobs/job-review/candidates/0",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      }
+    },
+    {
+      "name": "refuse missing payload index",
+      "method": "GET",
+      "path": "/api/manage/combined-downloads/jobs/job-review/candidates/1",
+      "status": 404,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      }
+    },
+    {
+      "name": "prepare combined download review",
+      "method": "POST",
+      "path": "/api/manage/combined-downloads/reviews",
+      "status": 201,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "candidateId": "{{candidate}}",
+        "ranges": [
+          {
+            "episodeId": "download-one",
+            "start": 0.5,
+            "end": 2.5
+          },
+          {
+            "episodeId": "download-two",
+            "start": 3.5,
+            "end": 5.5
+          }
+        ],
+        "evidence": "Checked English audio and both episode boundaries."
+      }
+    },
+    {
+      "name": "refuse wrong digest",
+      "method": "POST",
+      "path": "/api/manage/combined-downloads/reviews/{{review}}/confirm",
+      "status": 409,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "digest": "0000000000000000000000000000000000000000000000000000000000000000",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "refuse changed downloader payload",
+      "method": "POST",
+      "path": "/api/manage/combined-downloads/reviews/{{review}}/confirm",
+      "status": 409,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "digest": "{{review-digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "roll back failed download import",
+      "method": "POST",
+      "path": "/api/manage/combined-downloads/reviews/{{review}}/confirm",
+      "status": 500,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "digest": "{{review-digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "import reviewed download",
+      "method": "POST",
+      "path": "/api/manage/combined-downloads/reviews/{{review}}/confirm",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "digest": "{{review-digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "replay download import",
+      "method": "POST",
+      "path": "/api/manage/combined-downloads/reviews/{{review}}/confirm",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "digest": "{{review-digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "read completed import receipt",
+      "method": "GET",
+      "path": "/api/manage/combined-downloads/reviews/{{review}}",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      }
+    }
+  ],
+  "rows": [
+    {
+      "table": "combined_download_staging",
+      "orderBy": [
+        "kind",
+        "id"
+      ]
+    },
+    {
+      "table": "combined_download_imports",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "files",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "catalogued_file_identities",
+      "orderBy": [
+        "file_id",
+        "path"
+      ]
+    },
+    {
+      "table": "combined_episode_sets",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "episode_file_segments",
+      "orderBy": [
+        "ordinal"
+      ]
+    },
+    {
+      "table": "acquisition_torrent_identities",
+      "orderBy": [
+        "job_id"
+      ]
+    },
+    {
+      "table": "acquisition_downloader_bindings",
+      "orderBy": [
+        "job_id"
+      ]
+    },
+    {
+      "table": "download_jobs",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "download_files",
+      "orderBy": [
+        "job_id",
+        "file_index"
+      ]
+    },
+    {
+      "table": "acquisition_audit",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "media_claims",
+      "orderBy": [
+        "id"
+      ]
+    }
+  ]
+}

@@ -34,6 +34,14 @@ type Options struct {
 	Notification         delivery.Env
 	TV                   TV
 	Playback             Playback
+	CompletedDownloader  CompletedDownloader
+}
+
+type CompletedDownloader struct {
+	Kind                                                    string
+	QBURL, QBUser, QBPassword                               string
+	TransmissionURL, TransmissionUser, TransmissionPassword string
+	DelugeURL, DelugePassword, DelugeHost                   string
 }
 
 type Playback struct {
@@ -84,6 +92,12 @@ func Load(lookup func(string) (string, bool)) Options {
 	enabled, compat := lookup("LANTERN_JELLYFIN_COMPAT")
 	quick, quickDefined := lookup("LANTERN_JELLYFIN_COMPAT_QUICK_CONNECT")
 	return Options{
+		CompletedDownloader: CompletedDownloader{
+			Kind:  text("LANTERN_DOWNLOADER"),
+			QBURL: text("LANTERN_QBITTORRENT_URL"), QBUser: text("LANTERN_QBITTORRENT_USERNAME"), QBPassword: text("LANTERN_QBITTORRENT_PASSWORD"),
+			TransmissionURL: text("LANTERN_TRANSMISSION_URL"), TransmissionUser: text("LANTERN_TRANSMISSION_USERNAME"), TransmissionPassword: text("LANTERN_TRANSMISSION_PASSWORD"),
+			DelugeURL: text("LANTERN_DELUGE_URL"), DelugePassword: text("LANTERN_DELUGE_PASSWORD"), DelugeHost: text("LANTERN_DELUGE_HOST_ID"),
+		},
 		BackgroundWorkOwner:  text(backgroundjobs.OwnerVariable),
 		FileRecordOwner:      text(FileRecordOwnerVariable),
 		LibraryScanMaxFiles:  text("LANTERN_SCAN_MAX_FILES"),

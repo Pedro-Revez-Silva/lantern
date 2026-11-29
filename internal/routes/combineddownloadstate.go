@@ -23,7 +23,10 @@ var combinedDownloadTables = []store.Table{
 	{Name: "download_jobs", Columns: []string{"id", "state"}},
 }
 
-type combinedDownloadAdmin struct{ combined *combinedRoutes }
+type combinedDownloadAdmin struct {
+	combined *combinedRoutes
+	client   *completedDownloader
+}
 
 func combinedDownloadParts(path string) []string {
 	var parts []string
@@ -49,6 +52,21 @@ func (d combinedDownloadAdmin) routes() []api.Route {
 	return []api.Route{
 		{Group: CombinedReviewGroup, Method: http.MethodGet, Path: combinedDownloadPath + "/*",
 			Tables: combinedDownloadTables, Where: func(path string) bool {
+				parts := combinedDownloadParts(path)
+				return len(parts) == 4 && parts[0] == "jobs" && parts[2] == "candidates"
+			}, Handle: d.inspect},
+		{Group: CombinedReviewGroup, Method: http.MethodPost, Path: combinedDownloadPath + "/*",
+			Where: func(path string) bool {
+				parts := combinedDownloadParts(path)
+				return len(parts) == 1 && parts[0] == "reviews"
+			}, Handle: d.preview},
+		{Group: CombinedReviewGroup, Method: http.MethodPost, Path: combinedDownloadPath + "/*",
+			Where: func(path string) bool {
+				parts := combinedDownloadParts(path)
+				return len(parts) == 3 && parts[0] == "reviews" && parts[2] == "confirm"
+			}, Handle: d.confirm},
+		{Group: CombinedReviewGroup, Method: http.MethodGet, Path: combinedDownloadPath + "/*",
+			Where: func(path string) bool {
 				parts := combinedDownloadParts(path)
 				return len(parts) == 2 && parts[0] == "reviews"
 			}, Handle: d.status},

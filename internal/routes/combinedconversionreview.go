@@ -370,7 +370,7 @@ func saveConversion(w *api.Writing, state conversionConfirmation, source convers
 	if err != nil {
 		return "", err
 	}
-	setID, err := saveCombinedSet(w, source.combinedSource, state.row, data.combinedReviewData, eligibility, now)
+	setID, err := saveCombinedSet(w, source.combinedSource, state.row, scanText(state.row, "library_digest"), data.combinedReviewData, eligibility, now)
 	if err != nil {
 		return "", err
 	}
