@@ -47,6 +47,13 @@ func (c *combinedRoutes) reviewRoutes(withheld string) []api.Route {
 				return len(parts) == 3 && parts[0] == "conversions" && parts[2] == "confirm"
 			},
 			Handle: c.confirmConversion},
+		{Group: CombinedReviewGroup, Method: "*", Path: combinedPath + "/*",
+			Handle: func(r *api.Request) (api.Response, error) {
+				if err := combinedRate(r); err != nil {
+					return api.Response{}, err
+				}
+				return api.Response{}, api.Fail(404, "Unknown combined episode endpoint.")
+			}},
 	}
 }
 

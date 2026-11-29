@@ -80,6 +80,13 @@ func (d combinedDownloadAdmin) routes() []api.Route {
 				parts := combinedDownloadParts(path)
 				return len(parts) == 3 && parts[0] == "reviews" && parts[2] == "cancel"
 			}, Handle: d.cancel},
+		{Group: CombinedReviewGroup, Method: "*", Path: combinedDownloadPath + "/*",
+			Handle: func(r *api.Request) (api.Response, error) {
+				if err := combinedDownloadPrelude(r); err != nil {
+					return api.Response{}, err
+				}
+				return api.Response{}, api.Fail(404, "Unknown combined download endpoint.")
+			}},
 	}
 }
 

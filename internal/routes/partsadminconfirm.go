@@ -31,6 +31,13 @@ func (p partsAdmin) routes() []api.Route {
 		{Group: CombinedReviewGroup, Method: http.MethodGet, Path: partsAdminPath + "/*", Where: reviewID(""), Handle: p.reviewState},
 		{Group: CombinedReviewGroup, Method: http.MethodPost, Path: partsAdminPath + "/*", Where: reviewID("confirm"), Handle: p.confirm},
 		{Group: CombinedReviewGroup, Method: http.MethodPost, Path: partsAdminPath + "/*", Where: reviewID("cancel"), Handle: p.cancel},
+		{Group: CombinedReviewGroup, Method: "*", Path: partsAdminPath + "/*",
+			Handle: func(r *api.Request) (api.Response, error) {
+				if err := partsAdminRate(r); err != nil {
+					return api.Response{}, err
+				}
+				return api.Response{}, api.Fail(404, "Unknown joined-episode endpoint.")
+			}},
 	}
 }
 

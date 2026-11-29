@@ -121,6 +121,16 @@
       "status": 200,
       "json": {},
       "changesState": true
+    },
+    {
+      "name": "refuse an unknown combined-downloads endpoint",
+      "method": "GET",
+      "path": "/api/manage/combined-downloads/unknown",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 404
     }
   ]
 }
