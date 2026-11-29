@@ -8,10 +8,10 @@ import { pathToFileURL } from 'node:url'
 
 if (existsSync('.env')) process.loadEnvFile('.env')
 
-const tvOwner = process.env.LANTERN_TV_DVR_OWNER || 'node'
+const tvOwner = process.env.LANTERN_TV_TUNER_OWNER || 'node'
 if (tvOwner !== 'node')
   throw new Error(
-    'Node requires LANTERN_TV_DVR_OWNER=node while the TV and DVR cutover is incomplete.',
+    'Node requires LANTERN_TV_TUNER_OWNER=node while the TV and DVR cutover is incomplete.',
   )
 const dbPath = process.env.LANTERN_DB || '.data/lantern.sqlite'
 if (process.platform === 'linux' && dbPath !== ':memory:') {

@@ -41,7 +41,7 @@ func TestNativeTVRefreshRetainsCatalogAndGuideAcrossProviderFailures(t *testing.
 	defer provider.Close()
 	env := nodeenv.Options{TV: nodeenv.TV{
 		Playlist: provider.URL + "/channels", PlaylistDefined: true, Guide: provider.URL + "/guide", GuideDefined: true,
-		TVDVROwner: "lanternd",
+		TunerOwner: "lanternd",
 	}}
 	f := newFixtureWith(t, env)
 	seedTVGuide(t, f, "UPDATE accounts SET age_limit=NULL WHERE id='home'")

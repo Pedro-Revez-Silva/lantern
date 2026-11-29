@@ -30,7 +30,7 @@ test(
           HOST: '127.0.0.1',
           PORT: '0',
           LANTERN_DB: join(root, 'db.sqlite'),
-          LANTERN_TV_DVR_OWNER: owner,
+          LANTERN_TV_TUNER_OWNER: owner,
         },
         stdio: ['ignore', 'pipe', 'pipe'],
       })
@@ -48,7 +48,7 @@ test(
 
     const native = start('lanternd')
     assert.deepEqual(await native.stopped, [1, null])
-    assert.match(native.errors(), /Node requires LANTERN_TV_DVR_OWNER=node/)
+    assert.match(native.errors(), /Node requires LANTERN_TV_TUNER_OWNER=node/)
 
     const primary = start('node')
     const ready = await Promise.race([once(primary.child.stdout, 'data'), primary.stopped])

@@ -19,20 +19,20 @@ func tvDVRSelection(owner string, selection api.Selection) (bool, error) {
 	switch owner {
 	case "", "node":
 		if selected {
-			return false, errors.New("selecting tv-dvr requires LANTERN_TV_DVR_OWNER=lanternd")
+			return false, errors.New("selecting tv-dvr requires LANTERN_TV_TUNER_OWNER=lanternd")
 		}
 	case "lanternd":
 		if !selected || slices.Contains(selection.Groups, "tv-guide") {
-			return false, errors.New("LANTERN_TV_DVR_OWNER=lanternd requires explicit tv-dvr selection without tv-guide")
+			return false, errors.New("LANTERN_TV_TUNER_OWNER=lanternd requires explicit tv-dvr selection without tv-guide")
 		}
 		return true, nil
 	default:
-		return false, errors.New("LANTERN_TV_DVR_OWNER must be node or lanternd")
+		return false, errors.New("LANTERN_TV_TUNER_OWNER must be node or lanternd")
 	}
 	return false, nil
 }
 
-func acquireTVDVROwner(path string) (io.Closer, error) {
+func acquireTunerOwner(path string) (io.Closer, error) {
 	if runtime.GOOS != "linux" {
 		return nil, errors.New("native TV ownership requires Linux")
 	}

@@ -32,7 +32,7 @@ func TestTVManagementRevisionsAndMutations(t *testing.T) {
 
 	env := nodeenv.Options{TV: nodeenv.TV{
 		Playlist: provider.URL + "/channels", PlaylistDefined: true, Guide: provider.URL + "/guide", GuideDefined: true,
-		TVDVROwner: "lanternd", Tuners: "3", VideoMode: "copy", TimeshiftMinutes: "5", CacheMB: "128",
+		TunerOwner: "lanternd", Tuners: "3", VideoMode: "copy", TimeshiftMinutes: "5", CacheMB: "128",
 	}}
 	f := newFixtureWith(t, env)
 	id := "tv-" + digestText("family:Family TV")[:24]

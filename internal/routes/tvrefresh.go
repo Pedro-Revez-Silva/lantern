@@ -95,8 +95,8 @@ func newTVRefresh(env nodeenv.Options) *tvRefresh {
 func newTVRefreshRoutes(env nodeenv.Options) []api.Route {
 	g := newTVRefresh(env)
 	withheld := ""
-	if env.TV.TVDVROwner != "lanternd" {
-		withheld = "LANTERN_TV_DVR_OWNER must be lanternd"
+	if env.TV.TunerOwner != "lanternd" {
+		withheld = "LANTERN_TV_TUNER_OWNER must be lanternd"
 	}
 	return []api.Route{
 		{Group: TVRefreshGroup, Method: http.MethodPost, Path: "tv/refresh", Tables: tvRefreshTables, NotReady: "native TV and DVR cutover pending", Withheld: withheld, Handle: g.guide},

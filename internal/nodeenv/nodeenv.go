@@ -48,7 +48,7 @@ type TV struct {
 	RecordingsMB      string
 	GuideSocket       string
 	AllowedOrigins    []string
-	TVDVROwner        string
+	TunerOwner        string
 	Tuners            string
 	TunerGroups       string
 	VideoMode         string
@@ -120,13 +120,13 @@ func loadTV(lookup func(string) (string, bool)) TV {
 			}
 		}
 	}
-	owner, _ := lookup("LANTERN_TV_DVR_OWNER")
+	owner, _ := lookup("LANTERN_TV_TUNER_OWNER")
 	tuners, _ := lookup("LANTERN_IPTV_TUNERS")
 	groups, _ := lookup("LANTERN_IPTV_TUNER_GROUPS")
 	mode, _ := lookup("LANTERN_IPTV_VIDEO_MODE")
 	timeshift, _ := lookup("LANTERN_IPTV_TIMESHIFT_MINUTES")
 	cache, _ := lookup("LANTERN_IPTV_CACHE_MB")
-	return TV{Playlist: playlist, PlaylistDefined: playlistDefined, Guide: guide, GuideDefined: guideDefined, ProgramSelections: selections, RecordingsMB: megabytes, GuideSocket: socket, AllowedOrigins: origins, TVDVROwner: owner, Tuners: tuners, TunerGroups: groups, VideoMode: mode, TimeshiftMinutes: timeshift, CacheMB: cache}
+	return TV{Playlist: playlist, PlaylistDefined: playlistDefined, Guide: guide, GuideDefined: guideDefined, ProgramSelections: selections, RecordingsMB: megabytes, GuideSocket: socket, AllowedOrigins: origins, TunerOwner: owner, Tuners: tuners, TunerGroups: groups, VideoMode: mode, TimeshiftMinutes: timeshift, CacheMB: cache}
 }
 
 func downloader(value string) string {

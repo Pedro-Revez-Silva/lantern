@@ -49,7 +49,7 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 	if err := validateFileRecords(env, chosen); err != nil {
 		return nil, nil, err
 	}
-	tvHere, err := tvDVRSelection(env.TV.TVDVROwner, chosen)
+	tvHere, err := tvDVRSelection(env.TV.TunerOwner, chosen)
 	if err != nil {
 		return nil, nil, err
 	}
