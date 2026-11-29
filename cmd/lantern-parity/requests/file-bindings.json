@@ -1,0 +1,318 @@
+{
+  "headers": [
+    {
+      "name": "Content-Type"
+    },
+    {
+      "name": "Content-Length"
+    },
+    {
+      "name": "Cache-Control"
+    },
+    {
+      "name": "X-Content-Type-Options"
+    },
+    {
+      "name": "Accept-Ranges"
+    },
+    {
+      "name": "Content-Range"
+    }
+  ],
+  "rows": [
+    {
+      "table": "library_sources",
+      "orderBy": [
+        "id"
+      ],
+      "ignore": [
+        "scanned_at",
+        "succeeded_at"
+      ]
+    },
+    {
+      "table": "library_probes",
+      "orderBy": [
+        "path"
+      ],
+      "ignore": [
+        "probed_at"
+      ]
+    },
+    {
+      "table": "titles",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "episodes",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "files",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "subtitles",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "catalogued_file_identities",
+      "orderBy": [
+        "file_id",
+        "path",
+        "device",
+        "inode",
+        "size",
+        "mtime"
+      ]
+    },
+    {
+      "table": "file_episode_sources",
+      "orderBy": [
+        "file_id"
+      ],
+      "ignore": [
+        "created_at"
+      ]
+    },
+    {
+      "table": "file_episode_coordinates",
+      "orderBy": [
+        "file_id"
+      ],
+      "ignore": [
+        "created_at"
+      ]
+    },
+    {
+      "table": "file_binding_current",
+      "orderBy": [
+        "file_id"
+      ],
+      "ignore": [
+        "correction_id",
+        "updated_at"
+      ]
+    },
+    {
+      "table": "file_binding_corrections",
+      "orderBy": [
+        "file_id",
+        "revision"
+      ],
+      "ignore": [
+        "id",
+        "at",
+        "preview_id"
+      ]
+    },
+    {
+      "table": "settings",
+      "orderBy": [
+        "key"
+      ],
+      "ignore": [
+        "value"
+      ]
+    },
+    {
+      "table": "media_claims",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "media_claim_resources",
+      "orderBy": [
+        "claim_id",
+        "ordinal"
+      ]
+    },
+    {
+      "table": "file_binding_previews",
+      "orderBy": [
+        "file_id",
+        "base_revision"
+      ],
+      "ignore": [
+        "id",
+        "digest",
+        "created_at",
+        "expires_at",
+        "confirmed_at",
+        "correction_id"
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "name": "list the source and its existing episode",
+      "method": "GET",
+      "path": "/api/manage/file-bindings/titles/alias-show",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200
+    },
+    {
+      "name": "search target titles with NFKC",
+      "method": "GET",
+      "path": "/api/manage/file-bindings/targets?q=%EF%BC%A2inding",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200
+    },
+    {
+      "name": "view target episode and current versions",
+      "method": "GET",
+      "path": "/api/manage/file-bindings/targets/alias-show",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200
+    },
+    {
+      "name": "refuse a member",
+      "method": "GET",
+      "path": "/api/manage/file-bindings/targets?q=Binding",
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 403
+    },
+    {
+      "name": "reject a wrong review digest",
+      "method": "POST",
+      "path": "/api/manage/file-bindings/previews/{{preview}}/confirm",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 409,
+      "json": {
+        "digest": "1111111111111111111111111111111111111111111111111111111111111111",
+        "acknowledge": true
+      },
+      "changesState": true
+    },
+    {
+      "name": "confirm a persisted Node-authored review",
+      "method": "POST",
+      "path": "/api/manage/file-bindings/previews/{{preview}}/confirm",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "json": {
+        "digest": "{{digest}}",
+        "acknowledge": true
+      },
+      "changesState": true,
+      "fields": [
+        {
+          "path": "correctionId",
+          "match": "^[a-f0-9]{32}$"
+        },
+        {
+          "path": "at",
+          "match": "^\\d{13}$"
+        }
+      ]
+    },
+    {
+      "name": "replay the correction",
+      "method": "POST",
+      "path": "/api/manage/file-bindings/previews/{{preview}}/confirm",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "json": {
+        "digest": "{{digest}}",
+        "acknowledge": true
+      },
+      "changesState": true,
+      "fields": [
+        {
+          "path": "correctionId",
+          "match": "^[a-f0-9]{32}$"
+        },
+        {
+          "path": "at",
+          "match": "^\\d{13}$"
+        }
+      ]
+    },
+    {
+      "name": "view the newly corrected source",
+      "method": "GET",
+      "path": "/api/manage/file-bindings/titles/binding-target",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "fields": [
+        {
+          "path": "files.*.history.*.id",
+          "match": "^[a-f0-9]{32}$"
+        },
+        {
+          "path": "files.*.history.*.at",
+          "match": "^\\d{13}$"
+        }
+      ]
+    },
+    {
+      "name": "review changing the film back to its original episode",
+      "method": "POST",
+      "path": "/api/manage/file-bindings/previews",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 201,
+      "json": {
+        "fileId": "{{file}}",
+        "expectedRevision": 1,
+        "targetTitleId": "alias-show",
+        "targetEpisodeId": "mapped-episode",
+        "note": "  Back to source  "
+      },
+      "changesState": true,
+      "fields": [
+        {
+          "path": "id",
+          "match": "^[a-f0-9]{32}$"
+        },
+        {
+          "path": "digest",
+          "match": "^[a-f0-9]{64}$"
+        },
+        {
+          "path": "createdAt",
+          "match": "^\\d{13}$"
+        },
+        {
+          "path": "expiresAt",
+          "match": "^\\d{13}$"
+        }
+      ]
+    }
+  ]
+}

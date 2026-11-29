@@ -57,6 +57,7 @@ const tables = [
   'title_metadata',
   'file_episode_sources',
   'file_episode_coordinates',
+  'file_binding_previews',
   'file_binding_current',
   'file_binding_corrections',
   'combined_episode_sets',

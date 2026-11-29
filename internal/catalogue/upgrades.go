@@ -32,7 +32,7 @@ func (m *Model) promote(titleID any, files []media.Row, playables map[string][]m
 				own = append(own, f)
 			}
 		}
-		ordered := preferUpgraded(promotions, episodeID, own)
+		ordered := PreferUpgraded(promotions, episodeID, own)
 		itemID := episodeID
 		if itemID == nil {
 			itemID = titleID
@@ -76,7 +76,7 @@ func sameRow(a, b media.Row) bool {
 	return js(a, "rowid") == js(b, "rowid") && same(js(a, "id"), js(b, "id"))
 }
 
-func preferUpgraded(promotions []media.Row, episodeID any, list []media.Row) []media.Row {
+func PreferUpgraded(promotions []media.Row, episodeID any, list []media.Row) []media.Row {
 	for _, p := range promotions {
 		if !same(js(p, "episode_id"), episodeID) {
 			continue
