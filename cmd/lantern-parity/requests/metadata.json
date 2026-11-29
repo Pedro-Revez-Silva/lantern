@@ -1,0 +1,128 @@
+{
+  "headers": [
+    { "name": "Content-Type" },
+    { "name": "Cache-Control" },
+    { "name": "X-Content-Type-Options" }
+  ],
+  "requests": [
+    {
+      "name": "browse trending movies",
+      "method": "GET",
+      "path": "/api/discovery?kind=movie&page=2",
+      "headers": { "Cookie": "lantern_device={{owner}}" },
+      "status": 200,
+      "compare": "bytes"
+    },
+    {
+      "name": "search foreign title",
+      "method": "GET",
+      "path": "/api/discovery?kind=series&q=%20B%C3%A9la+%7E*%25%20",
+      "headers": { "Cookie": "lantern_device={{owner}}" },
+      "status": 200,
+      "compare": "bytes"
+    },
+    {
+      "name": "restrict provider results to visible titles",
+      "method": "GET",
+      "path": "/api/discovery?kind=movie&page=2",
+      "headers": { "Cookie": "lantern_device={{child}}" },
+      "status": 200,
+      "compare": "bytes"
+    },
+    {
+      "name": "read provider cast crew and title facts",
+      "method": "GET",
+      "path": "/api/titles/parity-season/presentation",
+      "headers": { "Cookie": "lantern_device={{owner}}" },
+      "status": 200,
+      "compare": "bytes"
+    },
+    {
+      "name": "read source status",
+      "method": "GET",
+      "path": "/api/manage/metadata-sources",
+      "headers": { "Cookie": "lantern_device={{owner}}" },
+      "status": 200,
+      "compare": "bytes"
+    },
+    {
+      "name": "test TMDB configuration",
+      "method": "POST",
+      "path": "/api/manage/metadata-sources/tmdb/check",
+      "headers": { "Cookie": "lantern_device={{owner}}", "X-Lantern-Request": "1" },
+      "json": {},
+      "status": 200,
+      "fields": [{ "path": "tmdb.check.at", "match": "^[0-9]{13}$" }]
+    },
+    {
+      "name": "test Jellyfin configuration",
+      "method": "POST",
+      "path": "/api/manage/metadata-sources/jellyfin/check",
+      "headers": { "Cookie": "lantern_device={{owner}}", "X-Lantern-Request": "1" },
+      "json": {},
+      "status": 200,
+      "fields": [
+        { "path": "tmdb.check.at", "match": "^[0-9]{13}$" },
+        { "path": "jellyfin.check.at", "match": "^[0-9]{13}$" }
+      ]
+    },
+    {
+      "name": "browse local Jellyfin matches",
+      "method": "GET",
+      "path": "/api/manage/metadata-sources/jellyfin/items?library=films&kind=movie&start=0",
+      "headers": { "Cookie": "lantern_device={{owner}}" },
+      "status": 200,
+      "compare": "bytes"
+    },
+    {
+      "name": "refuse duplicate Jellyfin browse parameters",
+      "method": "GET",
+      "path": "/api/manage/metadata-sources/jellyfin/items?library=films&kind=movie&kind=series",
+      "headers": { "Cookie": "lantern_device={{owner}}" },
+      "status": 400,
+      "compare": "bytes"
+    },
+    {
+      "name": "deny metadata management to a restricted profile",
+      "method": "GET",
+      "path": "/api/manage/metadata-sources",
+      "headers": { "Cookie": "lantern_device={{child}}" },
+      "status": 403,
+      "compare": "bytes"
+    },
+    {
+      "name": "refuse redirect from provider",
+      "method": "GET",
+      "path": "/api/discovery?kind=movie&q=redirect",
+      "headers": { "Cookie": "lantern_device={{owner}}" },
+      "status": 502,
+      "compare": "bytes"
+    },
+    {
+      "name": "refresh a linked season",
+      "method": "POST",
+      "path": "/api/metadata/parity-season/seasons/2",
+      "headers": { "Cookie": "lantern_device={{owner}}", "X-Lantern-Request": "1" },
+      "status": 200,
+      "compare": "bytes"
+    },
+    {
+      "name": "link a movie and preserve its locked classification",
+      "method": "POST",
+      "path": "/api/metadata/import",
+      "headers": { "Cookie": "lantern_device={{owner}}", "X-Lantern-Request": "1" },
+      "json": { "kind": "movie", "providerId": 82, "targetId": "parity-import" },
+      "status": 200,
+      "fields": [{ "path": "metadata.refreshedAt", "match": "^[0-9]{4}-" }]
+    },
+    {
+      "name": "refresh the same linked movie",
+      "method": "POST",
+      "path": "/api/metadata/import",
+      "headers": { "Cookie": "lantern_device={{owner}}", "X-Lantern-Request": "1" },
+      "json": { "kind": "movie", "providerId": 82 },
+      "status": 200,
+      "fields": [{ "path": "metadata.refreshedAt", "match": "^[0-9]{4}-" }]
+    }
+  ]
+}

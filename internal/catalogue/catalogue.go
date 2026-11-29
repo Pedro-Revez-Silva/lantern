@@ -505,38 +505,9 @@ func (m *Model) oneCardPerIdentity(rows []media.Row, owned, requested map[any]bo
 		}
 		return root(next)
 	}
-	sources := []string{
-		`SELECT m.title_id id, m.kind||':'||m.provider_id key FROM title_metadata m
-     JOIN titles t ON t.id=m.title_id AND t.kind=m.kind`,
-		`SELECT id, kind||':'||CAST(json_extract(external_ids,'$.tmdb') AS TEXT) key FROM titles
-     WHERE json_valid(external_ids) AND json_extract(external_ids,'$.tmdb') IS NOT NULL`,
-	}
-	recorded, err := m.table("metadata_source_identities")
+	keys, members, err := m.exactIdentities()
 	if err != nil {
 		return nil, err
-	}
-	if recorded {
-		sources = append(sources, `SELECT i.title_id id, i.kind||':'||i.provider_id key FROM metadata_source_identities i
-           JOIN titles t ON t.id=i.title_id AND t.kind=i.kind
-           WHERE i.provider='tmdb' AND NOT (t.id IN (SELECT title_id FROM title_metadata)
-  OR (json_valid(t.external_ids) AND json_extract(t.external_ids,'$.tmdb') IS NOT NULL))`)
-	}
-	var keys []string
-	members := map[string][]string{}
-	for _, query := range sources {
-		identityRows, err := m.all(query)
-		if err != nil {
-			return nil, err
-		}
-		for _, row := range identityRows {
-			key, id := api.JSString(js(row, "key")), api.JSString(js(row, "id"))
-			if _, ok := members[key]; !ok {
-				keys = append(keys, key)
-			}
-			if !slices.Contains(members[key], id) {
-				members[key] = append(members[key], id)
-			}
-		}
 	}
 	for _, key := range keys {
 		var shown []string
@@ -549,45 +520,12 @@ func (m *Model) oneCardPerIdentity(rows []media.Row, owned, requested map[any]bo
 			parent[root(id)] = root(shown[0])
 		}
 	}
-	type rank struct {
-		row       media.Row
-		owned     bool
-		requested bool
-	}
-	flag := func(v bool) float64 {
-		if v {
-			return 1
-		}
-		return 0
-	}
-	preferred := func(a, b rank) float64 {
-		if d := flag(b.owned) - flag(a.owned); d != 0 {
-			return d
-		}
-		if d := flag(b.requested) - flag(a.requested); d != 0 {
-			return d
-		}
-		yearOf := func(r rank) float64 {
-			value := js(r.row, "year")
-			if value == nil {
-				return 0
-			}
-			return api.Number(value)
-		}
-		if d := yearOf(b) - yearOf(a); d != 0 && !math.IsNaN(d) {
-			return d
-		}
-		if d := m.names.compare(api.JSString(js(a.row, "name")), api.JSString(js(b.row, "name"))); d != 0 {
-			return float64(d)
-		}
-		return float64(compareUnits(api.JSString(js(a.row, "id")), api.JSString(js(b.row, "id"))))
-	}
-	best := map[string]rank{}
+	best := map[string]identityRank{}
 	for _, row := range rows {
-		r := rank{row: row, owned: owned[js(row, "id")], requested: requested[js(row, "id")]}
+		r := identityRank{row: row, owned: owned[js(row, "id")], requested: requested[js(row, "id")]}
 		group := root(api.JSString(js(row, "id")))
 		current, ok := best[group]
-		if !ok || preferred(r, current) < 0 {
+		if !ok || compareIdentityRank(r, current, m.names.compare) < 0 {
 			best[group] = r
 		}
 	}

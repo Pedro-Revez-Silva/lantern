@@ -129,6 +129,7 @@ export type StoreOptions = {
   delugeHostId?: string
   downloadRoot?: string
   downloadClientPath?: string
+  nativeMetadata?: boolean
   metadataToken?: string
   metadataLanguage?: string
   metadataCountry?: string

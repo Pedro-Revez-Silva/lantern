@@ -47,10 +47,21 @@ import {
 } from './episode-parts-playback.ts'
 import { ensureSegmentSchema } from './episode-segments.ts'
 import { routeSourceCoordinates } from './source-coordinates.ts'
-import { routeMetadataAttachment } from './metadata-attachment.ts'
+import { ensureAttachmentSchema, routeMetadataAttachment } from './metadata-attachment.ts'
 import { routeAttachmentExtension } from './metadata-attachment-extensions.ts'
 // metadata-sources island imports (docs/metadata-sources.md)
-import { metadataAdministrator, routeMetadataSources } from './metadata-sources.ts'
+import {
+  ensureMetadataSourcesSchema,
+  metadataAdministrator,
+  routeMetadataSources,
+} from './metadata-sources.ts'
+import { ensureExtensionSchema } from './metadata-attachment-effective.ts'
+import {
+  metadataMoved,
+  metadataOwnedByGo,
+  nativeMetadataPath,
+  ownNodeMetadata,
+} from './metadata-owner.ts'
 import { seasonPresentation, titlePresentation } from './title-presentation.ts'
 import { metadataSourcesOptionsFromEnv } from './jellyfin-source.ts'
 import { jellyfinCompatOptionsFromEnv } from './jellyfin-compat/config.ts'
@@ -651,6 +662,13 @@ async function handleApiRequest(
       if (fresh.id !== current.id) fail(409, 'The active profile changed.')
       return fresh
     }
+    if (store.options.nativeMetadata && nativeMetadataPath(method, path)) fail(503, metadataMoved)
+    if (
+      store.options.nativeMetadata &&
+      method !== 'GET' &&
+      /^(?:manage\/)(?:jellyfin-migration|seerr-migration)(?:\/|$)/.test(path)
+    )
+      fail(503, metadataMoved)
     if (path === 'notification-delivery' || path.startsWith('notification-delivery/')) {
       if (method !== 'GET') rateLimit(`notification-delivery:${device}`, 20)
       const result = await routeNotificationDelivery({
@@ -2376,6 +2394,7 @@ export function getStore() {
       const tunerOwner = tvOwnership(process.env)
       const subtitleOwner = subtitleRequestOwner(process.env)
       const database = process.env.LANTERN_DB || resolve('.data/lantern.sqlite')
+      const nativeMetadata = metadataOwnedByGo(process.env.LANTERN_NATIVE_ROUTES)
       const options: StoreOptions = {
         demo,
         fileRecordOwner: fileOwner,
@@ -2423,6 +2442,7 @@ export function getStore() {
         delugeHostId: process.env.LANTERN_DELUGE_HOST_ID,
         downloadRoot: process.env.LANTERN_DOWNLOAD_ROOT,
         downloadClientPath: process.env.LANTERN_DOWNLOAD_CLIENT_PATH,
+        nativeMetadata,
         metadataToken: process.env.LANTERN_TMDB_TOKEN,
         metadataLanguage: process.env.LANTERN_METADATA_LANGUAGE,
         metadataCountry: process.env.LANTERN_METADATA_COUNTRY,
@@ -2478,6 +2498,12 @@ export function getStore() {
           )
         if (fileOwner === 'lanternd')
           checkNodeFileBackgroundStartup(store, automationSettings(store))
+        await ownNodeMetadata(store, database)
+        if (nativeMetadata) {
+          ensureAttachmentSchema(store)
+          ensureExtensionSchema(store)
+          ensureMetadataSourcesSchema(store)
+        }
       } catch (error) {
         store?.close()
         unlockJobs?.()

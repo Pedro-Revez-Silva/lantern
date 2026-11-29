@@ -1,0 +1,231 @@
+package routes
+
+import (
+	"compress/gzip"
+	"context"
+	_ "embed"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"lantern/internal/api"
+	"lantern/internal/jsjson"
+	"lantern/internal/store/storetest"
+)
+
+//go:embed testdata/metadata-schema.sql
+var metadataSchema string
+
+type testMetadataTransport struct {
+	remote *url.URL
+	base   http.RoundTripper
+}
+
+func (rt testMetadataTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Scheme != "https" || r.URL.Host != "api.themoviedb.org" {
+		return nil, fmt.Errorf("unexpected provider origin")
+	}
+	r = r.Clone(r.Context())
+	r.URL.Scheme, r.URL.Host = rt.remote.Scheme, rt.remote.Host
+	return rt.base.RoundTrip(r)
+}
+
+func metadataFake(t *testing.T, handler http.HandlerFunc) *tmdbClient {
+	t.Helper()
+	provider := httptest.NewServer(handler)
+	t.Cleanup(provider.Close)
+	remote, err := url.Parse(provider.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return newTMDBClient(&http.Client{
+		Transport:     testMetadataTransport{remote, provider.Client().Transport},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}, randomHex(16), "", "")
+}
+
+func TestTMDBCacheAndBoundedFailures(t *testing.T) {
+	var good, retry, wrongHost atomic.Int32
+	provider := metadataFake(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "" || r.Header.Get("Accept") != "application/json" {
+			t.Error("missing provider request headers")
+		}
+		switch r.URL.Path {
+		case "/3/good":
+			good.Add(1)
+			if r.URL.RawQuery != "language=en&query=a+%7E*%25" {
+				t.Errorf("wrong query %s", r.URL.RawQuery)
+			}
+			fmt.Fprint(w, `{"reply":true}`)
+		case "/3/retry":
+			if retry.Add(1) == 1 {
+				w.WriteHeader(429)
+				return
+			}
+			fmt.Fprint(w, "{}")
+		case "/3/redirect":
+			w.Header().Set("Location", "/3/target")
+			w.WriteHeader(302)
+		case "/3/target":
+			wrongHost.Add(1)
+		case "/3/large":
+			w.Header().Set("Content-Encoding", "gzip")
+			gz := gzip.NewWriter(w)
+			_, _ = gz.Write([]byte(strings.Repeat("z", tmdbResponseBytes+1)))
+			_ = gz.Close()
+		}
+	})
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Go(func() {
+			obj, err := provider.get(t.Context(), "good", metadataParameter{"query", "a ~*%"})
+			if err != nil || metadataField(obj, "reply") != true {
+				t.Errorf("get %v", err)
+			}
+		})
+	}
+	wg.Wait()
+	if good.Load() != 1 {
+		t.Fatalf("received %d provider lookups", good.Load())
+	}
+	for _, tc := range []struct {
+		path    string
+		status  int
+		message string
+	}{
+		{"retry", 503, tmdbBusy},
+		{"retry", 200, ""},
+		{"redirect", 502, tmdbUnreachable},
+		{"large", 502, "The metadata response is too large."},
+	} {
+		_, err := provider.get(t.Context(), tc.path)
+		if tc.status == 200 {
+			if err != nil {
+				t.Fatal(err)
+			}
+		} else if failure, ok := err.(*api.Error); !ok || failure.Status != tc.status || failure.Message != tc.message {
+			t.Fatalf("%s: %v", tc.path, err)
+		}
+	}
+	if wrongHost.Load() != 0 {
+		t.Fatal("followed the provider redirect")
+	}
+}
+
+func newMetadataFixture(t *testing.T, client *tmdbClient) (*fixture, MetadataService, *api.Router) {
+	t.Helper()
+	f := newFixture(t)
+	storetest.Exec(t, f.raw, metadataSchema)
+	storetest.Exec(t, f.raw, "UPDATE accounts SET age_limit=NULL WHERE id='home'")
+	h := MetadataService{tmdb: client, media: f.env.Media, presentation: &presentationGate{}, sources: &metadataSources{}}
+	router, disabled, err := api.NewRouter(t.Context(), f.kernel, h.Routes(), api.Selection{Groups: []string{MetadataGroup}})
+	if err != nil || len(disabled) != 0 {
+		t.Fatal(err, disabled)
+	}
+	return f, h, router
+}
+
+func metadataCall(t *testing.T, router *api.Router, method, path, token, body string, want int) any {
+	t.Helper()
+	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	r.Header.Set("X-Lantern-Request", "1")
+	r.Header.Set("Cookie", "lantern_device="+token)
+	handle, ok := router.Claim(r)
+	if !ok {
+		t.Fatalf("metadata route did not claim %s %s", method, path)
+	}
+	w := httptest.NewRecorder()
+	handle.ServeHTTP(w, r)
+	if w.Code != want {
+		t.Fatalf("%s %s: %d %s, want %d", method, path, w.Code, w.Body.String(), want)
+	}
+	decoded, err := jsjson.Parse(w.Body.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return decoded
+}
+
+func TestMetadataDiscoveryImportPresentationAndJobUseOneProvider(t *testing.T) {
+	client := metadataFake(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/3/search/tv":
+			fmt.Fprint(w, `{"total_pages":4,"results":[{"id":44,"name":"Provider show","first_air_date":"2022-03-03"}]}`)
+		case "/3/tv/44":
+			fmt.Fprint(w, `{"id":44,"name":"Provider show","first_air_date":"2022-03-03","credits":{"cast":[{"name":"Performer","character":"Role"}]},"seasons":[{"season_number":1,"episode_count":1},{"season_number":2,"episode_count":1}],"external_ids":{"tvdb_id":55},"content_ratings":{"results":[{"iso_3166_1":"PT","rating":"M/12"}]}}`)
+		case "/3/tv/44/season/1":
+			fmt.Fprint(w, `{"season_number":1,"episodes":[{"episode_number":1,"name":"Provider one"}]}`)
+		case "/3/tv/44/season/2":
+			fmt.Fprint(w, `{"season_number":2,"episodes":[{"episode_number":1,"name":"Provider two"}]}`)
+		default:
+			w.WriteHeader(404)
+		}
+	})
+	f, h, router := newMetadataFixture(t, client)
+	imported := metadataCall(t, router, "POST", "/api/metadata/import", ownerToken, `{"kind":"series","providerId":44}`, 200)
+	id := metadataField(imported, "id").(string)
+	if metadataField(imported, "name") != "Provider show" || lenOfMetadataArray(metadataField(imported, "episodes")) != 1 {
+		t.Fatalf("unexpected import %v", imported)
+	}
+	search := metadataCall(t, router, "GET", "/api/discovery?kind=series&q=show", memberToken, "", 200)
+	results := metadataField(search, "results").([]any)
+	if len(results) != 1 || metadataField(results[0], "titleId") != id {
+		t.Fatal(search)
+	}
+	show := metadataCall(t, router, "GET", "/api/titles/"+id+"/presentation", ownerToken, "", 200)
+	if metadataField(show, "state") != "ready" || lenOfMetadataArray(metadataField(show, "cast")) != 1 {
+		t.Fatal(show)
+	}
+	storetest.Exec(t, f.raw, `INSERT INTO background_jobs(id,kind,target,title_id,state,owner,lease_until) VALUES('acquire-1','acquire',?,?,'running','jobs',?)`, id, id, now+10000)
+	waiting, err := h.LoadAcquisitionMetadata(t.Context(), f.kernel, "acquire-1", "jobs", func(*api.Background, string) (MetadataJobApproval, error) {
+		return MetadataJobApproval{ActorID: "owner", Approved: true, Seasons: []int64{2}}, nil
+	})
+	if err != nil || waiting {
+		t.Fatal(waiting, err)
+	}
+	var first string
+	if err := f.raw.QueryRow("SELECT name FROM episodes WHERE title_id=? AND season=2", id).Scan(&first); err != nil || first != "Provider two" {
+		t.Fatal(first, err)
+	}
+}
+
+func TestMetadataAttachmentConfirmationAndReplay(t *testing.T) {
+	client := metadataFake(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/3/tv/44":
+			fmt.Fprint(w, `{"id":44,"name":"Provider show","overview":"A series","seasons":[{"season_number":1,"episode_count":2}]}`)
+		case "/3/tv/44/season/1":
+			fmt.Fprint(w, `{"season_number":1,"episodes":[{"episode_number":1,"id":300,"name":"Provider one"},{"episode_number":2,"id":301,"name":"Provider two"}]}`)
+		default:
+			w.WriteHeader(404)
+		}
+	})
+	f, _, router := newMetadataFixture(t, client)
+	storetest.Exec(t, f.raw, "INSERT INTO titles(id,name,kind) VALUES('metadata-series','Native series','series')")
+	storetest.Exec(t, f.raw, "INSERT INTO episodes VALUES('native-ep','metadata-series',7,7,'Native numbering')")
+	path := "/api/metadata-attachment/titles/metadata-series"
+	state := metadataCall(t, router, "GET", path, ownerToken, "", 200)
+	data := metadataCall(t, router, "GET", path+"/provider/44", ownerToken, "", 200)
+	proposal := fmt.Sprintf(`{"providerId":44,"providerDigest":%q,"nativeRevision":%q,"links":[{"season":1,"episode":1,"episodeId":"native-ep"}],"unlinked":[{"season":1,"episode":2}],"evidence":"Reviewed both"}`, metadataField(data, "providerDigest"), metadataField(state, "nativeRevision"))
+	preview := metadataCall(t, router, "POST", path+"/previews", ownerToken, proposal, 201)
+	id := metadataField(preview, "id").(string)
+	post := fmt.Sprintf(`{"digest":%q,"acknowledge":true}`, metadataField(preview, "digest"))
+	confirmPath := path + "/previews/" + id + "/confirm"
+	metadataCall(t, router, "POST", confirmPath, ownerToken, post, 200)
+	replayed := metadataCall(t, router, "POST", confirmPath, ownerToken, post, 200)
+	if metadataField(replayed, "replayed") != true {
+		t.Fatal(replayed)
+	}
+	var name string
+	if err := f.raw.QueryRow("SELECT name FROM episodes WHERE id='native-ep' AND season=7 AND number=7").Scan(&name); err != nil || name != "Provider one" {
+		t.Fatal(name, err)
+	}
+	if _, err := client.get(context.Background(), "tv/44/season/1"); err != nil {
+		t.Fatal(err)
+	}
+}

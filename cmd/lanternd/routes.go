@@ -73,7 +73,8 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 		chosen.Groups = append(slices.Clone(chosen.Groups), "household-management")
 	}
 	services := routes.NewServices(env)
-	all := services.Routes(env)
+	metadataRoutes := routes.NewMetadataService(os.LookupEnv, env.Media).Routes()
+	all := slices.Concat(metadataRoutes, services.Routes(env))
 	if err := chosen.Validate(all); err != nil {
 		return nil, nil, err
 	}
@@ -99,6 +100,21 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 	if tvHere && env.RecordingsConfigured && !tv.capture {
 		return nil, nil, errors.New("TV ownership conflict: native TV ownership requires recordings to be unconfigured until DVR capture is ported")
 	}
+	metadataHere := slices.Contains(chosen.Groups, routes.MetadataGroup)
+	releaseMetadata := func() {}
+	if metadataHere {
+		lease, err := lockMetadataOwner(cfg.Database)
+		if err != nil {
+			return nil, nil, err
+		}
+		releaseMetadata = func() { lease.Close() }
+	}
+	keepMetadata := false
+	defer func() {
+		if !keepMetadata {
+			releaseMetadata()
+		}
+	}()
 	deliveryHere := logDeliveryOwner(logger, env, chosen)
 	db, err := store.OpenWith(cfg.Database, store.Limits{WriteWait: cfg.WriteWait, WriteQueue: cfg.WriteQueue, Fairness: store.Fairness{Window: cfg.WriteWindow, BurstWrites: cfg.WriteBurst, BurstHeld: cfg.WriteBurstHeld}})
 	if err != nil {
@@ -108,7 +124,7 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 		if env.LanterndOwnsFileRecords() {
 			return nil, nil, fmt.Errorf("file records cannot move to lanternd: %w", err)
 		}
-		if tvHere || backgroundHere || subtitleHere {
+		if tvHere || backgroundHere || subtitleHere || metadataHere {
 			return nil, nil, err
 		}
 		logger.Warn("native routes are off: the database cannot be opened, so unclaimed requests are proxied to Node", "database", cfg.Database, "error", err)
@@ -158,6 +174,9 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 		}
 		if tvHere || backgroundHere {
 			return nil, nil, errors.New(reason)
+		}
+		if metadataHere {
+			return nil, nil, fmt.Errorf("metadata cutover unavailable: %s", reason)
 		}
 		logger.Warn("native routes are off: "+reason+"; unclaimed requests are proxied to Node", "database", db.Path())
 		return routes.UnavailableVODSessions{}, func() {}, nil
@@ -214,7 +233,7 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 		if env.LanterndOwnsFileRecords() {
 			return nil, nil, fmt.Errorf("file records cannot move to lanternd: %w", err)
 		}
-		if tvHere || backgroundHere || subtitleHere {
+		if tvHere || backgroundHere || subtitleHere || metadataHere {
 			return nil, nil, err
 		}
 		logger.Warn("native routes are off: the schema cannot be checked, so unclaimed requests are proxied to Node", "database", db.Path(), "error", err)
@@ -222,6 +241,9 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 	}
 	if env.NativeSingleSignOn && env.SingleSignOn.Config != nil && !slices.Contains(router.Enabled(), routes.OIDCGroup) {
 		return nil, nil, errors.New("Node must initialize the single sign-on tables before the native group starts")
+	}
+	if metadataHere && !slices.Contains(router.Enabled(), routes.MetadataGroup) {
+		return nil, nil, fmt.Errorf("metadata cutover requires the initialized metadata schema")
 	}
 	if env.LanterndOwnsFileRecords() && !slices.Contains(router.Enabled(), routes.LibraryScanGroup) {
 		for _, group := range disabled {
@@ -299,7 +321,8 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 	version, _ := db.SQLiteVersion(ctx)
 	logger.Info("native routes", "groups", strings.Join(router.Enabled(), ","), "waiting", strings.Join(router.Waiting(), ","), "available", strings.Join(api.Groups(all), ","), "LANTERN_NATIVE_ROUTES", cfg.NativeRoutes.String(), "database", db.Path(), "sqlite", version, "demo", cfg.Demo, "write_wait", cfg.WriteWait, "write_queue", cfg.WriteQueue)
 	started = true
-	return router, closeRoutes, nil
+	keepMetadata = true
+	return router, func() { closeRoutes(); releaseMetadata() }, nil
 }
 
 func logDeliveryOwner(logger *slog.Logger, env nodeenv.Options, chosen api.Selection) bool {

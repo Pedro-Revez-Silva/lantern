@@ -10,6 +10,7 @@ import {
 } from './title-identity.ts'
 import { attachedSeries, ATTACHED_SEASON_MESSAGE } from './metadata-attachment.ts'
 import { tvdbIdentity } from './arr-series-identity.ts'
+import { metadataMoved } from './metadata-owner.ts'
 
 type Kind = 'movie' | 'series'
 type Json = Record<string, any>
@@ -24,6 +25,7 @@ export const image = (path: unknown, size = 'w342') =>
     : ''
 
 export async function provider(store: Store, path: string, query: Record<string, string> = {}) {
+  if (store.options.nativeMetadata) return fail(503, metadataMoved)
   if (!store.options.metadataToken)
     return fail(503, 'Movie and series discovery is not configured.')
   let cache = caches.get(store)
