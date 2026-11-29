@@ -101,14 +101,9 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 		return nil, nil, errors.New("TV ownership conflict: native TV ownership requires recordings to be unconfigured until DVR capture is ported")
 	}
 	metadataHere := slices.Contains(chosen.Groups, routes.MetadataGroup)
-	lease, err := lockMetadataMode(cfg.Database, metadataHere)
+	releaseMetadata, err := lockMetadataMode(cfg.Database, metadataHere)
 	if err != nil {
 		return nil, nil, err
-	}
-	releaseMetadata := func() {
-		if lease != nil {
-			lease.Close()
-		}
 	}
 	keepMetadata := false
 	defer func() {

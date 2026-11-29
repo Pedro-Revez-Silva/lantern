@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { realpathSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -131,6 +134,32 @@ test(
     } finally {
       first.close()
       second.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
+
+test(
+  'Node respects a parked pathname reservation made before the database exists',
+  { skip: process.platform !== 'linux' },
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lantern-metadata-first-start-'))
+    const path = join(realpathSync(root), 'library.sqlite')
+    const key = createHash('sha256').update(path).digest('hex')
+    const otherProcess = createServer()
+    await new Promise<void>((resolve, reject) => {
+      otherProcess.once('error', reject)
+      otherProcess.listen(`\0lantern-metadata-path-v1-${key}-parked`, resolve)
+    })
+    const parked = new Store(path, { demo: false, nativeMetadata: true })
+    const writer = new Store(path, { demo: false })
+    try {
+      await assert.rejects(ownNodeMetadata(parked, path), /metadata ownership lock/)
+      await ownNodeMetadata(writer, path)
+    } finally {
+      parked.close()
+      writer.close()
+      otherProcess.close()
       await rm(root, { recursive: true, force: true })
     }
   },

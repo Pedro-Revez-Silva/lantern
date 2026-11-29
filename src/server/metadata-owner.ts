@@ -1,4 +1,5 @@
-import { statSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { realpathSync, statSync } from 'node:fs'
 import { createServer } from 'node:net'
 import type { Store } from './store.ts'
 
@@ -22,19 +23,36 @@ export function nativeMetadataPath(method: string, path: string) {
 }
 
 export async function ownNodeMetadata(store: Store, database: string) {
-  if (process.platform !== 'linux' || database === ':memory:') return
+  if (process.platform !== 'linux' || database === ':memory:') {
+    if (store.options.nativeMetadata)
+      throw new Error('Metadata cutover needs Linux and a persistent database.')
+    return
+  }
   const role = store.options.nativeMetadata ? 'parked' : 'writer'
   const { dev, ino } = statSync(database, { bigint: true })
+  const path = createHash('sha256').update(realpathSync(database)).digest('hex')
+  const releasePath = await metadataListener(`\0lantern-metadata-path-v1-${path}-${role}`)
+  try {
+    const releaseFile = await metadataListener(`\0lantern-metadata-v1-${dev}-${ino}-${role}`)
+    store.disposers.add(releasePath)
+    store.disposers.add(releaseFile)
+  } catch (error) {
+    releasePath()
+    throw error
+  }
+}
+
+async function metadataListener(address: string) {
   const owner = createServer((socket) => socket.destroy())
   await new Promise<void>((resolve, reject) => {
     owner.once('error', reject)
-    owner.listen(`\0lantern-metadata-v1-${dev}-${ino}-${role}`, () => {
+    owner.listen(address, () => {
       owner.removeListener('error', reject)
       resolve()
     })
   }).catch(() => {
     throw new Error('Node could not acquire the database metadata ownership lock.')
   })
-  store.disposers.add(() => owner.close())
   owner.unref()
+  return () => owner.close()
 }
