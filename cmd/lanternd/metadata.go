@@ -1,13 +1,16 @@
 package main
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 )
 
@@ -26,15 +29,17 @@ func lockMetadataMode(path string, owns bool) (func(), error) {
 	if err != nil && owns {
 		return nil, fmt.Errorf("metadata cutover needs an initialized database: %w", err)
 	}
-	role := "parked"
-	if owns {
-		role = "writer"
+	role := "writer"
+	if !owns {
+		var nonce [16]byte
+		rand.Read(nonce[:])
+		role = "parked-go-" + base64.RawURLEncoding.EncodeToString(nonce[:])
 	}
 	resolved := metadataDatabasePath(absolute, 40)
-	addresses := []string{fmt.Sprintf("@lantern-metadata-path-v1-%x-%s", sha256.Sum256([]byte(resolved)), role)}
+	keys := []string{metadataPathSocket(resolved)}
 	if info != nil {
 		stat := info.Sys().(*syscall.Stat_t)
-		addresses = append(addresses, fmt.Sprintf("@lantern-metadata-v1-%d-%d-%s", stat.Dev, stat.Ino, role))
+		keys = append(keys, fmt.Sprintf("@lantern-metadata-v1-%d-%d", stat.Dev, stat.Ino))
 	}
 	var leases []net.Listener
 	release := func() {
@@ -42,15 +47,45 @@ func lockMetadataMode(path string, owns bool) (func(), error) {
 			lease.Close()
 		}
 	}
-	for _, address := range addresses {
-		lease, err := net.Listen("unix", address)
+	for _, key := range keys {
+		lease, err := net.Listen("unix", key+"-"+role)
 		if err != nil {
 			release()
 			return nil, fmt.Errorf("metadata cutover cannot acquire its database ownership lock: %w", err)
 		}
 		leases = append(leases, lease)
 	}
+	if !owns {
+		if err := refuseParkedNode(keys); err != nil {
+			release()
+			return nil, err
+		}
+	}
 	return release, nil
+}
+
+func metadataPathSocket(path string) string {
+	hash := sha256.Sum256([]byte(path))
+	return "@lantern-metadata-path-v1-" + base64.RawURLEncoding.EncodeToString(hash[:])
+}
+
+func refuseParkedNode(keys []string) error {
+	sockets, err := os.ReadFile("/proc/net/unix")
+	if err != nil {
+		return fmt.Errorf("metadata cutover cannot check its database ownership lock: %w", err)
+	}
+	for _, line := range strings.Split(string(sockets), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 8 {
+			continue
+		}
+		for _, key := range keys {
+			if fields[7] == key+"-parked-node" {
+				return errors.New("metadata cutover cannot acquire its database ownership lock: Node is also parked")
+			}
+		}
+	}
+	return nil
 }
 
 func metadataDatabasePath(path string, links int) string {

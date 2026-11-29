@@ -1,13 +1,15 @@
 package main
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
-func TestMetadataStartupAdmitsOneWriterAndOneParkedPeer(t *testing.T) {
+func TestMetadataStartupAdmitsOneWriterAndMultipleParkedGoPeers(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux metadata interlock")
 	}
@@ -15,16 +17,21 @@ func TestMetadataStartupAdmitsOneWriterAndOneParkedPeer(t *testing.T) {
 	if err := os.WriteFile(path, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, owns := range []bool{true, false} {
-		held, err := lockMetadataMode(path, owns)
+	writer, err := lockMetadataMode(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(writer)
+	if second, err := lockMetadataMode(path, true); err == nil {
+		second()
+		t.Fatal("a second metadata writer was accepted")
+	}
+	for range 2 {
+		held, err := lockMetadataMode(path, false)
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(held)
-		if second, err := lockMetadataMode(path, owns); err == nil {
-			second()
-			t.Fatal("a second startup with matching metadata role was accepted")
-		}
 	}
 }
 
@@ -49,9 +56,19 @@ func TestMetadataStartupReservesDatabaseBeforeCreation(t *testing.T) {
 	if err := os.WriteFile(path, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
+	key := metadataPathSocket(path)
+	sockets, err := os.ReadFile("/proc/net/unix")
+	if err != nil || !strings.Contains(string(sockets), key+"-parked-go-") {
+		t.Fatalf("no canonical reservation before file creation: %v", err)
+	}
+	node, err := net.Listen("unix", key+"-parked-node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { node.Close() })
 	if second, err := lockMetadataMode(path, false); err == nil {
 		second()
-		t.Fatal("another parked startup matched the earlier reservation")
+		t.Fatal("a parked Node and a parked Go were accepted together")
 	}
 	writer, err := lockMetadataMode(path, true)
 	if err != nil {

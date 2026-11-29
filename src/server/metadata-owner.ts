@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto'
-import { realpathSync, statSync } from 'node:fs'
+import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { createServer } from 'node:net'
 import type { Store } from './store.ts'
 
 const season = /^metadata\/[^/]+\/seasons\/\d{1,3}$/
 const presentation = /^titles\/[^/]+\/presentation(?:\/seasons\/\d{1,3})?$/
+const ownershipError = 'Node could not acquire the database metadata ownership lock.'
 
 export const metadataMoved = 'Metadata is served by Lantern’s native backend.'
 
@@ -28,18 +29,26 @@ export async function ownNodeMetadata(store: Store, database: string) {
       throw new Error('Metadata cutover needs Linux and a persistent database.')
     return
   }
-  const role = store.options.nativeMetadata ? 'parked' : 'writer'
+  const role = store.options.nativeMetadata ? 'parked-node' : 'writer'
   const { dev, ino } = statSync(database, { bigint: true })
-  const path = createHash('sha256').update(realpathSync(database)).digest('hex')
-  const releasePath = await metadataListener(`\0lantern-metadata-path-v1-${path}-${role}`)
+  const path = createHash('sha256').update(realpathSync(database)).digest('base64url')
+  const keys = [`lantern-metadata-path-v1-${path}`, `lantern-metadata-v1-${dev}-${ino}`]
+  const releases: (() => void)[] = []
   try {
-    const releaseFile = await metadataListener(`\0lantern-metadata-v1-${dev}-${ino}-${role}`)
-    store.disposers.add(releasePath)
-    store.disposers.add(releaseFile)
+    for (const key of keys) releases.push(await metadataListener(`\0${key}-${role}`))
+    if (store.options.nativeMetadata) {
+      const sockets = readFileSync('/proc/net/unix', 'utf8').split('\n')
+      const parkedGo = sockets.some((line) => {
+        const fields = line.trim().split(/\s+/)
+        return fields.length === 8 && keys.some((key) => fields[7].startsWith(`@${key}-parked-go-`))
+      })
+      if (parkedGo) throw new Error(ownershipError)
+    }
   } catch (error) {
-    releasePath()
+    for (const release of releases) release()
     throw error
   }
+  for (const release of releases) store.disposers.add(release)
 }
 
 async function metadataListener(address: string) {
@@ -51,7 +60,7 @@ async function metadataListener(address: string) {
       resolve()
     })
   }).catch(() => {
-    throw new Error('Node could not acquire the database metadata ownership lock.')
+    throw new Error(ownershipError)
   })
   owner.unref()
   return () => owner.close()

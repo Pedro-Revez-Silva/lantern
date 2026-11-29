@@ -145,11 +145,11 @@ test(
   async () => {
     const root = await mkdtemp(join(tmpdir(), 'lantern-metadata-first-start-'))
     const path = join(realpathSync(root), 'library.sqlite')
-    const key = createHash('sha256').update(path).digest('hex')
+    const key = createHash('sha256').update(path).digest('base64url')
     const otherProcess = createServer()
     await new Promise<void>((resolve, reject) => {
       otherProcess.once('error', reject)
-      otherProcess.listen(`\0lantern-metadata-path-v1-${key}-parked`, resolve)
+      otherProcess.listen(`\0lantern-metadata-path-v1-${key}-parked-go-${process.pid}`, resolve)
     })
     const parked = new Store(path, { demo: false, nativeMetadata: true })
     const writer = new Store(path, { demo: false })
