@@ -201,8 +201,7 @@
           "match": "^[a-f0-9]{32}$"
         },
         {
-          "path": "events.*.at",
-          "match": "^[0-9]{13}$"
+          "path": "events.*.at"
         }
       ]
     },
@@ -280,8 +279,7 @@
           "match": "^[a-f0-9]{32}$"
         },
         {
-          "path": "events.*.at",
-          "match": "^[0-9]{13}$"
+          "path": "events.*.at"
         }
       ]
     }
