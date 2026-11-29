@@ -76,4 +76,16 @@ var manageFamily = rateFamily{Bucket: "manage:", Limit: 10, Group: "household-ma
 	{Node: "identity-provider.ts: async function manageChange(route: IdentityProviderRoute, action: 'cancel' | 'unlink') {", Mode: singleSignOnMember},
 }}
 
-var rateFamilies = []*rateFamily{&pairingFamily, &approvalFamily, &codeLookupFamily, &profileFamily, &loginFamily, &registrationFamily, &manageFamily, &historyExportFamily, &viewerFamily, &playbackFamily, &capabilitiesFamily, &ownershipFamily, &encoderCheckFamily, &coordinateFamily, &programmeSearchFamily}
+var setupGlobalFamily = rateFamily{Bucket: "account-setup", Limit: 60, Group: accountSetupGroup, Members: []familyMember{
+	{Node: "account-setup.ts: "},
+}}
+
+var setupTokenFamily = rateFamily{Bucket: "account-setup:", Limit: 5, Group: accountSetupGroup, Members: []familyMember{
+	{Node: "account-setup.ts: "},
+}}
+
+var setupManagementFamily = rateFamily{Bucket: "account-setup:manage:", Limit: 20, Group: accountSetupGroup, Members: []familyMember{
+	{Node: "http.ts: if (path.startsWith('manage/account-setup/')) {"},
+}}
+
+var rateFamilies = []*rateFamily{&pairingFamily, &approvalFamily, &codeLookupFamily, &profileFamily, &loginFamily, &registrationFamily, &manageFamily, &historyExportFamily, &viewerFamily, &playbackFamily, &capabilitiesFamily, &ownershipFamily, &encoderCheckFamily, &coordinateFamily, &programmeSearchFamily, &setupGlobalFamily, &setupTokenFamily, &setupManagementFamily}

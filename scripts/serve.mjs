@@ -16,6 +16,7 @@ if (nativeRoutes.includes('jellyfin'))
   await handler.fetch(new Request('http://localhost/jellyfin/System/Ping'))
 const publicRoot = resolve('dist/client')
 const countedRateFamilies = new Set([
+  'account-setup',
   'history-export',
   'notification-delivery',
   'manage',

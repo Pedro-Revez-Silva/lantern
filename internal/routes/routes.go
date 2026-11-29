@@ -119,5 +119,6 @@ func personalRoutes(env nodeenv.Options, routes []api.Route) []api.Route {
 	routes = append(routes, requestRoutes(env)...)
 	routes = append(routes, legacyProgressRoute(), titleClassificationRoute())
 	routes = append(routes, libraryAccessRoutes(env)...)
-	return append(routes, numberingRoutes()...)
+	routes = append(routes, numberingRoutes()...)
+	return append(routes, accountSetupRoutes()...)
 }

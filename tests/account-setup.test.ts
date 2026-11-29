@@ -497,3 +497,24 @@ test('the public setup endpoint discloses nothing and is limited like sign-in', 
   assert.deepEqual(attempts, [404, 404, 404, 404, 429, 429])
   assert.equal((await setup(f, { token: link, password: 'sofia lantern password' })).status, 200)
 })
+
+test('account setup handed back by the front door uses the front door counters', async (t) => {
+  const f = await migrationFixture(t)
+  const { sofia } = await migrated(f)
+  const token = 'f'.repeat(64)
+  const payload = JSON.stringify({ token, password: 'fixture setup passphrase' })
+  const complete = (counted?: string) =>
+    handleRequest(
+      f.store,
+      new Request('http://lantern.local/api/auth/setup', {
+        method: 'POST',
+        headers: { 'X-Lantern-Request': '1' },
+        body: payload,
+      }),
+      counted,
+    )
+  for (let i = 0; i < 6; i++) assert.equal((await complete('account-setup')).status, 404)
+  for (let i = 0; i < 5; i++) assert.equal((await complete()).status, 404)
+  assert.equal((await complete()).status, 429)
+  assert.equal((await issue(f, sofia)).status, 201)
+})

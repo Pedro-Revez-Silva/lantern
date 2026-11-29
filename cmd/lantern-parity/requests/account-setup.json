@@ -1,0 +1,317 @@
+{
+  "headers": [
+    {
+      "name": "Content-Type"
+    },
+    {
+      "name": "Content-Length"
+    },
+    {
+      "name": "Cache-Control"
+    },
+    {
+      "name": "X-Content-Type-Options"
+    },
+    {
+      "name": "Set-Cookie"
+    },
+    {
+      "name": "Access-Control-Allow-Origin"
+    },
+    {
+      "name": "Access-Control-Allow-Methods"
+    },
+    {
+      "name": "Access-Control-Allow-Headers"
+    },
+    {
+      "name": "Access-Control-Max-Age"
+    }
+  ],
+  "rows": [
+    {
+      "table": "accounts",
+      "orderBy": [
+        "id"
+      ],
+      "ignore": [
+        "password"
+      ]
+    },
+    {
+      "table": "profiles",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "devices",
+      "orderBy": [
+        "token"
+      ]
+    },
+    {
+      "table": "device_accounts",
+      "orderBy": [
+        "device_token",
+        "account_id"
+      ]
+    },
+    {
+      "table": "account_sessions",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "identity_events",
+      "orderBy": [
+        "kind",
+        "account_id"
+      ],
+      "ignore": [
+        "id",
+        "at",
+        "detail"
+      ]
+    },
+    {
+      "table": "account_setup_invitations",
+      "orderBy": [
+        "account_id"
+      ]
+    },
+    {
+      "table": "jellyfin_migration_activations",
+      "orderBy": [
+        "account_id"
+      ]
+    },
+    {
+      "table": "external_identities",
+      "orderBy": [
+        "external_id"
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "name": "preflight",
+      "method": "OPTIONS",
+      "path": "/api/auth/setup",
+      "status": 204,
+      "compare": "bytes"
+    },
+    {
+      "name": "public method",
+      "method": "GET",
+      "path": "/api/auth/setup",
+      "status": 405,
+      "compare": "bytes"
+    },
+    {
+      "name": "public HEAD",
+      "method": "HEAD",
+      "path": "/api/auth/setup",
+      "status": 405,
+      "compare": "bytes"
+    },
+    {
+      "name": "marker required",
+      "method": "POST",
+      "path": "/api/auth/setup",
+      "status": 403,
+      "json": {
+        "token": "{{setupToken}}",
+        "password": "{{newPassword}}"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "strict public input",
+      "method": "POST",
+      "path": "/api/auth/setup",
+      "status": 400,
+      "headers": {
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "token": "{{setupToken}}",
+        "password": "{{newPassword}}",
+        "extra": true
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "unknown link",
+      "method": "POST",
+      "path": "/api/auth/setup",
+      "status": 404,
+      "headers": {
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "token": "{{unknownToken}}",
+        "password": "{{newPassword}}"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "management needs session",
+      "method": "POST",
+      "path": "/api/manage/account-setup/{{account}}/invitation",
+      "status": 401,
+      "headers": {
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "password": "{{proof}}"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "management method",
+      "method": "GET",
+      "path": "/api/manage/account-setup/{{account}}/invitation",
+      "status": 405,
+      "headers": {
+        "Cookie": "lantern_device={{admin}}"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "unknown management suffix",
+      "method": "POST",
+      "path": "/api/manage/account-setup/{{account}}/invitation/wrong",
+      "status": 404,
+      "headers": {
+        "X-Lantern-Request": "1",
+        "Cookie": "lantern_device={{admin}}"
+      },
+      "json": {
+        "password": "{{proof}}"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "management wrong password",
+      "method": "POST",
+      "path": "/api/manage/account-setup/{{account}}/invitation",
+      "status": 403,
+      "headers": {
+        "X-Lantern-Request": "1",
+        "Cookie": "lantern_device={{admin}}"
+      },
+      "json": {
+        "password": "wrong"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "public consumes existing invitation",
+      "method": "POST",
+      "path": "/api/auth/setup",
+      "status": 200,
+      "headers": {
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "token": "{{setupToken}}",
+        "password": "{{newPassword}}"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "public rejects replay",
+      "method": "POST",
+      "path": "/api/auth/setup",
+      "status": 404,
+      "headers": {
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "token": "{{setupToken}}",
+        "password": "{{newPassword}}"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "used link cannot be canceled",
+      "method": "POST",
+      "path": "/api/manage/account-setup/{{account}}/invitation/cancel",
+      "status": 404,
+      "headers": {
+        "X-Lantern-Request": "1",
+        "Cookie": "lantern_device={{admin}}"
+      },
+      "json": {
+        "password": "{{proof}}"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "completed household cannot be invited",
+      "method": "POST",
+      "path": "/api/manage/account-setup/{{account}}/invitation",
+      "status": 409,
+      "headers": {
+        "X-Lantern-Request": "1",
+        "Cookie": "lantern_device={{admin}}"
+      },
+      "json": {
+        "password": "{{proof}}"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "issue new invitation",
+      "method": "POST",
+      "path": "/api/manage/account-setup/{{otherAccount}}/invitation",
+      "status": 201,
+      "fields": [
+        {
+          "path": "token",
+          "match": "^[0-9a-f]{64}$"
+        },
+        {
+          "path": "expiresAt"
+        }
+      ],
+      "headers": {
+        "X-Lantern-Request": "1",
+        "Cookie": "lantern_device={{admin}}"
+      },
+      "json": {
+        "password": "{{proof}}"
+      }
+    },
+    {
+      "name": "cancel new invitation",
+      "method": "POST",
+      "path": "/api/manage/account-setup/{{otherAccount}}/invitation/cancel",
+      "status": 200,
+      "headers": {
+        "X-Lantern-Request": "1",
+        "Cookie": "lantern_device={{admin}}"
+      },
+      "json": {
+        "password": "{{proof}}"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "repeat cancellation",
+      "method": "POST",
+      "path": "/api/manage/account-setup/{{otherAccount}}/invitation/cancel",
+      "status": 404,
+      "headers": {
+        "X-Lantern-Request": "1",
+        "Cookie": "lantern_device={{admin}}"
+      },
+      "json": {
+        "password": "{{proof}}"
+      },
+      "compare": "bytes"
+    }
+  ]
+}

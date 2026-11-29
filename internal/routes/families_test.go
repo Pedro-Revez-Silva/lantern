@@ -145,7 +145,7 @@ func TestNodeRecognizesEveryCountedRouteFamily(t *testing.T) {
 		accepted[match[1]] = true
 	}
 
-	keys := []string{loginFamily.Bucket, registrationFamily.Bucket, viewerFamily.Bucket}
+	keys := []string{loginFamily.Bucket, registrationFamily.Bucket, viewerFamily.Bucket, setupGlobalFamily.Bucket}
 	for _, route := range All(nodeenv.Options{}) {
 		for _, count := range []*api.Count{route.Count, route.ProxyCount} {
 			if count != nil {

@@ -280,7 +280,7 @@ func exceedsCeiling(account householdRow, requested any) bool {
 	return hasCeiling && hasWanted && wanted > ceiling
 }
 
-func detachGrant(s *api.Session, device, accountID string) error {
+func detachGrant(s executor, device, accountID string) error {
 	if _, err := s.Exec("UPDATE devices SET active_profile_id=NULL WHERE token=? AND active_profile_id IN (SELECT id FROM profiles WHERE account_id=?)", device, accountID); err != nil {
 		return err
 	}
@@ -288,7 +288,12 @@ func detachGrant(s *api.Session, device, accountID string) error {
 	return err
 }
 
-func revokeHousehold(s *api.Session, accountID string, except any) error {
+type grantWriter interface {
+	executor
+	Query(string, ...any) (*sql.Rows, error)
+}
+
+func revokeHousehold(s grantWriter, accountID string, except any) error {
 	rows, err := s.Query("SELECT device_token FROM device_accounts WHERE account_id=? AND (? IS NULL OR device_token<>?)", accountID, except, except)
 	if err != nil {
 		return err
