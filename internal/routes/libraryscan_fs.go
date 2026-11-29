@@ -31,8 +31,8 @@ var (
 		".mkv": "video/x-matroska", ".mov": "video/quicktime",
 	}
 	scanBudgetValue      = regexp.MustCompile(`^[1-9][0-9]{0,4}$`)
-	scanRegionalSubtitle = regexp.MustCompile(`(?i)\.subtitler\.(pt-PT)\.pt\.srt$`)
-	scanSubtitle         = regexp.MustCompile(`(?i)\.(en|eng|pt-PT|pt_PT)\.(srt|vtt)$`)
+	scanRegionalSubtitle = regexp.MustCompile(`\.[Ss][Uu][Bb][Tt][Ii][Tt][Ll][Ee][Rr]\.([Pp][Tt]-[Pp][Tt])\.[Pp][Tt]\.[Ss][Rr][Tt]$`)
+	scanSubtitle         = regexp.MustCompile(`\.([Ee][Nn][Gg]?|[Pp][Tt][-_][Pp][Tt])\.([Ss][Rr][Tt]|[Vv][Tt][Tt])$`)
 )
 
 type scanFailure struct {

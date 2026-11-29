@@ -19,14 +19,15 @@ var (
 	scanMoreEpisodes    = regexp.MustCompile(`^(?:[^\pL\pN]*[eE][^\pL\pN]*\pN|[^\pL\pN]*[-\x{2010}-\x{2015}\x{2212}][^\pL\pN]*\pN)`)
 	scanSeason          = regexp.MustCompile(`(?:^|[^A-Za-z0-9])(?:[sS][0-9]{1,3}|[sS][eE][aA][sS][oO][nN][ ._-]+[0-9]{1,3})(?:$|[^A-Za-z0-9])`)
 	scanYear            = regexp.MustCompile(`[ (._-]((?:19|20)[0-9]{2})(?:[ )._-]|$)`)
-	scanDate            = regexp.MustCompile(`(?:19|20)[0-9]{2}[-.][0-9]{2}[-.][0-9]{2}`)
+	scanDate            = regexp.MustCompile(`(?:19|20)[0-9]{2}(?:-[0-9]{2}-[0-9]{2}|\.[0-9]{2}\.[0-9]{2})`)
 	scanDateVersion     = regexp.MustCompile(`^[ ._-]*[vV][0-9]`)
 	scanAbsolute        = regexp.MustCompile(` - ([0-9]+)`)
 	scanResolution      = regexp.MustCompile(`^[pPiI](?:$|[^a-zA-Z])`)
 	scanCoordinateRange = regexp.MustCompile(`(?i)^` + scanSpace + `*(?:[-~&+,]|and` + scanSpace + `|to` + scanSpace + `)` + scanSpace + `*[0-9]|^[vV][0-9]|^[.,][0-9]`)
-	scanCoordinatePack  = regexp.MustCompile(`(?i)(?:^|[^a-z])(?:batch|complete)(?:$|[^a-z])`)
+	scanCoordinatePack  = regexp.MustCompile(`(?:^|[^a-zA-Z])(?:[Bb][Aa][Tt][Cc][Hh]|[Cc][Oo][Mm][Pp][Ll][Ee][Tt][Ee])(?:$|[^a-zA-Z])`)
 	scanPrefixTags      = regexp.MustCompile(`^(?:` + scanSpace + `*\[[^\]]*\])+`)
 	scanSuffixTags      = regexp.MustCompile(`(?:\[[^\]]*\])+$`)
+	scanGroupExtension  = regexp.MustCompile(`\.(?:[Mm][Kk][Vv]|[Mm][Pp]4|[Mm]4[Vv]|[Ww][Ee][Bb][Mm]|[Mm][Oo][Vv])$`)
 	scanCoordinateYear  = regexp.MustCompile(`(?:^|[ (-])((?:19|20)[0-9]{2})\)?` + scanSpace + `*$`)
 	scanSpaces          = regexp.MustCompile(scanSpace + `+`)
 	scanNamePart        = strings.NewReplacer(".", " ", "_", " ")
@@ -84,7 +85,7 @@ func scanNameCoordinate(name string) (*scanCoordinateName, bool) {
 	for _, match := range scanDate.FindAllStringIndex(name, -1) {
 		start, end := match[0], match[1]
 		raw := name[start:end]
-		if scanDigitAt(name, start-1) || scanDigitAt(name, end) || raw[4] != raw[7] {
+		if scanDigitAt(name, start-1) || scanDigitAt(name, end) {
 			continue
 		}
 		coordinate, err := parseCoordinate("date", strings.ReplaceAll(raw, ".", "-"))
@@ -149,11 +150,8 @@ func scanCoordinateSeries(name string, coordinate *scanCoordinateName) (string, 
 }
 
 func scanGroupLabel(name string) string {
-	extension := nodeExtname(name)
-	if _, video := scanMIME[strings.ToLower(extension)]; video {
-		name = strings.TrimSuffix(name, extension)
-	}
-	return jsunicode.ToLower(jsstring.Trim(scanSuffixTags.ReplaceAllString(name, "")))
+	label := scanGroupExtension.ReplaceAllString(name, "")
+	return jsunicode.ToLower(jsstring.Trim(scanSuffixTags.ReplaceAllString(label, "")))
 }
 
 func scanExtension(name string) string {

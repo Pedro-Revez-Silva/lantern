@@ -296,9 +296,9 @@ func TestLibraryScannerUsesNodeJobLeaseAndSchedule(t *testing.T) {
 		t.Fatal("accepted the wrong lease owner")
 	}
 	scanAssertCount(t, f, "SELECT count(*) FROM files", 0)
-	delay, err := scanner.runJob(t.Context(), f.kernel, "scan", "worker", "r12")
-	if err != nil || delay != 42*time.Minute {
-		t.Fatal(delay, err)
+	outcome, err := scanner.runJob(t.Context(), f.kernel, "scan", "worker", "r12")
+	if err != nil || outcome != (libraryJobOutcome{"waiting", libraryJobSuccess, 42 * time.Minute}) {
+		t.Fatal(outcome, err)
 	}
 	scanAssertCount(t, f, "SELECT count(*) FROM files WHERE present=1", 1)
 	scanAssertCount(t, f, "SELECT count(*) FROM background_jobs WHERE state='running' AND owner='worker'", 1)

@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"syscall"
-	"time"
 
 	"lantern/internal/api"
 	"lantern/internal/jsjson"
@@ -559,7 +558,7 @@ func scanMessage(relocated, deferred int) *string {
 	return textPointer(strings.Join(messages, " "))
 }
 
-func (s *libraryScanner) runJob(ctx context.Context, kernel *api.Kernel, id, owner, revision string) (time.Duration, error) {
+func (s *libraryScanner) runJob(ctx context.Context, kernel *api.Kernel, id, owner, revision string) (libraryJobOutcome, error) {
 	scheduled := libraryJob{id: id, owner: owner, revision: revision}
 	return scheduled.run(ctx, kernel, s)
 }

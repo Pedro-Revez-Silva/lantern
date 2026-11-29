@@ -89,7 +89,11 @@ test('cutover leaves scheduled scan leases for Go and refuses the Node scan', as
   t.after(() => worker.stop())
   assert.equal(await worker.runOnce(), false)
   assert.deepEqual(
-    { ...f.store.one("SELECT state,owner,attempts FROM background_jobs WHERE id='pending-scan'") },
+    {
+      ...f.store.one<{ state: string; owner: string | null; attempts: number }>(
+        "SELECT state,owner,attempts FROM background_jobs WHERE id='pending-scan'",
+      ),
+    },
     { state: 'queued', owner: null, attempts: 0 },
   )
   await assert.rejects(() => scanLibrary(f.store), { status: 503, message: /owned by lanternd/ })

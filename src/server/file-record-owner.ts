@@ -1,3 +1,6 @@
+import { mkdirSync, realpathSync } from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { fail, type Store } from './store.ts'
 
 const setting = 'LANTERN_FILE_RECORD_OWNER'
@@ -18,6 +21,27 @@ export function fileRecordOwner(env: NodeJS.ProcessEnv) {
   return owner
 }
 
+export function lockNodeFileRecords(database: string): () => void {
+  if (database === ':memory:') return () => {}
+  const path = resolve(database)
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+  let resolved: string
+  try {
+    resolved = realpathSync(path)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    resolved = join(realpathSync(dirname(path)), basename(path))
+  }
+  const lock = new DatabaseSync(`${resolved}.file-records-lock`)
+  try {
+    lock.exec('BEGIN IMMEDIATE')
+  } catch (error) {
+    lock.close()
+    throw new Error('Could not lock file record ownership for this database.', { cause: error })
+  }
+  return () => lock.close()
+}
+
 export function requireNodeFileRecords(store: Store) {
   if (store.options.fileRecordOwner === 'lanternd') fail(503, unavailable)
 }
@@ -30,6 +54,7 @@ const tables = [
   'library_sources',
   'library_probes',
   'catalogued_file_identities',
+  'title_metadata',
   'file_episode_sources',
   'file_episode_coordinates',
   'file_binding_current',

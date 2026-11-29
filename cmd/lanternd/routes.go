@@ -66,6 +66,14 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 		db.Close()
 		return routes.UnavailableVODSessions{}, func() {}, nil
 	}
+	releaseFileRecords := func() {}
+	if env.LanterndOwnsFileRecords() {
+		releaseFileRecords, err = store.LockFileRecords(ctx, db.Path())
+		if err != nil {
+			db.Close()
+			return nil, nil, err
+		}
+	}
 	kernel := api.NewKernel(api.Options{
 		Store:         db,
 		Demo:          cfg.Demo,
@@ -74,21 +82,23 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 		SecureCookies: env.SecureCookies,
 		Hashes:        api.HashLimits{Concurrent: cfg.Hashes, Queue: api.DefaultHashLimits.Queue, Wait: api.DefaultHashLimits.Wait},
 	})
+	closeRoutes := func() {
+		kernel.Close()
+		db.Close()
+		releaseFileRecords()
+	}
 	router, disabled, err := api.NewRouter(ctx, kernel, all, chosen)
 	if err != nil {
 		if env.LanterndOwnsFileRecords() {
-			kernel.Close()
-			db.Close()
+			closeRoutes()
 			return nil, nil, fmt.Errorf("file records cannot move to lanternd: %w", err)
 		}
 		logger.Warn("native routes are off: the schema cannot be checked, so unclaimed requests are proxied to Node", "database", db.Path(), "error", err)
-		kernel.Close()
-		db.Close()
+		closeRoutes()
 		return routes.UnavailableVODSessions{}, func() {}, nil
 	}
 	if env.LanterndOwnsFileRecords() && !slices.Contains(router.Enabled(), routes.LibraryScanGroup) {
-		kernel.Close()
-		db.Close()
+		closeRoutes()
 		for _, group := range disabled {
 			if group.Group == routes.LibraryScanGroup {
 				return nil, nil, fmt.Errorf("file records cannot move to lanternd: %s (%s)", group.Reason, strings.Join(group.Missing, ", "))
@@ -121,7 +131,7 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 	}
 	version, _ := db.SQLiteVersion(ctx)
 	logger.Info("native routes", "groups", strings.Join(router.Enabled(), ","), "waiting", strings.Join(router.Waiting(), ","), "available", strings.Join(api.Groups(all), ","), "LANTERN_NATIVE_ROUTES", cfg.NativeRoutes.String(), "database", db.Path(), "sqlite", version, "demo", cfg.Demo, "write_wait", cfg.WriteWait, "write_queue", cfg.WriteQueue)
-	return router, func() { kernel.Close(); db.Close() }, nil
+	return router, closeRoutes, nil
 }
 
 func logDeliveryOwner(logger *slog.Logger, env nodeenv.Options, chosen api.Selection) bool {

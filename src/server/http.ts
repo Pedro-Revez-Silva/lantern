@@ -101,6 +101,7 @@ import {
   hashPassword,
   id,
   registerDemoFiles,
+  type StoreOptions,
   seedDemo,
 } from './store.ts'
 import {
@@ -136,6 +137,7 @@ import {
 import {
   checkNodeFileRecordRoute,
   fileRecordOwner,
+  lockNodeFileRecords,
   protectFileRecords,
 } from './file-record-owner.ts'
 import { ensureFileBindingSchema } from './file-bindings.ts'
@@ -2358,7 +2360,9 @@ export function getStore() {
     globalStore.__lanternStore = (async () => {
       const demo = process.env.LANTERN_DEMO !== 'false'
       const fileOwner = fileRecordOwner(process.env)
-      const store = new Store(process.env.LANTERN_DB || resolve('.data/lantern.sqlite'), {
+      const database = process.env.LANTERN_DB || resolve('.data/lantern.sqlite')
+      const unlock = fileOwner === 'node' ? lockNodeFileRecords(database) : undefined
+      const options: StoreOptions = {
         demo,
         fileRecordOwner: fileOwner,
         mediaRoot: process.env.LANTERN_MEDIA_ROOT,
@@ -2430,7 +2434,15 @@ export function getStore() {
         iptvAllowedOrigins: process.env.LANTERN_IPTV_ALLOWED_ORIGINS?.split(',')
           .map((s) => s.trim())
           .filter(Boolean),
-      })
+      }
+      let store: Store
+      try {
+        store = new Store(database, options)
+      } catch (error) {
+        unlock?.()
+        throw error
+      }
+      if (unlock) store.disposers.add(unlock)
       if (demo) {
         await seedDemo(store)
         registerDemoFiles(store)

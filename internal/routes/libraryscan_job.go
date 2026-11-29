@@ -11,6 +11,11 @@ import (
 const libraryJobSuccess = "Library refreshed without deleting source media."
 const libraryJobCancelled = "Background work was cancelled or its lease expired."
 
+type libraryJobOutcome struct {
+	state, message string
+	delay          time.Duration
+}
+
 type libraryJob struct {
 	id, owner, revision string
 }
@@ -34,13 +39,19 @@ func (job libraryJob) check(q recordingQueries, now int64) (time.Duration, error
 		return 0, api.Fail(499, "Automation configuration changed.")
 	}
 	actor := numberingValue(config, "actorId")
-	profile, err := firstRow(q, `SELECT p.id FROM profiles p JOIN accounts a ON a.id=p.account_id WHERE p.id=?
-		AND p.disabled=0 AND p.is_manager=1 AND a.disabled=0 AND a.is_admin=1 AND a.id<>'demo-household'`, actor)
+	profile, err := firstRow(q, `SELECT a.id account_id,a.is_admin,a.disabled OR p.disabled disabled,p.is_manager
+		FROM profiles p JOIN accounts a ON a.id=p.account_id WHERE p.id=?`, actor)
 	if err != nil {
 		return 0, err
 	}
 	if profile == nil {
 		return 0, api.Fail(403, "The administrator who enabled automation is no longer available.")
+	}
+	if profile["disabled"].Truthy() || !profile["is_manager"].Truthy() || !profile["is_admin"].Truthy() {
+		return 0, api.Fail(403, api.MessageOwnerOnly)
+	}
+	if scanText(profile, "account_id") == api.DemoHousehold {
+		return 0, api.Fail(403, api.MessageDemoAdmin)
 	}
 	delay := 60 * time.Minute
 	if minutes, found := config.Get("libraryMinutes"); found {
@@ -49,7 +60,7 @@ func (job libraryJob) check(q recordingQueries, now int64) (time.Duration, error
 	return delay, nil
 }
 
-func (job libraryJob) run(ctx context.Context, kernel *api.Kernel, scanner *libraryScanner) (time.Duration, error) {
+func (job libraryJob) run(ctx context.Context, kernel *api.Kernel, scanner *libraryScanner) (libraryJobOutcome, error) {
 	read := func(work func(*api.Background) error) error { return kernel.BackgroundRead(ctx, work) }
 	var delay time.Duration
 	check := func(q recordingQueries, now int64) error {
@@ -58,7 +69,7 @@ func (job libraryJob) run(ctx context.Context, kernel *api.Kernel, scanner *libr
 		return err
 	}
 	if err := read(func(b *api.Background) error { return check(b, b.Now()) }); err != nil {
-		return 0, err
+		return libraryJobOutcome{}, err
 	}
 	access := scanAccess{
 		ctx: ctx, kernel: kernel,
@@ -86,10 +97,10 @@ func (job libraryJob) run(ctx context.Context, kernel *api.Kernel, scanner *libr
 		},
 	}
 	if _, err := scanner.run(access, ""); err != nil {
-		return 0, err
+		return libraryJobOutcome{}, err
 	}
 	if err := read(func(b *api.Background) error { return check(b, b.Now()) }); err != nil {
-		return 0, err
+		return libraryJobOutcome{}, err
 	}
-	return delay, nil
+	return libraryJobOutcome{"waiting", libraryJobSuccess, delay}, nil
 }
