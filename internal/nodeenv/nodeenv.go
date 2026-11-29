@@ -40,6 +40,7 @@ type TV struct {
 	GuideDefined      bool
 	ProgramSelections string
 	RecordingsMB      string
+	GuideSocket       string
 }
 
 type Compat struct {
@@ -93,7 +94,8 @@ func loadTV(lookup func(string) (string, bool)) TV {
 	guide, guideDefined := lookup("LANTERN_IPTV_GUIDE")
 	selections, _ := lookup("LANTERN_IPTV_PROGRAM_SELECTIONS")
 	megabytes, _ := lookup("LANTERN_RECORDINGS_MB")
-	return TV{Playlist: playlist, PlaylistDefined: playlistDefined, Guide: guide, GuideDefined: guideDefined, ProgramSelections: selections, RecordingsMB: megabytes}
+	socket, _ := lookup("LANTERN_TV_GUIDE_SOCKET")
+	return TV{Playlist: playlist, PlaylistDefined: playlistDefined, Guide: guide, GuideDefined: guideDefined, ProgramSelections: selections, RecordingsMB: megabytes, GuideSocket: socket}
 }
 
 func downloader(value string) string {

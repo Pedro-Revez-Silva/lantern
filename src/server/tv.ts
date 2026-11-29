@@ -34,6 +34,7 @@ import {
 import {
   effectiveProgramme,
   programmeFingerprint,
+  programmeBinding,
   programmeProviderMessage,
   programmeSelectionEntry,
   programmeSelectionPolicy,
@@ -94,6 +95,8 @@ type Runtime = {
   attemptedAt: number
   attemptedKey: string
   warning: string | null
+  guideBridge?: boolean
+  guideGeneration: string | null
   loading?: Promise<void>
 }
 const runtimes = new WeakMap<Store, Runtime>()
@@ -109,6 +112,7 @@ function runtime(store: Store) {
       attemptedAt: 0,
       attemptedKey: '',
       warning: null,
+      guideGeneration: null,
     }
     runtimes.set(store, value)
   }
@@ -450,6 +454,7 @@ export async function refreshTv(store: Store, force = false) {
       checkpoint(store)
       if (sourceSignature(store) !== signature)
         fail(409, 'The IPTV configuration changed during refresh.')
+      const generation = state.guideBridge ? newId() : null
       store.transaction(() => {
         if (guide) saveGuideDocument(store, guide)
         store.run('UPDATE tv_channels SET present=0 WHERE sample=0')
@@ -473,12 +478,18 @@ export async function refreshTv(store: Store, force = false) {
           "INSERT INTO settings (key,value) VALUES ('tv_updated_at',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
           new Date().toISOString(),
         )
+        if (generation)
+          store.run(
+            "INSERT INTO settings (key,value) VALUES ('tv_native_refresh_generation',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            generation,
+          )
       })
       state.streams = streams
       state.catchup = catchups
       state.loadedAt = Date.now()
       state.loadedKey = signature
       state.warning = warning
+      state.guideGeneration = generation
     } catch {
       state.warning =
         'IPTV could not be refreshed. Check the server’s playlist, guide and allowed stream hosts. Previous channel data is retained.'
@@ -634,7 +645,7 @@ export async function tvGuide(
   const groups = [...new Set(rows.map((r) => String(r.channel_group)))].sort()
   const filtered = rows.filter(
     (r) =>
-      (!filters.q || r.name.toLocaleLowerCase().includes(filters.q.toLocaleLowerCase())) &&
+      (!filters.q || r.name.toLowerCase().includes(filters.q.toLowerCase())) &&
       (!filters.group || r.channel_group === filters.group) &&
       (filters.favorite !== 'true' ||
         Boolean(
@@ -667,6 +678,78 @@ function currentViewer(store: Store, profile: Profile, device?: string) {
   const live = active(store, device)
   if (live.id !== profile.id) fail(409, 'The active profile changed. Reload the channel.')
   return live
+}
+export function enableTvGuideBridge(store: Store) {
+  runtime(store).guideBridge = true
+}
+export async function tvGuideFacts(
+  store: Store,
+  device: string,
+  profileId: string,
+  channel: string | null,
+) {
+  const requested = active(store, device)
+  if (requested.id !== profileId) fail(409, 'The active profile changed. Reload the channel.')
+  ensureDemo(store)
+  await refreshTv(store)
+  const profile = currentViewer(store, requested, device)
+  const administrator =
+    profile.accountId !== 'demo-household' &&
+    !!store.one(
+      'SELECT 1 FROM accounts a JOIN profiles p ON p.account_id=a.id WHERE p.id=? AND a.disabled=0 AND p.disabled=0 AND p.is_manager=1 AND a.is_admin=1',
+      profile.id,
+    )
+  const state = runtime(store)
+  const loaded = state.loadedKey === sourceSignature(store)
+  const origins = allowedOrigins(store)
+  const savedSalt =
+    administrator &&
+    store.one("SELECT value FROM settings WHERE key='tv_programme_source_salt'")?.value
+  const reviewed = typeof savedSalt === 'string' && /^[0-9a-f]{64}$/.test(savedSalt)
+  const channels = Object.fromEntries(
+    [...state.streams]
+      .filter(([id]) => channel === null || id === channel)
+      .map(([id, stream]) => [
+        id,
+        {
+          available: loaded && origins.has(httpUrl(stream).origin),
+          format: /\.mp4(?:\?|$)/i.test(stream)
+            ? 'file'
+            : /\.ts(?:\?|$)/i.test(stream)
+              ? 'transport'
+              : 'hls',
+          ...(reviewed ? { revision: channelClassificationRevision(store, id) } : {}),
+        },
+      ]),
+  )
+  const selection = programmeSelectionState(store)
+  const bindings = Object.fromEntries(
+    selection.state === 'configured'
+      ? [...selection.entries.keys()].map((id) => [id, programmeBinding(store, id)])
+      : [],
+  )
+  const withoutStream = administrator
+    ? Object.fromEntries(
+        store
+          .all('SELECT id FROM tv_channels WHERE present=1')
+          .filter(({ id }) => !state.streams.has(id) && (channel === null || channel === id))
+          .map(({ id }) => [id, channelClassificationRevision(store, id)]),
+      )
+    : {}
+  return {
+    version: 1,
+    configured: !!store.options.iptvPlaylist,
+    demo: !!store.options.demo,
+    playlistKey: playlistKey(store),
+    guideKey: digest(store.options.iptvGuide ?? 'no-guide'),
+    generation: state.guideGeneration,
+    warning: state.warning,
+    invalidSelection: selection.state === 'invalid',
+    administrator,
+    bindings,
+    channels,
+    withoutStream,
+  }
 }
 export async function tvChannel(store: Store, profile: Profile, id: string, device?: string) {
   ensureDemo(store)

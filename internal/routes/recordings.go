@@ -147,7 +147,11 @@ func jsEqual(value store.Value, text string) bool {
 }
 
 func (e recordingEnv) classificationAge(channel media.Row) (any, error) {
-	if !channel["sample"].Truthy() && !jsEqual(channel["source_key"], e.playlistKey) {
+	return tvClassificationAge(channel, e.playlistKey)
+}
+
+func tvClassificationAge(channel media.Row, key string) (any, error) {
+	if !channel["sample"].Truthy() && !jsEqual(channel["source_key"], key) {
 		return nil, nil
 	}
 	age := channel["age_rating"]
@@ -161,9 +165,24 @@ func (e recordingEnv) classificationAge(channel media.Row) (any, error) {
 }
 
 func (e recordingEnv) guideMatched(q recordingQueries, channel media.Row) (bool, error) {
-	mapping, err := firstRow(q, "SELECT * FROM tv_channel_mapping WHERE channel_id=? AND source_key=?", channel["id"].JS(), e.guideKey)
+	status, err := e.tvGuideStatus(q, channel, "")
+	return status == "matched", err
+}
+
+func (e recordingEnv) tvGuideStatus(q recordingQueries, channel media.Row, binding string) (string, error) {
+	if channel["sample"].Truthy() {
+		return "demo", nil
+	}
+	if e.tv.Guide == "" {
+		return "disabled", nil
+	}
+	mappingKey := e.guideKey
+	if binding != "" {
+		mappingKey = digestText(mappingKey + binding)
+	}
+	mapping, err := firstRow(q, "SELECT * FROM tv_channel_mapping WHERE channel_id=? AND source_key=?", channel["id"].JS(), mappingKey)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	mode := any("auto")
 	if mapping != nil && !mapping["mode"].IsNull() {
@@ -172,26 +191,31 @@ func (e recordingEnv) guideMatched(q recordingQueries, channel media.Row) (bool,
 	var guideID any
 	switch {
 	case mode == any("none"):
+		return "disabled", nil
 	case mode == any("manual"):
 		guideID = mapping["guide_id"].JS()
 	default:
-		guideID = channel["guide_id"].JS()
+		if mapping != nil || binding == "" {
+			guideID = channel["guide_id"].JS()
+		}
 	}
 	source, err := firstRow(q, "SELECT value FROM settings WHERE key='tv_guide_source'")
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	current := source != nil && jsEqual(source["value"], e.guideKey)
-	var guide media.Row
-	if current && truthy(guideID) {
-		if guide, err = firstRow(q, "SELECT * FROM tv_guide_channels WHERE id=?", guideID); err != nil {
-			return false, err
+	if source == nil || !jsEqual(source["value"], e.guideKey) {
+		return "unavailable", nil
+	}
+	if truthy(guideID) {
+		guide, err := firstRow(q, "SELECT * FROM tv_guide_channels WHERE id=?", guideID)
+		if err != nil {
+			return "", err
+		}
+		if guide != nil {
+			return "matched", nil
 		}
 	}
-	if channel["sample"].Truthy() || !e.tv.GuideDefined || e.tv.Guide == "" || mode == any("none") || !current {
-		return false, nil
-	}
-	return guide != nil, nil
+	return "unmapped", nil
 }
 
 func builtinAge(system, value string) any {
@@ -219,6 +243,14 @@ func (e recordingEnv) programmeAge(q recordingQueries, floor any, row media.Row)
 			return nil, api.ErrUnproven
 		}
 	}
+	ratings, err := tvProgrammeRatings(row)
+	if err != nil {
+		return nil, err
+	}
+	return e.tvProgrammeAge(q, floor, ratings)
+}
+
+func tvProgrammeRatings(row media.Row) ([]any, error) {
 	raw := "[]"
 	if !row["ratings"].IsNull() {
 		text, ok := row["ratings"].Text()
@@ -232,6 +264,10 @@ func (e recordingEnv) programmeAge(q recordingQueries, floor any, row media.Row)
 	if err != nil || !isList {
 		return nil, api.ErrUnproven
 	}
+	return ratings, nil
+}
+
+func (e recordingEnv) tvProgrammeAge(q recordingQueries, floor any, ratings []any) (any, error) {
 	var ages []float64
 	unknown := false
 	for _, rating := range ratings {

@@ -7,6 +7,7 @@ import { automaticAcquisition, type JobOutcome } from './automatic-acquisition.t
 import { automaticUpgrade, requireUpgradeWork, upgradeWorkTargets } from './acquisition-upgrades.ts'
 import { scanLibrary } from './library.ts'
 import { scheduledTvRefresh } from './tv.ts'
+import { startTvGuideBridge } from './tv-guide-bridge.ts'
 import { withExecution } from './execution.ts'
 import { startDvr } from './dvr.ts'
 import { startDvrEdits } from './dvr-edits.ts'
@@ -204,6 +205,7 @@ if (import.meta.hot)
     liveWorkers.clear()
   })
 export function startBackgroundJobs(store: Store) {
+  startTvGuideBridge(store)
   startDvr(store)
   startDvrEdits(store)
   startDvrRules(store)

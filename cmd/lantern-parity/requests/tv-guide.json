@@ -1,0 +1,186 @@
+{
+  "headers": [
+    {
+      "name": "Content-Type"
+    },
+    {
+      "name": "Content-Length"
+    },
+    {
+      "name": "Cache-Control"
+    },
+    {
+      "name": "X-Content-Type-Options"
+    }
+  ],
+  "requests": [
+    {
+      "name": "owner guide with provider formats and classification revisions",
+      "path": "/api/tv",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "fields": [
+        {
+          "path": "channels.*.serverTime",
+          "match": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$"
+        }
+      ]
+    },
+    {
+      "name": "unavailable resource origin still appears in the guide",
+      "path": "/api/tv/channel/{{foreign}}",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "fields": [
+        {
+          "path": "serverTime",
+          "match": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$"
+        }
+      ]
+    },
+    {
+      "name": "profile guide masks overlapping restricted programme",
+      "path": "/api/tv?q=FAMILY&favorite=true&limit=2&limit=1",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{child}}"
+      },
+      "fields": [
+        {
+          "path": "channels.*.serverTime",
+          "match": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$"
+        }
+      ]
+    },
+    {
+      "name": "channel guide with classification and programme evidence",
+      "path": "/api/tv/channel/{{family}}/ignored/",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "fields": [
+        {
+          "path": "serverTime",
+          "match": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$"
+        }
+      ]
+    },
+    {
+      "name": "channel guide for a restricted profile",
+      "path": "/api/tv/channel/{{family}}",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{child}}"
+      },
+      "fields": [
+        {
+          "path": "serverTime",
+          "match": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$"
+        }
+      ]
+    },
+    {
+      "name": "backdated guide keeps playback policy at the live edge",
+      "path": "/api/tv?at={{past}}&group=Family",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{child}}"
+      },
+      "fields": [
+        {
+          "path": "channels.*.serverTime",
+          "match": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$"
+        }
+      ]
+    },
+    {
+      "name": "legacy date receives the reference parser",
+      "path": "/api/tv?at={{legacy}}&favorite=true",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{child}}"
+      },
+      "fields": [
+        {
+          "path": "channels.*.serverTime",
+          "match": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$"
+        }
+      ]
+    },
+    {
+      "name": "out of window",
+      "path": "/api/tv?at=2021-12-01T00%3A00%3A00Z",
+      "status": 400,
+      "headers": {
+        "Cookie": "lantern_device={{child}}"
+      }
+    },
+    {
+      "name": "channel classification hides channel",
+      "path": "/api/tv/channel/{{adult}}",
+      "status": 404,
+      "headers": {
+        "Cookie": "lantern_device={{child}}"
+      }
+    },
+    {
+      "name": "encoded slash remains in the channel ID segment",
+      "path": "/api/tv/channel/{{family}}%2Fignored",
+      "status": 404,
+      "headers": {
+        "Cookie": "lantern_device={{child}}"
+      }
+    },
+    {
+      "name": "bad URI is refused at the production entry",
+      "path": "/api/tv/channel/%FF",
+      "status": 400,
+      "headers": {
+        "Cookie": "lantern_device={{child}}"
+      }
+    },
+    {
+      "name": "guide requires a profile",
+      "path": "/api/tv",
+      "status": 401
+    }
+  ],
+  "rows": [
+    {
+      "table": "tv_channels",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "tv_programmes",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "tv_programme_ratings",
+      "orderBy": [
+        "programme_id"
+      ]
+    },
+    {
+      "table": "tv_programme_episode_evidence",
+      "orderBy": [
+        "programme_id"
+      ]
+    },
+    {
+      "table": "tv_favorites",
+      "orderBy": [
+        "profile_id",
+        "channel_id"
+      ]
+    }
+  ]
+}
