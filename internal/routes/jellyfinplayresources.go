@@ -282,11 +282,7 @@ func (h jellyfinRoutes) jellyfinPlayResource(c *jellyfinCall) (jellyfinResponse,
 			return jellyfinResponse{}, api.Fail(409, "The active profile changed.")
 		}
 	}
-	method := c.request.HTTP.Method
-	if subtitle != nil && subtitle[4] == "js" {
-		method = http.MethodGet
-	}
-	r := c.vodRequest(identity, method, map[string]string{"session": id, "subtitle": caption.sidecar})
+	r := c.vodRequest(identity, c.request.HTTP.Method, map[string]string{"session": id, "subtitle": caption.sidecar})
 	var response api.Response
 	if caption.sidecar != "" {
 		if err := v.withSession(r, func(*vodSession, *[]func()) error { return nil }); err != nil {
@@ -306,6 +302,9 @@ func (h jellyfinRoutes) jellyfinPlayResource(c *jellyfinCall) (jellyfinResponse,
 		contents, err := jellyfinCaptionText(response)
 		if err != nil {
 			return jellyfinResponse{}, err
+		}
+		if c.request.HTTP.Method == http.MethodHead && caption.sidecar == "" {
+			return jellyfinResponse{}, api.Fail(500, api.MessageInternal)
 		}
 		if err := v.withSession(r, func(*vodSession, *[]func()) error { return nil }); err != nil {
 			return jellyfinResponse{}, jellyfinAfterAdmission(err)

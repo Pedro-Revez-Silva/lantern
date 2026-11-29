@@ -1,32 +1,54 @@
 {
   "headers": [
-    { "name": "Content-Type" },
-    { "name": "Cache-Control" },
-    { "name": "Access-Control-Allow-Origin" },
-    { "name": "X-Content-Type-Options" }
+    {
+      "name": "Content-Type"
+    },
+    {
+      "name": "Cache-Control"
+    },
+    {
+      "name": "Access-Control-Allow-Origin"
+    },
+    {
+      "name": "X-Content-Type-Options"
+    }
   ],
   "requests": [
     {
       "name": "unknown playback item",
       "path": "/Items/00000000000000000000000000000000/PlaybackInfo",
-      "headers": { "X-Emby-Token": "{{ownerToken}}" },
+      "headers": {
+        "X-Emby-Token": "{{ownerToken}}"
+      },
       "status": 404
     },
     {
       "name": "direct playback negotiation",
       "path": "/jellyfin/Items/{{movieId}}/PlaybackInfo",
       "changesState": true,
-      "headers": { "X-Emby-Token": "{{ownerToken}}" },
+      "headers": {
+        "X-Emby-Token": "{{ownerToken}}"
+      },
       "status": 200,
       "fields": [
-        { "path": "PlaySessionId", "match": "^[0-9a-f]{32}$" },
-        { "path": "MediaSources.0.ETag", "match": "^[0-9a-f]{32}$" },
+        {
+          "path": "PlaySessionId",
+          "match": "^[0-9a-f]{32}$"
+        },
+        {
+          "path": "MediaSources.0.ETag",
+          "match": "^[0-9a-f]{32}$"
+        },
         {
           "path": "MediaSources.0.DirectStreamUrl",
           "match": "^/Videos/{{movieId}}/stream[?]Static=true&MediaSourceId={{movieId}}&PlaySessionId=[0-9a-f]{32}$"
         },
         {
           "path": "MediaSources.0.MediaStreams.3.DeliveryUrl",
+          "match": "^/Videos/{{movieId}}/{{movieId}}/Subtitles/[0-9]+/0/Stream[.]vtt[?]PlaySessionId=[0-9a-f]{32}$"
+        },
+        {
+          "path": "MediaSources.0.MediaStreams.4.DeliveryUrl",
           "match": "^/Videos/{{movieId}}/{{movieId}}/Subtitles/[0-9]+/0/Stream[.]vtt[?]PlaySessionId=[0-9a-f]{32}$"
         }
       ]
@@ -35,41 +57,83 @@
       "name": "disabled direct and HLS",
       "method": "POST",
       "path": "/Items/{{movieId}}/PlaybackInfo",
-      "headers": { "X-Emby-Token": "{{ownerToken}}" },
+      "headers": {
+        "X-Emby-Token": "{{ownerToken}}"
+      },
       "status": 200,
-      "json": { "EnableDirectPlay": false, "EnableTranscoding": false }
+      "json": {
+        "EnableDirectPlay": false,
+        "EnableTranscoding": false
+      }
     },
     {
       "name": "unknown source cannot start",
       "method": "POST",
       "path": "/Items/{{movieId}}/PlaybackInfo",
-      "headers": { "X-Emby-Token": "{{ownerToken}}" },
+      "headers": {
+        "X-Emby-Token": "{{ownerToken}}"
+      },
       "status": 400,
-      "json": { "MediaSourceId": "unknown" }
+      "json": {
+        "MediaSourceId": "unknown"
+      }
     },
     {
       "name": "played state sets title progress",
       "method": "POST",
       "path": "/UserPlayedItems/{{movieId}}",
-      "headers": { "X-Emby-Token": "{{ownerToken}}" },
+      "headers": {
+        "X-Emby-Token": "{{ownerToken}}"
+      },
       "status": 200,
-      "fields": [{ "path": "LastPlayedDate", "match": "^[0-9]{4}-[0-9][0-9]-[0-9][0-9]T[0-9:.]+Z$" }]
+      "fields": [
+        {
+          "path": "LastPlayedDate",
+          "match": "^[0-9]{4}-[0-9][0-9]-[0-9][0-9]T[0-9:.]+Z$"
+        }
+      ]
     },
     {
       "name": "played state clears title progress",
       "method": "DELETE",
       "path": "/UserPlayedItems/{{movieId}}",
-      "headers": { "X-Emby-Token": "{{ownerToken}}" },
+      "headers": {
+        "X-Emby-Token": "{{ownerToken}}"
+      },
       "status": 200,
-      "fields": [{ "path": "LastPlayedDate", "match": "^[0-9]{4}-[0-9][0-9]-[0-9][0-9]T[0-9:.]+Z$" }]
+      "fields": [
+        {
+          "path": "LastPlayedDate",
+          "match": "^[0-9]{4}-[0-9][0-9]-[0-9][0-9]T[0-9:.]+Z$"
+        }
+      ]
     }
   ],
   "rows": [
-    { "table": "progress", "orderBy": ["profile_id", "item_id"], "ignore": ["updated_at"] },
+    {
+      "table": "progress",
+      "orderBy": [
+        "profile_id",
+        "item_id"
+      ],
+      "ignore": [
+        "updated_at"
+      ]
+    },
     {
       "table": "viewing_sessions",
-      "orderBy": ["profile_id", "item_id", "completed", "source"],
-      "ignore": ["id", "session_key", "started_at", "updated_at"]
+      "orderBy": [
+        "profile_id",
+        "item_id",
+        "completed",
+        "source"
+      ],
+      "ignore": [
+        "id",
+        "session_key",
+        "started_at",
+        "updated_at"
+      ]
     }
   ]
 }

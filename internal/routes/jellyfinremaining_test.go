@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -58,7 +59,16 @@ func TestJellyfinPlaybackUsesVODForStreamHLSProgressAndLogout(t *testing.T) {
 	if err := os.MkdirAll(films, 0700); err != nil {
 		t.Fatal(err)
 	}
-	realMovie(t, path)
+	original := filepath.Join(root, "original.mp4")
+	realMovie(t, original)
+	embedded := filepath.Join(root, "embedded.srt")
+	if err := os.WriteFile(embedded, []byte("1\n00:00:01,000 --> 00:00:02,000\nEmbedded text\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	mux := exec.Command("ffmpeg", "-v", "error", "-i", original, "-i", embedded, "-map", "0:v", "-map", "0:a", "-map", "1:s", "-c:v", "copy", "-c:a", "copy", "-c:s", "mov_text", path)
+	if out, err := mux.CombinedOutput(); err != nil {
+		t.Fatalf("mux test subtitles: %v %s", err, out)
+	}
 	storetest.Exec(t, f.db, "INSERT INTO files (id,title_id,path,mime,library_id,duration) VALUES ('file','film',?,'video/mp4','movies',6)", path)
 	storetest.Exec(t, f.db, "INSERT INTO library_sources (id,name,kind,state) VALUES ('movies','Movies','movies','ready')")
 	sidecar := filepath.Join(films, "file.en.srt")
@@ -71,7 +81,10 @@ func TestJellyfinPlaybackUsesVODForStreamHLSProgressAndLogout(t *testing.T) {
 		PlaySessionId string
 		MediaSources  []struct {
 			DirectStreamUrl, TranscodingUrl string
-			MediaStreams                    []struct{ DeliveryUrl string }
+			MediaStreams                    []struct {
+				DeliveryUrl string
+				IsExternal  bool
+			}
 		}
 	}
 	start := func(body string) playback {
@@ -87,17 +100,26 @@ func TestJellyfinPlaybackUsesVODForStreamHLSProgressAndLogout(t *testing.T) {
 	if got := f.send("HEAD", direct.MediaSources[0].DirectStreamUrl, "", ""); got.Code != 200 || got.Header().Get("Accept-Ranges") != "bytes" || got.Body.Len() != 0 {
 		t.Fatalf("direct HEAD: %d %v", got.Code, got.Header())
 	}
-	caption := ""
+	var captionCount int
 	for _, stream := range direct.MediaSources[0].MediaStreams {
-		if stream.DeliveryUrl != "" {
-			caption = stream.DeliveryUrl
+		if stream.DeliveryUrl == "" {
+			continue
+		}
+		captionCount++
+		url := strings.Replace(stream.DeliveryUrl, "Stream.vtt", "Stream.js", 1)
+		wantHead, wantText := 500, "Embedded text"
+		if stream.IsExternal {
+			wantHead, wantText = 200, "<b>Hello</b> &amp; world"
+		}
+		if got := f.send("GET", url, "", ""); got.Code != 200 || !strings.Contains(got.Body.String(), wantText) {
+			t.Fatalf("caption events: %d %s", got.Code, got.Body.String())
+		}
+		if got := f.send("HEAD", url, "", ""); got.Code != wantHead || got.Body.Len() != 0 {
+			t.Fatalf("caption HEAD: %d, want %d", got.Code, wantHead)
 		}
 	}
-	if caption == "" {
-		t.Fatal("playback info omitted the sidecar")
-	}
-	if got := f.send("GET", strings.Replace(caption, "Stream.vtt", "Stream.js", 1), "", ""); got.Code != 200 || !strings.Contains(got.Body.String(), `"Text":"<b>Hello</b> &amp; world"`) {
-		t.Fatalf("caption events: %d %s", got.Code, got.Body.String())
+	if captionCount != 2 {
+		t.Fatalf("published %d captions, want 2", captionCount)
 	}
 	if got := f.send("POST", "/Sessions/Playing/Progress", jellyfinTestToken, fmt.Sprintf(`{"PlaySessionId":%q,"PositionTicks":10000000}`, direct.PlaySessionId)); got.Code != 204 {
 		t.Fatalf("progress: %d %s", got.Code, got.Body.String())
