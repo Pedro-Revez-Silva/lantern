@@ -187,8 +187,8 @@ func metadataReviewInput(raw any) (metadataReviewProposal, error) {
 		api.Field{Name: "fields", Check: func(value any) (any, bool) {
 			f, err := api.StrictShape(value, api.Field{Name: "artwork", Check: api.Boolean()}, api.Field{Name: "details", Check: api.Boolean()},
 				api.Field{Name: "identity", Check: api.Boolean(), Optional: true})
-			number := err == nil && (metadataField(f, "artwork") == true || metadataField(f, "details") == true || metadataField(f, "identity") == true)
-			return f, number
+			selected := err == nil && (metadataField(f, "artwork") == true || metadataField(f, "details") == true || metadataField(f, "identity") == true)
+			return f, selected
 		}},
 	)
 	if err != nil {

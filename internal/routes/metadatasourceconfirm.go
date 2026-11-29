@@ -1,8 +1,6 @@
 package routes
 
 import (
-	"errors"
-
 	"lantern/internal/api"
 	"lantern/internal/jsjson"
 )
@@ -401,20 +399,8 @@ func applySourcePlans(w *api.Writing, row metadataSourceReviewRow, plans []sourc
 				return receipt, err
 			}
 		}
-		raw, err := jsjson.Marshal([]any{fields, before, after})
-		if err != nil {
-			return receipt, err
-		}
-		parsed, err := jsjson.Parse(string(raw))
-		if err != nil {
-			return receipt, err
-		}
-		values, ok := parsed.([]any)
-		if !ok || len(values) != 3 {
-			return receipt, errors.New("invalid source change record")
-		}
 		args := []any{changeID, row.id, p.id, row.serverID, p.itemID, w.Profile.ID, w.Profile.AccountID}
-		for _, v := range values {
+		for _, v := range []any{fields, before, after} {
 			document, err := jsjson.Marshal(v)
 			if err != nil {
 				return receipt, err

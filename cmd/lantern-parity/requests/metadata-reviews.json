@@ -1,0 +1,165 @@
+{
+  "requests": [
+    {
+      "name": "read native attachment context",
+      "method": "GET",
+      "path": "/api/metadata-attachment/titles/parity-attach",
+      "status": 200,
+      "capture": { "attachNative": "nativeRevision" }
+    },
+    {
+      "name": "read provider attachment facts",
+      "method": "GET",
+      "path": "/api/metadata-attachment/titles/parity-attach/provider/83",
+      "status": 200,
+      "capture": { "attachProvider": "providerDigest" }
+    },
+    {
+      "name": "prepare a reviewed link and a deliberate unlinked episode",
+      "method": "POST",
+      "path": "/api/metadata-attachment/titles/parity-attach/previews",
+      "status": 201,
+      "json": {
+        "providerId": 83,
+        "providerDigest": "{{attachProvider}}",
+        "nativeRevision": "{{attachNative}}",
+        "links": [{ "season": 1, "episode": 1, "episodeId": "attach-ep" }],
+        "unlinked": [{ "season": 1, "episode": 2 }],
+        "evidence": "  Compared both episodes to local numbering  "
+      },
+      "generated": { "id": "attachReview", "digest": "attachDigest", "createdAt": "time", "expiresAt": "time" }
+    },
+    {
+      "name": "confirm reviewed linkage",
+      "method": "POST",
+      "path": "/api/metadata-attachment/titles/parity-attach/previews/{{attachReview}}/confirm",
+      "status": 200,
+      "json": { "digest": "{{attachDigest}}", "acknowledge": true },
+      "generated": { "changeId": "attachChange", "at": "time" }
+    },
+    {
+      "name": "replay reviewed linkage",
+      "method": "POST",
+      "path": "/api/metadata-attachment/titles/parity-attach/previews/{{attachReview}}/confirm",
+      "status": 200,
+      "json": { "digest": "{{attachDigest}}", "acknowledge": true },
+      "generated": { "at": "time" }
+    },
+    {
+      "name": "read reviewed episode presentation",
+      "method": "GET",
+      "path": "/api/titles/parity-attach/presentation/seasons/7",
+      "status": 200
+    },
+    {
+      "name": "read native extension context",
+      "method": "GET",
+      "path": "/api/metadata-attachment/titles/parity-extension",
+      "status": 200,
+      "capture": { "extendNative": "nativeRevision" }
+    },
+    {
+      "name": "read extension provider facts and legacy baseline",
+      "method": "GET",
+      "path": "/api/metadata-attachment/titles/parity-extension/extensions/provider",
+      "status": 200,
+      "capture": { "extendProvider": "providerDigest", "extendRevision": "revision" }
+    },
+    {
+      "name": "prepare extension after checking the baseline",
+      "method": "POST",
+      "path": "/api/metadata-attachment/titles/parity-extension/extensions/previews",
+      "status": 201,
+      "json": {
+        "providerDigest": "{{extendProvider}}",
+        "nativeRevision": "{{extendNative}}",
+        "revision": "{{extendRevision}}",
+        "baselineChecked": true,
+        "links": [{ "season": 1, "episode": 2, "providerEpisodeId": 842, "episodeId": "extend-ep" }],
+        "unlinked": [],
+        "evidence": "Confirmed provider baseline and next episode"
+      },
+      "generated": { "id": "extendReview", "digest": "extendDigest", "createdAt": "time", "expiresAt": "time" }
+    },
+    {
+      "name": "confirm attachment extension",
+      "method": "POST",
+      "path": "/api/metadata-attachment/titles/parity-extension/extensions/previews/{{extendReview}}/confirm",
+      "status": 200,
+      "json": { "digest": "{{extendDigest}}", "acknowledge": true },
+      "generated": { "changeId": "extendChange", "at": "time", "current.revision": "extendNewRevision" }
+    },
+    {
+      "name": "replay attachment extension",
+      "method": "POST",
+      "path": "/api/metadata-attachment/titles/parity-extension/extensions/previews/{{extendReview}}/confirm",
+      "status": 200,
+      "json": { "digest": "{{extendDigest}}", "acknowledge": true },
+      "generated": { "at": "time" }
+    },
+    {
+      "name": "prepare a Jellyfin import with staged poster and identity",
+      "method": "POST",
+      "path": "/api/manage/metadata-sources/reviews",
+      "status": 201,
+      "json": { "library": "films", "kind": "movie", "start": 0, "fields": { "artwork": true, "details": true, "identity": true } },
+      "generated": { "id": "sourceReview", "digest": "sourceDigest", "createdAt": "time", "expiresAt": "time" },
+      "capture": { "sourceRef": "items.0.ref" }
+    },
+    {
+      "name": "read the staged Jellyfin poster",
+      "method": "GET",
+      "path": "/api/manage/metadata-sources/reviews/{{sourceReview}}/art/{{sourceRef}}/poster",
+      "status": 200,
+      "compare": "bytes"
+    },
+    {
+      "name": "confirm Jellyfin import and artwork",
+      "method": "POST",
+      "path": "/api/manage/metadata-sources/reviews/{{sourceReview}}/confirm",
+      "status": 200,
+      "json": { "digest": "{{sourceDigest}}", "acknowledge": true },
+      "generated": { "at": "time" }
+    },
+    {
+      "name": "replay the prior Jellyfin receipt",
+      "method": "POST",
+      "path": "/api/manage/metadata-sources/reviews/{{sourceReview}}/confirm",
+      "status": 200,
+      "json": { "digest": "{{sourceDigest}}", "acknowledge": true },
+      "generated": { "at": "time" }
+    },
+    {
+      "name": "read the published Jellyfin artwork",
+      "method": "GET",
+      "path": "/api/artwork/library-fixture/poster/{{publishedVersion}}",
+      "status": 200,
+      "compare": "bytes"
+    },
+    {
+      "name": "prepare a current import for discard",
+      "method": "POST",
+      "path": "/api/manage/metadata-sources/reviews",
+      "status": 201,
+      "json": { "library": "films", "kind": "movie", "start": 0, "fields": { "artwork": true, "details": true, "identity": true } },
+      "generated": { "id": "discardReview", "digest": "discardDigest", "createdAt": "time", "expiresAt": "time" }
+    },
+    {
+      "name": "discard a Jellyfin review",
+      "method": "POST",
+      "path": "/api/manage/metadata-sources/reviews/{{discardReview}}/discard",
+      "status": 200,
+      "json": { "digest": "{{discardDigest}}" },
+      "generated": { "createdAt": "time", "expiresAt": "time" }
+    }
+  ],
+  "tables": [
+    "titles", "title_metadata", "title_seasons", "title_overrides", "episodes",
+    "metadata_attachments", "metadata_attachment_changes", "metadata_attachment_episodes",
+    "metadata_attachment_episode_ids", "metadata_attachment_previews", "metadata_attachment_baselines",
+    "metadata_attachment_generations", "metadata_attachment_extension_episodes", "metadata_attachment_extension_previews",
+    "metadata_source_reviews", "metadata_source_review_art", "metadata_source_links", "metadata_source_identities",
+    "metadata_source_changes", "title_artwork", "artwork_blobs", "files", "library_probes",
+    "background_jobs", "account_sessions"
+  ]
+}
