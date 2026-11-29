@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -50,4 +51,20 @@ func acquireTunerOwner(path string) (io.Closer, error) {
 		return nil, errors.New("cannot acquire TV and DVR ownership for this database")
 	}
 	return listener, nil
+}
+
+func refusePendingCaptures(ctx context.Context, kernel *api.Kernel) error {
+	return kernel.BackgroundRead(ctx, func(read *api.Background) error {
+		var pending bool
+		err := read.QueryRow(`SELECT EXISTS (
+			SELECT 1 FROM dvr_recordings WHERE state IN ('scheduled','recording')
+		)`).Scan(&pending)
+		if err != nil {
+			return err
+		}
+		if pending {
+			return errors.New("native TV ownership requires no pending recordings until DVR capture is ported")
+		}
+		return nil
+	})
 }

@@ -53,6 +53,9 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 	if err != nil {
 		return nil, nil, err
 	}
+	if tvHere && env.RecordingsConfigured {
+		return nil, nil, errors.New("native TV ownership requires recordings to be unconfigured until DVR capture is ported")
+	}
 	deliveryHere := logDeliveryOwner(logger, env, chosen)
 	db, err := store.OpenWith(cfg.Database, store.Limits{WriteWait: cfg.WriteWait, WriteQueue: cfg.WriteQueue, Fairness: store.Fairness{Window: cfg.WriteWindow, BurstWrites: cfg.WriteBurst, BurstHeld: cfg.WriteBurstHeld}})
 	if err != nil {
@@ -88,7 +91,7 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 	}
 	releaseTV := func() {}
 	if tvHere {
-		owner, err := acquireTVDVROwner(db.Path())
+		owner, err := acquireTunerOwner(db.Path())
 		if err != nil {
 			releaseFileRecords()
 			db.Close()
@@ -136,6 +139,12 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 	if tvHere && !slices.Contains(router.Enabled(), routes.TVRefreshGroup) {
 		closeRoutes()
 		return nil, nil, errors.New("tv-dvr schema is unavailable")
+	}
+	if tvHere {
+		if err := refusePendingCaptures(ctx, kernel); err != nil {
+			closeRoutes()
+			return nil, nil, err
+		}
 	}
 	for _, group := range disabled {
 		if group.NotReady != "" {
