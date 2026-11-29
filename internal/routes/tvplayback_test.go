@@ -31,10 +31,10 @@ func liveRouter(t *testing.T, f *fixture, selected bool) *api.Router {
 			t.Fatal(err)
 		}
 		t.Cleanup(lock.Close)
-		routes = newTVPlaybackRoutes(f.env, lock)
+		routes = newTVRefresh(f.env).playbackRoutes(lock)
 		selection.Groups = []string{TVPlaybackGroup}
 	} else {
-		routes = newTVPlaybackRoutes(f.env, nil)
+		routes = newTVRefresh(f.env).playbackRoutes(nil)
 	}
 	router, disabled, err := api.NewRouter(t.Context(), f.kernel, routes, selection)
 	if err != nil || slices.Contains(router.Enabled(), TVPlaybackGroup) != selected {
@@ -191,4 +191,74 @@ func TestTVPlaybackKeepsNativeIDsWithGroupDisabled(t *testing.T) {
 			t.Fatal(check, status, body)
 		}
 	}
+}
+
+func TestLivePlaybackSharesNativeGuideCatalogAndTunerBudget(t *testing.T) {
+	var playlists atomic.Int64
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/channels":
+			playlists.Add(1)
+			io.WriteString(w, "#EXTM3U\n#EXTINF:-1 tvg-id='one',One\n/one.m3u8\n#EXTINF:-1 tvg-id='two',Two\n/two.m3u8")
+		case "/one.m3u8", "/two.m3u8":
+			w.Header().Set("Content-Type", playlistType)
+			io.WriteString(w, "#EXTM3U\n#EXTINF:2,\nfragment.m4s\n")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(provider.Close)
+	env := nodeenv.Options{TV: nodeenv.TV{
+		Playlist: provider.URL + "/channels", PlaylistDefined: true, Tuners: "2", TunerOwner: "lanternd",
+		TunerGroups: `[{"id":"fixture","name":"Provider","tuners":1,"origins":["` + provider.URL + `"]}]`,
+	}}
+	f := newFixtureWith(t, env)
+	seedTVGuide(t, f, "UPDATE accounts SET age_limit=NULL WHERE id='home'")
+	lock, err := livetv.ClaimOwner(f.store.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(lock.Close)
+	router, disabled, err := api.NewRouter(t.Context(), f.kernel, AllWithTVTuner(env, lock), api.Selection{
+		Groups: []string{TVPlaybackGroup, TVRefreshGroup},
+	})
+	if err != nil || !slices.Equal(router.Enabled(), []string{TVRefreshGroup, TVPlaybackGroup}) {
+		t.Fatal(disabled, err)
+	}
+	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handler, ok := router.Claim(r)
+		if !ok {
+			w.WriteHeader(http.StatusTeapot)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(f.server.Close)
+
+	one, two := liveChannel("one", "One"), liveChannel("two", "Two")
+	session := startLive(t, f, one, ownerToken)
+	other := startLive(t, f, one, ownerToken)
+	status, body := f.send(http.MethodPost, "/api/tv/playback/"+two, ownerToken, "")
+	if status != 409 || !strings.Contains(body, "tuners for this channel’s provider are busy") {
+		t.Fatal(status, body)
+	}
+	status, body = f.send(http.MethodGet, "/api/tv/manage", ownerToken, "")
+	var management tvManagementDTO
+	if err := json.Unmarshal([]byte(body), &management); status != 200 || err != nil ||
+		management.Tuners.Used != 1 || management.Tuners.Viewers != 2 ||
+		len(management.Tuners.Groups.Groups) != 1 || management.Tuners.Groups.Groups[0].Used != 1 {
+		t.Fatal(status, body, err)
+	}
+	if status, body := f.send(http.MethodGet, session.StreamURL, ownerToken, ""); status != 200 || !strings.Contains(body, "#EXTM3U") {
+		t.Fatal(status, body)
+	}
+	if playlists.Load() != 1 {
+		t.Fatalf("playback and management fetched %d playlists", playlists.Load())
+	}
+	for _, id := range []string{session.ID, other.ID} {
+		if status, body := f.send(http.MethodDelete, "/api/tv/session/"+id, ownerToken, ""); status != 200 {
+			t.Fatal(status, body)
+		}
+	}
+	_ = startLive(t, f, two, ownerToken)
 }

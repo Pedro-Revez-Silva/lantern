@@ -60,8 +60,9 @@ func AllWithTVTuner(env nodeenv.Options, owner *livetv.OwnerLock) []api.Route {
 	catalogue := catalogueRoutes{media: env.Media, acquisition: env.AcquisitionReady}
 	playbackRoutes := append(recordingGroup(env), vod.routes()...)
 	playbackRoutes = append(playbackRoutes, newTVGuideRoutes(env)...)
-	playbackRoutes = append(playbackRoutes, newTVRefreshRoutes(env)...)
-	playbackRoutes = append(playbackRoutes, newTVPlaybackRoutes(env, owner)...)
+	tv := newTVRefresh(env)
+	playbackRoutes = append(playbackRoutes, tv.routes()...)
+	playbackRoutes = append(playbackRoutes, tv.playbackRoutes(owner)...)
 	return handBackUnprovenDates(append([]api.Route{
 		{Group: "preferences", Method: http.MethodGet, Path: "preferences", Tables: preferenceTables, Handle: readPreferences},
 		{Group: "preferences", Method: http.MethodPost, Path: "preferences", Tables: preferenceTables, Handle: savePreferences},

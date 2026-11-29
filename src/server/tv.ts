@@ -74,6 +74,7 @@ import {
   type ProviderResult,
 } from './provider-hls-pool.ts'
 import { catchupHint, type CatchupHint } from './tv-catchup-template.ts'
+import { requireNodeTVTuners } from './tv-tuner-owner.ts'
 
 type PlaylistChannel = {
   guideId: string
@@ -422,7 +423,8 @@ async function readSource(store: Store, source: string, limit: number) {
 export async function refreshTv(store: Store, force = false) {
   const state = runtime(store),
     signature = sourceSignature(store)
-  if (!store.options.iptvPlaylist) return
+  if (!store.options.iptvPlaylist || store.options.nativeTVGuide) return
+  store.options.tvGuideLock?.assertHeld()
   if (state.loading) return state.loading
   if (
     !force &&
@@ -457,6 +459,7 @@ export async function refreshTv(store: Store, force = false) {
       for (const c of channels)
         streams.set(`tv-${digest(`${c.guideId}:${c.name}`).slice(0, 24)}`, c.url)
       const playbackRevision = digest(JSON.stringify([...streams].sort()))
+      store.options.tvGuideLock?.assertHeld()
       const generation = state.guideBridge ? newId() : null
       store.transaction(() => {
         if (guide) saveGuideDocument(store, guide)
@@ -958,6 +961,7 @@ export async function startTvPlayback(
   device: string,
   clock = 0,
 ) {
+  requireNodeTVTuners(store)
   await refreshTv(store)
   profile = currentViewer(store, profile, device)
   const row = channelRow(store, profile, channel, true)
@@ -1526,6 +1530,7 @@ export async function openRecordingSource(
   beforeAcquire?: () => void,
   lease?: { endsAt: number; verify: () => void },
 ) {
+  requireNodeTVTuners(store)
   await refreshTv(store)
   // An invalid tuner-group setting blocks the capture before any provider open.
   livePolicy(store)
@@ -1828,6 +1833,7 @@ export async function streamChannel(
       id === 'demo-family' ? 'demo-big-buck-bunny' : 'demo-sintel',
       request,
     )
+  requireNodeTVTuners(store)
   // Invalid tuner groups refuse explicit, implicit and resource requests alike.
   livePolicy(store)
   let address = state.streams.get(id)

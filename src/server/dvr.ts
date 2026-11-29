@@ -27,7 +27,7 @@ import { checkTunerPolicyAuthority } from './dvr-tuner-policy.ts'
 import { borrowRecordingViewer, recordingViewerBody } from './recording-viewers.ts'
 import { recordingMediaState } from './recording-media.ts'
 import { recordingMediaScope } from './archive-claims.ts'
-import { nodeOwnsTVTuners } from './tv-tuner-owner.ts'
+import { nodeOwnsTVTuners, requireNodeTVTuners } from './tv-tuner-owner.ts'
 
 const terminal = ['complete', 'partial', 'failed', 'cancelled', 'blocked']
 /**
@@ -470,6 +470,7 @@ export function changeRecording(
       'Only the owner, household manager or server administrator can manage this recording.',
     )
   if (action === 'retry') {
+    requireNodeTVTuners(store)
     store.transaction(() => {
       const current = row(store, recording)
       owner(store, current.profile_id)

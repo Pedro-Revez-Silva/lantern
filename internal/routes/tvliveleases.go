@@ -6,25 +6,31 @@ import (
 	"time"
 
 	"lantern/internal/api"
+	"lantern/internal/livetv"
+	"lantern/internal/nodeenv"
+	"lantern/internal/tvsource"
 )
 
 const liveLeaseMillis = 45_000
 
 type liveRegistry struct {
-	mu       sync.Mutex
-	kernel   *api.Kernel
-	life     context.Context
-	sessions map[string]*liveSession
-	slots    map[liveSource]*liveSlot
+	mu        sync.Mutex
+	kernel    *api.Kernel
+	life      context.Context
+	sessions  map[string]*liveSession
+	slots     map[liveSource]*liveSlot
+	policy    tvsource.TunerPolicy
+	policyErr error
+	pool      *livetv.Pool
 }
 
 type liveSlot struct {
-	id      string
-	source  liveSource
-	ctx     context.Context
-	cancel  context.CancelFunc
-	viewers int
-	reads   int
+	id     string
+	source liveSource
+	ctx    context.Context
+	cancel context.CancelFunc
+	users  int
+	reads  int
 }
 
 type liveSession struct {
@@ -40,8 +46,9 @@ type liveSession struct {
 	last     int64
 }
 
-func newLiveRegistry() *liveRegistry {
-	return &liveRegistry{sessions: map[string]*liveSession{}, slots: map[liveSource]*liveSlot{}}
+func newLiveRegistry(opt nodeenv.TV) *liveRegistry {
+	policy, err := tvsource.ParseTuners(opt.Tuners, opt.TunerGroups)
+	return &liveRegistry{sessions: map[string]*liveSession{}, slots: map[liveSource]*liveSlot{}, policy: policy, policyErr: err, pool: livetv.NewPool()}
 }
 
 func (m *liveRegistry) start(k *api.Kernel, check func(context.Context, *liveSession) error) {
@@ -79,7 +86,7 @@ func (m *liveRegistry) sweep(ctx context.Context, check func(context.Context, *l
 	}
 }
 
-func (m *liveRegistry) claim(r *api.Request, source liveSource, limit int, implicit bool) (*liveSession, error) {
+func (m *liveRegistry) claim(r *api.Request, source liveSource, implicit bool) (*liveSession, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.life == nil || m.life.Err() != nil || r.Context().Err() != nil {
@@ -97,12 +104,28 @@ func (m *liveRegistry) claim(r *api.Request, source liveSource, limit int, impli
 	if len(m.sessions) >= 256 {
 		return nil, api.Fail(503, "Too many live viewers are connected.")
 	}
+	slot, err := m.acquireSlotLocked(source)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithCancel(slot.ctx)
+	admitted := *r
+	admitted.HTTP = nil
+	session := &liveSession{
+		id: newSessionID(), device: r.Device, profile: r.Profile.ID, source: source, slot: slot, request: admitted,
+		ctx: ctx, cancel: cancel, implicit: implicit, last: r.Now(),
+	}
+	m.sessions[session.id] = session
+	return session, nil
+}
+
+func (m *liveRegistry) acquireSlotLocked(source liveSource) (*liveSlot, error) {
 	slot := m.slots[source]
 	if slot != nil && slot.ctx.Err() != nil {
 		return nil, api.Fail(503, "This channel is stopping. Retry shortly.")
 	}
 	if slot == nil {
-		if len(m.slots) >= limit {
+		if len(m.slots) >= m.policy.Limit {
 			return nil, api.Fail(409, "All live TV tuners are busy. Stop another channel and retry.")
 		}
 		if source.group.ID != "" {
@@ -120,16 +143,8 @@ func (m *liveRegistry) claim(r *api.Request, source liveSource, limit int, impli
 		slot = &liveSlot{id: newSessionID(), source: source, ctx: ctx, cancel: cancel}
 		m.slots[source] = slot
 	}
-	ctx, cancel := context.WithCancel(slot.ctx)
-	admitted := *r
-	admitted.HTTP = nil
-	session := &liveSession{
-		id: newSessionID(), device: r.Device, profile: r.Profile.ID, source: source, slot: slot, request: admitted,
-		ctx: ctx, cancel: cancel, implicit: implicit, last: r.Now(),
-	}
-	m.sessions[session.id] = session
-	slot.viewers++
-	return session, nil
+	slot.users++
+	return slot, nil
 }
 
 func (m *liveRegistry) find(r *api.Request, id, channel string) (*liveSession, error) {
@@ -179,9 +194,12 @@ func (m *liveRegistry) releaseLocked(session *liveSession) {
 	}
 	delete(m.sessions, session.id)
 	session.cancel()
-	slot := session.slot
-	slot.viewers--
-	if slot.viewers == 0 {
+	m.releaseSlotLocked(session.slot)
+}
+
+func (m *liveRegistry) releaseSlotLocked(slot *liveSlot) {
+	slot.users--
+	if slot.users == 0 {
 		slot.cancel()
 		if slot.reads == 0 {
 			delete(m.slots, slot.source)
@@ -211,7 +229,7 @@ func (m *liveRegistry) borrow(r *api.Request, session *liveSession) (context.Con
 		cancel()
 		m.mu.Lock()
 		slot.reads--
-		if slot.viewers == 0 && slot.reads == 0 {
+		if slot.users == 0 && slot.reads == 0 {
 			delete(m.slots, slot.source)
 		}
 		m.mu.Unlock()

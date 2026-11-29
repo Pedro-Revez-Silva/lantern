@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { DvrWorker, startDvr } from '../src/server/dvr.ts'
+import { join } from 'node:path'
+import { BackgroundWorker } from '../src/server/jobs.ts'
+import { changeRecording, DvrWorker, scheduleRecording, startDvr } from '../src/server/dvr.ts'
 import { liveManager } from '../src/server/tv-sessions.ts'
 import { digest, HttpError, Store } from '../src/server/store.ts'
 import { tvTunerOwner } from '../src/server/tv-tuner-owner.ts'
@@ -46,4 +48,44 @@ test('refresh publishes only a digest of the committed provider address map', as
   state.badPlaylist = true
   await refreshTv(store, true)
   assert.equal(lookup(), updated)
+})
+
+test('Node keeps the native guide catalogue and queued refresh job untouched', async (t) => {
+  const { store, state } = await tvFixture(t)
+  await refreshTv(store, true)
+  const key = 'tv_playback_catalog_revision'
+  const revision = store.one('SELECT value FROM settings WHERE key=?', key)?.value
+  const generation = store.one("SELECT value FROM settings WHERE key='tv_updated_at'")?.value
+  store.options.nativeTVGuide = true
+  state.root = '/other-master.m3u8'
+  await refreshTv(store, true)
+
+  store.run(
+    "INSERT INTO background_jobs (id,kind,target,state,signature) VALUES ('iptv-job','iptv','default','queued','fixture')",
+  )
+  const worker = new BackgroundWorker(store)
+  assert.equal(await worker.runOnce(), false)
+  assert.equal(store.one("SELECT state FROM background_jobs WHERE id='iptv-job'")?.state, 'queued')
+  assert.equal(store.one('SELECT value FROM settings WHERE key=?', key)?.value, revision)
+  assert.equal(store.one("SELECT value FROM settings WHERE key='tv_updated_at'")?.value, generation)
+})
+
+test('a Node follower cannot queue a retry for capture', async (t) => {
+  const f = await tvFixture(t)
+  f.store.options.recordingsRoot = join(f.root, 'archive')
+  const recording = await scheduleRecording(f.store, f.owner, f.channel.id, {
+    durationSeconds: 120,
+  })
+  f.store.run("UPDATE dvr_recordings SET state='failed' WHERE id=?", recording.id)
+  f.store.options.recordingsRoot = undefined
+  f.store.options.tvTunerOwner = 'lanternd'
+
+  assert.throws(
+    () => changeRecording(f.store, f.owner, recording.id, 'retry'),
+    (error: unknown) => error instanceof HttpError && error.status === 503,
+  )
+  assert.equal(
+    f.store.one('SELECT state FROM dvr_recordings WHERE id=?', recording.id)?.state,
+    'failed',
+  )
 })

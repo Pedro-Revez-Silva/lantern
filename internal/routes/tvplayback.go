@@ -3,7 +3,6 @@ package routes
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -15,6 +14,7 @@ import (
 	"lantern/internal/livetv"
 	"lantern/internal/nodeenv"
 	"lantern/internal/nodepath"
+	"lantern/internal/tvsource"
 )
 
 const (
@@ -28,20 +28,7 @@ const (
 	liveProfileChange = "The active profile changed. Reload the channel."
 )
 
-func ValidateTVPlayback(env nodeenv.Options, selected bool) error {
-	owner := env.TV.TunerOwner
-	if owner != "" && owner != "node" && owner != "lanternd" {
-		return fmt.Errorf("%s must be node or lanternd", livetv.OwnerSetting)
-	}
-	if !selected {
-		return nil
-	}
-	if owner != "lanternd" {
-		return fmt.Errorf("%s requires %s=lanternd", TVPlaybackGroup, livetv.OwnerSetting)
-	}
-	if env.RecordingsConfigured {
-		return errors.New("native live playback requires DVR capture to move with the tuner owner")
-	}
+func ValidateTVPlayback(env nodeenv.Options) error {
 	if tvTimeshiftMinutes(env.TV.TimeshiftMinutes) > 0 {
 		return errors.New("native live playback requires LANTERN_IPTV_TIMESHIFT_MINUTES=0 until the pause buffer is ported")
 	}
@@ -57,27 +44,20 @@ func ValidateTVPlayback(env nodeenv.Options, selected bool) error {
 type liveRoutes struct {
 	env      recordingEnv
 	owner    *livetv.OwnerLock
+	catalog  *tvRefresh
 	provider *livetv.Provider
-	policy   livetv.TunerPolicy
-	groupErr error
-	catalog  *livetv.Catalog
 	tokens   *livetv.Tokens
-	pool     *livetv.Pool
 	viewers  *liveRegistry
 }
 
-func newTVPlaybackRoutes(env nodeenv.Options, owner *livetv.OwnerLock) []api.Route {
-	tv := env.TV
-	provider := livetv.NewProvider(strings.Join(tv.AllowedOrigins, ","), tv.Playlist, tv.Guide)
-	policy, policyErr := livetv.ParseTuners(tv.Tuners, tv.TunerGroups)
+func (g *tvRefresh) playbackRoutes(owner *livetv.OwnerLock) []api.Route {
 	live := &liveRoutes{
-		env: newRecordingEnv(env), owner: owner, provider: provider, policy: policy, groupErr: policyErr,
-		catalog: livetv.NewCatalog(provider, tv.Playlist, func(key string) string { return "tv-" + digestText(key)[:24] }),
-		tokens:  livetv.NewTokens(), pool: livetv.NewPool(), viewers: newLiveRegistry(),
+		env: g.keys, owner: owner, catalog: g, provider: livetv.NewProvider(g.source),
+		tokens: livetv.NewTokens(), viewers: g.tuners,
 	}
 	withheld := ""
-	if err := ValidateTVPlayback(env, true); err != nil {
-		withheld = err.Error()
+	if g.keys.tv.TunerOwner != "lanternd" {
+		withheld = "LANTERN_TV_TUNER_OWNER must be lanternd"
 	}
 	start := func(kernel *api.Kernel) string {
 		live.viewers.start(kernel, live.check)
@@ -161,7 +141,7 @@ type liveSource struct {
 	channel  string
 	address  string
 	key      string
-	group    livetv.TunerGroup
+	group    tvsource.TunerGroup
 	revision string
 }
 
@@ -204,6 +184,11 @@ func (l *liveRoutes) source(r *api.Request, channel string) (liveSource, error) 
 	if err := l.checkOwner(); err != nil {
 		return liveSource{}, err
 	}
+	if l.catalog.publishesGuide {
+		if err := l.catalog.refresh(r.Context(), false, r.Write); err != nil {
+			return liveSource{}, liveReadError(err)
+		}
+	}
 	var sample bool
 	var revision string
 	err := r.Read(func(s *api.Scope) error {
@@ -220,16 +205,19 @@ func (l *liveRoutes) source(r *api.Request, channel string) (liveSource, error) 
 	if sample {
 		return liveSource{}, api.Fail(409, "Demo channels do not use provider tuners.")
 	}
-	if l.groupErr != nil {
-		return liveSource{}, l.groupErr
+	if l.viewers.policyErr != nil {
+		return liveSource{}, api.Fail(503, tvInvalidGroups)
 	}
-	l.catalog.Refresh(r.Context(), r.Kernel().Context(), revision)
-	address := l.catalog.Lookup(channel, revision)
+	item := l.catalog.playbackChannel(r, channel, revision)
+	if item.URL == nil {
+		return liveSource{}, api.Fail(503, "Refresh the IPTV source before playing this channel.")
+	}
+	address := item.URL.String()
 	if livetv.RawTS.MatchString(address) {
 		return liveSource{}, api.Fail(503, "Native MPEG-TS playback is unavailable in the Go tuner owner.")
 	}
 	return liveSource{
-		channel: channel, address: address, key: digestText(address), group: l.policy.Group(address), revision: revision,
+		channel: channel, address: address, key: digestText(address), group: l.viewers.policy.Group(item.URL), revision: revision,
 	}, nil
 }
 
@@ -268,7 +256,7 @@ func (l *liveRoutes) check(ctx context.Context, session *liveSession) error {
 }
 
 func liveCatalogRevision(s *api.Scope) (string, error) {
-	row, err := firstRow(s, "SELECT value FROM settings WHERE key='tv_playback_catalog_revision'")
+	row, err := firstRow(s, "SELECT value FROM settings WHERE key=?", tvPlaybackRevisionKey)
 	revision, _ := row["value"].JS().(string)
 	return revision, err
 }
@@ -334,7 +322,7 @@ func (l *liveRoutes) open(r *api.Request) (api.Response, error) {
 	if err != nil {
 		return api.Response{}, err
 	}
-	session, err := l.viewers.claim(r, source, l.policy.Limit, false)
+	session, err := l.viewers.claim(r, source, false)
 	if err != nil {
 		return api.Response{}, err
 	}

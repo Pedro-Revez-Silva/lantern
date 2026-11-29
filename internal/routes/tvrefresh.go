@@ -6,8 +6,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"maps"
 	"net/http"
 	"regexp"
+	"slices"
 	"sync"
 	"time"
 
@@ -46,15 +48,18 @@ var (
 )
 
 type tvRefresh struct {
-	keys      recordingEnv
-	source    tvsource.Source
-	selection tvSelection
-	signature string
-	demo      bool
+	keys           recordingEnv
+	source         tvsource.Source
+	selection      tvSelection
+	signature      string
+	demo           bool
+	publishesGuide bool
+	tuners         *liveRegistry
 
 	mu                    sync.Mutex
 	loadedAt, attemptedAt time.Time
 	loading               *tvRefreshAttempt
+	recoveryRevision      string
 	catalog               tvCatalog
 }
 
@@ -67,6 +72,7 @@ type tvCatalog struct {
 	generation *string
 	warning    *string
 	channels   map[string]tvLoadedChannel
+	revision   string
 }
 
 func newTVRefresh(env nodeenv.Options) *tvRefresh {
@@ -89,17 +95,17 @@ func newTVRefresh(env nodeenv.Options) *tvRefresh {
 	return &tvRefresh{
 		keys: newRecordingEnv(env), source: tvsource.NewSource(addresses...), demo: env.Demo,
 		selection: parseTVSelection(opt.ProgramSelections), signature: digestText(string(signature)),
+		tuners: newLiveRegistry(opt),
 	}
 }
 
-func newTVRefreshRoutes(env nodeenv.Options) []api.Route {
-	g := newTVRefresh(env)
+func (g *tvRefresh) routes() []api.Route {
 	withheld := ""
-	if env.TV.TunerOwner != "lanternd" {
+	if g.keys.tv.TunerOwner != "lanternd" {
 		withheld = "LANTERN_TV_TUNER_OWNER must be lanternd"
 	}
 	return []api.Route{
-		{Group: TVRefreshGroup, Method: http.MethodPost, Path: "tv/refresh", Tables: tvRefreshTables, NotReady: "native TV and DVR cutover pending", Withheld: withheld, Handle: g.guide},
+		{Group: TVRefreshGroup, Method: http.MethodPost, Path: "tv/refresh", Tables: tvRefreshTables, NotReady: "native TV and DVR cutover pending", Withheld: withheld, Start: g.start, Handle: g.guide},
 		{Group: TVRefreshGroup, Method: http.MethodGet, Path: "tv", Tables: tvRefreshTables, NotReady: "native TV and DVR cutover pending", Withheld: withheld, Handle: g.guide},
 		{Group: TVRefreshGroup, Method: http.MethodGet, Path: "tv/channel/:channel/*", Tables: tvRefreshTables, NotReady: "native TV and DVR cutover pending", Withheld: withheld, Handle: g.guide},
 		{Group: TVRefreshGroup, Method: http.MethodGet, Path: "tv/manage", Tables: tvRefreshTables, Handle: g.manage},
@@ -108,6 +114,11 @@ func newTVRefreshRoutes(env nodeenv.Options) []api.Route {
 		{Group: TVRefreshGroup, Method: http.MethodPatch, Path: "tv/channel/:channel/*", Tables: tvRefreshTables, Handle: g.classifyChannel},
 		{Group: TVRefreshGroup, Method: http.MethodPost, Path: "tv/favorite/:channel/*", Tables: tvRefreshTables, Handle: g.favorite},
 	}
+}
+
+func (g *tvRefresh) start(*api.Kernel) string {
+	g.publishesGuide = true
+	return ""
 }
 
 type tvRefreshWrite func(func(*api.Writing) error) error
@@ -156,18 +167,13 @@ func (g *tvRefresh) refresh(ctx context.Context, force bool, write tvRefreshWrit
 }
 
 func (g *tvRefresh) fetchAndPublish(ctx context.Context, write tvRefreshWrite) (tvCatalog, error) {
-	var catalog tvCatalog
-	text, base, err := g.source.Read(ctx, g.keys.tv.Playlist, tvsource.PlaylistBytes)
-	if err != nil {
-		return catalog, err
-	}
-	playlist, err := tvsource.ParsePlaylist(text, base)
+	channels, catalog, err := g.loadPlaylist(ctx)
 	if err != nil {
 		return catalog, err
 	}
 	guide := &tvsource.Guide{}
 	if g.keys.tv.Guide != "" {
-		text, _, err = g.source.Read(ctx, g.keys.tv.Guide, tvsource.GuideBytes)
+		text, _, err := g.source.Read(ctx, g.keys.tv.Guide, tvsource.GuideBytes)
 		var document tvsource.Guide
 		if err == nil {
 			document, err = tvsource.ParseGuide(text)
@@ -180,18 +186,94 @@ func (g *tvRefresh) fetchAndPublish(ctx context.Context, write tvRefreshWrite) (
 			guide = &document
 		}
 	}
+	generation := newID()
+	catalog.generation = &generation
+	err = write(func(w *api.Writing) error {
+		if err := g.publish(w, channels, guide, generation); err != nil {
+			return err
+		}
+		return tvSetting(w, tvPlaybackRevisionKey, catalog.revision)
+	})
+	return catalog, err
+}
+
+const tvPlaybackRevisionKey = "tv_playback_catalog_revision"
+
+func (g *tvRefresh) loadPlaylist(ctx context.Context) ([]tvLoadedChannel, tvCatalog, error) {
+	text, base, err := g.source.Read(ctx, g.keys.tv.Playlist, tvsource.PlaylistBytes)
+	if err != nil {
+		return nil, tvCatalog{}, err
+	}
+	playlist, err := tvsource.ParsePlaylist(text, base)
+	if err != nil {
+		return nil, tvCatalog{}, err
+	}
 	channels := make([]tvLoadedChannel, 0, len(playlist))
-	catalog.channels = make(map[string]tvLoadedChannel, len(playlist))
+	catalog := tvCatalog{channels: make(map[string]tvLoadedChannel, len(playlist))}
 	for _, channel := range playlist {
 		id := "tv-" + digestText(jsstring.WellFormed(channel.GuideID + ":" + channel.Name))[:24]
 		item := tvLoadedChannel{channel, id}
 		catalog.channels[id] = item
 		channels = append(channels, item)
 	}
-	generation := newID()
-	catalog.generation = &generation
-	err = write(func(w *api.Writing) error { return g.publish(w, channels, guide, generation) })
-	return catalog, err
+	pairs := make([][2]string, 0, len(catalog.channels))
+	for _, id := range slices.Sorted(maps.Keys(catalog.channels)) {
+		pairs = append(pairs, [2]string{id, catalog.channels[id].URL.String()})
+	}
+	encoded, err := jsjson.Marshal(pairs)
+	if err != nil {
+		return nil, tvCatalog{}, err
+	}
+	catalog.revision = digestText(string(encoded))
+	return channels, catalog, nil
+}
+
+func (g *tvRefresh) playbackChannel(r *api.Request, channel, revision string) tvLoadedChannel {
+	if revision == "" {
+		return tvLoadedChannel{}
+	}
+	for {
+		g.mu.Lock()
+		switch {
+		case g.catalog.revision == revision:
+			item := g.catalog.channels[channel]
+			g.mu.Unlock()
+			return item
+		case g.loading != nil:
+			current := g.loading
+			g.mu.Unlock()
+			select {
+			case <-current.done:
+				continue
+			case <-r.Context().Done():
+				return tvLoadedChannel{}
+			}
+		case g.publishesGuide || g.recoveryRevision == revision && time.Since(g.attemptedAt) < time.Minute:
+			g.mu.Unlock()
+			return tvLoadedChannel{}
+		}
+		attempt := &tvRefreshAttempt{done: make(chan struct{})}
+		g.loading, g.attemptedAt, g.recoveryRevision = attempt, time.Now(), revision
+		g.mu.Unlock()
+		_, catalog, err := g.loadPlaylist(r.Context())
+		g.mu.Lock()
+		if err == nil && catalog.revision == revision {
+			g.catalog = catalog
+		} else if r.Context().Err() != nil {
+			g.recoveryRevision = ""
+		}
+		g.loading = nil
+		close(attempt.done)
+		g.mu.Unlock()
+		return catalog.playbackChannel(channel, revision)
+	}
+}
+
+func (c tvCatalog) playbackChannel(channel, revision string) tvLoadedChannel {
+	if c.revision != revision {
+		return tvLoadedChannel{}
+	}
+	return c.channels[channel]
 }
 
 func (g *tvRefresh) currentCatalog() tvCatalog {

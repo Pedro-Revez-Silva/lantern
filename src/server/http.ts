@@ -222,7 +222,7 @@ import { discover, importMetadata, loadSeason } from './metadata.ts'
 import { setGuideMapping, setRatingRule } from './tv-guide.ts'
 import { routeProgrammeSearch, reviewedAiring, reviewPattern } from './programme-search.ts'
 import { isCatchupPath, routeCatchup } from './tv-catchup-http.ts'
-import { configureTVTunerOwner, tvTunerOwner } from './tv-tuner-owner.ts'
+import { checkNodeTVGuideRoute, configureTVTunerOwner, tvOwnership } from './tv-tuner-owner.ts'
 import {
   attachedAccount,
   detachGrant,
@@ -1193,6 +1193,7 @@ async function handleApiRequest(
       if (result) return json(result.body, result.status, { 'Cache-Control': 'private, no-store' })
     }
     checkNodeFileRecordRoute(store, path)
+    checkNodeTVGuideRoute(store, path, method)
     if (path === 'manage/title-consolidations' || path === 'manage/title-consolidations/preview') {
       rateLimit(
         `title-consolidation:${method === 'GET' ? 'read' : 'write'}:${device}`,
@@ -2361,13 +2362,17 @@ export function getStore() {
     globalStore.__lanternStore = (async () => {
       const demo = process.env.LANTERN_DEMO !== 'false'
       const fileOwner = fileRecordOwner(process.env)
-      const tunerOwner = tvTunerOwner(process.env.LANTERN_TV_TUNER_OWNER)
+      const tunerOwner = tvOwnership(process.env)
       const database = process.env.LANTERN_DB || resolve('.data/lantern.sqlite')
+      const tvLocks = configureTVTunerOwner(database, tunerOwner)
       const unlock = fileOwner === 'node' ? lockNodeFileRecords(database) : undefined
       const options: StoreOptions = {
         demo,
         fileRecordOwner: fileOwner,
-        tvTunerOwner: tunerOwner,
+        tvTunerOwner: tunerOwner.tuner,
+        nativeTVGuide: tunerOwner.guide,
+        tvTunerLock: tvLocks.tuner,
+        tvGuideLock: tvLocks.guide,
         mediaRoot: process.env.LANTERN_MEDIA_ROOT,
         libraries: process.env.LANTERN_LIBRARIES,
         libraryScanMaxFiles: process.env.LANTERN_SCAN_MAX_FILES,
@@ -2446,11 +2451,14 @@ export function getStore() {
         throw error
       }
       if (unlock) store.disposers.add(unlock)
-      try {
-        configureTVTunerOwner(store, database)
-      } catch (error) {
+      if (
+        tunerOwner.tuner === 'lanternd' &&
+        store.one("SELECT 1 FROM dvr_recordings WHERE state IN ('scheduled','recording') LIMIT 1")
+      ) {
         store.close()
-        throw error
+        throw new Error(
+          'TV ownership conflict: native TV ownership requires no pending recordings until DVR capture is ported.',
+        )
       }
       if (demo) {
         await seedDemo(store)

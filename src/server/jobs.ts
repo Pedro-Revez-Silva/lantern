@@ -10,6 +10,7 @@ import { scheduledTvRefresh } from './tv.ts'
 import { startTvGuideBridge } from './tv-guide-bridge.ts'
 import { withExecution } from './execution.ts'
 import { startDvr } from './dvr.ts'
+import { nodeOwnsTVTuners } from './tv-tuner-owner.ts'
 import { startDvrEdits } from './dvr-edits.ts'
 import { startDvrRules, wakeDvrRules } from './dvr-rules.ts'
 import { startDvrEpisodeRules, wakeDvrEpisodeRules } from './dvr-episode-rules.ts'
@@ -205,12 +206,13 @@ if (import.meta.hot)
     liveWorkers.clear()
   })
 export function startBackgroundJobs(store: Store) {
-  startTvGuideBridge(store)
-  startDvr(store)
+  if (!store.options.nativeTVGuide) startTvGuideBridge(store)
+  if (nodeOwnsTVTuners(store)) {
+    startDvr(store)
+    startDvrRules(store)
+    startDvrEpisodeRules(store)
+  }
   startDvrEdits(store)
-  startDvrRules(store)
-  // Native-episode rules: nothing is scheduled until a profile confirms a rule.
-  startDvrEpisodeRules(store)
   startNotificationDelivery(store)
   startJobEventRetention(store)
   // Reviewed recording retention: reads only until an administrator confirms a policy.
@@ -335,7 +337,8 @@ export class BackgroundWorker {
   private synchronize(config: Configuration) {
     const store = this.store
     if (store.options.fileRecordOwner === 'lanternd') {
-      this.enqueue('iptv', 'default', null, config.revision, config.iptv)
+      if (!store.options.nativeTVGuide)
+        this.enqueue('iptv', 'default', null, config.revision, config.iptv)
       return
     }
     let actor: Profile | undefined
@@ -386,7 +389,8 @@ export class BackgroundWorker {
         config.acquisition && target.active,
       )
     this.enqueue('library', 'default', null, config.revision, config.library)
-    this.enqueue('iptv', 'default', null, config.revision, config.iptv)
+    if (!store.options.nativeTVGuide)
+      this.enqueue('iptv', 'default', null, config.revision, config.iptv)
   }
   private async execute() {
     const store = this.store
@@ -398,10 +402,11 @@ export class BackgroundWorker {
       owner = id()
     const row: Row | undefined = store.transaction(() => {
       const due = store.one(
-        `SELECT * FROM background_jobs WHERE ((state IN ('queued','waiting','retry') AND next_at<=?) OR (state='running' AND lease_until<=?)) AND (?=0 OR kind NOT IN ('library','acquire','upgrade')) ORDER BY next_at,updated_at,rowid LIMIT 1`,
+        `SELECT * FROM background_jobs WHERE ((state IN ('queued','waiting','retry') AND next_at<=?) OR (state='running' AND lease_until<=?)) AND (?=0 OR kind NOT IN ('library','acquire','upgrade')) AND (?=0 OR kind!='iptv') ORDER BY next_at,updated_at,rowid LIMIT 1`,
         now,
         now,
         Number(ownerIsGo),
+        Number(Boolean(store.options.nativeTVGuide)),
       )
       if (!due) return undefined
       store.run(

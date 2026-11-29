@@ -67,7 +67,7 @@ func (l *liveRoutes) stream(r *api.Request) (api.Response, error) {
 		return api.Response{}, api.Fail(404, "Unknown live resource.")
 	}
 	if session == nil {
-		session, err = l.viewers.claim(r, source, l.policy.Limit, true)
+		session, err = l.viewers.claim(r, source, true)
 		if err != nil {
 			return api.Response{}, err
 		}
@@ -101,7 +101,7 @@ func (l *liveRoutes) stream(r *api.Request) (api.Response, error) {
 
 	var upstream livetv.Result
 	if r.HTTP.Method == http.MethodGet {
-		upstream, err = l.pool.Open(ctx, session.slot.ctx, session.slot.id, resource, func(work context.Context) (livetv.Result, error) {
+		upstream, err = l.viewers.pool.Open(ctx, session.slot.ctx, session.slot.id, resource, func(work context.Context) (livetv.Result, error) {
 			return l.provider.Fetch(work, target, byteRange, func() error { return l.checkSlot(work, session.slot) })
 		})
 	} else {

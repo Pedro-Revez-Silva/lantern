@@ -8,9 +8,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const OwnerSetting = "LANTERN_TV_TUNER_OWNER"
-
-var errTunerLock = errors.New("live TV tuner ownership could not be verified")
+var (
+	errTunerLock    = errors.New("live TV tuner ownership could not be verified")
+	errDatabasePath = errors.New("TV ownership conflict: the physical TV database path could not be verified")
+)
 
 type OwnerLock struct {
 	file *os.File
@@ -18,11 +19,23 @@ type OwnerLock struct {
 }
 
 func ClaimOwner(database string) (*OwnerLock, error) {
+	return claimLock(database, ".tv-tuners", "live TV tuner")
+}
+
+func ClaimGuideWriter(database string) (*OwnerLock, error) {
+	return claimLock(database, ".tv-guide-writer", "TV guide writer")
+}
+
+func claimLock(database, suffix, resource string) (*OwnerLock, error) {
 	physical, err := filepath.EvalSymlinks(database)
 	if err != nil {
-		return nil, errTunerLock
+		return nil, errDatabasePath
 	}
-	path := physical + ".tv-tuners"
+	var file unix.Stat_t
+	if err := unix.Stat(physical, &file); err != nil || file.Mode&unix.S_IFMT != unix.S_IFREG || file.Nlink != 1 {
+		return nil, errDatabasePath
+	}
+	path := physical + suffix
 	fd, err := unix.Open(path, unix.O_RDWR|unix.O_CREAT|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0600)
 	if err != nil {
 		return nil, errTunerLock
@@ -30,7 +43,7 @@ func ClaimOwner(database string) (*OwnerLock, error) {
 	lock := &OwnerLock{file: os.NewFile(uintptr(fd), path), path: path}
 	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		lock.Close()
-		return nil, errors.New("another server holds the live TV tuner lock")
+		return nil, errors.New("TV ownership conflict: another server holds the " + resource + " lock")
 	}
 	if err := lock.Check(); err != nil {
 		lock.Close()

@@ -1,8 +1,8 @@
 package routes
 
 import (
-	"math"
-	"regexp"
+	"slices"
+	"strings"
 
 	"lantern/internal/api"
 	"lantern/internal/jsstring"
@@ -15,8 +15,6 @@ const (
 	tvInvalidGroups    = "Live TV tuner groups are misconfigured. An administrator must correct LANTERN_IPTV_TUNER_GROUPS and restart Lantern."
 )
 
-var tvTimeshiftPattern = regexp.MustCompile(`^(?:0|[1-9]\d?)$`)
-
 type tvTunerStats struct {
 	VideoMode      string            `json:"videoMode"`
 	VideoModeError *string           `json:"videoModeError"`
@@ -26,7 +24,7 @@ type tvTunerStats struct {
 	CacheBytes     float64           `json:"cacheBytes"`
 	CacheLimit     float64           `json:"cacheLimit"`
 	Timeshift      tvTimeshiftStats  `json:"timeshift"`
-	Channels       []any             `json:"channels"`
+	Channels       []tvTunerChannel  `json:"channels"`
 	Groups         tvTunerGroupStats `json:"tunerGroups"`
 	ProviderHLS    any               `json:"providerHls"`
 }
@@ -43,14 +41,23 @@ type tvTunerGroupStats struct {
 	FallbackUsed int                   `json:"fallbackUsed"`
 }
 
-func (g *tvRefresh) tunerStatus() tvTunerStats {
+type tvTunerChannel struct {
+	ID         string  `json:"id"`
+	Name       string  `json:"name"`
+	Viewers    int     `json:"viewers"`
+	Mode       string  `json:"mode"`
+	VideoMode  any     `json:"videoMode"`
+	State      string  `json:"state"`
+	TunerGroup *string `json:"tunerGroup"`
+	Programme  any     `json:"programme"`
+	Timeshift  any     `json:"timeshift"`
+}
+
+func (g *tvRefresh) tunerStatus(q recordingQueries) (tvTunerStats, error) {
 	opt := g.keys.tv
-	limit := api.Number(opt.Tuners)
-	if limit == 0 || math.IsNaN(limit) {
-		limit = 2
-	}
+	policy := g.tuners.policy
 	stats := tvTunerStats{
-		Limit: int(min(16, max(1, math.Floor(limit)))), CacheLimit: 512 * 1048576, Channels: []any{},
+		Limit: policy.Limit, CacheLimit: 512 * 1048576, Channels: []tvTunerChannel{},
 		Groups: tvTunerGroupStats{State: "not-configured", Groups: []tvsource.TunerGroup{}},
 	}
 	if megabytes := api.Number(opt.CacheMB); megabytes > 0 {
@@ -65,20 +72,54 @@ func (g *tvRefresh) tunerStatus() tvTunerStats {
 		problem := tvInvalidMode
 		stats.VideoMode, stats.VideoModeError = "invalid", &problem
 	}
-	if raw := jsstring.Trim(opt.TimeshiftMinutes); raw != "" {
-		if minutes := api.Number(raw); !tvTimeshiftPattern.MatchString(raw) || minutes > 30 {
-			problem := tvInvalidTimeshift
-			stats.Timeshift.Error = &problem
-		} else {
-			stats.Timeshift.MaximumSeconds = int(minutes) * 60
-		}
+	if minutes := tvTimeshiftMinutes(opt.TimeshiftMinutes); minutes < 0 {
+		problem := tvInvalidTimeshift
+		stats.Timeshift.Error = &problem
+	} else {
+		stats.Timeshift.MaximumSeconds = minutes * 60
 	}
-	groups, err := tvsource.TunerGroups(opt.TunerGroups)
-	if err != nil {
+	if err := g.tuners.policyErr; err != nil {
 		problem := tvInvalidGroups + " Problem: " + err.Error() + "."
 		stats.Groups.State, stats.Groups.Error = "invalid", &problem
-	} else if len(groups) > 0 {
-		stats.Groups.State, stats.Groups.Groups = "configured", groups
+	} else if len(policy.Groups) > 0 {
+		stats.Groups.State, stats.Groups.Groups = "configured", slices.Clone(policy.Groups)
 	}
-	return stats
+	g.tuners.mu.Lock()
+	viewers := make(map[*liveSlot]int)
+	for _, session := range g.tuners.sessions {
+		viewers[session.slot]++
+	}
+	for _, slot := range g.tuners.slots {
+		channel := tvTunerChannel{ID: slot.source.channel, Viewers: viewers[slot], Mode: "provider", State: "connected"}
+		if slot.ctx.Err() != nil {
+			channel.State = "stopping"
+		}
+		if id := slot.source.group.ID; id != "" {
+			channel.TunerGroup = &id
+			for i := range stats.Groups.Groups {
+				if stats.Groups.Groups[i].ID == id {
+					stats.Groups.Groups[i].Used++
+				}
+			}
+		} else {
+			stats.Groups.FallbackUsed++
+		}
+		stats.Channels = append(stats.Channels, channel)
+	}
+	stats.Used, stats.Viewers = len(g.tuners.slots), len(g.tuners.sessions)
+	g.tuners.mu.Unlock()
+	slices.SortFunc(stats.Channels, func(a, b tvTunerChannel) int { return strings.Compare(a.ID, b.ID) })
+	for i := range stats.Channels {
+		channel := &stats.Channels[i]
+		row, err := firstRow(q, "SELECT name FROM tv_channels WHERE id=?", channel.ID)
+		if err != nil {
+			return stats, err
+		}
+		if name, ok := row["name"].Text(); ok {
+			channel.Name = name
+		} else {
+			channel.Name = "Unavailable channel"
+		}
+	}
+	return stats, nil
 }

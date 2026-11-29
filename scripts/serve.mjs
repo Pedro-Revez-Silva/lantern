@@ -1,35 +1,10 @@
 import { serve } from '@hono/node-server'
-import { createHash } from 'node:crypto'
-import { createReadStream, existsSync, mkdirSync, realpathSync, statSync } from 'node:fs'
-import { createServer } from 'node:net'
-import { resolve, relative, isAbsolute, extname, dirname, basename } from 'node:path'
+import { createReadStream, existsSync, statSync } from 'node:fs'
+import { resolve, relative, isAbsolute, extname } from 'node:path'
 import { Readable } from 'node:stream'
 import { pathToFileURL } from 'node:url'
 
 if (existsSync('.env')) process.loadEnvFile('.env')
-
-const tvOwner = process.env.LANTERN_TV_TUNER_OWNER || 'node'
-if (tvOwner !== 'node')
-  throw new Error(
-    'Node requires LANTERN_TV_TUNER_OWNER=node while the TV and DVR cutover is incomplete.',
-  )
-const dbPath = process.env.LANTERN_DB || '.data/lantern.sqlite'
-if (process.platform === 'linux' && dbPath !== ':memory:') {
-  const path = resolve(dbPath)
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-  const canonical = existsSync(path)
-    ? realpathSync(path)
-    : resolve(realpathSync(dirname(path)), basename(path))
-  const name = createHash('sha256').update(canonical).digest('hex')
-  const owner = createServer((socket) => socket.destroy())
-  await new Promise((success, failure) => {
-    owner.once('error', () =>
-      failure(new Error('Cannot acquire TV and DVR ownership for this database.')),
-    )
-    owner.listen('\0lantern-tv-dvr-' + name, success)
-  })
-  owner.unref()
-}
 
 const entry = existsSync('dist/server/server.js') ? 'dist/server/server.js' : 'dist/server/index.js'
 const handler = (await import(pathToFileURL(resolve(entry)).href)).default

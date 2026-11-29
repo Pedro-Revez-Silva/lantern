@@ -1,0 +1,75 @@
+{
+  "requests": [
+    {
+      "name": "guide refresh with native playback selected",
+      "method": "POST",
+      "path": "/api/tv/refresh",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "changesState": true,
+      "fields": [
+        {
+          "path": "updatedAt",
+          "match": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$"
+        },
+        {
+          "path": "channels.*.serverTime",
+          "match": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$"
+        }
+      ]
+    },
+    {
+      "name": "channel details from the published catalogue",
+      "path": "/api/tv/channel/{{family}}",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "fields": [
+        {
+          "path": "serverTime",
+          "match": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$"
+        }
+      ]
+    },
+    {
+      "name": "unknown live channel after guide publication",
+      "method": "POST",
+      "path": "/api/tv/playback/unknown",
+      "status": 404,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      }
+    }
+  ],
+  "rows": [
+    {
+      "table": "tv_channels",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "tv_programmes",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "tv_programme_ratings",
+      "orderBy": [
+        "programme_id"
+      ]
+    },
+    {
+      "table": "tv_channel_mapping",
+      "orderBy": [
+        "channel_id"
+      ]
+    }
+  ]
+}

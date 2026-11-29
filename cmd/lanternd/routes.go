@@ -43,6 +43,10 @@ func validateFileRecords(env nodeenv.Options, chosen api.Selection) error {
 func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (frontdoor.Native, func(), error) {
 	env := nodeenv.Load(os.LookupEnv)
 	chosen := selection(cfg)
+	all := routes.All(env)
+	if err := chosen.Validate(all); err != nil {
+		return nil, nil, err
+	}
 	if err := validateFileRecords(env, chosen); err != nil {
 		return nil, nil, err
 	}
@@ -52,7 +56,7 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 		return nil, nil, err
 	}
 	if tvHere && env.RecordingsConfigured {
-		return nil, nil, errors.New("native TV ownership requires recordings to be unconfigured until DVR capture is ported")
+		return nil, nil, errors.New("TV ownership conflict: native TV ownership requires recordings to be unconfigured until DVR capture is ported")
 	}
 	deliveryHere := logDeliveryOwner(logger, env, chosen)
 	db, err := store.OpenWith(cfg.Database, store.Limits{WriteWait: cfg.WriteWait, WriteQueue: cfg.WriteQueue, Fairness: store.Fairness{Window: cfg.WriteWindow, BurstWrites: cfg.WriteBurst, BurstHeld: cfg.WriteBurstHeld}})
@@ -94,7 +98,7 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 			return nil, nil, err
 		}
 	}
-	var owner *livetv.OwnerLock
+	var owner, guideWriter *livetv.OwnerLock
 	if tvHere {
 		owner, err = livetv.ClaimOwner(db.Path())
 		if err != nil {
@@ -103,7 +107,18 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 			return nil, nil, err
 		}
 	}
-	all := routes.AllWithTVTuner(env, owner)
+	if tv.guide {
+		guideWriter, err = livetv.ClaimGuideWriter(db.Path())
+		if err != nil {
+			owner.Close()
+			releaseFileRecords()
+			db.Close()
+			return nil, nil, err
+		}
+	}
+	if tvHere {
+		all = routes.AllWithTVTuner(env, owner)
+	}
 	kernel := api.NewKernel(api.Options{
 		Store:         db,
 		Demo:          cfg.Demo,
@@ -116,6 +131,9 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 		kernel.Close()
 		db.Close()
 		releaseFileRecords()
+		if guideWriter != nil {
+			guideWriter.Close()
+		}
 		if owner != nil {
 			owner.Close()
 		}

@@ -14,7 +14,7 @@ import (
 )
 
 type tvManagementDTO struct {
-	Tuners          any                `json:"tuners"`
+	Tuners          tvTunerStats       `json:"tuners"`
 	SourceRevision  string             `json:"sourceRevision"`
 	Configured      bool               `json:"configured"`
 	GuideConfigured bool               `json:"guideConfigured"`
@@ -112,8 +112,12 @@ func (g *tvRefresh) manage(r *api.Request) (api.Response, error) {
 }
 
 func (g *tvRefresh) management(s *api.Scope, filters map[string]string) (tvManagementDTO, error) {
+	tuners, err := g.tunerStatus(s)
+	if err != nil {
+		return tvManagementDTO{}, err
+	}
 	dto := tvManagementDTO{
-		Tuners: g.tunerStatus(), Configured: g.keys.tv.Playlist != "", GuideConfigured: g.keys.tv.Guide != "",
+		Tuners: tuners, Configured: g.keys.tv.Playlist != "", GuideConfigured: g.keys.tv.Guide != "",
 		Channels: []tvManagedChannel{}, Guides: []tvManagedGuide{}, Ratings: []tvManagedRating{}, Events: []tvGuideEvent{},
 	}
 	revision, err := g.currentGuideRevision(s)

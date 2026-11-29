@@ -1,36 +1,84 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { link, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { tvOwnership } from '../src/server/tv-tuner-owner.ts'
 
 const entrypoint = fileURLToPath(new URL('../scripts/serve.mjs', import.meta.url))
+const storeModule = new URL('../src/server/http.ts', import.meta.url).href
+
+test('TV route groups agree with the tuner owner', () => {
+  for (const [selection, nativeGuide] of [
+    ['tv-dvr', true],
+    ['tv-playback', false],
+    ['tv-playback,tv-dvr', true],
+  ] as const) {
+    assert.deepEqual(
+      tvOwnership({
+        LANTERN_NATIVE_ROUTES: selection,
+        LANTERN_TV_TUNER_OWNER: 'lanternd',
+      }),
+      { tuner: 'lanternd', guide: nativeGuide },
+    )
+    assert.throws(() => tvOwnership({ LANTERN_NATIVE_ROUTES: selection }), /TV ownership conflict/)
+  }
+  assert.deepEqual(tvOwnership({ LANTERN_NATIVE_ROUTES: 'all' }), { tuner: 'node', guide: false })
+  for (const selection of ['all', 'tv-dvr,tv-guide']) {
+    assert.throws(
+      () =>
+        tvOwnership({
+          LANTERN_NATIVE_ROUTES: selection,
+          LANTERN_TV_TUNER_OWNER: 'lanternd',
+        }),
+      /TV ownership conflict/,
+    )
+  }
+})
 
 test(
-  'production Node rejects native TV ownership and holds an exclusive database lease',
+  'production startup keeps exclusive TV writers and accepts a Node follower',
   {
     skip: process.platform !== 'linux',
+    timeout: 90_000,
   },
   async (t) => {
     const root = await mkdtemp(join(tmpdir(), 'lantern-tv-owner-'))
-    t.after(() => rm(root, { recursive: true, force: true }))
     await mkdir(join(root, 'dist/server'), { recursive: true })
     await writeFile(
       join(root, 'dist/server/server.js'),
-      'export default { fetch: () => new Response("ok") }',
+      `
+import { getStore } from ${JSON.stringify(storeModule)}
+export default { fetch: async () => {
+  await getStore()
+  return new Response('ok')
+} }
+`,
     )
-    const start = (owner: string) => {
+    const children: { child: ReturnType<typeof spawn>; stopped: Promise<unknown> }[] = []
+    t.after(async () => {
+      for (const { child, stopped } of children) {
+        child.kill()
+        await stopped
+      }
+      await rm(root, { recursive: true, force: true })
+    })
+    const start = (owner: string, routes: string, database = 'db.sqlite') => {
       const child = spawn(process.execPath, [entrypoint], {
         cwd: root,
         env: {
-          ...process.env,
+          PATH: process.env.PATH,
+          HOME: root,
+          TMPDIR: root,
           HOST: '127.0.0.1',
           PORT: '0',
-          LANTERN_DB: join(root, 'db.sqlite'),
+          LANTERN_DEMO: 'false',
+          LANTERN_DB: join(root, database),
           LANTERN_TV_TUNER_OWNER: owner,
+          LANTERN_NATIVE_ROUTES: routes,
         },
         stdio: ['ignore', 'pipe', 'pipe'],
       })
@@ -38,33 +86,49 @@ test(
       child.stderr.on('data', (bytes) => {
         errors += bytes.toString()
       })
-      const stopped = once(child, 'exit')
-      t.after(async () => {
-        child.kill()
-        await stopped
-      })
-      return { child, stopped, errors: () => errors }
+      const stopped = once(child, 'close')
+      const ready = async () => {
+        const event = await Promise.race([once(child.stdout, 'data'), stopped])
+        assert.match(event[0]?.toString() ?? '', /Lantern is running/, errors)
+      }
+      children.push({ child, stopped })
+      return { child, stopped, ready, errors: () => errors }
     }
+    const inconsistent = start('lanternd', 'all')
+    assert.deepEqual(await inconsistent.stopped, [1, null])
+    assert.match(inconsistent.errors(), /TV ownership conflict/)
 
-    const native = start('lanternd')
-    assert.deepEqual(await native.stopped, [1, null])
-    assert.match(native.errors(), /Node requires LANTERN_TV_TUNER_OWNER=node/)
-
-    const primary = start('node')
-    const ready = await Promise.race([once(primary.child.stdout, 'data'), primary.stopped])
-    assert.match(ready[0]?.toString() ?? '', /Lantern is running/)
-
-    const duplicate = start('node')
+    const primary = start('node', 'none')
+    await primary.ready()
+    await symlink('db.sqlite', join(root, 'alias.sqlite'))
+    const duplicate = start('node', 'none', 'alias.sqlite')
     assert.deepEqual(await duplicate.stopped, [1, null])
-    assert.match(duplicate.errors(), /Cannot acquire TV and DVR ownership/)
+    assert.match(duplicate.errors(), /TV ownership conflict: cannot acquire the live TV tuner lock/)
+    await link(join(root, 'db.sqlite'), join(root, 'hardlink.sqlite'))
+    const hardlink = start('node', 'none', 'hardlink.sqlite')
+    assert.deepEqual(await hardlink.stopped, [1, null])
+    assert.match(hardlink.errors(), /physical TV database path could not be verified/)
+    await rm(join(root, 'hardlink.sqlite'))
+
+    await symlink('missing.sqlite', join(root, 'dangling.sqlite'))
+    const dangling = start('node', 'none', 'dangling.sqlite')
+    assert.deepEqual(await dangling.stopped, [1, null])
+    assert.match(dangling.errors(), /physical TV database path could not be verified/)
+
+    const guideWriter = start('lanternd', 'tv-playback')
+    assert.deepEqual(await guideWriter.stopped, [1, null])
+    assert.match(
+      guideWriter.errors(),
+      /TV ownership conflict: cannot acquire the TV guide writer lock/,
+    )
     primary.child.kill()
     await primary.stopped
 
-    const replacement = start('node')
-    const restarted = await Promise.race([
-      once(replacement.child.stdout, 'data'),
-      replacement.stopped,
-    ])
-    assert.match(restarted[0]?.toString() ?? '', /Lantern is running/)
+    const replacement = start('lanternd', 'tv-playback')
+    await replacement.ready()
+    replacement.child.kill()
+    await replacement.stopped
+    const follower = start('lanternd', 'tv-playback,tv-dvr')
+    await follower.ready()
   },
 )
