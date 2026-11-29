@@ -54,6 +54,7 @@ func All(env nodeenv.Options) []api.Route {
 	catalogue := catalogueRoutes{media: env.Media, acquisition: env.AcquisitionReady}
 	playbackRoutes := append(recordingGroup(env), vodGroup(mediaEnv{media: env.Media, playback: env.Playback})...)
 	playbackRoutes = append(playbackRoutes, newTVGuideRoutes(env)...)
+	playbackRoutes = append(playbackRoutes, newTVRefreshRoutes(env)...)
 	return handBackUnprovenDates(append([]api.Route{
 		{Group: "preferences", Method: http.MethodGet, Path: "preferences", Tables: preferenceTables, Handle: readPreferences},
 		{Group: "preferences", Method: http.MethodPost, Path: "preferences", Tables: preferenceTables, Handle: savePreferences},

@@ -1,0 +1,419 @@
+package routes
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"regexp"
+	"sync"
+	"time"
+
+	"lantern/internal/api"
+	"lantern/internal/jsjson"
+	"lantern/internal/jsstring"
+	"lantern/internal/nodeenv"
+	"lantern/internal/store"
+	"lantern/internal/tvsource"
+)
+
+const (
+	TVRefreshGroup   = "tv-dvr"
+	tvGuideWarning   = "Channels refreshed, but the programme guide could not be refreshed. Previous guide data is retained."
+	tvRefreshWarning = "IPTV could not be refreshed. Check the server’s playlist, guide and allowed stream hosts. Previous channel data is retained."
+)
+
+var tvRefreshTables = append(append([]store.Table{}, tvGuideTables...),
+	store.Table{Name: "tv_guide_programmes", Columns: []string{"id", "guide_id", "title", "starts_at", "ends_at", "ratings"}},
+	store.Table{Name: "tv_guide_declared_ends", Columns: []string{"programme_id", "declared_end"}},
+	store.Table{Name: "tv_guide_episode_evidence", Columns: []string{"programme_id", "newness", "evidence"}},
+	store.Table{Name: "tv_guide_ratings", Columns: []string{"system", "value", "programmes"}},
+	store.Table{Name: "tv_programme_declared_ends", Columns: []string{"programme_id", "declared_end"}},
+	store.Table{Name: "dvr_recordings", Columns: []string{"id", "channel_id", "age_rating", "state", "starts_at", "ends_at", "updated_at"}},
+	store.Table{Name: "dvr_tracks", Columns: []string{"id", "recording_id"}},
+	store.Table{Name: "dvr_fragments", Columns: []string{"track_id", "starts_at", "duration"}},
+	store.Table{Name: "dvr_events", Columns: []string{"id", "recording_id", "kind", "message", "at"}},
+)
+
+var (
+	channelIsMP4    = regexp.MustCompile(`(?i)\.mp4(?:\?|$)`)
+	channelIsTS     = regexp.MustCompile(`(?i)\.ts(?:\?|$)`)
+	tvSourceSalt    = regexp.MustCompile(`^[a-f0-9]{64}$`)
+	errTVSourceSalt = errors.New("TV source revisions need a salt")
+)
+
+type tvRefresh struct {
+	keys      recordingEnv
+	source    tvsource.Source
+	selection tvSelection
+	signature string
+	demo      bool
+
+	mu                    sync.Mutex
+	loadedAt, attemptedAt time.Time
+	loading               *tvRefreshAttempt
+	catalog               tvCatalog
+}
+
+type tvRefreshAttempt struct {
+	done chan struct{}
+	err  error
+}
+
+type tvCatalog struct {
+	generation *string
+	warning    *string
+	channels   map[string]tvLoadedChannel
+}
+
+func newTVRefresh(env nodeenv.Options) *tvRefresh {
+	opt := env.TV
+	var playlist, guide, allowed any
+	if opt.PlaylistDefined {
+		playlist = opt.Playlist
+	}
+	if opt.GuideDefined {
+		guide = opt.Guide
+	}
+	if opt.AllowedOrigins != nil {
+		allowed = opt.AllowedOrigins
+	}
+	signature, err := jsjson.Marshal([]any{playlist, guide, allowed})
+	if err != nil {
+		panic(err)
+	}
+	addresses := append([]string{opt.Playlist, opt.Guide}, opt.AllowedOrigins...)
+	return &tvRefresh{
+		keys: newRecordingEnv(env), source: tvsource.NewSource(addresses...), demo: env.Demo,
+		selection: parseTVSelection(opt.ProgramSelections), signature: digestText(string(signature)),
+	}
+}
+
+func newTVRefreshRoutes(env nodeenv.Options) []api.Route {
+	g := newTVRefresh(env)
+	withheld := ""
+	if env.TV.TVDVROwner != "lanternd" {
+		withheld = "LANTERN_TV_DVR_OWNER must be lanternd"
+	}
+	return []api.Route{
+		{Group: TVRefreshGroup, Method: http.MethodPost, Path: "tv/refresh", Tables: tvRefreshTables, NotReady: "native TV and DVR cutover pending", Withheld: withheld, Handle: g.guide},
+		{Group: TVRefreshGroup, Method: http.MethodGet, Path: "tv", Tables: tvRefreshTables, NotReady: "native TV and DVR cutover pending", Withheld: withheld, Handle: g.guide},
+		{Group: TVRefreshGroup, Method: http.MethodGet, Path: "tv/channel/:channel/*", Tables: tvRefreshTables, NotReady: "native TV and DVR cutover pending", Withheld: withheld, Handle: g.guide},
+	}
+}
+
+type tvRefreshWrite func(func(*api.Writing) error) error
+
+func (g *tvRefresh) refresh(ctx context.Context, force bool, write tvRefreshWrite) error {
+	if g.keys.tv.Playlist == "" {
+		return nil
+	}
+	g.mu.Lock()
+	if current := g.loading; current != nil {
+		g.mu.Unlock()
+		select {
+		case <-current.done:
+			return current.err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	if !force && (time.Since(g.loadedAt) < time.Hour || time.Since(g.attemptedAt) < time.Minute) {
+		g.mu.Unlock()
+		return nil
+	}
+	g.attemptedAt = time.Now()
+	attempt := &tvRefreshAttempt{done: make(chan struct{})}
+	g.loading = attempt
+	g.mu.Unlock()
+
+	catalog, err := g.fetchAndPublish(ctx, write)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	defer close(attempt.done)
+	g.loading = nil
+	var refusal *api.Error
+	switch {
+	case err == nil:
+		g.loadedAt = time.Now()
+		g.catalog = catalog
+	case errors.As(err, &refusal) || errors.Is(err, context.Canceled) || ctx.Err() != nil:
+		g.attemptedAt = time.Time{}
+		attempt.err = err
+	default:
+		warning := tvRefreshWarning
+		g.catalog.warning = &warning
+	}
+	return attempt.err
+}
+
+func (g *tvRefresh) fetchAndPublish(ctx context.Context, write tvRefreshWrite) (tvCatalog, error) {
+	var catalog tvCatalog
+	text, base, err := g.source.Read(ctx, g.keys.tv.Playlist, tvsource.PlaylistBytes)
+	if err != nil {
+		return catalog, err
+	}
+	playlist, err := tvsource.ParsePlaylist(text, base)
+	if err != nil {
+		return catalog, err
+	}
+	guide := &tvsource.Guide{}
+	if g.keys.tv.Guide != "" {
+		text, _, err = g.source.Read(ctx, g.keys.tv.Guide, tvsource.GuideBytes)
+		var document tvsource.Guide
+		if err == nil {
+			document, err = tvsource.ParseGuide(text)
+		}
+		if err != nil {
+			guide = nil
+			warning := tvGuideWarning
+			catalog.warning = &warning
+		} else {
+			guide = &document
+		}
+	}
+	channels := make([]tvLoadedChannel, 0, len(playlist))
+	catalog.channels = make(map[string]tvLoadedChannel, len(playlist))
+	for _, channel := range playlist {
+		id := "tv-" + digestText(jsstring.WellFormed(channel.GuideID + ":" + channel.Name))[:24]
+		item := tvLoadedChannel{channel, id}
+		catalog.channels[id] = item
+		channels = append(channels, item)
+	}
+	generation := newID()
+	catalog.generation = &generation
+	err = write(func(w *api.Writing) error { return g.publish(w, channels, guide, generation) })
+	return catalog, err
+}
+
+func (g *tvRefresh) currentCatalog() tvCatalog {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.catalog
+}
+
+func (g *tvRefresh) guide(r *api.Request) (api.Response, error) {
+	force := r.HTTP.Method == http.MethodPost
+	require := func(s *api.Scope) error {
+		if force {
+			_, err := s.RequireAdministrator()
+			return err
+		}
+		return nil
+	}
+	var err error
+	if force {
+		err = r.Read(require)
+	}
+	if err != nil {
+		return api.Response{}, refreshProfileError(err, force)
+	}
+	err = g.refresh(r.Context(), force, func(work func(*api.Writing) error) error {
+		return r.Write(func(w *api.Writing) error {
+			if err := require(&w.Scope); err != nil {
+				return err
+			}
+			return work(w)
+		})
+	})
+	if err != nil {
+		return api.Response{}, refreshProfileError(err, force)
+	}
+	if g.demo && g.keys.tv.Playlist == "" {
+		if err := ensureNativeTVDemo(r); err != nil {
+			return api.Response{}, refreshProfileError(err, force)
+		}
+	}
+	var response any
+	read := func(s *api.Scope) error {
+		if err := require(s); err != nil {
+			return err
+		}
+		admin, err := tvAdministrator(s)
+		if err != nil {
+			return err
+		}
+		snapshot, err := g.snapshot(s, admin)
+		if err != nil {
+			return err
+		}
+		model, err := (tvGuideRoutes{queries: g.keys}).readModel(s, snapshot)
+		if err != nil {
+			return err
+		}
+		if id := r.Param("channel"); id != "" {
+			response, err = model.detail(id)
+		} else {
+			filters := r.SearchEntries()
+			if force {
+				filters = nil
+			}
+			response, err = model.list(filters)
+		}
+		return err
+	}
+	for range 3 {
+		err = r.Read(read)
+		switch {
+		case errors.Is(err, errTVSourceSalt):
+			if err := r.Write(ensureTVSourceSalt); err != nil {
+				return api.Response{}, refreshProfileError(err, force)
+			}
+		case errors.Is(err, errTVCatalogChanged):
+			continue
+		case err != nil:
+			return api.Response{}, refreshProfileError(err, force)
+		default:
+			return api.JSON(response), nil
+		}
+	}
+	return api.Response{}, api.Busy()
+}
+
+var errTVCatalogChanged = errors.New("TV catalog changed while reading the guide")
+
+func refreshProfileError(err error, force bool) error {
+	var refusal *api.Error
+	if errors.As(err, &refusal) && refusal.Status == http.StatusConflict && refusal.Message == api.MessageProfileSwitched {
+		message := "The active profile changed. Reload the channel."
+		if force {
+			message = api.MessageProfileChanged
+		}
+		return api.Fail(http.StatusConflict, message)
+	}
+	return err
+}
+
+func tvAdministrator(s *api.Scope) (bool, error) {
+	if s.Profile.AccountID == api.DemoHousehold {
+		return false, nil
+	}
+	admin, err := firstRow(s, `SELECT 1 FROM accounts a JOIN profiles p ON p.account_id=a.id
+		WHERE p.id=? AND a.disabled=0 AND p.disabled=0 AND p.is_manager=1 AND a.is_admin=1`, s.Profile.ID)
+	return admin != nil, err
+}
+
+func (g *tvRefresh) snapshot(q recordingQueries, admin bool) (tvGuideSnapshot, error) {
+	catalog := g.currentCatalog()
+	snapshot := tvGuideSnapshot{
+		Version: 1, Configured: g.keys.tv.Playlist != "", Demo: g.demo, PlaylistKey: g.keys.playlistKey,
+		GuideKey: g.keys.guideKey, Warning: catalog.warning, Administrator: admin,
+		Generation: catalog.generation, InvalidSelection: g.selection.problem != "",
+		Bindings: make(map[string]string), Channels: make(map[string]tvGuideFeed), WithoutStream: make(map[string]string),
+	}
+	generation, err := firstRow(q, "SELECT value FROM settings WHERE key='tv_native_refresh_generation'")
+	if err != nil {
+		return snapshot, err
+	}
+	if catalog.generation != nil && !jsEqual(generation["value"], *catalog.generation) {
+		return snapshot, errTVCatalogChanged
+	}
+	if catalog.generation == nil && generation != nil {
+		value, ok := generation["value"].Text()
+		if !ok {
+			return snapshot, api.ErrUnproven
+		}
+		snapshot.Generation = &value
+	}
+	for id := range g.selection.entries {
+		snapshot.Bindings[id] = g.selection.binding(id)
+	}
+	for id, c := range catalog.channels {
+		address := c.URL.String()
+		feed := tvGuideFeed{Available: g.source.Allowed(c.URL), Format: "hls"}
+		switch {
+		case channelIsMP4.MatchString(address):
+			feed.Format = "file"
+		case channelIsTS.MatchString(address):
+			feed.Format = "transport"
+		}
+		snapshot.Channels[id] = feed
+	}
+	if !admin {
+		return snapshot, nil
+	}
+	salt, err := currentTVSourceSalt(q)
+	if err != nil {
+		return snapshot, err
+	}
+	rows, err := scanRows(q, "SELECT id FROM tv_channels WHERE present=1")
+	if err != nil {
+		return snapshot, err
+	}
+	for _, row := range rows {
+		id, ok := row["id"].Text()
+		if !ok {
+			return snapshot, api.ErrUnproven
+		}
+		if feed, loaded := snapshot.Channels[id]; loaded {
+			if salt == nil {
+				return snapshot, errTVSourceSalt
+			}
+			feed.Revision = g.classificationRevision(id, catalog.channels[id].URL.String(), salt)
+			snapshot.Channels[id] = feed
+		} else {
+			snapshot.WithoutStream[id] = g.classificationRevision(id, "", salt)
+		}
+	}
+	return snapshot, nil
+}
+
+func currentTVSourceSalt(q recordingQueries) ([]byte, error) {
+	row, err := firstRow(q, "SELECT value FROM settings WHERE key='tv_programme_source_salt'")
+	if err != nil {
+		return nil, err
+	}
+	text, _ := row["value"].Text()
+	if !tvSourceSalt.MatchString(text) {
+		return nil, nil
+	}
+	return hex.DecodeString(text)
+}
+
+func ensureTVSourceSalt(w *api.Writing) error {
+	if _, err := w.RequireAdministrator(); err != nil {
+		return err
+	}
+	salt, err := currentTVSourceSalt(w)
+	if err != nil || salt != nil {
+		return err
+	}
+	return tvSetting(w, "tv_programme_source_salt", randomHex(32))
+}
+
+func (g *tvRefresh) classificationRevision(id, address string, salt []byte) string {
+	var sourceRevision any
+	if address != "" {
+		mac := hmac.New(sha256.New, salt)
+		mac.Write([]byte("lantern-programme-source-v1\x00" + id + "\x00" + address))
+		sourceRevision = hex.EncodeToString(mac.Sum(nil))[:32]
+	}
+	key := g.keys.playlistKey
+	if binding := g.selection.binding(id); binding != "" {
+		key = digestText(key + binding)
+	}
+	encoded, err := jsjson.Marshal([]any{id, key, g.signature, sourceRevision})
+	if err != nil {
+		panic(err)
+	}
+	return digestText(string(encoded))[:32]
+}
+
+func ensureNativeTVDemo(r *api.Request) error {
+	var missing bool
+	if err := r.Read(func(s *api.Scope) error {
+		row, err := firstRow(s, "SELECT COUNT(*) AS count FROM tv_channels WHERE id IN ('demo-cinema','demo-family')")
+		missing = api.Number(row["count"].JS()) < 2
+		return err
+	}); err != nil || !missing {
+		return err
+	}
+	return r.Write(func(w *api.Writing) error {
+		_, err := w.Exec(`INSERT OR IGNORE INTO tv_channels (id,guide_id,name,number,channel_group,age_rating,sample) VALUES
+			('demo-cinema','demo-cinema','Lantern Cinema',1,'Demo channels',12,1),
+			('demo-family','demo-family','Lantern Family',2,'Demo channels',6,1)`)
+		return err
+	})
+}

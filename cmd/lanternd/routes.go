@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -48,11 +49,18 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 	if err := validateFileRecords(env, chosen); err != nil {
 		return nil, nil, err
 	}
+	tvHere, err := tvDVRSelection(env.TV.TVDVROwner, chosen)
+	if err != nil {
+		return nil, nil, err
+	}
 	deliveryHere := logDeliveryOwner(logger, env, chosen)
 	db, err := store.OpenWith(cfg.Database, store.Limits{WriteWait: cfg.WriteWait, WriteQueue: cfg.WriteQueue, Fairness: store.Fairness{Window: cfg.WriteWindow, BurstWrites: cfg.WriteBurst, BurstHeld: cfg.WriteBurstHeld}})
 	if err != nil {
 		if env.LanterndOwnsFileRecords() {
 			return nil, nil, fmt.Errorf("file records cannot move to lanternd: %w", err)
+		}
+		if tvHere {
+			return nil, nil, err
 		}
 		logger.Warn("native routes are off: the database cannot be opened, so unclaimed requests are proxied to Node", "database", cfg.Database, "error", err)
 		return routes.UnavailableVODSessions{}, func() {}, nil
@@ -61,6 +69,10 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 		if env.LanterndOwnsFileRecords() {
 			db.Close()
 			return nil, nil, fmt.Errorf("file records cannot move to lanternd: %s", reason)
+		}
+		if tvHere {
+			db.Close()
+			return nil, nil, errors.New(reason)
 		}
 		logger.Warn("native routes are off: "+reason+"; unclaimed requests are proxied to Node", "database", db.Path())
 		db.Close()
@@ -74,6 +86,16 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 			return nil, nil, err
 		}
 	}
+	releaseTV := func() {}
+	if tvHere {
+		owner, err := acquireTVDVROwner(db.Path())
+		if err != nil {
+			releaseFileRecords()
+			db.Close()
+			return nil, nil, err
+		}
+		releaseTV = func() { owner.Close() }
+	}
 	kernel := api.NewKernel(api.Options{
 		Store:         db,
 		Demo:          cfg.Demo,
@@ -86,12 +108,17 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 		kernel.Close()
 		db.Close()
 		releaseFileRecords()
+		releaseTV()
 	}
 	router, disabled, err := api.NewRouter(ctx, kernel, all, chosen)
 	if err != nil {
 		if env.LanterndOwnsFileRecords() {
 			closeRoutes()
 			return nil, nil, fmt.Errorf("file records cannot move to lanternd: %w", err)
+		}
+		if tvHere {
+			closeRoutes()
+			return nil, nil, err
 		}
 		logger.Warn("native routes are off: the schema cannot be checked, so unclaimed requests are proxied to Node", "database", db.Path(), "error", err)
 		closeRoutes()
@@ -105,6 +132,10 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 			}
 		}
 		return nil, nil, fmt.Errorf("file records cannot move to lanternd: the scanner is unavailable")
+	}
+	if tvHere && !slices.Contains(router.Enabled(), routes.TVRefreshGroup) {
+		closeRoutes()
+		return nil, nil, errors.New("tv-dvr schema is unavailable")
 	}
 	for _, group := range disabled {
 		if group.NotReady != "" {

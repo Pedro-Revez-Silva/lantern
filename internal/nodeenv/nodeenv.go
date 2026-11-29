@@ -47,6 +47,8 @@ type TV struct {
 	ProgramSelections string
 	RecordingsMB      string
 	GuideSocket       string
+	AllowedOrigins    []string
+	TVDVROwner        string
 }
 
 type Compat struct {
@@ -103,7 +105,18 @@ func loadTV(lookup func(string) (string, bool)) TV {
 	selections, _ := lookup("LANTERN_IPTV_PROGRAM_SELECTIONS")
 	megabytes, _ := lookup("LANTERN_RECORDINGS_MB")
 	socket, _ := lookup("LANTERN_TV_GUIDE_SOCKET")
-	return TV{Playlist: playlist, PlaylistDefined: playlistDefined, Guide: guide, GuideDefined: guideDefined, ProgramSelections: selections, RecordingsMB: megabytes, GuideSocket: socket}
+	allowed, defined := lookup("LANTERN_IPTV_ALLOWED_ORIGINS")
+	var origins []string
+	if defined {
+		origins = []string{}
+		for origin := range strings.SplitSeq(allowed, ",") {
+			if trimmed := jsstring.Trim(origin); trimmed != "" {
+				origins = append(origins, trimmed)
+			}
+		}
+	}
+	owner, _ := lookup("LANTERN_TV_DVR_OWNER")
+	return TV{Playlist: playlist, PlaylistDefined: playlistDefined, Guide: guide, GuideDefined: guideDefined, ProgramSelections: selections, RecordingsMB: megabytes, GuideSocket: socket, AllowedOrigins: origins, TVDVROwner: owner}
 }
 
 func downloader(value string) string {

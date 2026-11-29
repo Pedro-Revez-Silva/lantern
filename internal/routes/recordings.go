@@ -164,11 +164,6 @@ func tvClassificationAge(channel media.Row, key string) (any, error) {
 	return age.JS(), nil
 }
 
-func (e recordingEnv) guideMatched(q recordingQueries, channel media.Row) (bool, error) {
-	state, err := e.tvGuideState(q, channel, "")
-	return state.status == "matched", err
-}
-
 type tvGuideState struct {
 	status string
 	mode   any
@@ -327,6 +322,10 @@ func (e recordingEnv) tvProgrammeAge(q recordingQueries, floor any, ratings []an
 }
 
 func (e recordingEnv) classification(q recordingQueries, recording media.Row) (any, error) {
+	return e.boundClassification(q, recording, func(string) string { return "" })
+}
+
+func (e recordingEnv) boundClassification(q recordingQueries, recording media.Row, bindingFor func(string) string) (any, error) {
 	stored := recording["age_rating"]
 	if stored.IsNull() {
 		return nil, nil
@@ -342,7 +341,12 @@ func (e recordingEnv) classification(q recordingQueries, recording media.Row) (a
 	if channel == nil {
 		return base, nil
 	}
-	floor, err := e.classificationAge(channel)
+	binding := bindingFor(api.JSString(channel["id"].JS()))
+	key := e.playlistKey
+	if binding != "" {
+		key = digestText(key + binding)
+	}
+	floor, err := tvClassificationAge(channel, key)
 	if err != nil {
 		return nil, err
 	}
@@ -352,8 +356,8 @@ func (e recordingEnv) classification(q recordingQueries, recording media.Row) (a
 	} else {
 		age = math.Max(base, 0)
 	}
-	matched, err := e.guideMatched(q, channel)
-	if err != nil || !matched {
+	state, err := e.tvGuideState(q, channel, binding)
+	if err != nil || state.status != "matched" {
 		return age, err
 	}
 	bounds, err := firstRow(q, "SELECT MIN(f.starts_at) start,MAX(f.starts_at+f.duration*1000) end FROM dvr_fragments f JOIN dvr_tracks t ON t.id=f.track_id WHERE t.recording_id=? AND f.starts_at IS NOT NULL", recording["id"].JS())

@@ -1,0 +1,337 @@
+{
+  "headers": [
+    {
+      "name": "Content-Type"
+    },
+    {
+      "name": "Content-Length"
+    },
+    {
+      "name": "Cache-Control"
+    },
+    {
+      "name": "X-Content-Type-Options"
+    }
+  ],
+  "requests": [
+    {
+      "name": "initial: member cannot force a refresh",
+      "path": "/api/tv/refresh",
+      "status": 403,
+      "headers": {
+        "Cookie": "lantern_device={{child}}",
+        "X-Lantern-Request": "1"
+      },
+      "method": "POST",
+      "json": {}
+    },
+    {
+      "name": "initial: cold read refreshes",
+      "path": "/api/tv",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "fields": [
+        {
+          "path": "updatedAt",
+          "match": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$"
+        },
+        {
+          "path": "channels.*.serverTime",
+          "match": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$"
+        }
+      ]
+    },
+    {
+      "name": "initial: forced refresh",
+      "path": "/api/tv/refresh",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "fields": [
+        {
+          "path": "updatedAt",
+          "match": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$"
+        },
+        {
+          "path": "channels.*.serverTime",
+          "match": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$"
+        }
+      ],
+      "method": "POST",
+      "json": {}
+    },
+    {
+      "name": "initial: declared and inferred guide details",
+      "path": "/api/tv/channel/{{family}}/ignored/",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "fields": [
+        {
+          "path": "serverTime",
+          "match": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$"
+        }
+      ]
+    },
+    {
+      "name": "initial: programme rating masks the child guide",
+      "path": "/api/tv/channel/{{family}}",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{child}}"
+      },
+      "fields": [
+        {
+          "path": "serverTime",
+          "match": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$"
+        }
+      ]
+    },
+    {
+      "name": "initial: disallowed stream origin is unavailable",
+      "path": "/api/tv/channel/{{foreign}}",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "fields": [
+        {
+          "path": "serverTime",
+          "match": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$"
+        }
+      ]
+    },
+    {
+      "name": "guide failure: prior programmes stay while channel presence updates",
+      "path": "/api/tv/refresh",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "fields": [
+        {
+          "path": "updatedAt",
+          "match": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$"
+        },
+        {
+          "path": "channels.*.serverTime",
+          "match": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$"
+        }
+      ],
+      "method": "POST",
+      "json": {}
+    },
+    {
+      "name": "guide failure: removed channel no longer appears",
+      "path": "/api/tv/channel/{{foreign}}",
+      "status": 404,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      }
+    },
+    {
+      "name": "playlist failure: previous channel and guide data stay",
+      "path": "/api/tv/refresh",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "fields": [
+        {
+          "path": "updatedAt",
+          "match": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$"
+        },
+        {
+          "path": "channels.*.serverTime",
+          "match": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$"
+        }
+      ],
+      "method": "POST",
+      "json": {}
+    },
+    {
+      "name": "playlist failure: previous channel is still available",
+      "path": "/api/tv/channel/{{family}}",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "fields": [
+        {
+          "path": "serverTime",
+          "match": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$"
+        }
+      ]
+    },
+    {
+      "name": "recovery: corrected guide replaces old programme evidence",
+      "path": "/api/tv/refresh",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "fields": [
+        {
+          "path": "updatedAt",
+          "match": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$"
+        },
+        {
+          "path": "channels.*.serverTime",
+          "match": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$"
+        }
+      ],
+      "method": "POST",
+      "json": {}
+    }
+  ],
+  "rows": [
+    {
+      "table": "tv_channels",
+      "orderBy": [
+        "id"
+      ],
+      "ignore": []
+    },
+    {
+      "table": "tv_guide_channels",
+      "orderBy": [
+        "id"
+      ],
+      "ignore": []
+    },
+    {
+      "table": "tv_guide_programmes",
+      "orderBy": [
+        "id"
+      ],
+      "ignore": []
+    },
+    {
+      "table": "tv_guide_declared_ends",
+      "orderBy": [
+        "programme_id"
+      ],
+      "ignore": []
+    },
+    {
+      "table": "tv_guide_episode_evidence",
+      "orderBy": [
+        "programme_id"
+      ],
+      "ignore": []
+    },
+    {
+      "table": "tv_guide_ratings",
+      "orderBy": [
+        "system",
+        "value"
+      ],
+      "ignore": []
+    },
+    {
+      "table": "tv_programmes",
+      "orderBy": [
+        "id"
+      ],
+      "ignore": []
+    },
+    {
+      "table": "tv_programme_declared_ends",
+      "orderBy": [
+        "programme_id"
+      ],
+      "ignore": []
+    },
+    {
+      "table": "tv_programme_episode_evidence",
+      "orderBy": [
+        "programme_id"
+      ],
+      "ignore": []
+    },
+    {
+      "table": "tv_programme_ratings",
+      "orderBy": [
+        "programme_id"
+      ],
+      "ignore": []
+    },
+    {
+      "table": "dvr_recordings",
+      "orderBy": [
+        "id"
+      ],
+      "ignore": [
+        "updated_at"
+      ]
+    },
+    {
+      "table": "dvr_events",
+      "orderBy": [
+        "recording_id",
+        "kind",
+        "message"
+      ],
+      "ignore": [
+        "id",
+        "at"
+      ]
+    },
+    {
+      "table": "tv_channel_mapping",
+      "orderBy": [
+        "channel_id"
+      ],
+      "ignore": []
+    },
+    {
+      "table": "tv_rating_rules",
+      "orderBy": [
+        "source_key",
+        "system",
+        "value"
+      ],
+      "ignore": []
+    },
+    {
+      "table": "tv_favorites",
+      "orderBy": [
+        "profile_id",
+        "channel_id"
+      ],
+      "ignore": []
+    },
+    {
+      "table": "settings",
+      "orderBy": [
+        "key"
+      ],
+      "ignore": [
+        "value"
+      ]
+    },
+    {
+      "table": "account_sessions",
+      "orderBy": [
+        "id"
+      ],
+      "ignore": [
+        "last_seen_at"
+      ]
+    },
+    {
+      "table": "devices",
+      "orderBy": [
+        "token"
+      ]
+    }
+  ]
+}
