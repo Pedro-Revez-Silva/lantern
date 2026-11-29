@@ -128,6 +128,7 @@ func (c *combinedRoutes) verifyCandidate(s *api.Scope, row media.Row) (combinedS
 }
 
 type combinedProbe struct {
+	kernel *api.Kernel
 	runner *mediaproc.Runner
 	claim  *api.Claim
 	file   func(context.Context) (*os.File, error)
@@ -141,6 +142,7 @@ func (c *combinedRoutes) candidateProbe(r *api.Request, original combinedSource,
 
 func (c *combinedRoutes) claimedProbe(r *api.Request, original combinedSource, claim *api.Claim, recheck func(*api.Scope) (combinedSource, error)) combinedProbe {
 	return combinedProbe{
+		kernel: r.Kernel(),
 		runner: c.runner,
 		claim:  claim,
 		file: func(ctx context.Context) (*os.File, error) {
@@ -178,10 +180,8 @@ func (c *combinedRoutes) claimedProbe(r *api.Request, original combinedSource, c
 }
 
 func (p combinedProbe) run(ctx context.Context, timeout time.Duration, maxLines int, consume func([]byte) error, args ...string) (string, error) {
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := p.kernel.WithCancellation(ctx, p.claim.Context())
 	defer cancel()
-	stop := context.AfterFunc(p.claim.Context(), cancel)
-	defer stop()
 	slot, err := p.runner.Acquire(ctx)
 	if err != nil {
 		return "", combinedProcessError(err)
@@ -204,10 +204,12 @@ func (p combinedProbe) run(ctx context.Context, timeout time.Duration, maxLines 
 	chunks := make(chan []byte)
 	job.Stream = chunks
 	finished := make(chan error, 1)
-	go func() {
+	if !p.kernel.Go(func(context.Context) {
 		_, err := p.runner.Run(ctx, slot, job)
 		finished <- err
-	}()
+	}) {
+		return "", api.Fail(409, "Inspection was cancelled.")
+	}
 	parseErr := combinedReadLines(chunks, maxLines, consume, cancel)
 	runErr := <-finished
 	if parseErr != nil {

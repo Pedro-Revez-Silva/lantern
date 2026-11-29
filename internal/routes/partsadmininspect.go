@@ -1,7 +1,6 @@
 package routes
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -152,10 +151,8 @@ func (p partsAdmin) withInspection(r *api.Request, selected partsChosen, finishe
 
 func (p partsAdmin) measurePart(r *api.Request, member partsAdminMember, ordinal int, claim *api.Claim) (vod.PartMemberFact, []string, error) {
 	var result vod.PartMemberFact
-	ctx, cancel := context.WithCancel(r.Context())
+	ctx, cancel := r.Kernel().WithCancellation(r.Context(), claim.Context())
 	defer cancel()
-	stop := context.AfterFunc(claim.Context(), cancel)
-	defer stop()
 	ref := sourceRef{fileID: member.fileID(), libraryID: member.library.ID, rowPath: member.path(), path: member.path(), identity: member.stat}
 	identity := scanIdentityOf(member.stat)
 	key := digestText(strings.Join([]string{"episode-parts-review-probe-v1", ref.fileID, identity.device, identity.inode, identity.size, identity.mtime}, "|"))
