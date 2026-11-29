@@ -39,6 +39,10 @@ func (h jellyfinRoutes) writePlayed(c *jellyfinCall, id string) (jellyfinRespons
 	if err != nil {
 		return jellyfinResponse{}, jellyfinAfterAdmission(err)
 	}
+	return h.jellyfinDataAfterWrite(c, prior, ref)
+}
+
+func (h jellyfinRoutes) jellyfinDataAfterWrite(c *jellyfinCall, prior jellyfinIdentity, ref jellyfinRef) (jellyfinResponse, error) {
 	return c.authenticatedRead(true, func(s *api.Session) (jellyfinIdentity, error) {
 		return c.current(s, prior)
 	}, func(identity jellyfinIdentity) (jellyfinResponse, error) {

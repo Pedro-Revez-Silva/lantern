@@ -222,6 +222,7 @@ type Route = {
   lower: string
   query: Query
   basePath: string
+  countedRateFamily?: string
 }
 
 function auth(route: Route) {
@@ -1090,7 +1091,8 @@ async function dispatch(route: Route): Promise<Response> {
     const body = method === 'POST' ? await readBody(request) : {}
     const current = afterBody(route, context)
     requireSelf(current, (field(body, 'UserId') as string | undefined) ?? null)
-    limitAttempts(store, `jellyfin-playback:${current.device}`, 30)
+    if (route.countedRateFamily !== 'jellyfin-playback')
+      limitAttempts(store, `jellyfin-playback:${current.device}`, 30)
     const input = playbackRequest(query, body)
     input.deviceProfile ??= storedProfile(current)
     return json(
@@ -1229,6 +1231,7 @@ export async function handleJellyfinRequest(
   store: Store,
   request: Request,
   basePath = '',
+  countedRateFamily?: string,
 ): Promise<Response> {
   let config: JellyfinCompatConfig | null
   try {
@@ -1273,6 +1276,7 @@ export async function handleJellyfinRequest(
       lower: parts.join('/').toLowerCase(),
       query: new Query(url),
       basePath,
+      countedRateFamily,
     })
     if (response.ok) ids.persistCheckedUsers()
     if (request.method === 'HEAD' && response.body) {

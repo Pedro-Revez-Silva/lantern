@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 
+	"lantern/internal/frontdoor"
 	"lantern/internal/jsjson"
 	"lantern/internal/jsstring"
 	"lantern/internal/origin"
@@ -99,6 +100,10 @@ func (r *Request) RateLimit(key string, maximum int) error {
 	}
 	r.countedFamily, _, _ = strings.Cut(key, ":")
 	return nil
+}
+
+func (r *Request) MarkRateLimitCounted() {
+	frontdoor.MarkRateLimitCounted(r.HTTP, r.countedFamily)
 }
 
 type Scope struct {

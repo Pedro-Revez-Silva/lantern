@@ -2,7 +2,10 @@ import { getStore } from '../http.ts'
 import { COMPAT_BASE_PATH } from './config.ts'
 import { handleJellyfinRequest } from './router.ts'
 
-type Handler = ({ request }: { request: Request }) => Promise<Response>
+type Handler = (input: {
+  request: Request
+  context?: { countedRateFamily?: string }
+}) => Promise<Response>
 const handlers = (handler: Handler) => ({
   GET: handler,
   POST: handler,
@@ -11,9 +14,9 @@ const handlers = (handler: Handler) => ({
   OPTIONS: handler,
 })
 
-export const baseCompatHandlers = handlers(async ({ request }) =>
-  handleJellyfinRequest(await getStore(), request, COMPAT_BASE_PATH),
+export const baseCompatHandlers = handlers(async ({ request, context }) =>
+  handleJellyfinRequest(await getStore(), request, COMPAT_BASE_PATH, context?.countedRateFamily),
 )
-export const rootCompatHandlers = handlers(async ({ request }) =>
-  handleJellyfinRequest(await getStore(), request),
+export const rootCompatHandlers = handlers(async ({ request, context }) =>
+  handleJellyfinRequest(await getStore(), request, '', context?.countedRateFamily),
 )

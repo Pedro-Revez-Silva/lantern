@@ -115,7 +115,10 @@ func (h jellyfinRoutes) accountAction(c *jellyfinCall) (jellyfinResponse, error)
 				return err
 			}
 		}
-		return renewJellyfinKey(s, identity)
+		if err := renewJellyfinKey(s, identity); err != nil {
+			return err
+		}
+		return touchJellyfinActivity(s, identity)
 	})
 	if err != nil {
 		return jellyfinResponse{}, err

@@ -23,11 +23,11 @@
         { "path": "MediaSources.0.ETag", "match": "^[0-9a-f]{32}$" },
         {
           "path": "MediaSources.0.DirectStreamUrl",
-          "match": "^/Videos/{{movieId}}/stream\?Static=true&MediaSourceId={{movieId}}&PlaySessionId=[0-9a-f]{32}$"
+          "match": "^/Videos/{{movieId}}/stream[?]Static=true&MediaSourceId={{movieId}}&PlaySessionId=[0-9a-f]{32}$"
         },
         {
-          "path": "MediaSources.0.MediaStreams.*.DeliveryUrl",
-          "match": "^/Videos/{{movieId}}/{{movieId}}/Subtitles/[0-9]+/0/Stream\.vtt\?PlaySessionId=[0-9a-f]{32}$"
+          "path": "MediaSources.0.MediaStreams.3.DeliveryUrl",
+          "match": "^/Videos/{{movieId}}/{{movieId}}/Subtitles/[0-9]+/0/Stream[.]vtt[?]PlaySessionId=[0-9a-f]{32}$"
         }
       ]
     },
@@ -53,7 +53,7 @@
       "path": "/UserPlayedItems/{{movieId}}",
       "headers": { "X-Emby-Token": "{{ownerToken}}" },
       "status": 200,
-      "fields": [{ "path": "LastPlayedDate", "match": "^\d{4}-\d\d-\d\dT[0-9:.]+Z$" }]
+      "fields": [{ "path": "LastPlayedDate", "match": "^[0-9]{4}-[0-9][0-9]-[0-9][0-9]T[0-9:.]+Z$" }]
     },
     {
       "name": "played state clears title progress",
@@ -61,7 +61,7 @@
       "path": "/UserPlayedItems/{{movieId}}",
       "headers": { "X-Emby-Token": "{{ownerToken}}" },
       "status": 200,
-      "fields": [{ "path": "LastPlayedDate", "match": "^\d{4}-\d\d-\d\dT[0-9:.]+Z$" }]
+      "fields": [{ "path": "LastPlayedDate", "match": "^[0-9]{4}-[0-9][0-9]-[0-9][0-9]T[0-9:.]+Z$" }]
     }
   ],
   "rows": [

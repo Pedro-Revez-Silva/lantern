@@ -38,8 +38,8 @@
       "fields": [
         { "path": "Items.0.AccessToken", "match": "^[0-9a-f]{32}$" },
         { "path": "Items.0.DeviceId", "match": "^api-key-[0-9a-f]{32}$" },
-        { "path": "Items.0.DateCreated", "match": "^\d{4}-\d\d-\d\dT[0-9:.]+Z$" },
-        { "path": "Items.0.DateLastActivity", "match": "^\d{4}-\d\d-\d\dT[0-9:.]+Z$" }
+        { "path": "Items.0.DateCreated", "match": "^[0-9]{4}-[0-9][0-9]-[0-9][0-9]T[0-9:.]+Z$" },
+        { "path": "Items.0.DateLastActivity", "match": "^[0-9]{4}-[0-9][0-9]-[0-9][0-9]T[0-9:.]+Z$" }
       ]
     },
     {

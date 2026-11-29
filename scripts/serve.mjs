@@ -44,6 +44,7 @@ const countedRateFamilies = new Set([
   'login',
   'registration',
   'playback',
+  'jellyfin-playback',
   'playback-capabilities',
   'playback-ownership',
   'recording-viewer',

@@ -57,7 +57,7 @@ func claimRetiredJellyfinPlay(r *api.Request) (http.Handler, bool) {
 	if !nativeVODSessionID(jsunicode.ToLower(id)) {
 		return nil, false
 	}
-	if call.method == http.MethodGet && call.token() == "" {
+	if !jellyfinGUID.MatchString(call.token()) {
 		return jellyfinClaimResult(jellyfinResponse{}, api.Fail(401, api.MessageSignIn))
 	}
 	return jellyfinClaimResult(jellyfinResponse{}, api.Fail(404, jellyfinPlayGone))

@@ -118,6 +118,9 @@ func (c *jellyfinCall) playbackInput(body *jsjson.Object, identity jellyfinIdent
 		if value == "" {
 			continue
 		}
+		if _, ok := value.([]any); ok {
+			value = api.JSString(value)
+		}
 		number := api.Number(value)
 		if math.IsNaN(number) || math.IsInf(number, 0) {
 			return input, api.Fail(400, entry.name+" must be a number.")
@@ -302,7 +305,11 @@ func (h jellyfinRoutes) openJellyfinPlay(c *jellyfinCall, id string) (jellyfinRe
 		if err != nil {
 			return err
 		}
-		ref, err := c.aliases.resolve(identity.scope, id, "movie", "episode", "media-source", "media-version")
+		ref, err := c.aliases.resolve(identity.scope, id, "movie", "episode")
+		if err != nil || ref.kind != "" {
+			return err
+		}
+		ref, err = c.aliases.resolve(identity.scope, id, "media-source", "media-version")
 		if err == nil && ref.kind == "" {
 			return api.Fail(404, "Item not found.")
 		}
@@ -319,22 +326,21 @@ func (h jellyfinRoutes) openJellyfinPlay(c *jellyfinCall, id string) (jellyfinRe
 			return jellyfinResponse{}, err
 		}
 	}
-	var item jellyfinPlayItem
 	err = c.request.ReadOpen(func(s *api.Session) (err error) {
 		identity, err = c.current(s, identity)
 		if err != nil {
 			return err
 		}
-		if err := c.requireSelf(identity.scope, jellyfinString(jellyfinField(body, "userid"))); err != nil {
-			return err
+		value := jellyfinField(body, "userid")
+		if value != nil {
+			id, ok := value.(string)
+			if !ok {
+				return api.Fail(500, api.MessageInternal)
+			}
+			return c.requireSelf(identity.scope, id)
 		}
-		item, err = c.playbackItem(identity.scope, id)
-		return err
+		return nil
 	})
-	if errors.Is(err, api.ErrUnproven) {
-		c.request.HTTP.Body = io.NopCloser(bytes.NewReader(raw))
-		return jellyfinResponse{}, err
-	}
 	if err != nil {
 		return jellyfinResponse{}, err
 	}
@@ -342,6 +348,24 @@ func (h jellyfinRoutes) openJellyfinPlay(c *jellyfinCall, id string) (jellyfinRe
 		return jellyfinResponse{}, err
 	}
 	input, err := c.playbackInput(body, identity)
+	if err != nil {
+		return jellyfinResponse{}, err
+	}
+	var item jellyfinPlayItem
+	err = c.request.ReadOpen(func(s *api.Session) (err error) {
+		identity, err = c.current(s, identity)
+		if err != nil {
+			return err
+		}
+		item, err = c.playbackItem(identity.scope, id)
+		return err
+	})
+	if errors.Is(err, api.ErrUnproven) {
+		if raw != nil {
+			c.request.HTTP.Body = io.NopCloser(bytes.NewReader(raw))
+		}
+		c.request.MarkRateLimitCounted()
+	}
 	if err != nil {
 		return jellyfinResponse{}, err
 	}
