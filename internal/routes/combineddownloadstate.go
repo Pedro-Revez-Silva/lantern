@@ -20,7 +20,12 @@ const downloadExpiredGraceMS = 60000
 var combinedDownloadTables = []store.Table{
 	{Name: "combined_download_staging", Columns: []string{"id", "kind", "profile_id", "account_id", "confirmed_at", "expires_at", "set_id"}},
 	{Name: "combined_download_imports", Columns: []string{"id", "set_id", "preview_id", "review_digest", "job_id", "file_index", "actor_id", "actor_account_id"}},
-	{Name: "download_jobs", Columns: []string{"id", "state"}},
+	{Name: "download_jobs", Columns: []string{"id", "state", "scope", "policy", "info_hash", "release_title", "updated_at"}},
+	{Name: "download_files", Columns: []string{"job_id", "file_index", "file_id", "evidence", "verified_by"}},
+	{Name: "acquisition_policies", Columns: []string{"title_id", "audio_mode", "original_language", "min_height", "max_height", "note"}},
+	{Name: "acquisition_torrent_identities", Columns: []string{"job_id", "v1", "v2", "complete", "claims", "downloader_id", "confirmed", "provenance"}},
+	{Name: "acquisition_downloader_bindings", Columns: []string{"job_id", "backend", "endpoint", "origin"}},
+	{Name: "acquisition_audit", Columns: []string{"id", "job_id", "actor_id", "action", "details"}},
 }
 
 type combinedDownloadAdmin struct {

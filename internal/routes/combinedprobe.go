@@ -128,10 +128,11 @@ func (c *combinedRoutes) verifyCandidate(s *api.Scope, row media.Row) (combinedS
 }
 
 type combinedProbe struct {
-	kernel *api.Kernel
-	runner *mediaproc.Runner
-	claim  *api.Claim
-	file   func(context.Context) (*os.File, error)
+	kernel    *api.Kernel
+	runner    *mediaproc.Runner
+	claim     *api.Claim
+	file      func(context.Context) (*os.File, error)
+	maxOutput int
 }
 
 func (c *combinedRoutes) candidateProbe(r *api.Request, original combinedSource, claim *api.Claim) combinedProbe {
@@ -195,8 +196,12 @@ func (p combinedProbe) run(ctx context.Context, timeout time.Duration, maxLines 
 	argv := append(mediaproc.Args("-v", "error"), mediaproc.LocalProtocol(), mediaproc.LocalFormat())
 	argv = append(argv, mediaproc.Args(args...)...)
 	argv = append(argv, mediaproc.InputAt(0))
+	maxOutput := p.maxOutput
+	if maxOutput == 0 {
+		maxOutput = 2_000_000
+	}
 	job := mediaproc.Job{Program: mediaproc.FFprobe, Args: argv, Inputs: []mediaproc.Input{mediaproc.Source(file)},
-		Timeout: timeout, MaxOutput: 2_000_000}
+		Timeout: timeout, MaxOutput: maxOutput}
 	if consume == nil {
 		raw, err := p.runner.Run(ctx, slot, job)
 		return raw, combinedProcessError(err)

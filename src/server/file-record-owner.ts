@@ -133,6 +133,7 @@ function consolidatedReferenceFence(store: Store) {
 const deferred = [
   'acquisition',
   'downloads',
+  'manage/acquisition-upgrades',
   'manage/arr',
   'manage/combined-downloads',
   'manage/combined-episodes',

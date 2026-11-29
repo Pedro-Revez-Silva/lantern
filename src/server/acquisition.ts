@@ -750,6 +750,7 @@ async function reconcile(store: Store, job: Row) {
 }
 export async function refreshDownloads(store: Store, profile: Profile, titleIds: string[]) {
   if (
+    store.options.fileRecordOwner === 'lanternd' ||
     (profile.accountId === 'demo-household' && !store.options.allowDemoAcquisition) ||
     acquisitionConfiguration(store).length
   )

@@ -4,6 +4,7 @@ import { promisify } from 'node:util'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { refreshDownloads } from '../src/server/acquisition.ts'
 import { ensureSegmentSchema } from '../src/server/episode-segments.ts'
 import { ensureFileBindingSchema } from '../src/server/file-bindings.ts'
 import { fileRecordOwner, protectFileRecords } from '../src/server/file-record-owner.ts'
@@ -104,6 +105,8 @@ test('cutover leaves scheduled scan leases for Go and refuses the Node scan', as
   for (const [route, method] of [
     ['library/scan', 'POST'],
     ['manage/file-bindings/targets', 'GET'],
+    ['manage/acquisition-upgrades', 'GET'],
+    ['manage/combined-downloads/reviews/' + 'a'.repeat(32), 'GET'],
     ['manage/title-consolidations/preview', 'POST'],
     ['manage/combined-episodes/libraries', 'GET'],
     ['manage/episode-parts/inspect', 'POST'],
@@ -165,4 +168,26 @@ test('Node matches the same library title and correction target under a Turkish 
     { env: { ...process.env, LANG: 'tr_TR.UTF-8', LC_ALL: 'tr_TR.UTF-8' } },
   )
   assert.deepEqual(JSON.parse(stdout), ['existing', ['existing']])
+})
+
+test('Node catalogue refresh leaves download proof and job rows for the file record owner', async (t) => {
+  const f = await tvFixture(t)
+  f.store.options.fileRecordOwner = 'lanternd'
+  f.store.options.prowlarrUrl = 'http://127.0.0.1:1'
+  f.store.options.prowlarrKey = 'fixture'
+  f.store.options.qbittorrentUrl = 'http://127.0.0.1:1'
+  f.store.options.qbittorrentUsername = 'fixture'
+  f.store.options.qbittorrentPassword = 'fixture'
+  f.store.options.downloadRoot = f.root
+  f.store.run("INSERT INTO titles (id,name,kind) VALUES ('series','Series','series')")
+  f.store.run(
+    `INSERT INTO download_jobs(id,title_id,info_hash,release_title,indexer_id,indexer_name,policy,state,selected_by)
+      VALUES ('job','series',?,'Release',1,'Fixture','{}','validating',?)`,
+    'a'.repeat(40),
+    f.owner.id,
+  )
+  const query = "SELECT * FROM download_jobs WHERE id='job'"
+  const before = f.store.one(query)
+  await refreshDownloads(f.store, f.owner, ['series'])
+  assert.deepEqual(f.store.one(query), before)
 })

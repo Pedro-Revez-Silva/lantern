@@ -22,7 +22,7 @@
     {
       "name": "refuse missing payload index",
       "method": "GET",
-      "path": "/api/manage/combined-downloads/jobs/job-review/candidates/1",
+      "path": "/api/manage/combined-downloads/jobs/job-review/candidates/9",
       "status": 404,
       "headers": {
         "Cookie": "lantern_device={{owner}}",

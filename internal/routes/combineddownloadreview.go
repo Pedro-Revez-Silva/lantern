@@ -152,6 +152,7 @@ func (d combinedDownloadAdmin) probe(r *api.Request, proof downloadProof, claim 
 }
 
 func downloadInspectProbe(ctx context.Context, probe combinedProbe) (any, error) {
+	probe.maxOutput = 1_000_000
 	raw, err := probe.run(ctx, 15*time.Second, 0, nil, "-show_streams", "-show_format", "-of", "json")
 	if err != nil {
 		var failure *api.Error
@@ -163,14 +164,13 @@ func downloadInspectProbe(ctx context.Context, probe combinedProbe) (any, error)
 				return nil, api.Fail(503, "FFprobe is required for media import.")
 			case "Inspecting this file took too long. Lantern refuses rather than guessing its timeline.":
 				return nil, api.Fail(409, "Media inspection timed out.")
+			case "This file’s metadata is too large to inspect.":
+				return nil, api.Fail(409, "Media inspection exceeded its response limit.")
 			case "Inspection was cancelled.":
 				return nil, api.Fail(499, "Media inspection was cancelled.")
 			}
 		}
 		return nil, err
-	}
-	if len(raw) > 1000000 {
-		return nil, api.Fail(409, "Media inspection exceeded its response limit.")
 	}
 	value, err := jsjson.Parse(jsstring.Decode([]byte(raw)))
 	if err != nil {
