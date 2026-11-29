@@ -91,9 +91,6 @@ func (h requestItems) inspectSubmit(r *api.Request) (bool, error) {
 		if err := validateRequestSeasons(s, id, seasons); err != nil {
 			return err
 		}
-		if err := checkRequestArr(s, id); err != nil {
-			return err
-		}
 		if _, err := h.list(s, true, nil); err != nil {
 			return err
 		}
@@ -101,7 +98,11 @@ func (h requestItems) inspectSubmit(r *api.Request) (bool, error) {
 		if err != nil {
 			return err
 		}
-		_, err = model.TitleByID(id)
+		title, err := model.TitleByID(id)
+		if err != nil {
+			return err
+		}
+		_, err = requestDownloadStage(s, id, title.Kind, seasonJSONValues(seasons))
 		return err
 	})
 	return requestHandback(err)
@@ -125,7 +126,7 @@ func (h requestItems) submit(r *api.Request) (api.Response, error) {
 		if err := validateRequestSeasons(&w.Scope, id, seasons); err != nil {
 			return err
 		}
-		if err := checkRequestArr(&w.Scope, id); err != nil {
+		if err := prewriteRequestStage(w, id, seasonJSONValues(seasons)); err != nil {
 			return err
 		}
 		return writeRequestInterest(w, id, string(scope))
@@ -134,6 +135,26 @@ func (h requestItems) submit(r *api.Request) (api.Response, error) {
 		return api.Response{}, err
 	}
 	return h.replyDetails(r, id, http.StatusCreated)
+}
+
+func seasonJSONValues(seasons []int) []any {
+	if seasons == nil {
+		return nil
+	}
+	values := make([]any, len(seasons))
+	for index, season := range seasons {
+		values[index] = float64(season)
+	}
+	return values
+}
+
+func prewriteRequestStage(w *api.Writing, id string, seasons []any) error {
+	var kind store.Value
+	if err := w.QueryRow("SELECT kind FROM titles WHERE id=?", id).Scan(&kind); err != nil {
+		return err
+	}
+	_, err := requestDownloadStage(&w.Scope, id, kind.JS(), seasons)
+	return err
 }
 
 func writeRequestInterest(w *api.Writing, id, scope string) error {
@@ -216,15 +237,20 @@ func (h requestItems) withdraw(r *api.Request) (api.Response, error) {
 		if _, err := w.TitleRow(id); err != nil {
 			return err
 		}
-		if err := checkRequestArr(&w.Scope, id); err != nil {
-			return err
-		}
-		var withdrawn store.Value
-		err := w.QueryRow("SELECT withdrawn FROM interests WHERE title_id=? AND profile_id=?", id, w.Profile.ID).Scan(&withdrawn)
+		var withdrawn, storedScope store.Value
+		err := w.QueryRow(`SELECT i.withdrawn,d.seasons FROM interests i LEFT JOIN request_decisions d ON d.interest_id=i.id
+            WHERE i.title_id=? AND i.profile_id=?`, id, w.Profile.ID).Scan(&withdrawn, &storedScope)
 		if errors.Is(err, sql.ErrNoRows) {
 			return api.Fail(404, messageInterestMissing)
 		}
 		if err != nil || withdrawn.Truthy() {
+			return err
+		}
+		seasons, err := requestScope(storedScope.JS())
+		if err != nil {
+			return err
+		}
+		if err := prewriteRequestStage(w, id, seasons); err != nil {
 			return err
 		}
 		if _, err := w.Exec("UPDATE interests SET withdrawn=1 WHERE title_id=? AND profile_id=?", id, w.Profile.ID); err != nil {

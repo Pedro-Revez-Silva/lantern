@@ -53,3 +53,17 @@ func TestRequestSubmissionAndWithdrawalArePersonalAndDurable(t *testing.T) {
 		t.Fatalf("events %q, acquisition %q", events, acquisitions)
 	}
 }
+
+func TestRequestSubmissionHandsBackAnUnprovenNewRequestBeforeChangingRows(t *testing.T) {
+	f := newFixture(t)
+	seedTVGuide(t, f,
+		"INSERT INTO titles (id,name,kind,age_rating) VALUES ('film','Film','movie',10)",
+		"INSERT INTO download_jobs (id,title_id,info_hash,release_title,indexer_id,indexer_name,policy,scope,state,selected_by) VALUES ('job','film','hash','Release',1,'Fixture','{}','{}','queued','owner')",
+	)
+	status, body := f.send(http.MethodPost, "/api/requests/film", ownerToken, "{}")
+	expect(t, status, body, http.StatusTeapot, "")
+	var rows int
+	if err := f.raw.QueryRow("SELECT (SELECT COUNT(*) FROM interests)+(SELECT COUNT(*) FROM acquisitions)+(SELECT COUNT(*) FROM request_events)").Scan(&rows); err != nil || rows != 0 {
+		t.Fatalf("request rows %d, %v", rows, err)
+	}
+}

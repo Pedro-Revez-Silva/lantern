@@ -55,16 +55,11 @@ func requestItemView(s *api.Scope, resolver *media.Resolver, interest media.Row,
 	if note := interest["review_note"].JS(); note != nil {
 		out.Review.Note = note
 	}
-	job, err := currentRequestDownload(s, title, seasons)
+	job, err := requestDownloadStage(s, title.ID, title.Kind, seasons)
 	if err != nil {
 		return requestItem{}, err
 	}
 	state := job["state"].JS()
-	if job == nil || state == "failed" || state == "imported" {
-		if err := checkRequestArr(s, title.ID); err != nil {
-			return requestItem{}, err
-		}
-	}
 	var stage any
 	var preview media.Row
 	if job == nil {
@@ -149,8 +144,22 @@ func requestItemView(s *api.Scope, resolver *media.Resolver, interest media.Row,
 	return out, err
 }
 
-func currentRequestDownload(s *api.Scope, title *catalogue.Title, seasons []any) (media.Row, error) {
-	jobs, err := scanAll(s, "SELECT * FROM download_jobs WHERE title_id=? ORDER BY updated_at DESC,rowid DESC", title.ID)
+func requestDownloadStage(s *api.Scope, id, kind any, seasons []any) (media.Row, error) {
+	job, err := currentRequestDownload(s, id, kind, seasons)
+	if err != nil {
+		return nil, err
+	}
+	state := job["state"].JS()
+	if job == nil || state == "failed" || state == "imported" {
+		if err := checkRequestArr(s, id); err != nil {
+			return nil, err
+		}
+	}
+	return job, nil
+}
+
+func currentRequestDownload(s *api.Scope, id, kind any, seasons []any) (media.Row, error) {
+	jobs, err := scanAll(s, "SELECT * FROM download_jobs WHERE title_id=? ORDER BY updated_at DESC,rowid DESC", id)
 	if err != nil {
 		return nil, err
 	}
@@ -160,7 +169,7 @@ func currentRequestDownload(s *api.Scope, title *catalogue.Title, seasons []any)
 		if err != nil {
 			return nil, err
 		}
-		if title.Kind != "movie" && seasons != nil && scope != nil && !slices.ContainsFunc(scope, func(value any) bool {
+		if kind != "movie" && seasons != nil && scope != nil && !slices.ContainsFunc(scope, func(value any) bool {
 			return slices.ContainsFunc(seasons, func(season any) bool { return season == value })
 		}) {
 			continue

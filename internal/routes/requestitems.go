@@ -10,6 +10,7 @@ import (
 	"lantern/internal/api"
 	"lantern/internal/catalogue"
 	"lantern/internal/jsjson"
+	"lantern/internal/jsstring"
 	"lantern/internal/media"
 	"lantern/internal/nodeenv"
 	"lantern/internal/nodepath"
@@ -355,7 +356,7 @@ func (h requestItems) managed(s *api.Scope) ([]managedRequest, error) {
 		}
 	}
 	slices.SortStableFunc(out, func(a, b managedRequest) int {
-		return strings.Compare(api.JSString(b.RequestedAt), api.JSString(a.RequestedAt))
+		return slices.Compare(jsstring.Units(api.JSString(b.RequestedAt)), jsstring.Units(api.JSString(a.RequestedAt)))
 	})
 	return out, nil
 }
