@@ -168,16 +168,14 @@ type tvGuideState struct {
 	status string
 	mode   any
 	id     any
+	name   any
+	review bool
 }
 
 func (e recordingEnv) tvGuideState(q recordingQueries, channel media.Row, binding string) (tvGuideState, error) {
 	state := tvGuideState{mode: "auto"}
 	if channel["sample"].Truthy() {
 		state.status = "demo"
-		return state, nil
-	}
-	if e.tv.Guide == "" {
-		state.status = "disabled"
 		return state, nil
 	}
 	mappingKey := e.guideKey
@@ -188,6 +186,7 @@ func (e recordingEnv) tvGuideState(q recordingQueries, channel media.Row, bindin
 	if err != nil {
 		return state, err
 	}
+	state.review = mapping == nil && binding != ""
 	if mapping != nil && !mapping["mode"].IsNull() {
 		state.mode = mapping["mode"].JS()
 	}
@@ -201,6 +200,10 @@ func (e recordingEnv) tvGuideState(q recordingQueries, channel media.Row, bindin
 		if mapping != nil || binding == "" {
 			state.id = channel["guide_id"].JS()
 		}
+	}
+	if e.tv.Guide == "" {
+		state.status = "disabled"
+		return state, nil
 	}
 	source, err := firstRow(q, "SELECT value FROM settings WHERE key='tv_guide_source'")
 	if err != nil {
@@ -216,6 +219,7 @@ func (e recordingEnv) tvGuideState(q recordingQueries, channel media.Row, bindin
 			return state, err
 		}
 		if guide != nil {
+			state.name = guide["name"].JS()
 			state.status = "matched"
 			return state, nil
 		}

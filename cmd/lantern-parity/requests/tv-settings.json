@@ -1,0 +1,442 @@
+{
+  "headers": [
+    {
+      "name": "Content-Type"
+    },
+    {
+      "name": "Content-Length"
+    },
+    {
+      "name": "Cache-Control"
+    },
+    {
+      "name": "X-Content-Type-Options"
+    }
+  ],
+  "requests": [
+    {
+      "name": "settings: admin guide settings show source evidence and tuner limits",
+      "path": "/api/tv/manage?q=FAMILY&guideq=family&ratingq=AGE&limit=1",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      }
+    },
+    {
+      "name": "settings: member cannot access settings",
+      "path": "/api/tv/manage",
+      "status": 403,
+      "headers": {
+        "Cookie": "lantern_device={{child}}"
+      }
+    },
+    {
+      "name": "settings: reject stale channel classification",
+      "path": "/api/tv/channel/{{family}}",
+      "status": 409,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "method": "PATCH",
+      "json": {
+        "ageRating": 6,
+        "classificationRevision": "00000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "settings: reject unknown mapping fields",
+      "path": "/api/tv/manage/mapping",
+      "status": 400,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "method": "POST",
+      "json": {
+        "channelId": "{{family}}",
+        "mode": "manual",
+        "guideId": "guide-family",
+        "sourceRevision": "{{revision}}",
+        "reason": "  fixture mapping  ",
+        "extra": true
+      }
+    },
+    {
+      "name": "settings: reject stale guide revision",
+      "path": "/api/tv/manage/mapping",
+      "status": 409,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "method": "POST",
+      "json": {
+        "channelId": "{{family}}",
+        "mode": "manual",
+        "guideId": "guide-family",
+        "sourceRevision": "00000000000000000000000000000000",
+        "reason": "  fixture mapping  "
+      }
+    },
+    {
+      "name": "settings: reject absent guide source id",
+      "path": "/api/tv/manage/mapping",
+      "status": 409,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "method": "POST",
+      "json": {
+        "channelId": "{{family}}",
+        "mode": "manual",
+        "guideId": "absent",
+        "sourceRevision": "{{revision}}",
+        "reason": "  fixture mapping  "
+      }
+    },
+    {
+      "name": "settings: legacy channel classification",
+      "path": "/api/tv/channel/{{family}}",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "method": "PATCH",
+      "json": {
+        "ageRating": 6
+      }
+    },
+    {
+      "name": "settings: reviewed channel classification",
+      "path": "/api/tv/channel/{{family}}",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "method": "PATCH",
+      "json": {
+        "ageRating": 6,
+        "classificationRevision": "{{classification}}"
+      }
+    },
+    {
+      "name": "settings: member adds visible channel to favourites",
+      "path": "/api/tv/favorite/{{family}}",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{child}}",
+        "X-Lantern-Request": "1"
+      },
+      "method": "POST",
+      "json": {
+        "favorite": true
+      }
+    },
+    {
+      "name": "settings: only the member favourite is listed",
+      "path": "/api/tv?favorite=true",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{child}}"
+      },
+      "fields": [
+        {
+          "path": "updatedAt",
+          "match": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$"
+        },
+        {
+          "path": "channels.*.serverTime",
+          "match": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$"
+        }
+      ]
+    },
+    {
+      "name": "settings: save manual guide mapping",
+      "path": "/api/tv/manage/mapping/ignored/",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "method": "POST",
+      "json": {
+        "channelId": "{{family}}",
+        "mode": "manual",
+        "guideId": "guide-family",
+        "sourceRevision": "{{revision}}",
+        "reason": "  fixture mapping  "
+      }
+    },
+    {
+      "name": "settings: save custom guide rating",
+      "path": "/api/tv/manage/rating",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "method": "POST",
+      "json": {
+        "system": " age ",
+        "value": " 6+ ",
+        "age": 10,
+        "reason": "  fixture rating  ",
+        "sourceRevision": "{{revision}}"
+      }
+    },
+    {
+      "name": "settings: management includes new mapping and audit events",
+      "path": "/api/tv/manage",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "fields": [
+        {
+          "path": "events.*.id",
+          "match": "^[a-f0-9]{32}$"
+        },
+        {
+          "path": "events.*.at",
+          "match": "^[0-9]{13}$"
+        }
+      ]
+    },
+    {
+      "name": "settings: channel shows custom guide rating",
+      "path": "/api/tv/channel/{{family}}",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{child}}"
+      },
+      "fields": [
+        {
+          "path": "serverTime",
+          "match": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$"
+        }
+      ]
+    },
+    {
+      "name": "settings: disable the guide mapping",
+      "path": "/api/tv/manage/mapping",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "method": "POST",
+      "json": {
+        "channelId": "{{family}}",
+        "mode": "none",
+        "guideId": "guide-family",
+        "sourceRevision": "{{revision}}",
+        "reason": "  fixture mapping  "
+      }
+    },
+    {
+      "name": "settings: remove the custom rating",
+      "path": "/api/tv/manage/rating",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "method": "POST",
+      "json": {
+        "system": " age ",
+        "value": " 6+ ",
+        "age": null,
+        "reason": "  fixture rating  ",
+        "sourceRevision": "{{revision}}"
+      }
+    },
+    {
+      "name": "settings: remove the member favourite",
+      "path": "/api/tv/favorite/{{family}}",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{child}}",
+        "X-Lantern-Request": "1"
+      },
+      "method": "POST",
+      "json": {
+        "favorite": false
+      }
+    },
+    {
+      "name": "settings: management includes disabled guide and all audit events",
+      "path": "/api/tv/manage",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "fields": [
+        {
+          "path": "events.*.id",
+          "match": "^[a-f0-9]{32}$"
+        },
+        {
+          "path": "events.*.at",
+          "match": "^[0-9]{13}$"
+        }
+      ]
+    }
+  ],
+  "rows": [
+    {
+      "table": "tv_channels",
+      "orderBy": [
+        "id"
+      ],
+      "ignore": []
+    },
+    {
+      "table": "tv_guide_channels",
+      "orderBy": [
+        "id"
+      ],
+      "ignore": []
+    },
+    {
+      "table": "tv_guide_programmes",
+      "orderBy": [
+        "id"
+      ],
+      "ignore": []
+    },
+    {
+      "table": "tv_guide_declared_ends",
+      "orderBy": [
+        "programme_id"
+      ],
+      "ignore": []
+    },
+    {
+      "table": "tv_guide_episode_evidence",
+      "orderBy": [
+        "programme_id"
+      ],
+      "ignore": []
+    },
+    {
+      "table": "tv_guide_ratings",
+      "orderBy": [
+        "system",
+        "value"
+      ],
+      "ignore": []
+    },
+    {
+      "table": "tv_programmes",
+      "orderBy": [
+        "id"
+      ],
+      "ignore": []
+    },
+    {
+      "table": "tv_programme_declared_ends",
+      "orderBy": [
+        "programme_id"
+      ],
+      "ignore": []
+    },
+    {
+      "table": "tv_programme_episode_evidence",
+      "orderBy": [
+        "programme_id"
+      ],
+      "ignore": []
+    },
+    {
+      "table": "tv_programme_ratings",
+      "orderBy": [
+        "programme_id"
+      ],
+      "ignore": []
+    },
+    {
+      "table": "dvr_recordings",
+      "orderBy": [
+        "id"
+      ],
+      "ignore": [
+        "updated_at"
+      ]
+    },
+    {
+      "table": "dvr_events",
+      "orderBy": [
+        "recording_id",
+        "kind",
+        "message"
+      ],
+      "ignore": [
+        "id",
+        "at"
+      ]
+    },
+    {
+      "table": "tv_channel_mapping",
+      "orderBy": [
+        "channel_id"
+      ],
+      "ignore": []
+    },
+    {
+      "table": "tv_rating_rules",
+      "orderBy": [
+        "source_key",
+        "system",
+        "value"
+      ],
+      "ignore": []
+    },
+    {
+      "table": "tv_favorites",
+      "orderBy": [
+        "profile_id",
+        "channel_id"
+      ],
+      "ignore": []
+    },
+    {
+      "table": "settings",
+      "orderBy": [
+        "key"
+      ],
+      "ignore": [
+        "value"
+      ]
+    },
+    {
+      "table": "account_sessions",
+      "orderBy": [
+        "id"
+      ],
+      "ignore": [
+        "last_seen_at"
+      ]
+    },
+    {
+      "table": "devices",
+      "orderBy": [
+        "token"
+      ]
+    },
+    {
+      "table": "tv_guide_events",
+      "orderBy": [
+        "kind",
+        "detail"
+      ],
+      "ignore": [
+        "id",
+        "at"
+      ]
+    }
+  ]
+}

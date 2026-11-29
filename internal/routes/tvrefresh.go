@@ -31,6 +31,7 @@ var tvRefreshTables = append(append([]store.Table{}, tvGuideTables...),
 	store.Table{Name: "tv_guide_episode_evidence", Columns: []string{"programme_id", "newness", "evidence"}},
 	store.Table{Name: "tv_guide_ratings", Columns: []string{"system", "value", "programmes"}},
 	store.Table{Name: "tv_programme_declared_ends", Columns: []string{"programme_id", "declared_end"}},
+	store.Table{Name: "tv_guide_events", Columns: []string{"id", "actor_id", "channel_id", "kind", "detail", "at"}},
 	store.Table{Name: "dvr_recordings", Columns: []string{"id", "channel_id", "age_rating", "state", "starts_at", "ends_at", "updated_at"}},
 	store.Table{Name: "dvr_tracks", Columns: []string{"id", "recording_id"}},
 	store.Table{Name: "dvr_fragments", Columns: []string{"track_id", "starts_at", "duration"}},
@@ -101,6 +102,11 @@ func newTVRefreshRoutes(env nodeenv.Options) []api.Route {
 		{Group: TVRefreshGroup, Method: http.MethodPost, Path: "tv/refresh", Tables: tvRefreshTables, NotReady: "native TV and DVR cutover pending", Withheld: withheld, Handle: g.guide},
 		{Group: TVRefreshGroup, Method: http.MethodGet, Path: "tv", Tables: tvRefreshTables, NotReady: "native TV and DVR cutover pending", Withheld: withheld, Handle: g.guide},
 		{Group: TVRefreshGroup, Method: http.MethodGet, Path: "tv/channel/:channel/*", Tables: tvRefreshTables, NotReady: "native TV and DVR cutover pending", Withheld: withheld, Handle: g.guide},
+		{Group: TVRefreshGroup, Method: http.MethodGet, Path: "tv/manage", Tables: tvRefreshTables, Handle: g.manage},
+		{Group: TVRefreshGroup, Method: http.MethodPost, Path: "tv/manage/mapping/*", Tables: tvRefreshTables, Handle: g.mapping},
+		{Group: TVRefreshGroup, Method: http.MethodPost, Path: "tv/manage/rating/*", Tables: tvRefreshTables, Handle: g.rating},
+		{Group: TVRefreshGroup, Method: http.MethodPatch, Path: "tv/channel/:channel/*", Tables: tvRefreshTables, Handle: g.classifyChannel},
+		{Group: TVRefreshGroup, Method: http.MethodPost, Path: "tv/favorite/:channel/*", Tables: tvRefreshTables, Handle: g.favorite},
 	}
 }
 
@@ -383,13 +389,18 @@ func ensureTVSourceSalt(w *api.Writing) error {
 	return tvSetting(w, "tv_programme_source_salt", randomHex(32))
 }
 
-func (g *tvRefresh) classificationRevision(id, address string, salt []byte) string {
-	var sourceRevision any
-	if address != "" {
-		mac := hmac.New(sha256.New, salt)
-		mac.Write([]byte("lantern-programme-source-v1\x00" + id + "\x00" + address))
-		sourceRevision = hex.EncodeToString(mac.Sum(nil))[:32]
+func tvProgrammeSourceRevision(id, address string, salt []byte) *string {
+	if address == "" {
+		return nil
 	}
+	mac := hmac.New(sha256.New, salt)
+	mac.Write([]byte("lantern-programme-source-v1\x00" + id + "\x00" + address))
+	revision := hex.EncodeToString(mac.Sum(nil))[:32]
+	return &revision
+}
+
+func (g *tvRefresh) classificationRevision(id, address string, salt []byte) string {
+	sourceRevision := tvProgrammeSourceRevision(id, address, salt)
 	key := g.keys.playlistKey
 	if binding := g.selection.binding(id); binding != "" {
 		key = digestText(key + binding)

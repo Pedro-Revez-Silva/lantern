@@ -61,10 +61,14 @@ func (g *tvRefresh) saveGuide(w *api.Writing, guide *tvsource.Guide) error {
 		}
 	}
 	labels := make(map[tvsource.Rating]int)
+	var labelOrder []tvsource.Rating
 	for _, p := range guide.Programmes {
 		seen := make(map[tvsource.Rating]bool)
 		for _, r := range p.Ratings {
 			if !seen[r] {
+				if labels[r] == 0 {
+					labelOrder = append(labelOrder, r)
+				}
 				labels[r]++
 				seen[r] = true
 			}
@@ -97,8 +101,8 @@ func (g *tvRefresh) saveGuide(w *api.Writing, guide *tvsource.Guide) error {
 			}
 		}
 	}
-	for r, count := range labels {
-		if _, err := w.Exec("INSERT INTO tv_guide_ratings VALUES (?,?,?)", jsstring.WellFormed(r.System), jsstring.WellFormed(r.Value), count); err != nil {
+	for _, r := range labelOrder {
+		if _, err := w.Exec("INSERT INTO tv_guide_ratings VALUES (?,?,?)", jsstring.WellFormed(r.System), jsstring.WellFormed(r.Value), labels[r]); err != nil {
 			return err
 		}
 	}
@@ -167,7 +171,17 @@ func (g *tvRefresh) rebuildGuide(w *api.Writing) error {
 }
 
 func (g *tvRefresh) refreshClassifications(w *api.Writing) error {
-	recordings, err := scanRows(w, "SELECT * FROM dvr_recordings WHERE age_rating IS NOT NULL ORDER BY rowid")
+	return g.refreshClassificationsFor(w, nil)
+}
+
+func (g *tvRefresh) refreshClassificationsFor(w *api.Writing, channel *string) error {
+	query := "SELECT * FROM dvr_recordings WHERE age_rating IS NOT NULL"
+	var args []any
+	if channel != nil {
+		query += " AND channel_id=?"
+		args = append(args, *channel)
+	}
+	recordings, err := scanRows(w, query+" ORDER BY rowid", args...)
 	if err != nil {
 		return err
 	}
