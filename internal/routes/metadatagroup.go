@@ -52,10 +52,11 @@ func NewMetadataService(lookup func(string) (string, bool), options media.Option
 	token, _ := lookup("LANTERN_TMDB_TOKEN")
 	language, _ := lookup("LANTERN_METADATA_LANGUAGE")
 	country, _ := lookup("LANTERN_METADATA_COUNTRY")
+	client := metadataHTTPClient(lookup)
 	h := MetadataService{
-		tmdb:         newTMDBClient(metadataHTTPClient(lookup), token, language, country),
+		tmdb:         newTMDBClient(client, token, language, country),
 		presentation: &presentationGate{}, media: options,
-		sources: newMetadataSources(lookup),
+		sources: newMetadataSources(lookup, client),
 	}
 	return h
 }

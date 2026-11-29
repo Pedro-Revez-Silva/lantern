@@ -93,15 +93,23 @@ func (m jellyfinMetadataMapping) mapPath(source string) string {
 
 func jellyfinMetadataBase(raw string) (*url.URL, error) {
 	base, err := url.Parse(raw)
-	if err != nil || base.Host == "" {
+	if err != nil {
 		return nil, api.Fail(503, "The Jellyfin import URL is not a valid address.")
 	}
 	base.Scheme = strings.ToLower(base.Scheme)
 	if base.Scheme != "http" && base.Scheme != "https" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
 		return nil, api.Fail(503, "The Jellyfin import URL must be a plain http(s) address without credentials.")
 	}
+	if base.Hostname() == "" || strings.ContainsAny(base.Hostname(), "%") {
+		return nil, api.Fail(503, "The Jellyfin import URL is not a valid address.")
+	}
 	base.Host = strings.ToLower(base.Host)
 	port := base.Port()
+	if port != "" {
+		if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+			return nil, api.Fail(503, "The Jellyfin import URL is not a valid address.")
+		}
+	}
 	if base.Scheme == "http" && port == "80" || base.Scheme == "https" && port == "443" {
 		base.Host = strings.TrimSuffix(base.Host, ":"+port)
 	}

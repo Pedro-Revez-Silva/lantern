@@ -8,8 +8,10 @@ import {
   nativeMetadataPath,
   ownNodeMetadata,
 } from '../src/server/metadata-owner.ts'
+import { attachAccount, selectProfile } from '../src/server/domain.ts'
+import { handleRequest } from '../src/server/http.ts'
 import { provider } from '../src/server/metadata.ts'
-import { Store } from '../src/server/store.ts'
+import { digest, id, Store } from '../src/server/store.ts'
 
 test('the explicit metadata group transfers only the metadata routes', () => {
   assert.equal(metadataOwnedByGo(undefined), false)
@@ -59,3 +61,58 @@ test(
     }
   },
 )
+
+test('cutover blocks metadata writes and rechecks a remaining catalogue writer', async () => {
+  const store = new Store(':memory:', { nativeMetadata: true, demo: false })
+  try {
+    const token = id() + id()
+    const device = digest(token)
+    store.run(
+      "INSERT INTO accounts(id,username,name,password,is_admin) VALUES('home','owner','Home','',1)",
+    )
+    store.run(
+      "INSERT INTO profiles(id,account_id,name,avatar,is_manager) VALUES('owner','home','Owner','amber',1),('member','home','Member','amber',0)",
+    )
+    store.run('INSERT INTO devices(token,expires_at) VALUES(?,?)', device, Date.now() + 100000)
+    attachAccount(store, device, 'home')
+    await selectProfile(store, device, 'owner')
+    store.run("INSERT INTO titles(id,name,age_rating) VALUES('test-film','Test film',4)")
+    const headers = {
+      Cookie: `lantern_device=${token}`,
+      'X-Lantern-Request': '1',
+      'Content-Type': 'application/json',
+    }
+    const denied = await handleRequest(
+      store,
+      new Request('http://localhost/api/metadata/import', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ kind: 'movie', providerId: 123 }),
+      }),
+    )
+    assert.equal(denied.status, 503)
+    assert.equal(store.one('SELECT COUNT(*) n FROM title_metadata')!.n, 0)
+    const body = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        await selectProfile(store, device, 'member')
+        controller.enqueue(new TextEncoder().encode('{"ageRating":18}'))
+        controller.close()
+      },
+    })
+    const init: RequestInit & { duplex: 'half' } = {
+      method: 'PATCH',
+      headers,
+      body,
+      duplex: 'half',
+    }
+    const response = await handleRequest(
+      store,
+      new Request('http://localhost/api/titles/test-film', init),
+    )
+    assert.equal(response.status, 409)
+    assert.equal(store.one("SELECT age_rating FROM titles WHERE id='test-film'")!.age_rating, 4)
+    assert.equal(store.one('SELECT COUNT(*) n FROM title_overrides')!.n, 0)
+  } finally {
+    store.close()
+  }
+})

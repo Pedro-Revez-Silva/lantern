@@ -1,6 +1,8 @@
 package routes
 
 import (
+	"bufio"
+	"compress/flate"
 	"compress/gzip"
 	"compress/zlib"
 	"context"
@@ -199,7 +201,16 @@ func readMetadataBody(response *http.Response, limit int64) ([]byte, error) {
 		case "gzip", "x-gzip":
 			decoded, err = gzip.NewReader(reader)
 		case "deflate":
-			decoded, err = zlib.NewReader(reader)
+			buffered := bufio.NewReader(reader)
+			prefix, readErr := buffered.Peek(1)
+			if readErr != nil {
+				return nil, readErr
+			}
+			if prefix[0]&0x0f == 8 {
+				decoded, err = zlib.NewReader(buffered)
+			} else {
+				decoded = flate.NewReader(buffered)
+			}
 		}
 		if err != nil {
 			return nil, err

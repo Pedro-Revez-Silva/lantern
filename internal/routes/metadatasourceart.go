@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"lantern/internal/api"
@@ -195,6 +196,7 @@ func (h MetadataService) metadataSourceReviewArt(r *api.Request, reviewID, ref, 
 	return api.Response{
 		Status: 200, ContentType: image.mime, CacheControl: "private, no-store",
 		Stream: func(w http.ResponseWriter, status int) {
+			w.Header().Set("Content-Length", strconv.Itoa(len(image.data)))
 			w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 			w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 			w.WriteHeader(status)

@@ -32,7 +32,7 @@ type metadataSources struct {
 	tmdbCheck, jellyfinCheck *metadataSourceCheck
 }
 
-func newMetadataSources(lookup func(string) (string, bool)) *metadataSources {
+func newMetadataSources(lookup func(string) (string, bool), client *http.Client) *metadataSources {
 	text := func(name string) string {
 		v, _ := lookup(name)
 		return jsstring.Trim(v)
@@ -42,7 +42,7 @@ func newMetadataSources(lookup func(string) (string, bool)) *metadataSources {
 		key:      text("LANTERN_JELLYFIN_IMPORT_API_KEY"),
 		user:     text("LANTERN_JELLYFIN_IMPORT_USER"),
 		mappings: text("LANTERN_JELLYFIN_IMPORT_LIBRARIES"),
-		client:   metadataHTTPClient(lookup),
+		client:   client,
 	}}
 }
 

@@ -229,3 +229,69 @@ func TestMetadataAttachmentConfirmationAndReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestMetadataJobRechecksLeaseAfterProviderWait(t *testing.T) {
+	var f *fixture
+	client := metadataFake(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/3/tv/44/season/2" {
+			t.Errorf("unexpected provider path %s", r.URL.Path)
+		}
+		if _, err := f.raw.Exec("UPDATE background_jobs SET owner='new-worker' WHERE id='acquire-1'"); err != nil {
+			t.Error(err)
+			w.WriteHeader(500)
+			return
+		}
+		fmt.Fprint(w, `{"season_number":2,"episodes":[{"episode_number":1,"name":"The refused write"}]}`)
+	})
+	var h MetadataService
+	f, h, _ = newMetadataFixture(t, client)
+	storetest.Exec(t, f.raw, "INSERT INTO titles(id,name,kind) VALUES('job-series','Series','series')")
+	storetest.Exec(t, f.raw, "INSERT INTO title_metadata(title_id,provider_id,kind,details) VALUES('job-series',44,'series','{}')")
+	storetest.Exec(t, f.raw, "INSERT INTO title_seasons (title_id,number,name,episode_count) VALUES('job-series',2,'Season 2',1)")
+	storetest.Exec(t, f.raw, `INSERT INTO background_jobs(id,kind,target,title_id,state,owner,lease_until)
+		VALUES('acquire-1','acquire','job-series','job-series','running','worker',?)`, now+10000)
+	waiting, err := h.LoadAcquisitionMetadata(t.Context(), f.kernel, "acquire-1", "worker",
+		func(*api.Background, string) (MetadataJobApproval, error) {
+			return MetadataJobApproval{ActorID: "owner", Approved: true}, nil
+		})
+	failure, ok := err.(*api.Error)
+	if waiting || !ok || failure.Status != 499 {
+		t.Fatal(waiting, err)
+	}
+	if count(t, f, "SELECT COUNT(*) FROM episodes WHERE title_id='job-series'") != 0 {
+		t.Fatal("a lost acquisition lease wrote a provider episode")
+	}
+}
+
+func TestJellyfinMetadataTransportKeepsArtworkOnConfiguredOrigin(t *testing.T) {
+	var calls atomic.Int32
+	var accepted atomic.Bool
+	key := randomHex(16)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if !strings.Contains(r.Header.Get("Authorization"), `Token="`+key+`"`) {
+			t.Error("metadata authorization was missing")
+		}
+		if r.URL.Path == "/base/Items/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/Images/Primary" &&
+			r.URL.RawQuery == "tag=tag1&quality=90&maxWidth=780" &&
+			r.Header.Get("Accept") == "image/jpeg, image/png, image/webp" {
+			accepted.Store(true)
+		}
+		w.Header().Set("Location", "http://127.0.0.1:1/unexpected")
+		w.WriteHeader(302)
+	}))
+	t.Cleanup(server.Close)
+	base, err := url.Parse(server.URL + "/base/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := metadataHTTPClient(func(string) (string, bool) { return "", false })
+	config := jellyfinMetadataConfig{base: base, key: key, client: client}
+	if _, _, _, err := config.get(t.Context(), "../outside", nil, "", 16); err == nil {
+		t.Fatal("request path escaped the configured prefix")
+	}
+	state, image, err := config.image(t.Context(), strings.Repeat("a", 32), "poster", "tag1")
+	if err != nil || state != "unavailable" || image != nil || !accepted.Load() || calls.Load() != 1 {
+		t.Fatal(state, image, err, calls.Load())
+	}
+}
