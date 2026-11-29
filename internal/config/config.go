@@ -21,6 +21,9 @@ const (
 	DefaultMaxBodyBytes = 1 << 20
 	DefaultDatabase     = ".data/lantern.sqlite"
 	DefaultMaxConns     = 512
+	SchemaOwnerVariable = "LANTERN_SCHEMA_OWNER"
+	SchemaOwnerNode     = "node"
+	SchemaOwnerGo       = "lanternd"
 
 	DefaultMaxRequestsPerClient = 96
 	DefaultWriteWaitMs          = 5000
@@ -52,6 +55,7 @@ type Config struct {
 	NativeRoutes NativeRoutes
 	Database     string
 	Demo         bool
+	SchemaOwner  string
 }
 
 type NativeRoutes struct {
@@ -93,10 +97,23 @@ func LoadWith(lookup func(string) string, resolve Resolver) (Config, error) {
 		cfg.Listen, err = listenAddress(v)
 		return err
 	})
-	read("LANTERN_UPSTREAM", DefaultUpstream, func(v string) (err error) {
-		cfg.Upstream, err = upstreamURL(v)
-		return err
+	read(SchemaOwnerVariable, SchemaOwnerNode, func(v string) error {
+		if v != SchemaOwnerGo && v != SchemaOwnerNode {
+			return errors.New("must be node or lanternd")
+		}
+		cfg.SchemaOwner = v
+		return nil
 	})
+	if cfg.SchemaOwner == SchemaOwnerGo {
+		if upstream := strings.TrimSpace(lookup("LANTERN_UPSTREAM")); upstream != "" && upstream != "none" {
+			problems = append(problems, errors.New("LANTERN_SCHEMA_OWNER=lanternd requires LANTERN_UPSTREAM=none or unset"))
+		}
+	} else {
+		read("LANTERN_UPSTREAM", DefaultUpstream, func(v string) (err error) {
+			cfg.Upstream, err = upstreamURL(v)
+			return err
+		})
+	}
 	read("LANTERN_PUBLIC_URL", "", func(v string) (err error) {
 		cfg.PublicOrigin, err = publicOrigin(v)
 		return err
@@ -153,6 +170,9 @@ func LoadWith(lookup func(string) string, resolve Resolver) (Config, error) {
 		cfg.Database = DefaultDatabase
 	}
 	cfg.Demo = lookup("LANTERN_DEMO") != "false"
+	if cfg.SchemaOwner == SchemaOwnerGo && cfg.Demo {
+		problems = append(problems, errors.New("LANTERN_SCHEMA_OWNER=lanternd requires LANTERN_DEMO=false"))
+	}
 	if cfg.Listen != "" && cfg.Upstream != nil && loops(cfg.Listen, cfg.Upstream, resolve) {
 		problems = append(problems, fmt.Errorf("LANTERN_UPSTREAM: %s is lanternd's own address (LANTERN_LISTEN %s); point it at the Node server", cfg.Upstream, cfg.Listen))
 	}

@@ -9,7 +9,7 @@ import (
 	"modernc.org/sqlite"
 )
 
-var ErrRefusedStatement = errors.New("store: only one SELECT, INSERT, UPDATE or DELETE statement may be passed; the store alone controls connections, transactions and the schema, which Node owns")
+var ErrRefusedStatement = errors.New("store: only one SELECT, INSERT, UPDATE or DELETE statement may be passed; the store alone controls connections, transactions and the schema")
 
 var callerKeywords = map[string]bool{"SELECT": true, "INSERT": true, "UPDATE": true, "DELETE": true, "WITH": true}
 

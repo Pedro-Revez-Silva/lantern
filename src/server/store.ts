@@ -1,6 +1,6 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
-import { mkdirSync, chmodSync, existsSync, realpathSync, readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { chmodSync, existsSync, realpathSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import { demoTitles } from './seed.ts'
@@ -15,6 +15,7 @@ import type { SeerrMigrationOptions } from './seerr-migration-source.ts'
 import type { IdentityProviderOptions } from './identity-provider-config.ts'
 import type { ArrOptions } from './arr-config.ts'
 import { INVALID_RECORDING_REFERENCE_SQL } from './recording-media.ts'
+import { lockNodeSchema } from './schema-owner.ts'
 
 export class HttpError extends Error {
   status: number
@@ -134,13 +135,27 @@ export class Store {
   closed = false
   readonly lifecycle = new AbortController()
   readonly disposers = new Set<() => void>()
+  private readonly unlockSchema: () => void
   options: StoreOptions
   checkConsolidatedReferences?: () => void
   constructor(path: string, options: StoreOptions = {}) {
     this.options = options
-    if (path !== ':memory:') mkdirSync(dirname(resolve(path)), { recursive: true, mode: 0o700 })
-    this.db = new DatabaseSync(path)
-    if (path !== ':memory:') chmodSync(path, 0o600)
+    this.unlockSchema = lockNodeSchema(path)
+    try {
+      this.db = new DatabaseSync(path)
+      try {
+        if (path !== ':memory:') chmodSync(path, 0o600)
+        this.initialize()
+      } catch (error) {
+        this.db.close()
+        throw error
+      }
+    } catch (error) {
+      this.unlockSchema()
+      throw error
+    }
+  }
+  private initialize() {
     this.db.exec(`
       PRAGMA journal_mode = WAL;
       PRAGMA foreign_keys = ON;
@@ -534,7 +549,11 @@ export class Store {
     this.lifecycle.abort()
     for (const dispose of this.disposers) dispose()
     this.disposers.clear()
-    this.db.close()
+    try {
+      this.db.close()
+    } finally {
+      this.unlockSchema()
+    }
   }
 }
 

@@ -59,6 +59,9 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 	deliveryHere := logDeliveryOwner(logger, env, chosen)
 	db, err := store.OpenWith(cfg.Database, store.Limits{WriteWait: cfg.WriteWait, WriteQueue: cfg.WriteQueue, Fairness: store.Fairness{Window: cfg.WriteWindow, BurstWrites: cfg.WriteBurst, BurstHeld: cfg.WriteBurstHeld}})
 	if err != nil {
+		if cfg.SchemaOwner == config.SchemaOwnerGo {
+			return nil, nil, err
+		}
 		if env.LanterndOwnsFileRecords() {
 			return nil, nil, fmt.Errorf("file records cannot move to lanternd: %w", err)
 		}
@@ -69,6 +72,10 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 		return routes.UnavailableVODSessions{}, func() {}, nil
 	}
 	if ready, reason := usable(ctx, db); !ready {
+		if cfg.SchemaOwner == config.SchemaOwnerGo {
+			db.Close()
+			return nil, nil, fmt.Errorf("%s", reason)
+		}
 		if env.LanterndOwnsFileRecords() {
 			db.Close()
 			return nil, nil, fmt.Errorf("file records cannot move to lanternd: %s", reason)
@@ -115,6 +122,10 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 	}
 	router, disabled, err := api.NewRouter(ctx, kernel, all, chosen)
 	if err != nil {
+		if cfg.SchemaOwner == config.SchemaOwnerGo {
+			closeRoutes()
+			return nil, nil, err
+		}
 		if env.LanterndOwnsFileRecords() {
 			closeRoutes()
 			return nil, nil, fmt.Errorf("file records cannot move to lanternd: %w", err)

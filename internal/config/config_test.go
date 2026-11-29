@@ -22,7 +22,8 @@ func TestDefaults(t *testing.T) {
 	}
 	if cfg.Listen != "127.0.0.1:4317" || cfg.Upstream.String() != "http://127.0.0.1:4318" || !cfg.PublicOrigin.IsZero() || cfg.TrustedProxies != nil || cfg.MaxBodyBytes != 1<<20 ||
 		!cfg.NativeRoutes.All || cfg.Database != ".data/lantern.sqlite" || !cfg.Demo || cfg.WriteWait != 5*time.Second || cfg.WriteQueue != 64 || cfg.Hashes != 4 ||
-		cfg.WriteWindow != 25*time.Millisecond || cfg.WriteBurst != DefaultWriteBurst || cfg.WriteBurstHeld != DefaultWriteBurstHeldUs*time.Microsecond {
+		cfg.WriteWindow != 25*time.Millisecond || cfg.WriteBurst != DefaultWriteBurst || cfg.WriteBurstHeld != DefaultWriteBurstHeldUs*time.Microsecond ||
+		cfg.SchemaOwner != SchemaOwnerNode {
 		t.Fatalf("defaults: %+v", cfg)
 	}
 }
@@ -74,6 +75,7 @@ func TestFullConfiguration(t *testing.T) {
 		Hashes:               2,
 		NativeRoutes:         NativeRoutes{Groups: []string{"preferences", "household"}},
 		Database:             "/srv/lantern/lantern.sqlite",
+		SchemaOwner:          SchemaOwnerNode,
 	}
 	if cfg.Upstream.String() != "http://127.0.0.1:4400" {
 		t.Fatalf("upstream %s", cfg.Upstream)
@@ -81,6 +83,23 @@ func TestFullConfiguration(t *testing.T) {
 	cfg.Upstream = nil
 	if !reflect.DeepEqual(cfg, want) {
 		t.Fatalf("got %+v, want %+v", cfg, want)
+	}
+}
+
+func TestGoSchemaOwnerStartsWithoutAnUpstream(t *testing.T) {
+	env := map[string]string{SchemaOwnerVariable: SchemaOwnerGo, "LANTERN_DEMO": "false"}
+	cfg, err := Load(lookup(env))
+	if err != nil || cfg.Upstream != nil || cfg.SchemaOwner != SchemaOwnerGo {
+		t.Fatalf("standalone configuration: %+v, %v", cfg, err)
+	}
+	env["LANTERN_UPSTREAM"] = DefaultUpstream
+	if _, err := Load(lookup(env)); err == nil {
+		t.Fatal("standalone mode accepted a Node upstream")
+	}
+	env["LANTERN_UPSTREAM"] = "none"
+	delete(env, "LANTERN_DEMO")
+	if _, err := Load(lookup(env)); err == nil {
+		t.Fatal("standalone mode accepted demo seeding")
 	}
 }
 

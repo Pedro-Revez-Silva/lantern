@@ -1,0 +1,12 @@
+{
+  "headers": [
+    { "name": "Content-Type" },
+    { "name": "Content-Length" },
+    { "name": "Cache-Control" },
+    { "name": "X-Content-Type-Options" }
+  ],
+  "requests": [
+    { "name": "application health", "path": "/api/health", "status": 200 },
+    { "name": "bootstrap without a device", "path": "/api/bootstrap", "status": 200 }
+  ]
+}

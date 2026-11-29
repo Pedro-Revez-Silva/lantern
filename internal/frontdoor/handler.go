@@ -81,16 +81,21 @@ func New(options Options) *Handler {
 		perClient = config.DefaultMaxRequestsPerClient
 	}
 	policy := originPolicy{public: options.Config.PublicOrigin, trust: options.Config.TrustedProxies}
+	var health, fallback http.Handler = &standaloneHealth{}, http.HandlerFunc(standaloneAPI)
+	if options.Config.Upstream != nil {
+		health = newHealth(options.Config.Upstream, transport)
+		fallback = newProxy(options.Config.Upstream, transport, deadlines.UpstreamStall, logger)
+	}
 	return &Handler{
 		logger:    logger,
 		clients:   newClientLimiter(perClient),
 		signOn:    !options.Config.SingleSignOnOrigin.IsZero(),
 		limits:    bodyLimits{fallback: options.Config.MaxBodyBytes, larger: largerBodies},
 		deadlines: deadlines,
-		health:    newHealth(options.Config.Upstream, transport),
+		health:    health,
 		native:    options.Native,
 		policy:    policy,
-		proxy:     newProxy(options.Config.Upstream, transport, deadlines.UpstreamStall, logger),
+		proxy:     fallback,
 	}
 }
 

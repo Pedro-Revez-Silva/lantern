@@ -43,9 +43,7 @@ func newHealth(upstream *url.URL, transport http.RoundTripper) *health {
 }
 
 func (h *health) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		w.Header().Set("Allow", "GET, HEAD")
-		writeError(w, http.StatusMethodNotAllowed, "Use GET for the health check.")
+	if !healthMethod(w, r) {
 		return
 	}
 	upstream := h.check(r)
@@ -55,6 +53,36 @@ func (h *health) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusServiceUnavailable
 	}
 	writeJSON(w, status, report)
+}
+
+func healthMethod(w http.ResponseWriter, r *http.Request) bool {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		return true
+	}
+	w.Header().Set("Allow", "GET, HEAD")
+	writeError(w, http.StatusMethodNotAllowed, "Use GET for the health check.")
+	return false
+}
+
+type standaloneHealth struct{}
+
+func (*standaloneHealth) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if healthMethod(w, r) {
+		writeJSON(w, http.StatusOK, struct {
+			OK       bool   `json:"ok"`
+			Lanternd string `json:"lanternd"`
+		}{true, "running"})
+	}
+}
+
+func standaloneAPI(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet && nodePathname(r) == "/api/health" {
+		writeJSON(w, http.StatusOK, struct {
+			OK bool `json:"ok"`
+		}{true})
+		return
+	}
+	writeError(w, http.StatusNotFound, "Unknown endpoint.")
 }
 
 func (h *health) check(r *http.Request) upstreamHealth {
