@@ -715,9 +715,16 @@ func nodeExtname(path string) string {
 	return base[dot:]
 }
 
+func newVODRoutes(env mediaEnv) vodRoutes {
+	return vodRoutes{media: env.media, ownership: newVodOwnership(), manager: newVodManager(), vodRuntime: &vodRuntime{playback: env.playback, media: env.media}}
+}
+
 func vodGroup(env mediaEnv) []api.Route {
-	v := vodRoutes{media: env.media, ownership: newVodOwnership(), manager: newVodManager(), vodRuntime: &vodRuntime{playback: env.playback, media: env.media}}
-	withheld := env.media.NodeRelative()
+	return newVODRoutes(env).routes()
+}
+
+func (v vodRoutes) routes() []api.Route {
+	withheld := v.media.NodeRelative()
 	var routes []api.Route
 	for _, method := range []string{http.MethodGet, http.MethodHead} {
 		routes = append(routes, api.Route{Group: "vod", Method: method, Path: "stream/:file/*", Tables: vodTables, Withheld: withheld, NotReady: vodNotReady, Start: v.open, Handle: v.stream})

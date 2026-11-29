@@ -156,44 +156,43 @@ func (v vodRoutes) saveVersionProgress(r *api.Request) (api.Response, error) {
 	if err != nil {
 		return api.Response{}, err
 	}
-	err = r.Write(func(w *api.Writing) error {
-		if _, err := w.TitleRow(title); err != nil {
-			return err
-		}
-		row, err := firstRow(w, "SELECT kind FROM titles WHERE id=?", title)
+	err = r.Write(func(w *api.Writing) error { return v.writeVersionProgress(w, title, input) })
+	return api.JSON(ok{OK: true}), err
+}
+
+func (v vodRoutes) writeVersionProgress(w *api.Writing, title string, input versionProgressInput) error {
+	if _, err := w.TitleRow(title); err != nil {
+		return err
+	}
+	row, err := firstRow(w, "SELECT kind FROM titles WHERE id=?", title)
+	if err != nil {
+		return err
+	}
+	kind, _ := row["kind"].Text()
+	if kind != "series" && kind != "movie" {
+		return api.ErrUnproven
+	}
+	var episode any
+	if kind == "series" {
+		episode = input.item
+		found, err := firstRow(w, "SELECT id FROM episodes WHERE id=? AND title_id=?", input.item, title)
 		if err != nil {
 			return err
 		}
-		kind, _ := row["kind"].Text()
-		if kind != "series" && kind != "movie" {
-			return api.ErrUnproven
+		if found == nil {
+			return api.Fail(404, "This episode is not available for this title.")
 		}
-		var episode any
-		if kind == "series" {
-			episode = input.item
-			found, err := firstRow(w, "SELECT id FROM episodes WHERE id=? AND title_id=?", input.item, title)
-			if err != nil {
-				return err
-			}
-			if found == nil {
-				return api.Fail(404, "This episode is not available for this title.")
-			}
-		}
-		switch {
-		case input.parts != "" && input.segment != "":
-			return api.Fail(400, "Choose one version.")
-		case input.parts != "":
-			return v.writeReviewedVersion(w, title, input, partsProgress)
-		case input.segment != "":
-			return v.writeReviewedVersion(w, title, input, rangeProgress)
-		default:
-			return v.writeFileVersion(w, title, episode, kind, input)
-		}
-	})
-	if err != nil {
-		return api.Response{}, err
 	}
-	return api.JSON(ok{OK: true}), nil
+	switch {
+	case input.parts != "" && input.segment != "":
+		return api.Fail(400, "Choose one version.")
+	case input.parts != "":
+		return v.writeReviewedVersion(w, title, input, partsProgress)
+	case input.segment != "":
+		return v.writeReviewedVersion(w, title, input, rangeProgress)
+	default:
+		return v.writeFileVersion(w, title, episode, kind, input)
+	}
 }
 
 func (v vodRoutes) writeFileVersion(w *api.Writing, title string, episode any, kind string, input versionProgressInput) error {

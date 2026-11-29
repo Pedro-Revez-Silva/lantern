@@ -10,6 +10,7 @@ import (
 	"strconv"
 
 	"lantern/internal/api"
+	"lantern/internal/jsjson"
 	"lantern/internal/media"
 	"lantern/internal/store"
 )
@@ -34,6 +35,15 @@ type jellyfinMediaSource struct {
 
 func (c *jellyfinCall) addMediaSources(s *api.Scope, item jellyfinRow, ref jellyfinRef) error {
 	id, _ := item["Id"].(string)
+	if c.vod != nil && c.vod.runner != nil {
+		listed, err := c.playbackItem(s, id)
+		var problem *api.Error
+		if err != nil && !errors.As(err, &problem) {
+			return err
+		}
+		item["MediaSources"] = jellyfinVersionSources(listed.sources)
+		return nil
+	}
 	sources, err := c.ordinaryMediaSources(s, ref, id)
 	if err != nil {
 		return err
@@ -227,6 +237,95 @@ func (h jellyfinRoutes) alternateMediaItem(c *jellyfinCall, s *api.Scope, file, 
 	data["PlaybackPositionTicks"] = math.Floor(position*jellyfinTicks + 0.5)
 	if position > 0 && selected.duration > 0 {
 		data["PlayedPercentage"] = min(100, (position/selected.duration)*100)
+	}
+	return item, nil
+}
+
+func jellyfinVersionsReady(s *api.Scope) error {
+	names := make([]string, 0, len(versionListTables))
+	for _, table := range versionListTables {
+		names = append(names, table.Name)
+	}
+	encoded, err := jsjson.Marshal(names)
+	if err != nil {
+		return err
+	}
+	var found bool
+	err = s.QueryRow(`SELECT NOT EXISTS (SELECT value FROM json_each(?) EXCEPT SELECT name FROM sqlite_schema WHERE type='table')`, string(encoded)).Scan(&found)
+	if err == nil && !found {
+		return api.ErrUnproven
+	}
+	return err
+}
+
+func jellyfinVersionSources(sources []jellyfinPlaySource) []any {
+	items := make([]any, 0, len(sources))
+	for _, source := range sources {
+		entry := source.entry
+		container, protocol := source.container, "http"
+		auto := container == ""
+		if auto {
+			container, protocol = "ts", "hls"
+		}
+		streams := []any{}
+		if parts := jellyfinResolution.FindStringSubmatch(jellyfinString(jellyfinObjectValue(entry, "resolution"))); parts != nil {
+			if height := api.Number(parts[1]); height > 0 {
+				stream := jellyfinStreamFields("Video", 0)
+				stream["Height"], stream["Width"], stream["IsDefault"] = height, math.Floor(height*16/9+0.5), true
+				streams = append(streams, stream)
+			}
+		}
+		data := jellyfinRow{"Protocol": "File", "Id": source.id, "Type": "Default", "Container": container,
+			"Name": jellyfinObjectValue(entry, "displayName"), "IsRemote": false, "ETag": source.id, "ReadAtNativeFramerate": false,
+			"IgnoreDts": false, "IgnoreIndex": false, "GenPtsInput": false, "SupportsDirectPlay": !auto, "SupportsDirectStream": false,
+			"SupportsTranscoding": true, "IsInfiniteStream": false, "RequiresOpening": false, "RequiresClosing": false,
+			"RequiresLooping": false, "SupportsProbing": true, "TranscodingSubProtocol": protocol, "HasSegments": false,
+			"VideoType": "VideoFile", "MediaStreams": streams, "MediaAttachments": []any{}, "RequiredHttpHeaders": jellyfinRow{}}
+		if duration := api.Number(jellyfinObjectValue(entry, "duration")); duration > 0 {
+			data["RunTimeTicks"] = math.Floor(duration*jellyfinTicks + 0.5)
+		}
+		if size := jellyfinObjectValue(entry, "sizeBytes"); size != nil {
+			data["Size"] = size
+		}
+		items = append(items, data)
+	}
+	return items
+}
+
+func (h jellyfinRoutes) jellyfinVersionDetail(c *jellyfinCall, s *api.Scope, id string) (jellyfinRow, error) {
+	listed, err := c.playbackItem(s, id)
+	if err != nil {
+		return nil, err
+	}
+	c.visibleTarget = true
+	record, err := h.itemFor(c, s, listed.ref)
+	if err != nil {
+		return nil, err
+	}
+	item := record.(jellyfinRow)
+	if listed.ref.kind == "movie" {
+		if err := c.addCredits(s, item, listed.ref.native); err != nil {
+			return nil, err
+		}
+	}
+	item["Id"], item["MediaSources"] = listed.id, jellyfinVersionSources(listed.sources)
+	chosen := listed.sources[0].entry
+	duration := api.Number(jellyfinObjectValue(chosen, "duration"))
+	delete(item, "RunTimeTicks")
+	if duration > 0 {
+		item["RunTimeTicks"] = math.Floor(duration*jellyfinTicks + 0.5)
+	}
+	resume := jellyfinObjectValue(chosen, "resume")
+	position := api.Number(jellyfinObjectValue(resume, "position"))
+	if jellyfinObjectValue(resume, "completed") == true {
+		position = 0
+	}
+	data := item["UserData"].(jellyfinRow)
+	data["ItemId"], data["Key"] = listed.id, listed.id
+	data["PlaybackPositionTicks"] = math.Floor(position*jellyfinTicks + 0.5)
+	delete(data, "PlayedPercentage")
+	if position > 0 && duration > 0 {
+		data["PlayedPercentage"] = min(100, (position/duration)*100)
 	}
 	return item, nil
 }

@@ -169,16 +169,22 @@ func (c *jellyfinCall) requireRequestUser(s *api.Scope) error {
 }
 
 func (h jellyfinRoutes) authenticated(c *jellyfinCall) (jellyfinResponse, error) {
-	if !c.hasNativeRead() {
-		return jellyfinResponse{}, api.ErrUnproven
-	}
 	return c.authenticatedRead(c.hasCatalogueRead(),
 		func(s *api.Session) (jellyfinIdentity, error) { return jellyfinAuthenticate(s, c.token()) },
 		func(identity jellyfinIdentity) (jellyfinResponse, error) {
 			if err := c.requireRequestUser(identity.scope); err != nil {
 				return jellyfinResponse{}, err
 			}
-			return h.readAuthenticated(c, identity)
+			if c.hasNativeRead() {
+				return h.readAuthenticated(c, identity)
+			}
+			if strings.HasPrefix(c.path, "playlists/") || c.path == "playlists" {
+				return jellyfinResponse{}, api.Fail(501, "Lantern’s Jellyfin-compatible API does not change playlists.")
+			}
+			if c.method == http.MethodPost || c.method == http.MethodDelete {
+				return jellyfinResponse{}, api.Fail(501, "Lantern’s Jellyfin-compatible API does not provide this feature.")
+			}
+			return jellyfinResponse{}, api.Fail(404, "Not found.")
 		})
 }
 

@@ -26,10 +26,31 @@ type Request struct {
 	body          []byte
 	bodyRead      bool
 	countedFamily string
+	scopeCheck    func(*Scope) error
 }
 
 func (r *Request) Param(name string) string {
 	return r.params[name]
+}
+
+func (r *Request) BindScope(request *http.Request, scope *Scope, params map[string]string, check func(*Scope) error) *Request {
+	bound := *r
+	bound.HTTP, bound.Device, bound.Profile, bound.params, bound.scopeCheck = request, scope.Device, scope.Profile, params, check
+	return &bound
+}
+
+func (r *Request) bind(ctx context.Context, q store.Querier) (*Scope, error) {
+	profile, err := r.kernel.active(ctx, q, r.Device)
+	if err != nil {
+		return nil, err
+	}
+	scope := &Scope{Device: r.Device, Profile: profile, ctx: ctx, q: q, kernel: r.kernel}
+	if r.scopeCheck != nil {
+		if err := r.scopeCheck(scope); err != nil {
+			return nil, err
+		}
+	}
+	return scope, nil
 }
 
 func (r *Request) SearchParam(name string) (string, bool) {
@@ -126,6 +147,13 @@ func (w *Writing) Exec(query string, args ...any) (sql.Result, error) {
 func (r *Request) Read(work func(*Scope) error) error {
 	ctx := r.Context()
 	return r.kernel.store.Read(ctx, func(tx *store.ReadTx) error {
+		if r.scopeCheck != nil {
+			scope, err := r.bind(ctx, tx)
+			if err != nil {
+				return err
+			}
+			return work(scope)
+		}
 		device, current, err := r.kernel.resolve(ctx, tx, r.HTTP)
 		if err != nil {
 			return err
@@ -143,11 +171,11 @@ func (r *Request) Read(work func(*Scope) error) error {
 func (r *Request) ReadLive(work func(*Scope) error) error {
 	ctx := r.Context()
 	return r.kernel.store.Read(ctx, func(tx *store.ReadTx) error {
-		live, err := r.kernel.active(ctx, tx, r.Device)
+		scope, err := r.bind(ctx, tx)
 		if err != nil {
 			return err
 		}
-		return work(&Scope{Device: r.Device, Profile: live, ctx: ctx, q: tx, kernel: r.kernel})
+		return work(scope)
 	})
 }
 
@@ -161,14 +189,14 @@ func (r *Request) write(open func(context.Context, func(*store.Tx) error) error,
 
 func (r *Request) writeContext(ctx context.Context, open func(context.Context, func(*store.Tx) error) error, work func(*Writing) error) error {
 	err := open(ctx, func(tx *store.Tx) error {
-		fresh, err := r.kernel.active(ctx, tx, r.Device)
+		scope, err := r.bind(ctx, tx)
 		if err != nil {
 			return err
 		}
-		if fresh.ID != r.Profile.ID {
+		if scope.Profile.ID != r.Profile.ID {
 			return Fail(409, MessageProfileSwitched)
 		}
-		return work(&Writing{Scope: Scope{Device: r.Device, Profile: fresh, ctx: ctx, q: tx, kernel: r.kernel}, tx: tx})
+		return work(&Writing{Scope: *scope, tx: tx})
 	})
 	if errors.Is(err, store.ErrOverloaded) || errors.Is(err, store.ErrLocked) {
 		return busy()

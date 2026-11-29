@@ -120,7 +120,11 @@ func (h jellyfinRoutes) accountAction(c *jellyfinCall) (jellyfinResponse, error)
 	if err != nil {
 		return jellyfinResponse{}, err
 	}
-
+	if logout {
+		h.vod.stopJellyfinDevice(current.scope.Device)
+	} else if revoked != "" {
+		h.vod.stopJellyfinDevice(revoked)
+	}
 	h.state.mu.Lock()
 	defer h.state.mu.Unlock()
 	delete(h.state.keys, revoked)

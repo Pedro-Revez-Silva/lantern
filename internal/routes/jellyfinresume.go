@@ -127,7 +127,7 @@ func (h jellyfinRoutes) nextUp(c *jellyfinCall, s *api.Scope) (jellyfinResponse,
 				break
 			}
 			id := api.JSString(episode.ID)
-			states, err := jellyfinProgress(s, []string{id})
+			states, err := c.progress(s, []string{id})
 			if err != nil {
 				return jellyfinResponse{}, err
 			}

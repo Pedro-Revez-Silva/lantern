@@ -51,8 +51,9 @@ func All(env nodeenv.Options) []api.Route {
 		return err
 	})
 	signIn := signInReady(env)
+	vod := newVODRoutes(mediaEnv{media: env.Media, playback: env.Playback})
 	catalogue := catalogueRoutes{media: env.Media, acquisition: env.AcquisitionReady}
-	playbackRoutes := append(recordingGroup(env), vodGroup(mediaEnv{media: env.Media, playback: env.Playback})...)
+	playbackRoutes := append(recordingGroup(env), vod.routes()...)
 	playbackRoutes = append(playbackRoutes, newTVGuideRoutes(env)...)
 	playbackRoutes = append(playbackRoutes, newTVRefreshRoutes(env)...)
 	return handBackUnprovenDates(append([]api.Route{
@@ -91,7 +92,7 @@ func All(env nodeenv.Options) []api.Route {
 		{Group: "tv-pairing", Method: http.MethodGet, Path: "tv-pairing/status", Access: api.OpenAccess, Tables: tvPairingTables, Handle: pairingStatus},
 		{Group: "tv-pairing", Method: http.MethodPost, Path: "tv-pairing/approve", Tables: tvPairingTables, Handle: approvePairing},
 		{Group: "tv-pairing", Method: http.MethodPost, Path: "tv-devices/disconnect", Access: api.DeviceAccess, Tables: tvPairingTables, Handle: disconnectTV},
-	}, append(append(personalRoutes(env, catalogue.routes(env)), playbackRoutes...), append(libraryScanRoutes(env), jellyfinRoute(env))...)...))
+	}, append(append(personalRoutes(env, catalogue.routes(env)), playbackRoutes...), append(libraryScanRoutes(env), jellyfinRouteWithVOD(env, &vod), jellyfinRetiredPlayRoute())...)...))
 }
 
 func recordingGroup(env nodeenv.Options) []api.Route {

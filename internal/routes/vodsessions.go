@@ -61,6 +61,7 @@ type playbackSource struct {
 }
 
 type vodSession struct {
+	compat      *jellyfinPlay
 	mu          sync.Mutex
 	id          string
 	device      string

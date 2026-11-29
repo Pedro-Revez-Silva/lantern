@@ -105,7 +105,7 @@ func (h jellyfinRoutes) writeFavorite(c *jellyfinCall, id string) (jellyfinRespo
 		}
 		var states map[string]media.Row
 		if ref.kind == "movie" {
-			states, err = jellyfinProgress(&w.Scope, []string{ref.native})
+			states, err = c.progress(&w.Scope, []string{ref.native})
 			if err != nil {
 				return err
 			}

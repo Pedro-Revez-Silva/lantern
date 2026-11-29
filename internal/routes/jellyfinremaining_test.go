@@ -1,0 +1,171 @@
+package routes
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"lantern/internal/api"
+	"lantern/internal/media"
+	"lantern/internal/nodeenv"
+	"lantern/internal/store/storetest"
+)
+
+func TestJellyfinPlayedMutatesOnlyScopedEpisodes(t *testing.T) {
+	f, root := newScopedCompatMediaFixture(t)
+	storetest.Exec(t, f.db, "INSERT INTO titles (id,name,kind,age_rating) VALUES ('show','Show','series',7)")
+	storetest.Exec(t, f.db, "INSERT INTO episodes VALUES ('allowed','show',1,1,'Allowed'),('hidden','show',1,2,'Hidden')")
+	addCompatMediaFile(t, f, root, "kids", "shown", "show", "allowed")
+	addCompatMediaFile(t, f, root, "movies", "hidden-file", "show", "hidden")
+	allowed := jellyfinTestAlias(t, f, "episode", "allowed")
+	hidden := jellyfinTestAlias(t, f, "episode", "hidden")
+	for _, step := range []struct {
+		method, path string
+		status       int
+		played       string
+	}{
+		{"POST", "/UserPlayedItems/" + hidden, 404, ""},
+		{"POST", "/UserPlayedItems/" + allowed, 200, `"Played":true`},
+		{"DELETE", "/UserPlayedItems/" + allowed, 200, `"Played":false`},
+	} {
+		if got := f.send(step.method, step.path, jellyfinTestToken, ""); got.Code != step.status || !strings.Contains(got.Body.String(), step.played) {
+			t.Fatalf("%s %s: %d %s", step.method, step.path, got.Code, got.Body.String())
+		}
+	}
+	var count int
+	if err := f.db.QueryRow("SELECT COUNT(*) FROM progress WHERE item_id='hidden'").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("hidden progress: %d (%v)", count, err)
+	}
+}
+
+func TestJellyfinPlaybackUsesVODForStreamHLSProgressAndLogout(t *testing.T) {
+	root := t.TempDir()
+	films := filepath.Join(root, "movies")
+	options := media.Options{Libraries: fmt.Sprintf(`[{"id":"movies","name":"Movies","kind":"movies","path":%q}]`, films),
+		PlaybackCacheRoot: filepath.Join(root, "node"), NativeCacheRoot: filepath.Join(root, "go"), LiveCacheRoot: filepath.Join(root, "live")}
+	f := newCompatFixtureWithMedia(t, options)
+	env := nodeenv.Options{Compat: nodeenv.Compat{Defined: true, Enabled: "on", ServerID: jellyfinTestServer}, Media: options}
+	router, disabled, err := api.NewRouter(t.Context(), f.kernel, All(env), api.Selection{Groups: []string{"vod", "jellyfin"}})
+	if err != nil || len(disabled) != 0 {
+		t.Fatalf("routes: %v %v", disabled, err)
+	}
+	f.router = router
+	storetest.Exec(t, f.db, "INSERT INTO titles (id,name,kind,age_rating) VALUES ('film','Film','movie',7)")
+	path := filepath.Join(films, "file.mp4")
+	if err := os.MkdirAll(films, 0700); err != nil {
+		t.Fatal(err)
+	}
+	realMovie(t, path)
+	storetest.Exec(t, f.db, "INSERT INTO files (id,title_id,path,mime,library_id,duration) VALUES ('file','film',?,'video/mp4','movies',6)", path)
+	storetest.Exec(t, f.db, "INSERT INTO library_sources (id,name,kind,state) VALUES ('movies','Movies','movies','ready')")
+	sidecar := filepath.Join(films, "file.en.srt")
+	if err := os.WriteFile(sidecar, []byte("1\n00:00:01,000 --> 00:00:02,000\n<b>Hello</b> &amp; <c.blue>world</c>\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	storetest.Exec(t, f.db, "INSERT INTO subtitles (id,file_id,path,language,label) VALUES ('caption','file',?,'en','English')", sidecar)
+	item := jellyfinTestAlias(t, f, "movie", "film")
+	type playback struct {
+		PlaySessionId string
+		MediaSources  []struct {
+			DirectStreamUrl, TranscodingUrl string
+			MediaStreams                    []struct{ DeliveryUrl string }
+		}
+	}
+	start := func(body string) playback {
+		t.Helper()
+		r := f.send("POST", "/Items/"+item+"/PlaybackInfo", jellyfinTestToken, body)
+		var data playback
+		if err := json.Unmarshal(r.Body.Bytes(), &data); err != nil || r.Code != 200 || len(data.MediaSources) != 1 || !nativeVODSessionID(data.PlaySessionId) {
+			t.Fatalf("playback info: %d %s (%v)", r.Code, r.Body.String(), err)
+		}
+		return data
+	}
+	direct := start("{}")
+	if got := f.send("HEAD", direct.MediaSources[0].DirectStreamUrl, "", ""); got.Code != 200 || got.Header().Get("Accept-Ranges") != "bytes" || got.Body.Len() != 0 {
+		t.Fatalf("direct HEAD: %d %v", got.Code, got.Header())
+	}
+	caption := ""
+	for _, stream := range direct.MediaSources[0].MediaStreams {
+		if stream.DeliveryUrl != "" {
+			caption = stream.DeliveryUrl
+		}
+	}
+	if caption == "" {
+		t.Fatal("playback info omitted the sidecar")
+	}
+	if got := f.send("GET", strings.Replace(caption, "Stream.vtt", "Stream.js", 1), "", ""); got.Code != 200 || !strings.Contains(got.Body.String(), `"Text":"<b>Hello</b> &amp; world"`) {
+		t.Fatalf("caption events: %d %s", got.Code, got.Body.String())
+	}
+	if got := f.send("POST", "/Sessions/Playing/Progress", jellyfinTestToken, fmt.Sprintf(`{"PlaySessionId":%q,"PositionTicks":10000000}`, direct.PlaySessionId)); got.Code != 204 {
+		t.Fatalf("progress: %d %s", got.Code, got.Body.String())
+	}
+	if got := f.send("GET", "/Items/"+item+"?Fields=MediaSources", jellyfinTestToken, ""); got.Code != 200 || !strings.Contains(got.Body.String(), `"PlaybackPositionTicks":10000000`) {
+		t.Fatalf("resumed item: %d %s", got.Code, got.Body.String())
+	}
+	hls := start(`{"EnableDirectPlay":false}`)
+	master := f.send("GET", hls.MediaSources[0].TranscodingUrl, "", "")
+	if master.Code != 200 || !strings.Contains(master.Body.String(), "#EXT-X-STREAM-INF") {
+		t.Fatalf("master: %d %s", master.Code, master.Body.String())
+	}
+	levelPath := ""
+	for _, line := range strings.Split(master.Body.String(), "\n") {
+		if strings.HasPrefix(line, "level/") {
+			levelPath = line
+			break
+		}
+	}
+	base, _, _ := strings.Cut(hls.MediaSources[0].TranscodingUrl, "master.m3u8")
+	level := f.send("GET", base+levelPath, "", "")
+	if level.Code != 200 || !strings.Contains(level.Body.String(), "#EXT-X-ENDLIST") {
+		t.Fatalf("level: %d %s", level.Code, level.Body.String())
+	}
+	segmentPath := ""
+	for _, line := range strings.Split(level.Body.String(), "\n") {
+		if strings.HasPrefix(line, "../segment/") {
+			segmentPath = strings.TrimPrefix(line, "../")
+			break
+		}
+	}
+	if got := f.send("GET", base+segmentPath, "", ""); got.Code != 200 || got.Body.Len() == 0 || got.Header().Get("Content-Type") != "video/mp2t" {
+		t.Fatalf("segment: %d %d bytes %v", got.Code, got.Body.Len(), got.Header())
+	}
+	if got := f.send("POST", "/Sessions/Logout", jellyfinTestToken, ""); got.Code != 204 {
+		t.Fatalf("logout: %d %s", got.Code, got.Body.String())
+	}
+	if got := f.send("GET", hls.MediaSources[0].TranscodingUrl, "", ""); got.Code != 401 {
+		t.Fatalf("retired resource: %d %s", got.Code, got.Body.String())
+	}
+}
+
+func TestJellyfinRetiredCapabilitiesStayWithGoWhenBothGroupsAreOff(t *testing.T) {
+	f := newCompatFixture(t)
+	router, _, err := api.NewRouter(t.Context(), f.kernel, All(nodeenv.Options{}), api.Selection{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.router = router
+	own, foreign := newSessionID(), strings.Repeat("0", 32)
+	for _, test := range []struct{ method, path, body string }{
+		{"GET", "/Videos/00000000000000000000000000000000/stream?PlaySessionId=%s", ""},
+		{"POST", "/Sessions/Playing/Progress", `{"PlaySessionId":"%s"}`},
+		{"DELETE", "/Videos/ActiveEncodings?PlaySessionId=%s", ""},
+	} {
+		for _, entry := range []struct {
+			id     string
+			status int
+		}{{own, 404}, {foreign, 418}} {
+			path, body := test.path, test.body
+			if body != "" {
+				body = fmt.Sprintf(body, entry.id)
+			} else {
+				path = fmt.Sprintf(path, entry.id)
+			}
+			if got := f.send(test.method, path, jellyfinTestToken, body); got.Code != entry.status {
+				t.Errorf("%s %s: %d, want %d", test.method, test.path, got.Code, entry.status)
+			}
+		}
+	}
+}

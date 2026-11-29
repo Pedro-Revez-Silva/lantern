@@ -24,7 +24,7 @@ import (
 	"lantern/internal/store"
 )
 
-const jellyfinNotReady = "Jellyfin-compatible playback and the shared session paths still require Node"
+const jellyfinNotReady = "Jellyfin-compatible playback requires coordinated VOD enablement and review"
 
 const jellyfinBase = "/jellyfin"
 
@@ -76,10 +76,15 @@ type jellyfinState struct {
 type jellyfinRoutes struct {
 	options nodeenv.Options
 	state   *jellyfinState
+	vod     *vodRoutes
 }
 
 func jellyfinRoute(env nodeenv.Options) api.Route {
-	h := jellyfinRoutes{options: env, state: &jellyfinState{keys: map[string]jellyfinReveal{}}}
+	return jellyfinRouteWithVOD(env, nil)
+}
+
+func jellyfinRouteWithVOD(env nodeenv.Options, vod *vodRoutes) api.Route {
+	h := jellyfinRoutes{options: env, vod: vod, state: &jellyfinState{keys: map[string]jellyfinReveal{}}}
 	tables := jellyfinTables
 	if jellyfinID(env.Compat.LegacyServerID) != "" {
 		tables = append(slices.Clone(tables), store.Table{Name: "external_identities", Columns: []string{
@@ -92,12 +97,14 @@ func jellyfinRoute(env nodeenv.Options) api.Route {
 		Tables:      tables,
 		Ready:       h.ready,
 		ReadyReason: serverIDPending,
-		MatchPath: func(r *http.Request) bool {
-			path := nodepath.Pathname(jellyfinRequestURL(r))
-			return nodepath.Decodable(path) && jellyfinMounted(path)
-		},
-		ClaimOpen: h.claim,
+		MatchPath:   jellyfinMatchPath,
+		ClaimOpen:   h.claim,
 	}
+}
+
+func jellyfinMatchPath(r *http.Request) bool {
+	path := nodepath.Pathname(jellyfinRequestURL(r))
+	return nodepath.Decodable(path) && jellyfinMounted(path)
 }
 
 func (h jellyfinRoutes) ready(ctx context.Context, q store.Querier) (bool, error) {
@@ -227,6 +234,7 @@ func jellyfinPath(path string) (string, []string, string, error) {
 
 type jellyfinResponse struct {
 	status int
+	stream func(http.ResponseWriter, int)
 	body   any
 	raw    []byte
 	header http.Header
@@ -295,6 +303,10 @@ func (response jellyfinResponse) serve(w http.ResponseWriter, r *http.Request) {
 	header.Set("Access-Control-Allow-Headers", "Authorization,X-Emby-Authorization,X-Emby-Token,X-MediaBrowser-Token,Content-Type,Range,Accept,Cache-Control,If-None-Match,If-Modified-Since")
 	header.Set("Access-Control-Expose-Headers", "Content-Range,Accept-Ranges,Content-Length")
 	header.Set("Access-Control-Max-Age", "600")
+	if response.stream != nil {
+		response.stream(w, response.status)
+		return
+	}
 	if r.Method != http.MethodHead && raw != nil {
 		header.Set("Content-Length", strconv.Itoa(len(raw)))
 	}
@@ -346,6 +358,7 @@ type jellyfinCall struct {
 	deviceKey     string
 	signingKey    string
 	mediaOptions  media.Options
+	vod           *vodRoutes
 	episodeFacts  map[jellyfinEpisodeSeason]map[string]jellyfinEpisodeFact
 	visibleTarget bool
 }
@@ -353,7 +366,7 @@ type jellyfinCall struct {
 func (h jellyfinRoutes) claim(r *api.Request) (http.Handler, bool) {
 	parsed := *r
 	parsed.HTTP = jellyfinRequestURL(r.HTTP)
-	call := jellyfinCall{request: r, method: r.HTTP.Method, query: newJellyfinQuery(parsed.SearchPairs()), mediaOptions: h.options.Media}
+	call := jellyfinCall{request: r, method: r.HTTP.Method, query: newJellyfinQuery(parsed.SearchPairs()), mediaOptions: h.options.Media, vod: h.vod}
 	switch call.method {
 	case http.MethodHead:
 		call.method = http.MethodGet
@@ -369,6 +382,9 @@ func (h jellyfinRoutes) claim(r *api.Request) (http.Handler, bool) {
 		return err
 	}); err != nil {
 		return jellyfinClaimResult(jellyfinResponse{}, err)
+	}
+	if jellyfinLiveTV.MatchString(call.path) {
+		return nil, false
 	}
 	if call.method == http.MethodOptions {
 		return jellyfinClaimResult(jellyfinEmpty(), nil)
@@ -390,7 +406,11 @@ func (h jellyfinRoutes) claim(r *api.Request) (http.Handler, bool) {
 		answer, err := h.quickConnect(&call)
 		return jellyfinClaimResult(answer, err)
 	}
-	if call.keyRoute() || call.method == http.MethodPost && call.path == "sessions/logout" {
+	logout := call.method == http.MethodPost && call.path == "sessions/logout"
+	if logout && h.vod != nil && h.vod.runner == nil {
+		return nil, false
+	}
+	if call.keyRoute() || logout {
 		answer, err := h.accountAction(&call)
 		return jellyfinClaimResult(answer, err)
 	}
@@ -400,11 +420,22 @@ func (h jellyfinRoutes) claim(r *api.Request) (http.Handler, bool) {
 			return jellyfinClaimResult(answer, err)
 		}
 	}
+	if call.playbackRoute() {
+		if h.vod == nil || h.vod.runner == nil {
+			return nil, false
+		}
+		answer, err := h.playback(&call)
+		return jellyfinClaimResult(answer, err)
+	}
 	if jellyfinUnsupported.MatchString(call.path) {
 		return jellyfinClaimResult(jellyfinResponse{}, api.Fail(501, "Lantern’s Jellyfin-compatible API does not provide this feature."))
 	}
 	if call.method == http.MethodPost && call.hasDeviceWrite() {
 		answer, err := call.writeDevice()
+		return jellyfinClaimResult(answer, err)
+	}
+	if match := jellyfinPlayedPath.FindStringSubmatch(call.path); match != nil && (call.method == http.MethodPost || call.method == http.MethodDelete) {
+		answer, err := h.writePlayed(&call, match[1])
 		return jellyfinClaimResult(answer, err)
 	}
 	if itemID := call.favoriteMutation(); itemID != "" {

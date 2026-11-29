@@ -243,7 +243,7 @@ func NewRouter(ctx context.Context, kernel *Kernel, routes []Route, selection Se
 	}
 	for _, route := range routes {
 		if route.Always {
-			router.routes = append(router.routes, claimed{group: route.Group, method: route.Method, segments: strings.Split(route.Path, "/"), except: route.Except, where: route.Where, access: route.Access, handle: route.Handle})
+			router.routes = append(router.routes, claimed{group: route.Group, method: route.Method, segments: strings.Split(route.Path, "/"), except: route.Except, where: route.Where, access: route.Access, handle: route.Handle, matchPath: route.MatchPath, claimOpen: route.ClaimOpen})
 		}
 	}
 	return router, disabled, nil
@@ -316,10 +316,12 @@ func (rt *Router) Claim(r *http.Request) (http.Handler, bool) {
 			if !route.matchPath(r) {
 				continue
 			}
-			if !rt.ready(r, route) {
-				return nil, false
+			if rt.ready(r, route) {
+				if handler, claimed := route.claimOpen(&Request{HTTP: r, kernel: rt.kernel}); claimed {
+					return handler, true
+				}
 			}
-			return route.claimOpen(&Request{HTTP: r, kernel: rt.kernel})
+			continue
 		}
 		if !ok || (!decodable && route.gate != nil) {
 			continue

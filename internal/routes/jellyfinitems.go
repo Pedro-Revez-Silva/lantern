@@ -18,6 +18,7 @@ import (
 	"lantern/internal/jsjson"
 	"lantern/internal/jsunicode"
 	"lantern/internal/media"
+	"lantern/internal/store"
 )
 
 type jellyfinRow = map[string]any
@@ -45,7 +46,7 @@ func (c *jellyfinCall) titleItems(s *api.Scope, rows []media.Row, parent string)
 			movies = append(movies, id)
 		}
 	}
-	states, err := jellyfinProgress(s, movies)
+	states, err := c.progress(s, movies)
 	if err != nil {
 		return nil, err
 	}
@@ -216,7 +217,7 @@ func jellyfinUserData(id string, state media.Row, favorite bool) (jellyfinRow, e
 	return data, err
 }
 
-func jellyfinProgress(s *api.Scope, ids []string) (map[string]media.Row, error) {
+func (c *jellyfinCall) progress(s *api.Scope, ids []string) (map[string]media.Row, error) {
 	out := map[string]media.Row{}
 	if len(ids) == 0 {
 		return out, nil
@@ -225,7 +226,7 @@ func jellyfinProgress(s *api.Scope, ids []string) (map[string]media.Row, error) 
 	if err != nil {
 		return nil, err
 	}
-	rows, err := scanAll(s, `SELECT item_id,position,duration,completed,updated_at FROM progress
+	rows, err := scanAll(s, `SELECT item_id,title_id,position,duration,completed,updated_at FROM progress
 		WHERE profile_id=? AND item_id IN (SELECT value FROM json_each(?))`, s.Profile.ID, string(encoded))
 	if err != nil {
 		return nil, err
@@ -241,8 +242,55 @@ func jellyfinProgress(s *api.Scope, ids []string) (map[string]media.Row, error) 
 	if err != nil {
 		return nil, err
 	}
-	if !ordinary {
+	if ordinary {
+		return out, nil
+	}
+	if c.vod == nil || c.vod.runner == nil {
 		return nil, api.ErrUnproven
+	}
+	if err := jellyfinVersionsReady(s); err != nil {
+		return nil, err
+	}
+	for _, itemID := range active {
+		row := out[itemID]
+		title := rowText(row, "title_id")
+		item := versionItem{title: title, item: itemID}
+		if title != itemID {
+			item.episode = itemID
+		}
+		if err := versionMediaItem(s, item.title, item.episode); err != nil {
+			var problem *api.Error
+			if errors.As(err, &problem) {
+				continue
+			}
+			return nil, err
+		}
+		listed, err := c.vod.versionList(s, item)
+		if err != nil {
+			return nil, err
+		}
+		for _, entry := range jellyfinTrackEntries(jellyfinObjectValue(listed, "versions")) {
+			if jellyfinObjectValue(entry, "selected") != true {
+				continue
+			}
+			resume := jellyfinObjectValue(entry, "resume")
+			position := jellyfinObjectValue(resume, "position")
+			if jellyfinObjectValue(resume, "completed") == true {
+				position = 0.0
+			}
+			var value store.Value
+			if err := value.Scan(position); err != nil {
+				return nil, err
+			}
+			row["position"] = value
+			if duration := jellyfinObjectValue(resume, "duration"); api.Number(duration) > 0 {
+				if err := value.Scan(duration); err != nil {
+					return nil, err
+				}
+				row["duration"] = value
+			}
+			break
+		}
 	}
 	return out, nil
 }
@@ -399,6 +447,9 @@ func (h jellyfinRoutes) itemDetail(c *jellyfinCall, s *api.Scope, value string) 
 		if other, err := c.aliases.resolve(s, value, "media-source", "media-version"); err != nil {
 			return nil, err
 		} else if other.kind != "" {
+			if c.vod != nil && c.vod.runner != nil {
+				return h.jellyfinVersionDetail(c, s, value)
+			}
 			if other.kind == "media-source" {
 				return h.alternateMediaItem(c, s, other.native, jellyfinID(value))
 			}
@@ -489,7 +540,7 @@ func (h jellyfinRoutes) itemFor(c *jellyfinCall, s *api.Scope, ref jellyfinRef) 
 		}
 		for _, episode := range model.Episodes {
 			if episode.ID == ref.native {
-				states, err := jellyfinProgress(s, []string{ref.native})
+				states, err := c.progress(s, []string{ref.native})
 				if err != nil {
 					return nil, err
 				}
@@ -775,7 +826,7 @@ func (c *jellyfinCall) episodeList(s *api.Scope, row media.Row, title *catalogue
 			ids = append(ids, api.JSString(episode.ID))
 		}
 	}
-	states, err := jellyfinProgress(s, ids)
+	states, err := c.progress(s, ids)
 	if err != nil {
 		return nil, err
 	}
