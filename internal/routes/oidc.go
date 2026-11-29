@@ -472,6 +472,7 @@ func (h *oidcRoutes) finish(purpose, outcome, landing, sessionCookie string, coo
 		header.Del("X-Content-Type-Options")
 		header.Set("Location", h.config.Origin+landing)
 		header.Set("Referrer-Policy", "no-referrer")
+		header.Set("Transfer-Encoding", "chunked")
 		for _, cookie := range cookies {
 			header.Add("Set-Cookie", cookie)
 		}
