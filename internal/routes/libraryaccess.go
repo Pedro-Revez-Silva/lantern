@@ -30,10 +30,19 @@ type libraryAccess struct {
 	media media.Options
 }
 
-func libraryAccessRoute(env nodeenv.Options) api.Route {
+func libraryAccessRoutes(env nodeenv.Options) []api.Route {
 	h := libraryAccess{media: env.Media}
-	return api.Route{Group: libraryAccessGroup, Method: "*", Path: libraryAccessPath, Tables: libraryAccessTables,
+	template := api.Route{Group: libraryAccessGroup, Path: libraryAccessPath,
 		NotReady: "library access policy awaits review", Withheld: catalogueWithheld(env), Handle: h.handle}
+	methods := []string{http.MethodGet, http.MethodPost, http.MethodHead, http.MethodPatch, http.MethodDelete}
+	routes := make([]api.Route, 0, len(methods))
+	for _, method := range methods {
+		route := template
+		route.Method = method
+		routes = append(routes, route)
+	}
+	routes[0].Tables = libraryAccessTables
+	return routes
 }
 
 type accessLibrary struct {

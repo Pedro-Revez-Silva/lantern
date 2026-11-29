@@ -54,3 +54,11 @@ func TestLibraryAccessChangesRestrictedProfilesCatalogue(t *testing.T) {
 		t.Fatalf("events %s", events)
 	}
 }
+
+func TestLibraryAccessLeavesFrameworkMethodsAndPreflightToEntryRouting(t *testing.T) {
+	f := newFixture(t)
+	for _, method := range []string{http.MethodOptions, http.MethodPut} {
+		status, body := f.send(method, "/api/manage/library-access", ownerToken, "")
+		expect(t, status, body, http.StatusTeapot, "")
+	}
+}
