@@ -21,7 +21,7 @@ func liveChannel(guide, name string) string {
 	return "tv-" + digestText(guide + ":" + name)[:24]
 }
 
-func liveRouter(t *testing.T, f *fixture, selected bool) *api.Router {
+func liveRouter(t *testing.T, f *fixture, selected bool, served func(*http.Request)) {
 	t.Helper()
 	var routes []api.Route
 	selection := api.Selection{All: !selected}
@@ -46,10 +46,12 @@ func liveRouter(t *testing.T, f *fixture, selected bool) *api.Router {
 			w.WriteHeader(http.StatusTeapot)
 			return
 		}
+		if served != nil {
+			defer served(r)
+		}
 		handler.ServeHTTP(w, r)
 	}))
 	t.Cleanup(f.server.Close)
-	return router
 }
 
 func startLive(t *testing.T, f *fixture, channel, device string) liveLeaseDTO {
@@ -108,7 +110,12 @@ func TestTVPlaybackOwnsLeasesAndFMP4ProviderLinks(t *testing.T) {
 	slices.SortFunc(pairs, func(a, b [2]string) int { return strings.Compare(a[0], b[0]) })
 	catalog, _ := jsjson.Marshal(pairs)
 	seedTVGuide(t, f, "INSERT INTO settings VALUES ('tv_playback_catalog_revision','"+digestText(string(catalog))+"')")
-	liveRouter(t, f, true)
+	fragmentSettled := make(chan struct{})
+	liveRouter(t, f, true, func(r *http.Request) {
+		if r.Header.Get("Range") == "bytes=0-7" {
+			close(fragmentSettled)
+		}
+	})
 
 	session := startLive(t, f, one, ownerToken)
 	second := startLive(t, f, one, memberToken)
@@ -162,6 +169,11 @@ func TestTVPlaybackOwnsLeasesAndFMP4ProviderLinks(t *testing.T) {
 	if status != 200 {
 		t.Fatal("other viewer", status)
 	}
+	select {
+	case <-fragmentSettled:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the provider fragment handler did not settle")
+	}
 	clock.Add(45_001)
 	_ = startLive(t, f, two, ownerToken)
 	status, _ = f.send(http.MethodGet, "/api/tv/timeshift/"+second.ID, memberToken, "")
@@ -172,7 +184,7 @@ func TestTVPlaybackOwnsLeasesAndFMP4ProviderLinks(t *testing.T) {
 
 func TestTVPlaybackKeepsNativeIDsWithGroupDisabled(t *testing.T) {
 	f := newFixture(t)
-	liveRouter(t, f, false)
+	liveRouter(t, f, false, nil)
 	id := newSessionID()
 	for _, check := range []struct {
 		method, path string
