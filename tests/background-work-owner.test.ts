@@ -4,9 +4,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import {
+  checkNodeFileBackgroundStartup,
   lockNodeBackgroundWork,
   requireNodeBackgroundWork,
+  requireNodeFileBackgroundWork,
 } from '../src/server/background-work-owner.ts'
+import { Store } from '../src/server/store.ts'
 
 test('the production Node worker refuses native and mixed ownership selections', () => {
   assert.doesNotThrow(() => requireNodeBackgroundWork({}))
@@ -55,4 +58,27 @@ test('a second background owner cannot take over through a database path alias',
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+test('the file writer cutover cannot leave automatic scans or acquisition unowned', (t) => {
+  const store = new Store(':memory:', { demo: false, fileRecordOwner: 'lanternd' })
+  t.after(() => store.close())
+  const config = { library: false, acquisition: false }
+  checkNodeFileBackgroundStartup(store, config)
+  assert.throws(
+    () => checkNodeFileBackgroundStartup(store, { ...config, library: true }),
+    /require the file record owner/,
+  )
+  store.run(
+    "INSERT INTO background_jobs (id,kind,target,state) VALUES ('pending','upgrade','x','running')",
+  )
+  assert.throws(
+    () => checkNodeFileBackgroundStartup(store, config),
+    /require the file record owner/,
+  )
+  assert.throws(
+    () => requireNodeFileBackgroundWork(store, config, 'library'),
+    /require the file record owner/,
+  )
+  assert.doesNotThrow(() => requireNodeFileBackgroundWork(store, config, 'iptv'))
 })

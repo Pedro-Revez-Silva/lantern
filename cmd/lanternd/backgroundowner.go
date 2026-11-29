@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -23,4 +25,26 @@ func backgroundSelection(env nodeenv.Options, chosen api.Selection) (bool, error
 		return false, fmt.Errorf("%s=lanternd requires LANTERN_DEMO=false", backgroundjobs.OwnerVariable)
 	}
 	return here, nil
+}
+
+func rejectUnownedBackgroundJobs(ctx context.Context, kernel *api.Kernel, files, tv bool) error {
+	if !files && !tv {
+		return nil
+	}
+	return kernel.BackgroundRead(ctx, func(b *api.Background) error {
+		cfg, err := backgroundjobs.ReadConfig(b)
+		if err != nil {
+			return err
+		}
+		var pending bool
+		err = b.QueryRow(`SELECT EXISTS(SELECT 1 FROM background_jobs WHERE state IN ('queued','waiting','retry','running','review')
+			AND ((? AND kind IN ('library','acquire','upgrade')) OR (? AND kind='iptv')))`, files, tv).Scan(&pending)
+		if err != nil {
+			return err
+		}
+		if pending || files && (cfg.Library || cfg.Acquisition) || tv && cfg.IPTV {
+			return errors.New("scheduled or pending jobs require the file and TV owners to run background work")
+		}
+		return nil
+	})
 }

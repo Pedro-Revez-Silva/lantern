@@ -1,4 +1,4 @@
-import { lockNodeBackgroundWork, requireNodeBackgroundWork } from './background-work-owner.ts'
+import { checkNodeFileBackgroundStartup, lockNodeBackgroundWork, requireNodeBackgroundWork } from './background-work-owner.ts'
 import { resolve } from 'node:path'
 import { serverOverview } from './overview.ts'
 import { routeDvrRules, wakeDvrRules } from './dvr-rules.ts'
@@ -198,6 +198,7 @@ import {
   saveSourceSeason,
 } from './series-matching.ts'
 import {
+  automationSettings,
   automationStatus,
   configureAutomation,
   retryBackgroundJob,
@@ -2487,6 +2488,7 @@ export function getStore() {
         ensureCoordinateSchema(store)
         ensureTitleConsolidationSchema(store)
         ensureMediaClaimSchema(store)
+        checkNodeFileBackgroundStartup(store, automationSettings(store))
         protectFileRecords(store)
       } else {
         applyLifecyclePolicyAtStartup(store)

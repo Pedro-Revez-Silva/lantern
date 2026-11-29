@@ -155,6 +155,12 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 			return nil, nil, err
 		}
 	}
+	if !backgroundHere {
+		if err := rejectUnownedBackgroundJobs(ctx, kernel, env.LanterndOwnsFileRecords(), tvHere); err != nil {
+			closeRoutes()
+			return nil, nil, err
+		}
+	}
 	var worker *backgroundjobs.Worker
 	if backgroundHere {
 		releaseBackground, err = store.LockBackgroundWork(ctx, db.Path())

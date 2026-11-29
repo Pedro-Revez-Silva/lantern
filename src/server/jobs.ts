@@ -1,3 +1,4 @@
+import { requireNodeFileBackgroundWork } from './background-work-owner.ts'
 import { Store, id, digest, fail, HttpError, type Row } from './store.ts'
 import { profileDto, titleDto, titleRow } from './domain.ts'
 import type { Profile, AutomationSettings, BackgroundJob } from '../lib/types.ts'
@@ -61,6 +62,7 @@ function event(store: Store, jobId: string, kind: string, message: string, at: n
 }
 export function configureAutomation(store: Store, actor: Profile, input: AutomationSettings) {
   requireAcquisitionAdmin(store, actor)
+  requireNodeFileBackgroundWork(store, input)
   const config = { ...input, actorId: actor.id, revision: id() }
   store.run(
     "INSERT INTO settings (key,value) VALUES ('automation',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
@@ -181,6 +183,7 @@ export function retryBackgroundJob(store: Store, actor: Profile, jobId: string) 
     store.one('SELECT * FROM background_jobs WHERE id=?', jobId) ??
     fail(404, 'Background job unavailable.')
   if (row.title_id) titleRow(store, actor, row.title_id)
+  requireNodeFileBackgroundWork(store, defaults, row.kind)
   if (row.state === 'running' && row.lease_until > Date.now())
     fail(409, 'This job is still running.')
   store.run(

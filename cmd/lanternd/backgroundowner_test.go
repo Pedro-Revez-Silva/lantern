@@ -53,3 +53,29 @@ func TestNativeBackgroundRefusesMissingHandlersBeforeServing(t *testing.T) {
 	}
 	release()
 }
+
+func TestManualCutoversRefusePendingJobsThatWouldHaveNoWorker(t *testing.T) {
+	path := storetest.NewDatabase(t)
+	raw := storetest.Raw(t, path)
+	db, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	k := api.NewKernel(api.Options{Store: db})
+	defer k.Close()
+	if err := rejectUnownedBackgroundJobs(t.Context(), k, true, true); err != nil {
+		t.Fatal(err)
+	}
+	storetest.Exec(t, raw, "INSERT INTO background_jobs (id,kind,target,state) VALUES ('one','iptv','default','waiting')")
+	if err := rejectUnownedBackgroundJobs(t.Context(), k, true, false); err != nil {
+		t.Fatal("IPTV still has its Node worker:", err)
+	}
+	if err := rejectUnownedBackgroundJobs(t.Context(), k, false, true); err == nil {
+		t.Fatal("manual TV cutover stranded an IPTV job")
+	}
+	storetest.Exec(t, raw, `INSERT INTO settings VALUES ('automation','{"library":true}')`)
+	if err := rejectUnownedBackgroundJobs(t.Context(), k, true, false); err == nil {
+		t.Fatal("manual scan cutover stranded scheduled scans")
+	}
+}
