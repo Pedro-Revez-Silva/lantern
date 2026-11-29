@@ -494,7 +494,7 @@
       "path": "/api/manage/subtitle-owner/policy",
       "status": 200,
       "headers": {
-        "Cookie": "lantern_device={{owner}}",
+        "Cookie": "lantern_device={{same-owner-new-device}}",
         "X-Lantern-Profile": "owner",
         "X-Lantern-Request": "1"
       },
@@ -509,7 +509,7 @@
       "path": "/api/manage/subtitle-owner/reviews",
       "status": 201,
       "headers": {
-        "Cookie": "lantern_device={{owner}}",
+        "Cookie": "lantern_device={{same-owner-new-device}}",
         "X-Lantern-Profile": "owner",
         "X-Lantern-Request": "1"
       },
@@ -538,7 +538,7 @@
       "path": "/api/manage/subtitle-owner/requests/55555555555555555555555555555555/confirm",
       "status": 202,
       "headers": {
-        "Cookie": "lantern_device={{owner}}",
+        "Cookie": "lantern_device={{same-owner-new-device}}",
         "X-Lantern-Profile": "owner",
         "X-Lantern-Request": "1"
       },
@@ -554,7 +554,7 @@
       "path": "/api/manage/subtitle-owner/policy",
       "status": 200,
       "headers": {
-        "Cookie": "lantern_device={{owner}}",
+        "Cookie": "lantern_device={{same-owner-new-device}}",
         "X-Lantern-Profile": "owner",
         "X-Lantern-Request": "1"
       },
@@ -569,7 +569,7 @@
       "path": "/api/manage/subtitle-owner/requests/55555555555555555555555555555555",
       "status": 200,
       "headers": {
-        "Cookie": "lantern_device={{owner}}",
+        "Cookie": "lantern_device={{same-owner-new-device}}",
         "X-Lantern-Profile": "owner",
         "X-Lantern-Request": "1"
       }
@@ -580,7 +580,7 @@
       "path": "/api/manage/subtitle-owner/policy",
       "status": 200,
       "headers": {
-        "Cookie": "lantern_device={{owner}}",
+        "Cookie": "lantern_device={{same-owner-new-device}}",
         "X-Lantern-Profile": "owner",
         "X-Lantern-Request": "1"
       },
@@ -595,7 +595,7 @@
       "path": "/api/manage/subtitle-owner/reviews",
       "status": 201,
       "headers": {
-        "Cookie": "lantern_device={{owner}}",
+        "Cookie": "lantern_device={{same-owner-new-device}}",
         "X-Lantern-Profile": "owner",
         "X-Lantern-Request": "1"
       },
@@ -624,7 +624,7 @@
       "path": "/api/manage/subtitle-owner/requests/66666666666666666666666666666666/confirm",
       "status": 202,
       "headers": {
-        "Cookie": "lantern_device={{owner}}",
+        "Cookie": "lantern_device={{same-owner-new-device}}",
         "X-Lantern-Profile": "owner",
         "X-Lantern-Request": "1"
       },
@@ -640,7 +640,7 @@
       "path": "/api/manage/subtitle-owner/requests/66666666666666666666666666666666",
       "status": 200,
       "headers": {
-        "Cookie": "lantern_device={{owner}}",
+        "Cookie": "lantern_device={{same-owner-new-device}}",
         "X-Lantern-Profile": "owner",
         "X-Lantern-Request": "1"
       }
@@ -651,7 +651,7 @@
       "path": "/api/manage/subtitle-owner/requests/66666666666666666666666666666666/reconcile",
       "status": 409,
       "headers": {
-        "Cookie": "lantern_device={{owner}}",
+        "Cookie": "lantern_device={{same-owner-new-device}}",
         "X-Lantern-Profile": "owner",
         "X-Lantern-Request": "1"
       },
@@ -665,7 +665,7 @@
       "path": "/api/manage/subtitle-owner/requests/66666666666666666666666666666666/reconcile",
       "status": 200,
       "headers": {
-        "Cookie": "lantern_device={{owner}}",
+        "Cookie": "lantern_device={{same-owner-new-device}}",
         "X-Lantern-Profile": "owner",
         "X-Lantern-Request": "1"
       },
