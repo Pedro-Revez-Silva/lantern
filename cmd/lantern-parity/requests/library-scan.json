@@ -43,6 +43,9 @@
       "table": "titles",
       "orderBy": [
         "id"
+      ],
+      "ignore": [
+        "created_at"
       ]
     },
     {
