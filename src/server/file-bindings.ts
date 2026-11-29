@@ -463,12 +463,12 @@ function targetTitle(store: Store, row: Row): FileBindingTargetTitle {
 export function fileBindingTargets(store: Store, profile: Profile, query: string) {
   ensureFileBindingSchema(store)
   requireAdmin(store, profile)
-  const q = query.normalize('NFKC').trim().toLocaleLowerCase()
+  const q = query.normalize('NFKC').trim().toLowerCase()
   if (!q) return { titles: [] as FileBindingTargetTitle[] }
   return {
     titles: store
       .all('SELECT * FROM titles ORDER BY name COLLATE NOCASE,year,id')
-      .filter((t) => visible(profile, t) && String(t.name).toLocaleLowerCase().includes(q))
+      .filter((t) => visible(profile, t) && String(t.name).toLowerCase().includes(q))
       .slice(0, LIMITS.searchResults)
       .map((t) => targetTitle(store, t)),
   }

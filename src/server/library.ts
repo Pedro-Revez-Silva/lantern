@@ -669,7 +669,7 @@ async function scanOne(
       catalogue.filter(
         (t) =>
           !consolidated.has(t.id) &&
-          t.name.toLocaleLowerCase() === spelling.toLocaleLowerCase() &&
+          t.name.toLowerCase() === spelling.toLowerCase() &&
           (!year || t.year === year) &&
           t.kind === (episode ? 'series' : 'movie'),
       )
@@ -687,7 +687,7 @@ async function scanOne(
       knownFile?.title_id ??
         coordinate?.title.id ??
         existing?.id ??
-        `library-${digest(`${name.toLocaleLowerCase()}|${year}|${episode ? 'series' : 'movie'}`).slice(0, 24)}`,
+        `library-${digest(`${name.toLowerCase()}|${year}|${episode ? 'series' : 'movie'}`).slice(0, 24)}`,
     )
     const fileId = `file-${digest(verified).slice(0, 24)}`
     let episodeId = reviewed

@@ -11,12 +11,23 @@ import (
 	"lantern/internal/jsunicode"
 )
 
+const scanLetters = `\pL\x{88f}\x{c5c}\x{cdc}\x{1c89}-\x{1c8a}\x{a7cb}-\x{a7cf}\x{a7d2}\x{a7d4}\x{a7da}-\x{a7dc}\x{a7f1}` +
+	`\x{105c0}-\x{105f3}\x{10940}-\x{10959}\x{10d4a}-\x{10d65}\x{10d6f}-\x{10d85}\x{10ec2}-\x{10ec7}` +
+	`\x{11380}-\x{11389}\x{1138b}\x{1138e}\x{11390}-\x{113b5}\x{113b7}\x{113d1}\x{113d3}\x{11bc0}-\x{11be0}\x{11db0}-\x{11ddb}` +
+	`\x{13460}-\x{143fa}\x{16100}-\x{1611d}\x{16d40}-\x{16d6c}\x{16ea0}-\x{16eb8}\x{16ebb}-\x{16ed3}\x{16ff2}-\x{16ff3}` +
+	`\x{187f8}-\x{187ff}\x{18cff}\x{18d09}-\x{18d1e}\x{18d80}-\x{18df2}\x{1e5d0}-\x{1e5ed}\x{1e5f0}\x{1e6c0}-\x{1e6de}` +
+	`\x{1e6e0}-\x{1e6e2}\x{1e6e4}-\x{1e6e5}\x{1e6e7}-\x{1e6ed}\x{1e6f0}-\x{1e6f4}\x{1e6fe}-\x{1e6ff}\x{2b73a}-\x{2b73f}` +
+	`\x{2cea2}-\x{2cead}\x{2ebf0}-\x{2ee5d}\x{323b0}-\x{33479}`
+const scanNumbers = `\pN\x{10d40}-\x{10d49}\x{116d0}-\x{116e3}\x{11bf0}-\x{11bf9}\x{11de0}-\x{11de9}\x{16130}-\x{16139}` +
+	`\x{16d70}-\x{16d79}\x{16ff4}-\x{16ff6}\x{1ccf0}-\x{1ccf9}\x{1e5f1}-\x{1e5fa}`
+const scanNonAlphanumeric = `[^` + scanLetters + scanNumbers + `]*`
+
 const scanSpace = `[\x09-\x0d\x20\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}]`
 
 var (
 	scanMarker          = regexp.MustCompile(`[ ._-](?:[sS][0-9]{1,3}[ ._-]*[eE][0-9]{1,4}|[0-9]{1,3}[xX][0-9]{1,4})`)
 	scanSE              = regexp.MustCompile(`(?:^|[^A-Za-z0-9])(?:[sS]([0-9]{1,3})[ ._-]*[eE]([0-9]{1,4})|([0-9]{1,3})[xX]([0-9]{1,4}))`)
-	scanMoreEpisodes    = regexp.MustCompile(`^(?:[^\pL\pN]*[eE][^\pL\pN]*\pN|[^\pL\pN]*[-\x{2010}-\x{2015}\x{2212}][^\pL\pN]*\pN)`)
+	scanMoreEpisodes    = regexp.MustCompile(`^` + scanNonAlphanumeric + `(?:[eE]|[-\x{2010}-\x{2015}\x{2212}])` + scanNonAlphanumeric + `[` + scanNumbers + `]`)
 	scanSeason          = regexp.MustCompile(`(?:^|[^A-Za-z0-9])(?:[sS][0-9]{1,3}|[sS][eE][aA][sS][oO][nN][ ._-]+[0-9]{1,3})(?:$|[^A-Za-z0-9])`)
 	scanYear            = regexp.MustCompile(`[ (._-]((?:19|20)[0-9]{2})(?:[ )._-]|$)`)
 	scanDate            = regexp.MustCompile(`(?:19|20)[0-9]{2}(?:-[0-9]{2}-[0-9]{2}|\.[0-9]{2}\.[0-9]{2})`)

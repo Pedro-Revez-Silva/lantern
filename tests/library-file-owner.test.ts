@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -137,4 +139,30 @@ test('Node writers cannot reattach rows to a title absorbed by Go', async (t) =>
   writer.db.exec('CREATE TABLE later_extension (title_id TEXT NOT NULL)')
   assert.throws(() => f.store.run("INSERT INTO later_extension VALUES ('old')"), /consolidated/)
   f.store.run("INSERT INTO later_extension VALUES ('keep')")
+})
+
+test('Node matches the same library title and correction target under a Turkish locale', async (t) => {
+  const f = await tvFixture(t, true)
+  const media = join(f.root, 'movies')
+  await mkdir(media)
+  await writeFile(join(media, 'ISTANBUL (2022).mp4'), 'fixture')
+  f.store.run("INSERT INTO titles (id,name,kind,year) VALUES ('existing','Istanbul','movie',2022)")
+  const run = promisify(execFile)
+  const program = `
+    import { Store } from './src/server/store.ts'
+    import { scanLibrary } from './src/server/library.ts'
+    import { fileBindingTargets } from './src/server/file-bindings.ts'
+    const store = new Store(process.argv[1], { demo: false, mediaRoot: process.argv[2] })
+    await scanLibrary(store)
+    const file = store.one('SELECT title_id FROM files')
+    const targets = fileBindingTargets(store, { id: process.argv[3], accountId: process.argv[4], ageLimit: null }, 'ISTANBUL')
+    console.log(JSON.stringify([file.title_id, targets.titles.map((title) => title.id)]))
+    store.close()
+  `
+  const { stdout } = await run(
+    process.execPath,
+    ['--input-type=module', '-e', program, f.path, media, f.owner.id, f.owner.accountId],
+    { env: { ...process.env, LANG: 'tr_TR.UTF-8', LC_ALL: 'tr_TR.UTF-8' } },
+  )
+  assert.deepEqual(JSON.parse(stdout), ['existing', ['existing']])
 })

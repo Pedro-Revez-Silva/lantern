@@ -340,3 +340,16 @@ func TestLibraryProbeReadsContainerDurationAndHeight(t *testing.T) {
 		t.Fatalf("second scan: %+v", second)
 	}
 }
+
+func TestLibraryScannerRecognizesUnicode17EpisodeSuffixes(t *testing.T) {
+	for _, name := range []string{"Show S01E01 - 𑯱", "Show S01E01 E 𑯱"} {
+		if got := scanNameNumber(name, false); got != nil {
+			t.Fatalf("%q was not deferred as a second episode: %+v", name, got)
+		}
+	}
+	for _, name := range []string{"Show S01E01 - 𑯀 2", "Show S01E01 – 𑎀 2"} {
+		if got := scanNameNumber(name, false); got == nil {
+			t.Fatalf("%q lost its single episode before a titled suffix", name)
+		}
+	}
+}

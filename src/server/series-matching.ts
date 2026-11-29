@@ -373,11 +373,11 @@ export function matchLibraryCoordinate(
     .replace(/[\s(-]+$/, '')
     .replace(/\s+/g, ' ')
     .trim()
-    .toLocaleLowerCase()
+    .toLowerCase()
   if (!name) return null
   const titles = store
     .all("SELECT id,name,year FROM titles WHERE kind='series'")
-    .filter((t) => String(t.name).toLocaleLowerCase() === name && (!year || t.year === year))
+    .filter((t) => String(t.name).toLowerCase() === name && (!year || t.year === year))
   if (titles.length !== 1) return null
   const source = findSeriesSource(store, titles[0].id, 'library', 0, filename)
   if (!source || source.mode === 'review') return null
