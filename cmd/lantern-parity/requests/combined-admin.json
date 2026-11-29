@@ -65,13 +65,56 @@
     {
       "table": "episode_file_segments",
       "orderBy": [
-        "ordinal"
+        "rowid"
       ]
     },
     {
       "table": "subtitles",
       "orderBy": [
         "id"
+      ]
+    },
+    {
+      "table": "combined_episode_conversions",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "file_binding_current",
+      "orderBy": [
+        "file_id"
+      ]
+    },
+    {
+      "table": "file_episode_sources",
+      "orderBy": [
+        "file_id"
+      ]
+    },
+    {
+      "table": "file_episode_coordinates",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "media_version_labels",
+      "orderBy": [
+        "file_id"
+      ]
+    },
+    {
+      "table": "media_version_events",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "download_files",
+      "orderBy": [
+        "job_id",
+        "file_index"
       ]
     }
   ],
@@ -415,6 +458,98 @@
       "name": "list the combined ranges and current availability",
       "method": "GET",
       "path": "/api/manage/combined-episodes/titles/show",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200
+    },
+    {
+      "name": "inspect a catalogued file and its exact provenance",
+      "method": "GET",
+      "path": "/api/manage/combined-episodes/conversions/{{convertible}}",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "changesState": true
+    },
+    {
+      "name": "review the in-place conversion and its boundaries",
+      "method": "POST",
+      "path": "/api/manage/combined-episodes/conversions",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 201,
+      "json": {
+        "candidateId": "{{convertible}}",
+        "titleId": "converted",
+        "evidence": " in-place conversion ",
+        "ranges": [
+          {
+            "episodeId": "three",
+            "start": 0.5,
+            "end": 2
+          },
+          {
+            "episodeId": "four",
+            "start": 3,
+            "end": 5.5
+          }
+        ]
+      },
+      "changesState": true
+    },
+    {
+      "name": "roll back a failed conversion audit insert",
+      "method": "POST",
+      "path": "/api/manage/combined-episodes/conversions/{{review}}/confirm",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 500,
+      "json": {
+        "digest": "{{review-digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "convert the same file row and keep its evidence",
+      "method": "POST",
+      "path": "/api/manage/combined-episodes/conversions/{{review}}/confirm",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "json": {
+        "digest": "{{review-digest}}",
+        "acknowledge": true
+      },
+      "changesState": true
+    },
+    {
+      "name": "replay conversion without duplicating the audit",
+      "method": "POST",
+      "path": "/api/manage/combined-episodes/conversions/{{review}}/confirm",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "json": {
+        "digest": "{{review-digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "list a registration created by conversion",
+      "method": "GET",
+      "path": "/api/manage/combined-episodes/titles/converted",
       "headers": {
         "Cookie": "lantern_device={{owner}}",
         "X-Lantern-Request": "1"

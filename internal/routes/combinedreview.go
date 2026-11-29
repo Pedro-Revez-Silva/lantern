@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -159,38 +160,51 @@ func combinedTargets(s *api.Scope, titleID string, ids []string) (media.Row, []c
 	}
 	snapshots := make([]combinedEpisodeSnapshot, 0, len(ids))
 	for _, id := range ids {
-		episode, err := firstRow(s, "SELECT id,title_id,season,number,name FROM episodes WHERE id=? AND title_id=?", id, titleID)
+		episode, err := combinedEpisode(s, titleID, id)
 		if err != nil {
 			return nil, nil, err
 		}
 		if episode == nil {
 			return nil, nil, api.Fail(404, "Each episode must be an existing episode of this series.")
 		}
-		name, named := episode["name"].Text()
-		season, seasonal := number(episode["season"])
-		episodeNumber, numbered := number(episode["number"])
-		if !named || !seasonal || !numbered || season != math.Trunc(season) || episodeNumber != math.Trunc(episodeNumber) {
-			return nil, nil, api.ErrUnproven
-		}
-		snapshots = append(snapshots, combinedEpisodeSnapshot{id, titleID, int(season), int(episodeNumber), name})
+		snapshots = append(snapshots, *episode)
 	}
 	return title, snapshots, nil
 }
 
-func combinedHasHistory(s *api.Scope, ids []string) (bool, error) {
+func combinedEpisode(s *api.Scope, titleID, id string) (*combinedEpisodeSnapshot, error) {
+	episode, err := firstRow(s, "SELECT id,title_id,season,number,name FROM episodes WHERE id=? AND title_id=?", id, titleID)
+	if err != nil || episode == nil {
+		return nil, err
+	}
+	name, named := episode["name"].Text()
+	season, seasonal := number(episode["season"])
+	episodeNumber, numbered := number(episode["number"])
+	if !named || !seasonal || !numbered || season != math.Trunc(season) || episodeNumber != math.Trunc(episodeNumber) {
+		return nil, api.ErrUnproven
+	}
+	return &combinedEpisodeSnapshot{id, titleID, int(season), int(episodeNumber), name}, nil
+}
+
+func combinedHasHistory(s *api.Scope, ids []string, fileID string) (bool, error) {
 	args := make([]any, len(ids))
 	for i, id := range ids {
 		args[i] = id
 	}
 	marks := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
-	for _, table := range []struct {
+	type historyTable struct {
 		name, column string
 		optional     bool
-	}{
+	}
+	tables := []historyTable{
 		{"progress", "item_id", false}, {"viewing_sessions", "item_id", false},
 		{"media_version_progress", "item_id", true}, {"episode_segment_progress", "item_id", false},
 		{"history_import_entries", "item_id", true}, {"history_import_mappings", "episode_id", true},
-	} {
+	}
+	if fileID != "" {
+		tables = append(tables, historyTable{"episode_segment_viewings", "item_id", false})
+	}
+	for _, table := range tables {
 		if table.optional {
 			ready, err := tableExists(s, table.name)
 			if err != nil {
@@ -200,7 +214,13 @@ func combinedHasHistory(s *api.Scope, ids []string) (bool, error) {
 				continue
 			}
 		}
-		row, err := firstRow(s, "SELECT 1 FROM "+table.name+" WHERE "+table.column+" IN ("+marks+") LIMIT 1", args...)
+		condition := table.column + " IN (" + marks + ")"
+		parameters := args
+		if fileID != "" && table.name == "media_version_progress" {
+			condition += " OR file_id=?"
+			parameters = append(slices.Clone(args), fileID)
+		}
+		row, err := firstRow(s, "SELECT 1 FROM "+table.name+" WHERE "+condition+" LIMIT 1", parameters...)
 		if err != nil || row != nil {
 			return row != nil, err
 		}
@@ -209,7 +229,7 @@ func combinedHasHistory(s *api.Scope, ids []string) (bool, error) {
 }
 
 func (c *combinedRoutes) checkTargetsUnwatched(s *api.Scope, ids []string, path string) error {
-	watched, err := combinedHasHistory(s, ids)
+	watched, err := combinedHasHistory(s, ids, "")
 	if err != nil {
 		return err
 	}
@@ -427,18 +447,23 @@ func (c *combinedRoutes) previewRanges(r *api.Request) (api.Response, error) {
 }
 
 func saveCombinedPreview(w *api.Writing, id string, candidate media.Row, data combinedReviewData, now int64) error {
-	expiresAt := now + combinedReviewMS
-	fields := []any{candidate["library_id"].JS(), candidate["library_digest"].JS(), candidate["path"].JS()}
-	coordinates := []any{candidate["device"].JS(), candidate["inode"].JS(), candidate["size"].JS(), candidate["mtime"].JS()}
-	hash := []any{"combined-episodes-v1", 1, id, w.Profile.ID, w.Profile.AccountID}
-	hash = append(hash, fields...)
-	hash = append(hash, coordinates...)
-	hash = append(hash, data.TimelineDigest, data.TitleID, data.Ranges, data.Evidence, expiresAt)
-	encoded, err := jsjson.Marshal(hash)
+	payload, err := jsjson.Marshal(data)
 	if err != nil {
 		return err
 	}
-	payload, err := jsjson.Marshal(data)
+	return saveCombinedStaging(w, id, candidate, "combined-episodes-v1", nil, data, payload, now)
+}
+
+func saveCombinedStaging(w *api.Writing, id string, candidate media.Row, version string, source []any, data combinedReviewData, payload []byte, now int64) error {
+	expiresAt := now + combinedReviewMS
+	fields := []any{candidate["library_id"].JS(), candidate["library_digest"].JS(), candidate["path"].JS()}
+	coordinates := []any{candidate["device"].JS(), candidate["inode"].JS(), candidate["size"].JS(), candidate["mtime"].JS()}
+	hash := []any{version, 1, id, w.Profile.ID, w.Profile.AccountID}
+	hash = append(hash, fields...)
+	hash = append(hash, coordinates...)
+	hash = append(hash, source...)
+	hash = append(hash, data.TimelineDigest, data.TitleID, data.Ranges, data.Evidence, expiresAt)
+	encoded, err := jsjson.Marshal(hash)
 	if err != nil {
 		return err
 	}
@@ -524,16 +549,16 @@ type combinedCaptionCounts struct {
 }
 
 type combinedPreviewDTO struct {
-	ID        any                    `json:"id"`
-	Digest    any                    `json:"digest"`
-	CreatedAt any                    `json:"createdAt"`
-	ExpiresAt any                    `json:"expiresAt"`
-	Title     combinedTitleRef       `json:"title"`
-	Candidate combinedCandidateFacts `json:"candidate"`
-	Ranges    []combinedReviewed     `json:"ranges"`
-	Excluded  []combinedExcluded     `json:"excluded"`
-	Captions  combinedCaptionCounts  `json:"captions"`
-	Evidence  *string                `json:"evidence"`
+	ID        any                   `json:"id"`
+	Digest    any                   `json:"digest"`
+	CreatedAt any                   `json:"createdAt"`
+	ExpiresAt any                   `json:"expiresAt"`
+	Title     combinedTitleRef      `json:"title"`
+	Candidate any                   `json:"candidate"`
+	Ranges    []combinedReviewed    `json:"ranges"`
+	Excluded  []combinedExcluded    `json:"excluded"`
+	Captions  combinedCaptionCounts `json:"captions"`
+	Evidence  *string               `json:"evidence"`
 }
 
 func (c *combinedRoutes) combinePreviewResponse(r *api.Request, id string, data combinedReviewData) (api.Response, error) {

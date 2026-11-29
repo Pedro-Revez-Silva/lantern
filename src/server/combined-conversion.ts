@@ -109,6 +109,11 @@ export function ensureConversionSchema(store: Store) {
   ensureSegmentSchema(store)
   ensureFileBindingSchema(store)
   ensureCatalogueIdentitySchema(store)
+  provisionCombinedConversionSchema(store)
+  if (!store.db.isTransaction) ensured.add(store)
+}
+
+export function provisionCombinedConversionSchema(store: Store) {
   store.db.exec(`
     CREATE TABLE IF NOT EXISTS combined_episode_conversions (
       id TEXT PRIMARY KEY,
@@ -129,7 +134,6 @@ export function ensureConversionSchema(store: Store) {
     CREATE TRIGGER IF NOT EXISTS combined_episode_conversions_no_delete BEFORE DELETE ON combined_episode_conversions
       BEGIN SELECT RAISE(ABORT,'Combined episode conversions are immutable.'); END;
   `)
-  if (!store.db.isTransaction) ensured.add(store)
 }
 
 // ------------------------------------------------------------------ wording

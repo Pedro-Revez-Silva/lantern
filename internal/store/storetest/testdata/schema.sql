@@ -409,6 +409,24 @@ CREATE TABLE combined_episode_staging (
       confirmed_at INTEGER, set_id TEXT
     );
 CREATE INDEX combined_episode_staging_profile ON combined_episode_staging(profile_id,kind,created_at);
+CREATE TABLE IF NOT EXISTS combined_episode_conversions (
+      id TEXT PRIMARY KEY,
+      set_id TEXT NOT NULL UNIQUE REFERENCES combined_episode_sets(id),
+      file_id TEXT NOT NULL UNIQUE REFERENCES files(id),
+      file_rowid INTEGER NOT NULL,
+      preview_id TEXT NOT NULL UNIQUE, review_digest TEXT NOT NULL,
+      from_title_id TEXT NOT NULL, from_episode_id TEXT NOT NULL,
+      to_title_id TEXT NOT NULL,
+      before TEXT NOT NULL, after TEXT NOT NULL,
+      provenance_digest TEXT NOT NULL,
+      device TEXT NOT NULL, inode TEXT NOT NULL, size TEXT NOT NULL, mtime TEXT NOT NULL,
+      actor_id TEXT NOT NULL REFERENCES profiles(id), actor_account_id TEXT NOT NULL,
+      at INTEGER NOT NULL
+    );
+    CREATE TRIGGER IF NOT EXISTS combined_episode_conversions_no_update BEFORE UPDATE ON combined_episode_conversions
+      BEGIN SELECT RAISE(ABORT,'Combined episode conversions are immutable.'); END;
+    CREATE TRIGGER IF NOT EXISTS combined_episode_conversions_no_delete BEFORE DELETE ON combined_episode_conversions
+      BEGIN SELECT RAISE(ABORT,'Combined episode conversions are immutable.'); END;
 CREATE TABLE episode_part_sets (
       id TEXT PRIMARY KEY,
       title_id TEXT NOT NULL REFERENCES titles(id),

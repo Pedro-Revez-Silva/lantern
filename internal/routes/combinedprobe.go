@@ -38,6 +38,7 @@ type combinedSource struct {
 	row     media.Row
 	library media.Library
 	stat    syscall.Stat_t
+	fileID  string
 }
 
 func (s combinedSource) path() string {
@@ -45,7 +46,10 @@ func (s combinedSource) path() string {
 }
 
 func (s combinedSource) scope() api.ClaimResource {
-	id := "file-" + digestText(s.path())[:24]
+	id := s.fileID
+	if id == "" {
+		id = "file-" + digestText(s.path())[:24]
+	}
 	return api.FileScope(id, s.library.ID, uint64(s.stat.Dev), s.stat.Ino)
 }
 
@@ -120,7 +124,7 @@ func (c *combinedRoutes) verifyCandidate(s *api.Scope, row media.Row) (combinedS
 	if status != "" {
 		return combinedSource{}, api.Fail(409, reason)
 	}
-	return combinedSource{row, library, stat}, nil
+	return combinedSource{row: row, library: library, stat: stat}, nil
 }
 
 type combinedProbe struct {
@@ -130,6 +134,12 @@ type combinedProbe struct {
 }
 
 func (c *combinedRoutes) candidateProbe(r *api.Request, original combinedSource, claim *api.Claim) combinedProbe {
+	return c.claimedProbe(r, original, claim, func(s *api.Scope) (combinedSource, error) {
+		return c.candidate(s, scanText(original.row, "id"))
+	})
+}
+
+func (c *combinedRoutes) claimedProbe(r *api.Request, original combinedSource, claim *api.Claim, recheck func(*api.Scope) (combinedSource, error)) combinedProbe {
 	return combinedProbe{
 		runner: c.runner,
 		claim:  claim,
@@ -141,7 +151,7 @@ func (c *combinedRoutes) candidateProbe(r *api.Request, original combinedSource,
 				if err := claim.Check(s); err != nil {
 					return err
 				}
-				current, err := c.candidate(s, scanText(original.row, "id"))
+				current, err := recheck(s)
 				if err != nil {
 					return err
 				}

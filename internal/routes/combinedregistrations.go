@@ -183,6 +183,24 @@ func combinedFormerBindingSummary(s *api.Scope, setID any) (*combinedConversionS
 	if err != nil || row == nil {
 		return nil, err
 	}
+	binding, err := visibleConversionBinding(s, row)
+	if err != nil {
+		return nil, err
+	}
+	data := combinedConversionSummary{ConversionID: row["id"].JS(), At: row["at"].JS(), From: combinedConversionFrom{TitleName: "Restricted series"}}
+	if binding != nil {
+		data.From.TitleName, _ = binding.Get("titleName")
+		if data.From.TitleName == nil {
+			data.From.TitleName = "Restricted series"
+		}
+		data.From.Season, _ = binding.Get("season")
+		data.From.Number, _ = binding.Get("number")
+		data.From.Name, _ = binding.Get("episodeName")
+	}
+	return &data, nil
+}
+
+func visibleConversionBinding(s *api.Scope, row media.Row) (*jsjson.Object, error) {
 	before, err := jsjson.Parse(scanText(row, "before"))
 	if err != nil {
 		return nil, api.ErrUnproven
@@ -191,7 +209,6 @@ func combinedFormerBindingSummary(s *api.Scope, setID any) (*combinedConversionS
 	if !ok {
 		return nil, api.ErrUnproven
 	}
-	data := combinedConversionSummary{ConversionID: row["id"].JS(), At: row["at"].JS(), From: combinedConversionFrom{TitleName: "Restricted series"}}
 	titleID, _ := binding.Get("titleId")
 	episodeID, _ := binding.Get("episodeId")
 	if _, ok := titleID.(string); !ok {
@@ -202,18 +219,11 @@ func combinedFormerBindingSummary(s *api.Scope, setID any) (*combinedConversionS
 	}
 	title, err := visibleCombinedTitle(s, titleID)
 	if err != nil || title == nil {
-		return &data, err
+		return nil, err
 	}
 	episode, err := firstRow(s, "SELECT id FROM episodes WHERE id=? AND title_id=?", episodeID, titleID)
 	if err != nil || episode == nil {
-		return &data, err
+		return nil, err
 	}
-	data.From.TitleName, _ = binding.Get("titleName")
-	if data.From.TitleName == nil {
-		data.From.TitleName = "Restricted series"
-	}
-	data.From.Season, _ = binding.Get("season")
-	data.From.Number, _ = binding.Get("number")
-	data.From.Name, _ = binding.Get("episodeName")
-	return &data, nil
+	return binding, nil
 }

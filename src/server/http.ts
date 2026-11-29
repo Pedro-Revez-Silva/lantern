@@ -33,6 +33,7 @@ import { applyRecordingLifecycleAtStartup } from './recording-lifecycle.ts'
 import { routeFileBindings } from './file-bindings.ts'
 import { ensureAcquisitionUpgradeSchema, routeAcquisitionUpgrades } from './acquisition-upgrades.ts'
 import { routeCombinedEpisodes } from './combined-episodes.ts'
+import { provisionCombinedConversionSchema } from './combined-conversion.ts'
 import { routeCombinedDownloads } from './combined-downloads.ts'
 import { routeEpisodeParts } from './episode-parts-review.ts'
 import {
@@ -2483,6 +2484,7 @@ export function getStore() {
       ensureLibrarySchema(store)
       ensureMediaVersionsSchema(store)
       ensureSegmentSchema(store)
+      provisionCombinedConversionSchema(store)
       ensureTorrentIdentitySchema(store)
       ensureDownloaderBindingSchema(store)
       ensureHistoryImportSchema(store)

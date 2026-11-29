@@ -12,7 +12,8 @@ import (
 	"lantern/internal/store/storetest"
 )
 
-func TestCombinedReviewRegistersAndReplaysOnlyVerifiedRanges(t *testing.T) {
+func newCombinedReviewFixture(t *testing.T) (*fixture, string) {
+	t.Helper()
 	f, root, _ := newScanFixture(t, "", false)
 	env := f.env
 	env.Media.NativeCacheRoot = filepath.Join(t.TempDir(), "combined-cache")
@@ -29,6 +30,11 @@ func TestCombinedReviewRegistersAndReplaysOnlyVerifiedRanges(t *testing.T) {
 		w.WriteHeader(http.StatusTeapot)
 	}))
 	t.Cleanup(f.server.Close)
+	return f, root
+}
+
+func TestCombinedReviewRegistersAndReplaysOnlyVerifiedRanges(t *testing.T) {
+	f, root := newCombinedReviewFixture(t)
 	path := filepath.Join(root, "source.mp4")
 	realMovie(t, path)
 	scanWriteFixture(t, root, "source.en.srt")

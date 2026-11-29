@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Profile } from '../src/lib/types.ts'
+import { provisionCombinedConversionSchema } from '../src/server/combined-conversion.ts'
 import { startPartsPlayback } from '../src/server/episode-parts-playback.ts'
 import { fileRecordOwner } from '../src/server/file-record-owner.ts'
 import { streamFile } from '../src/server/library.ts'
@@ -55,5 +56,24 @@ test('Node refuses new VOD readers while Go can confirm a combined review', asyn
   await assert.rejects(
     streamFile(store, profile, 'source', new Request('http://127.0.0.1/')),
     blocked,
+  )
+})
+
+test('Node can provision the conversion journal at boot before enabling writes', (t) => {
+  const store = new Store(':memory:', { demo: false })
+  t.after(() => store.close())
+  provisionCombinedConversionSchema(store)
+  provisionCombinedConversionSchema(store)
+  assert.deepEqual(
+    store
+      .all(
+        "SELECT type, name FROM sqlite_master WHERE tbl_name='combined_episode_conversions' AND sql IS NOT NULL ORDER BY name",
+      )
+      .map(({ name, type }) => [name, type]),
+    [
+      ['combined_episode_conversions', 'table'],
+      ['combined_episode_conversions_no_delete', 'trigger'],
+      ['combined_episode_conversions_no_update', 'trigger'],
+    ],
   )
 })

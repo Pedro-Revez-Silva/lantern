@@ -15,6 +15,7 @@ import (
 const CombinedReviewGroup = "combined-review"
 
 var combinedReviewTables = []store.Table{
+	{Name: "combined_episode_conversions", Columns: []string{"id", "set_id", "file_id", "file_rowid", "preview_id", "review_digest", "from_title_id", "from_episode_id", "to_title_id", "before", "after", "provenance_digest", "device", "inode", "size", "mtime", "actor_id", "actor_account_id", "at"}},
 	{Name: "combined_episode_sets", Columns: []string{"contract", "actor_account_id", "preview_id", "eligibility", "timeline_digest"}},
 	{Name: "episode_file_segments", Columns: []string{"title_id", "requested_start", "requested_end", "episode_snapshot"}},
 	{Name: "combined_episode_staging", Columns: []string{"digest", "set_id"}},
@@ -35,6 +36,17 @@ func (c *combinedRoutes) reviewRoutes(withheld string) []api.Route {
 				return len(parts) == 3 && parts[0] == "previews" && parts[2] == "confirm"
 			},
 			Handle: c.confirmRanges},
+		{Group: CombinedReviewGroup, Method: http.MethodGet, Path: combinedPath + "/*",
+			Where: conversionInspectMatch, Handle: c.inspectConversion},
+		{Group: CombinedReviewGroup, Method: http.MethodPost, Path: combinedPath + "/*",
+			Where:  func(path string) bool { return slices.Equal(combinedPathParts(path), []string{"conversions"}) },
+			Handle: c.previewConversion},
+		{Group: CombinedReviewGroup, Method: http.MethodPost, Path: combinedPath + "/*",
+			Where: func(path string) bool {
+				parts := combinedPathParts(path)
+				return len(parts) == 3 && parts[0] == "conversions" && parts[2] == "confirm"
+			},
+			Handle: c.confirmConversion},
 	}
 }
 
@@ -207,12 +219,7 @@ func saveCombinedRegistration(w *api.Writing, source combinedSource, review comb
 		fileID, data.TitleID, source.path(), mime, timeline.Duration, strconv.Itoa(timeline.Video.Height)+"p", source.library.ID); err != nil {
 		return "", err
 	}
-	setID := randomID()
 	now := w.Now()
-	timelineJSON, err := jsjson.Marshal(timeline)
-	if err != nil {
-		return "", err
-	}
 	eligibility, err := jsjson.Marshal(struct {
 		PreviouslyCatalogued bool `json:"previouslyCatalogued"`
 		Links                int  `json:"links"`
@@ -223,11 +230,33 @@ func saveCombinedRegistration(w *api.Writing, source combinedSource, review comb
 	if err != nil {
 		return "", err
 	}
+	setID, err := saveCombinedSet(w, source, review.row, data, eligibility, now)
+	if err != nil {
+		return "", err
+	}
+	for _, subtitle := range sidecars {
+		id := digestText(fileID + ":" + subtitle.path)[:32]
+		if _, err := w.Exec("INSERT INTO subtitles VALUES (?,?,?,?,?)", id, fileID, subtitle.path, subtitle.language, subtitle.label); err != nil {
+			return "", err
+		}
+	}
+	_, err = w.Exec("UPDATE combined_episode_staging SET confirmed_at=?,set_id=? WHERE id=?", now, setID, review.row["id"].JS())
+	return setID, err
+}
+
+func saveCombinedSet(w *api.Writing, source combinedSource, stage media.Row, data combinedReviewData, eligibility []byte, now int64) (string, error) {
+	fileID := source.scope().ID
+	setID := randomID()
+	timeline := data.Timeline
+	timelineJSON, err := jsjson.Marshal(timeline)
+	if err != nil {
+		return "", err
+	}
 	identity := scanIdentityOf(source.stat)
-	args := []any{setID, fileID, data.TitleID, source.library.ID, review.row["library_digest"].JS(), source.path()}
+	args := []any{setID, fileID, data.TitleID, source.library.ID, stage["library_digest"].JS(), source.path()}
 	args = append(args, identity.args()...)
 	args = append(args, string(timelineJSON), data.TimelineDigest, 1, w.Profile.ID, w.Profile.AccountID,
-		review.row["id"].JS(), data.Evidence, string(eligibility), now)
+		stage["id"].JS(), data.Evidence, string(eligibility), now)
 	if _, err := w.Exec(`INSERT INTO combined_episode_sets
 		(id,file_id,title_id,library_id,library_digest,path,device,inode,size,mtime,timeline,timeline_digest,
 		contract,actor_id,actor_account_id,preview_id,evidence,eligibility,at)
@@ -246,14 +275,7 @@ func saveCombinedRegistration(w *api.Writing, source combinedSource, review comb
 			return "", err
 		}
 	}
-	for _, subtitle := range sidecars {
-		id := digestText(fileID + ":" + subtitle.path)[:32]
-		if _, err := w.Exec("INSERT INTO subtitles VALUES (?,?,?,?,?)", id, fileID, subtitle.path, subtitle.language, subtitle.label); err != nil {
-			return "", err
-		}
-	}
-	_, err = w.Exec("UPDATE combined_episode_staging SET confirmed_at=?,set_id=? WHERE id=?", now, setID, review.row["id"].JS())
-	return setID, err
+	return setID, nil
 }
 
 type combinedReceiptSegment struct {
@@ -278,39 +300,45 @@ func (c *combinedRoutes) combinedRegistrationReceipt(r *api.Request, setID strin
 		if err := combinedAdmin(s); err != nil {
 			return err
 		}
-		set, err := firstRow(s, "SELECT * FROM combined_episode_sets WHERE id=?", setID)
-		if err != nil {
-			return err
-		}
-		if set == nil {
-			return api.Fail(404, "This review is unavailable.")
-		}
-		title, err := visibleCombinedTitle(s, set["title_id"].JS())
-		if err != nil {
-			return err
-		}
-		if title == nil {
-			return api.Fail(404, "This review is unavailable.")
-		}
-		unavailable, err := media.NewPointResolver(c.media, s).RangeUnavailability(set)
-		if err != nil {
-			return err
-		}
-		segments, err := scanRows(s, "SELECT id,ordinal,episode_id FROM episode_file_segments WHERE set_id=? ORDER BY ordinal", setID)
-		if err != nil {
-			return err
-		}
-		receipt = combinedReceipt{
-			SetID: setID, FileID: set["file_id"].JS(), Replayed: replayed, At: set["at"].JS(),
-			Title: combinedTitleRef{title["id"].JS(), title["name"].JS()}, Available: unavailable == "",
-			Segments: make([]combinedReceiptSegment, 0, len(segments)),
-		}
-		for _, row := range segments {
-			receipt.Segments = append(receipt.Segments, combinedReceiptSegment{
-				ID: row["id"].JS(), Ordinal: row["ordinal"].JS(), EpisodeID: row["episode_id"].JS(),
-			})
-		}
-		return nil
+		var err error
+		receipt, err = c.registrationReceipt(s, setID, replayed)
+		return err
 	})
 	return api.JSON(receipt), err
+}
+
+func (c *combinedRoutes) registrationReceipt(s *api.Scope, setID string, replayed bool) (combinedReceipt, error) {
+	set, err := firstRow(s, "SELECT * FROM combined_episode_sets WHERE id=?", setID)
+	if err != nil {
+		return combinedReceipt{}, err
+	}
+	if set == nil {
+		return combinedReceipt{}, api.Fail(404, "This review is unavailable.")
+	}
+	title, err := visibleCombinedTitle(s, set["title_id"].JS())
+	if err != nil {
+		return combinedReceipt{}, err
+	}
+	if title == nil {
+		return combinedReceipt{}, api.Fail(404, "This review is unavailable.")
+	}
+	unavailable, err := media.NewPointResolver(c.media, s).RangeUnavailability(set)
+	if err != nil {
+		return combinedReceipt{}, err
+	}
+	segments, err := scanRows(s, "SELECT id,ordinal,episode_id FROM episode_file_segments WHERE set_id=? ORDER BY ordinal", setID)
+	if err != nil {
+		return combinedReceipt{}, err
+	}
+	receipt := combinedReceipt{
+		SetID: setID, FileID: set["file_id"].JS(), Replayed: replayed, At: set["at"].JS(),
+		Title: combinedTitleRef{title["id"].JS(), title["name"].JS()}, Available: unavailable == "",
+		Segments: make([]combinedReceiptSegment, 0, len(segments)),
+	}
+	for _, row := range segments {
+		receipt.Segments = append(receipt.Segments, combinedReceiptSegment{
+			ID: row["id"].JS(), Ordinal: row["ordinal"].JS(), EpisodeID: row["episode_id"].JS(),
+		})
+	}
+	return receipt, nil
 }
