@@ -26,3 +26,16 @@ test('a Jellyfin playback request counted by lanternd does not hit Node’s own 
   )
   assert.equal((await handleJellyfinRequest(fixture.store, request(), '', 'playback')).status, 429)
 })
+
+test('compat startup ping prepares display preferences and image signing for lanternd', async (t) => {
+  const fixture = await compatFixture(t)
+  assert.equal((await fixture.request('GET', '/System/Ping')).status, 200)
+  assert.equal(
+    fixture.store.one('SELECT COUNT(*) AS count FROM jellyfin_compat_display_preferences')?.count,
+    0,
+  )
+  const setting = fixture.store.one(
+    "SELECT value FROM settings WHERE key='jellyfin-compat:signing-key'",
+  )
+  assert.match(String(setting?.value), /^[a-f0-9]{64}$/)
+})

@@ -297,6 +297,9 @@ func (h jellyfinRoutes) jellyfinVersionDetail(c *jellyfinCall, s *api.Scope, id 
 	if err != nil {
 		return nil, err
 	}
+	if len(listed.sources) == 0 {
+		return nil, api.Fail(404, "Item not found.")
+	}
 	c.visibleTarget = true
 	record, err := h.itemFor(c, s, listed.ref)
 	if err != nil {

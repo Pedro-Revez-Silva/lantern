@@ -33,6 +33,7 @@ var jellyfinTables = []store.Table{
 	{Name: "jellyfin_compat_devices", Columns: []string{"device_token", "key_id", "kind", "profile_id", "account_id", "client", "device_name", "device_id", "app_version", "created_at", "last_seen_at", "capabilities"}},
 	{Name: "jellyfin_compat_aliases", Columns: []string{"alias", "kind", "native_id"}},
 	{Name: "jellyfin_compat_quick_connect", Columns: []string{"secret_hash", "code", "client", "device_name", "device_id", "app_version", "created_at", "expires_at", "profile_id", "account_id", "approved_at"}},
+	{Name: "jellyfin_compat_display_preferences", Columns: []string{"profile_id", "preference_id", "client", "value", "updated_at"}},
 	{Name: "device_accounts", Columns: []string{"device_token", "account_id"}},
 	{Name: "account_sessions", Columns: []string{"label"}},
 	{Name: "profiles", Columns: []string{"preferences"}},

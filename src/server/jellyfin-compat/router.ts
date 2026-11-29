@@ -1158,14 +1158,7 @@ async function dispatch(route: Route): Promise<Response> {
   return problem(404, 'Not found.')
 }
 
-function ensurePreferenceSchema(store: Store) {
-  store.db.exec(`CREATE TABLE IF NOT EXISTS jellyfin_compat_display_preferences (
-    profile_id TEXT NOT NULL REFERENCES profiles(id), preference_id TEXT NOT NULL, client TEXT NOT NULL,
-    value TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(profile_id,preference_id,client))`)
-}
-
 function displayPreferences(context: CompatContext, preferenceId: string, client: string) {
-  ensurePreferenceSchema(context.store)
   const stored = context.store.one<{ value: string }>(
     'SELECT value FROM jellyfin_compat_display_preferences WHERE profile_id=? AND preference_id=? AND client=?',
     context.profile.id,
@@ -1195,7 +1188,6 @@ function saveDisplayPreferences(
   client: string,
   body: Row,
 ) {
-  ensurePreferenceSchema(context.store)
   const value = JSON.stringify({ ...body, Id: preferenceId, Client: client })
   if (value.length > 65536) fail(413, 'Request too large.')
   context.store.run(

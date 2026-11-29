@@ -9,7 +9,7 @@ import {
 } from '../external-identities.ts'
 import { fail, type Store } from '../store.ts'
 import { currentTitleId } from '../title-consolidation.ts'
-import { normalizeGuid, type JellyfinCompatConfig } from './config.ts'
+import { normalizeGuid, signingKey, type JellyfinCompatConfig } from './config.ts'
 
 const ensured = new WeakSet<Store>()
 
@@ -32,7 +32,12 @@ export function ensureCompatSchema(store: Store) {
       device_id TEXT NOT NULL, app_version TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
       profile_id TEXT REFERENCES profiles(id), account_id TEXT REFERENCES accounts(id), approved_at INTEGER
     );
+    CREATE TABLE IF NOT EXISTS jellyfin_compat_display_preferences (
+      profile_id TEXT NOT NULL REFERENCES profiles(id), preference_id TEXT NOT NULL, client TEXT NOT NULL,
+      value TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(profile_id,preference_id,client)
+    );
   `)
+  signingKey(store)
   ensured.add(store)
 }
 

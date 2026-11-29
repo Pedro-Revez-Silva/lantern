@@ -69,7 +69,7 @@
     {
       "table": "viewing_sessions",
       "orderBy": ["profile_id", "item_id", "completed", "source"],
-      "ignore": ["id", "session_key", "created_at", "updated_at"]
+      "ignore": ["id", "session_key", "started_at", "updated_at"]
     }
   ]
 }
