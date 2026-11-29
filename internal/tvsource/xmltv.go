@@ -54,6 +54,7 @@ type element struct {
 var (
 	entityDeclaration = regexp.MustCompile(`(?i)<!ENTITY\b`)
 	xmlContent        = regexp.MustCompile(`(?s)<!--.*?-->|<!\[CDATA\[.*?\]\]>|&`)
+	validEntity       = regexp.MustCompile(`^&(?:[\w]{1,20}|#(?:[0-9]*|x[0-9a-fA-F]*));`)
 	textEntity        = regexp.MustCompile(`(?i)&(amp|lt|gt|quot|apos|#\d+|#x[\da-f]+);`)
 	tvTime            = regexp.MustCompile(`^(\d{8}(?:\d{2}){0,3})(?:\s*([+-]\d{4}|UTC|GMT|BST|CET|CEST|EST|EDT|PST|PDT|JST))?$`)
 	offsetMinutes     = map[string]int{"": 0, "UTC": 0, "GMT": 0, "BST": 60, "CET": 60, "CEST": 120, "EST": -300, "EDT": -240, "PST": -480, "PDT": -420, "JST": 540}
@@ -70,15 +71,19 @@ func ParseGuide(text string) (Guide, error) {
 		if m == "&" {
 			return "&amp;"
 		}
+		if strings.HasPrefix(m, "<!--") {
+			return ""
+		}
 		return m
 	})
-	decoder := xml.NewDecoder(strings.NewReader(strings.TrimPrefix(text, "\uFEFF")))
+	text = strings.TrimPrefix(text, "\uFEFF")
+	decoder := guideXML{Decoder: xml.NewDecoder(strings.NewReader(text)), source: text}
 	decoder.CharsetReader = func(_ string, source io.Reader) (io.Reader, error) { return source, nil }
 	names := make(map[string]bool)
-	roots, foundTV := 0, false
+	foundRoot, foundTV := false, false
 	var programmes []element
 	for {
-		token, err := decoder.Token()
+		token, raw, err := decoder.next()
 		if errors.Is(err, io.EOF) {
 			break
 		}
@@ -92,18 +97,22 @@ func ParseGuide(text string) (Guide, error) {
 			}
 			continue
 		}
-		roots++
 		isTV := start.Name == (xml.Name{Local: "tv"})
-		if !uniqueAttrs(start.Attr) || isTV && foundTV {
+		selfClosing := strings.HasSuffix(raw, "/>")
+		if !uniqueAttrs(start.Attr) || (isTV && foundTV) || (!selfClosing && foundRoot) {
 			return guide, invalidXML
 		}
+		foundRoot = foundRoot || !selfClosing
 		content := len(start.Attr) > 0
 		for {
-			token, err := decoder.Token()
+			token, _, err := decoder.next()
 			if err != nil {
 				return guide, invalidXML
 			}
-			if _, ok := token.(xml.EndElement); ok {
+			if end, ok := token.(xml.EndElement); ok {
+				if end.Name != start.Name {
+					return guide, invalidXML
+				}
 				break
 			}
 			if chars, ok := token.(xml.CharData); ok {
@@ -140,7 +149,7 @@ func ParseGuide(text string) (Guide, error) {
 		}
 		foundTV = foundTV || isTV && content
 	}
-	if roots < 1 || !foundTV {
+	if !foundTV {
 		return guide, invalidXML
 	}
 	for _, node := range programmes {
@@ -184,7 +193,32 @@ func addGuideChannel(guide *Guide, names map[string]bool, id, name string) {
 	guide.Channels = append(guide.Channels, GuideChannel{ID: id, Name: name})
 }
 
-func readElement(d *xml.Decoder, start xml.StartElement, depth int, retain bool) (element, error) {
+type guideXML struct {
+	*xml.Decoder
+	source string
+}
+
+func (d guideXML) next() (xml.Token, string, error) {
+	offset := d.InputOffset()
+	token, err := d.RawToken()
+	if err != nil {
+		return token, "", err
+	}
+	raw := d.source[offset:d.InputOffset()]
+	if chars, ok := token.(xml.CharData); ok && !strings.HasPrefix(raw, "<![CDATA[") {
+		text := string(chars)
+		for pos := strings.IndexByte(text, '&'); pos >= 0; pos = strings.IndexByte(text, '&') {
+			entity := validEntity.FindString(text[pos:])
+			if entity == "" {
+				return nil, "", invalidXML
+			}
+			text = text[pos+len(entity):]
+		}
+	}
+	return token, raw, nil
+}
+
+func readElement(d guideXML, start xml.StartElement, depth int, retain bool) (element, error) {
 	item := element{name: start.Name, attrs: start.Attr}
 	if depth > 128 || !uniqueAttrs(start.Attr) {
 		return item, invalidXML
@@ -192,12 +226,15 @@ func readElement(d *xml.Decoder, start xml.StartElement, depth int, retain bool)
 	var text strings.Builder
 	var discarded bool
 	for {
-		token, err := d.Token()
+		token, raw, err := d.next()
 		if err != nil {
 			return item, invalidXML
 		}
 		switch child := token.(type) {
 		case xml.EndElement:
+			if child.Name != start.Name {
+				return item, invalidXML
+			}
 			item.text = text.String()
 			if discarded && len(item.children) == 0 {
 				item.children = []element{{}}
@@ -216,19 +253,26 @@ func readElement(d *xml.Decoder, start xml.StartElement, depth int, retain bool)
 			}
 		case xml.CharData:
 			if retain {
-				text.WriteString(jsstring.Trim(string(child)))
+				part := string(child)
+				if !strings.HasPrefix(raw, "<![CDATA[") {
+					part = jsstring.Trim(part)
+				}
+				text.WriteString(part)
 			}
 		}
 	}
 }
 
 func uniqueAttrs(attrs []xml.Attr) bool {
-	for i, attr := range attrs {
-		for _, previous := range attrs[:i] {
-			if attr.Name == previous.Name {
-				return false
-			}
+	if len(attrs) < 2 {
+		return true
+	}
+	seen := make(map[xml.Name]bool, len(attrs))
+	for _, attr := range attrs {
+		if seen[attr.Name] {
+			return false
 		}
+		seen[attr.Name] = true
 	}
 	return true
 }

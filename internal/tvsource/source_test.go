@@ -62,8 +62,8 @@ func TestXMLTVPreservesEvidenceAndInfersOnlyUndeclaredEnds(t *testing.T) {
 	guide, err := ParseGuide(`<?xml version="1.0"?>
 	<!DOCTYPE tv SYSTEM "xmltv.dtd">
 	<tv>
-		<channel id="guide&amp;one"><display-name>Guide &amp;amp; One</display-name></channel>
-		<programme channel="guide&amp;one" start="20261129120000 CET"><title>One</title>
+		<channel id="guide&amp;one" xmlns="urn:guide"><display-name>Guide &amp;amp; One</display-name></channel>
+		<programme channel="guide&amp;one" start="20261129120000 CET"><title>One <!-- ignored --> <![CDATA[ &amp; two ]]></title>
 			<episode-num system="xmltv_ns">0.2/6.0/1</episode-num>
 			<episode-num system="imdb.com">title/tt1234567</episode-num>
 			<episode-num>Ｓ１Ｅ３</episode-num><new/><premiere/><rating system="age"><value>6+</value></rating>
@@ -78,7 +78,7 @@ func TestXMLTVPreservesEvidenceAndInfersOnlyUndeclaredEnds(t *testing.T) {
 	}
 	a, b := guide.Programmes[0], guide.Programmes[1]
 	if guide.Channels[0] != (GuideChannel{"guide&one", "Guide &amp; One"}) ||
-		a.Start != "2026-11-29T11:00:00.000Z" || a.End == nil || *a.End != b.Start || a.DeclaredEnd != nil || b.DeclaredEnd == nil {
+		a.Title != "One & two " || a.Start != "2026-11-29T11:00:00.000Z" || a.End == nil || *a.End != b.Start || a.DeclaredEnd != nil || b.DeclaredEnd == nil {
 		t.Fatal(guide)
 	}
 	episode := a.Evidence
@@ -91,7 +91,10 @@ func TestXMLTVPreservesEvidenceAndInfersOnlyUndeclaredEnds(t *testing.T) {
 		strings.Join(b.Evidence.Notes, ",") != "malformed-new,malformed-previously-shown" {
 		t.Fatal(b.Evidence)
 	}
-	for _, bad := range []string{`<tv><channel id="a"></tv>`, `<!DOCTYPE tv [<!ENTITY a "x">]><tv><tag/></tv>`, `<tv><channel id="a"/><channel id="a"/></tv>`} {
+	for _, bad := range []string{`<tv><channel id="a"></tv>`, `<!DOCTYPE tv [<!ENTITY a "x">]><tv><tag/></tv>`, `<tv><channel id="a"/><channel id="a"/></tv>`,
+		`<tv><channel id="a"><display-name>One & Two</display-name></channel></tv>`,
+		`<tv><channel id="a"></channel></tv><other><x/></other>`,
+	} {
 		if _, err := ParseGuide(bad); err == nil {
 			t.Fatal("accepted invalid guide", bad)
 		}
