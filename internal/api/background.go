@@ -71,6 +71,10 @@ func (s *Scope) LiveProfile(profileID string) (Profile, bool, error) {
 	return (&Background{kernel: s.kernel, ctx: s.ctx, q: s.q}).LiveProfile(profileID)
 }
 
+func (s *Scope) As(profile Profile) *Scope {
+	return &Scope{Device: s.Device, Profile: profile, ctx: s.ctx, q: s.q, kernel: s.kernel}
+}
+
 func (w *Writing) As(profile Profile) *Writing {
-	return &Writing{Scope: Scope{Device: w.Device, Profile: profile, ctx: w.ctx, q: w.q, kernel: w.kernel}, tx: w.tx}
+	return &Writing{Scope: *w.Scope.As(profile), tx: w.tx}
 }

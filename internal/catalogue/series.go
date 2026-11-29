@@ -227,6 +227,10 @@ func completeScope(episodes []Episode, seasons []Season, scope []any, scoped boo
 	return true
 }
 
+func (t *Title) ScopeAvailability(scope []any) string {
+	return scopeAvailability(api.JSString(t.Kind), t.Episodes, t.Available, scope, scope != nil, t.Seasons)
+}
+
 func scopeAvailability(kind string, episodes []Episode, available bool, scope []any, scoped bool, summaries []Season) string {
 	if kind == "movie" {
 		if available {

@@ -1,0 +1,485 @@
+{
+  "headers": [
+    {
+      "name": "Content-Type"
+    },
+    {
+      "name": "Cache-Control"
+    },
+    {
+      "name": "X-Content-Type-Options"
+    }
+  ],
+  "rows": [
+    {
+      "table": "interests",
+      "orderBy": [
+        "profile_id",
+        "title_id"
+      ],
+      "ignore": [
+        "id",
+        "requested_at"
+      ]
+    },
+    {
+      "table": "acquisitions",
+      "orderBy": [
+        "title_id"
+      ],
+      "ignore": [
+        "id",
+        "created_at"
+      ]
+    },
+    {
+      "table": "request_decisions",
+      "orderBy": [
+        "seasons"
+      ],
+      "ignore": [
+        "interest_id",
+        "updated_at"
+      ]
+    },
+    {
+      "table": "request_events",
+      "orderBy": [
+        "rowid"
+      ],
+      "ignore": [
+        "id",
+        "occurred_at"
+      ]
+    },
+    {
+      "table": "background_jobs",
+      "orderBy": [
+        "id"
+      ],
+      "ignore": []
+    },
+    {
+      "table": "download_jobs",
+      "orderBy": [
+        "id"
+      ],
+      "ignore": []
+    }
+  ],
+  "requests": [
+    {
+      "name": "initial list",
+      "method": "GET",
+      "path": "/api/requests",
+      "status": 200,
+      "compare": "bytes",
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      }
+    },
+    {
+      "name": "initial context",
+      "method": "GET",
+      "path": "/api/requests/show/context",
+      "status": 200,
+      "compare": "bytes",
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      }
+    },
+    {
+      "name": "age ceiling",
+      "method": "GET",
+      "path": "/api/requests/adult/context",
+      "status": 404,
+      "compare": "bytes",
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      }
+    },
+    {
+      "name": "invalid scope",
+      "method": "POST",
+      "path": "/api/requests/show",
+      "status": 400,
+      "compare": "bytes",
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "seasons": [
+          3
+        ]
+      }
+    },
+    {
+      "name": "request two seasons",
+      "method": "POST",
+      "path": "/api/requests/show",
+      "status": 201,
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "seasons": [
+          2,
+          1,
+          2
+        ]
+      },
+      "fields": [
+        {
+          "path": "id",
+          "match": "^[0-9a-f]{32}$"
+        },
+        {
+          "path": "requestedAt",
+          "match": "^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d$"
+        },
+        {
+          "path": "events.*.id",
+          "match": "^[0-9a-f]{32}$"
+        },
+        {
+          "path": "events.*.at",
+          "match": "^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d$"
+        }
+      ]
+    },
+    {
+      "name": "repeat same scope",
+      "method": "POST",
+      "path": "/api/requests/show",
+      "status": 201,
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "seasons": [
+          1,
+          2
+        ]
+      },
+      "fields": [
+        {
+          "path": "id",
+          "match": "^[0-9a-f]{32}$"
+        },
+        {
+          "path": "requestedAt",
+          "match": "^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d$"
+        },
+        {
+          "path": "events.*.id",
+          "match": "^[0-9a-f]{32}$"
+        },
+        {
+          "path": "events.*.at",
+          "match": "^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d$"
+        }
+      ]
+    },
+    {
+      "name": "other profile cannot read interest",
+      "method": "GET",
+      "path": "/api/requests/show",
+      "status": 404,
+      "compare": "bytes",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      }
+    },
+    {
+      "name": "other profile cannot withdraw interest",
+      "method": "DELETE",
+      "path": "/api/requests/show",
+      "status": 404,
+      "compare": "bytes",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      }
+    },
+    {
+      "name": "read detail",
+      "method": "GET",
+      "path": "/api/requests/show",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "fields": [
+        {
+          "path": "id",
+          "match": "^[0-9a-f]{32}$"
+        },
+        {
+          "path": "requestedAt",
+          "match": "^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d$"
+        },
+        {
+          "path": "events.*.id",
+          "match": "^[0-9a-f]{32}$"
+        },
+        {
+          "path": "events.*.at",
+          "match": "^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d$"
+        }
+      ]
+    },
+    {
+      "name": "read allowance and interest",
+      "method": "GET",
+      "path": "/api/requests/show/context",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "fields": [
+        {
+          "path": "existing.id",
+          "match": "^[0-9a-f]{32}$"
+        },
+        {
+          "path": "existing.requestedAt",
+          "match": "^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d$"
+        },
+        {
+          "path": "existing.events.*.id",
+          "match": "^[0-9a-f]{32}$"
+        },
+        {
+          "path": "existing.events.*.at",
+          "match": "^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d$"
+        },
+        {
+          "path": "allowance.resetsAt",
+          "match": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.000Z$"
+        }
+      ]
+    },
+    {
+      "name": "managed list",
+      "method": "GET",
+      "path": "/api/manage/requests",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "fields": [
+        {
+          "path": "*.id",
+          "match": "^[0-9a-f]{32}$"
+        },
+        {
+          "path": "*.requestedAt",
+          "match": "^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d$"
+        },
+        {
+          "path": "*.events.*.id",
+          "match": "^[0-9a-f]{32}$"
+        },
+        {
+          "path": "*.events.*.at",
+          "match": "^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d$"
+        }
+      ]
+    },
+    {
+      "name": "managed list requires owner",
+      "method": "GET",
+      "path": "/api/manage/requests",
+      "status": 403,
+      "compare": "bytes",
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      }
+    },
+    {
+      "name": "update scope",
+      "method": "POST",
+      "path": "/api/requests/show",
+      "status": 201,
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "seasons": [
+          1
+        ]
+      },
+      "fields": [
+        {
+          "path": "id",
+          "match": "^[0-9a-f]{32}$"
+        },
+        {
+          "path": "requestedAt",
+          "match": "^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d$"
+        },
+        {
+          "path": "events.*.id",
+          "match": "^[0-9a-f]{32}$"
+        },
+        {
+          "path": "events.*.at",
+          "match": "^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d$"
+        }
+      ]
+    },
+    {
+      "name": "request whole film",
+      "method": "POST",
+      "path": "/api/requests/film",
+      "status": 201,
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {},
+      "fields": [
+        {
+          "path": "id",
+          "match": "^[0-9a-f]{32}$"
+        },
+        {
+          "path": "requestedAt",
+          "match": "^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d$"
+        },
+        {
+          "path": "events.*.id",
+          "match": "^[0-9a-f]{32}$"
+        },
+        {
+          "path": "events.*.at",
+          "match": "^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d$"
+        }
+      ]
+    },
+    {
+      "name": "withdraw",
+      "method": "DELETE",
+      "path": "/api/requests/show",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "fields": [
+        {
+          "path": "id",
+          "match": "^[0-9a-f]{32}$"
+        },
+        {
+          "path": "requestedAt",
+          "match": "^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d$"
+        },
+        {
+          "path": "events.*.id",
+          "match": "^[0-9a-f]{32}$"
+        },
+        {
+          "path": "events.*.at",
+          "match": "^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d$"
+        }
+      ]
+    },
+    {
+      "name": "repeat withdrawal",
+      "method": "DELETE",
+      "path": "/api/requests/show",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "fields": [
+        {
+          "path": "id",
+          "match": "^[0-9a-f]{32}$"
+        },
+        {
+          "path": "requestedAt",
+          "match": "^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d$"
+        },
+        {
+          "path": "events.*.id",
+          "match": "^[0-9a-f]{32}$"
+        },
+        {
+          "path": "events.*.at",
+          "match": "^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d$"
+        }
+      ]
+    },
+    {
+      "name": "list only active",
+      "method": "GET",
+      "path": "/api/requests",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "fields": [
+        {
+          "path": "*.id",
+          "match": "^[0-9a-f]{32}$"
+        },
+        {
+          "path": "*.requestedAt",
+          "match": "^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d$"
+        },
+        {
+          "path": "*.events.*.id",
+          "match": "^[0-9a-f]{32}$"
+        },
+        {
+          "path": "*.events.*.at",
+          "match": "^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d$"
+        }
+      ]
+    },
+    {
+      "name": "list history",
+      "method": "GET",
+      "path": "/api/requests?history=true",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "fields": [
+        {
+          "path": "*.id",
+          "match": "^[0-9a-f]{32}$"
+        },
+        {
+          "path": "*.requestedAt",
+          "match": "^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d$"
+        },
+        {
+          "path": "*.events.*.id",
+          "match": "^[0-9a-f]{32}$"
+        },
+        {
+          "path": "*.events.*.at",
+          "match": "^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d$"
+        }
+      ]
+    }
+  ]
+}

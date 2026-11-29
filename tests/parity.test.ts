@@ -495,6 +495,23 @@ test('approval policy, reasoned decisions and re-requesting are native and admin
   withdrawRequest(store, sofia, 'agent-327')
   assert.throws(() => reviewRequest(store, pedro, request.id, 'approved', ''), /withdrawn/)
 })
+test('review and withdrawal recheck interest state after acquiring the write lock', async (t) => {
+  const { store, pedro, sofia } = await fixture(t)
+  requestTitle(store, sofia, 'agent-327')
+  const request = requestDetails(store, sofia, 'agent-327')
+  const transaction = store.transaction.bind(store)
+  store.transaction = (work) => {
+    store.run('UPDATE interests SET withdrawn=1 WHERE id=?', request.id)
+    return transaction(work)
+  }
+  assert.throws(() => reviewRequest(store, pedro, request.id, 'declined', 'Later'), /withdrawn/)
+  store.run('UPDATE interests SET withdrawn=0 WHERE id=?', request.id)
+  withdrawRequest(store, sofia, 'agent-327')
+  assert.equal(
+    store.one("SELECT COUNT(*) n FROM request_events WHERE kind IN ('withdrawn','declined')")!.n,
+    0,
+  )
+})
 test('M3U parsing handles quoted commas, relative paths, groups and rejects unsupported sources', () => {
   const channels = parseM3u(
     '#EXTM3U\n#EXTINF:-1 tvg-id="news" tvg-name="News, One" group-title="News",News, One\n/live.m3u8?token=fixture\n#EXTINF:-1 tvg-id="radio",Radio\n#EXTGRP:Audio\nhttps://media.example/radio.m3u8\n#EXTINF:-1,Unsupported\nudp://239.0.0.1:1234',

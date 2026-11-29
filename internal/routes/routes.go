@@ -114,6 +114,6 @@ func personalRoutes(env nodeenv.Options, routes []api.Route) []api.Route {
 	routes = append(routes, activityRoutes{media: env.Media}.routes(env)...)
 	routes = append(routes, historyExportRoutes()...)
 	routes = append(routes, deliveryRoutes{config: delivery.Resolve(env.Notification.Options()), media: env.Media}.routes(env)...)
-	routes = append(routes, requestRoutes()...)
+	routes = append(routes, requestRoutes(env)...)
 	return append(routes, numberingRoutes()...)
 }

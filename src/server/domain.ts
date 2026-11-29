@@ -1356,7 +1356,7 @@ export function managedRequests(store: Store, profile: Profile): ManagedRequest[
   requireManager(store, profile, true)
   return store
     .all(
-      `SELECT p.*,a.name account_name,a.age_limit account_age_limit,a.can_request account_can_request FROM profiles p JOIN accounts a ON a.id=p.account_id WHERE (?=1 OR a.id<>'demo-household')`,
+      `SELECT p.*,a.name account_name,a.age_limit account_age_limit,a.can_request account_can_request FROM profiles p JOIN accounts a ON a.id=p.account_id WHERE (?=1 OR a.id<>'demo-household') ORDER BY p.rowid`,
       store.options.demo ? 1 : 0,
     )
     .flatMap((row) =>
@@ -1364,7 +1364,7 @@ export function managedRequests(store: Store, profile: Profile): ManagedRequest[
         .filter((r) => visible(profile, store.one('SELECT * FROM titles WHERE id=?', r.title.id)!))
         .map((r) => ({ ...r, requestedBy: { name: row.name, accountName: row.account_name } })),
     )
-    .sort((a, b) => b.requestedAt.localeCompare(a.requestedAt))
+    .sort((a, b) => compareCodeUnits(b.requestedAt, a.requestedAt))
 }
 export function reviewRequest(
   store: Store,
@@ -1373,16 +1373,17 @@ export function reviewRequest(
   state: 'approved' | 'declined',
   note: string,
 ) {
-  requireManager(store, profile, true)
-  const interest =
-    store.one('SELECT * FROM interests WHERE id=?', interestId) ?? fail(404, 'Request unavailable.')
-  titleRow(store, profile, interest.title_id)
-  if (interest.withdrawn) fail(409, 'This request was withdrawn.')
-  if (state === 'declined' && !note.trim())
-    fail(400, 'Add a reason so the requester knows what to change.')
-  const previous = store.one('SELECT * FROM request_decisions WHERE interest_id=?', interestId)
-  if (previous?.state === state && previous.note === note.trim()) return
   store.transaction(() => {
+    requireManager(store, profile, true)
+    const interest =
+      store.one('SELECT * FROM interests WHERE id=?', interestId) ??
+      fail(404, 'Request unavailable.')
+    titleRow(store, profile, interest.title_id)
+    if (interest.withdrawn) fail(409, 'This request was withdrawn.')
+    if (state === 'declined' && !note.trim())
+      fail(400, 'Add a reason so the requester knows what to change.')
+    const previous = store.one('SELECT * FROM request_decisions WHERE interest_id=?', interestId)
+    if (previous?.state === state && previous.note === note.trim()) return
     store.run(
       `INSERT INTO request_decisions (interest_id,state,note,reviewed_by) VALUES (?,?,?,?) ON CONFLICT(interest_id) DO UPDATE SET state=excluded.state,note=excluded.note,reviewed_by=excluded.reviewed_by,updated_at=CURRENT_TIMESTAMP`,
       interestId,
@@ -1404,6 +1405,14 @@ export function withdrawRequest(store: Store, profile: Profile, titleId: string)
   const current = requestDetails(store, profile, titleId)
   if (current.status === 'withdrawn') return
   store.transaction(() => {
+    titleRow(store, profile, titleId)
+    const interest = store.one(
+      'SELECT withdrawn FROM interests WHERE profile_id=? AND title_id=?',
+      profile.id,
+      titleId,
+    )
+    if (!interest) return fail(404, 'This profile has not requested this title.')
+    if (interest.withdrawn) return
     store.run(
       'UPDATE interests SET withdrawn=1 WHERE profile_id=? AND title_id=?',
       profile.id,

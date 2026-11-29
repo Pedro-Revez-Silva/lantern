@@ -9,6 +9,7 @@ import (
 	"lantern/internal/api"
 	"lantern/internal/jsdate"
 	"lantern/internal/jsstring"
+	"lantern/internal/nodeenv"
 	"lantern/internal/store"
 )
 
@@ -38,13 +39,13 @@ var (
 	}
 )
 
-func requestRoutes() []api.Route {
-	return []api.Route{
+func requestRoutes(env nodeenv.Options) []api.Route {
+	return append([]api.Route{
 		{Group: "request-review", Method: "GET", Path: "requests/allowance", Tables: requestTables, Inspect: inspectAllowance, Handle: requestAllowance},
 		{Group: "request-review", Method: "GET", Path: "manage/households", Tables: requestTables, Handle: requestHouseholds},
 		{Group: "request-review", Method: "POST", Path: "manage/policy/...target", Tables: requestTables, Handle: setRequestPolicy},
 		{Group: "request-review", Method: "POST", Path: "manage/review/...target", Tables: requestTables, Inspect: reviewHeld, Handle: reviewRequest},
-	}
+	}, requestItemsRoutes(env)...)
 }
 
 type allowance struct {
@@ -118,28 +119,33 @@ func inspectAllowance(r *api.Request) (bool, error) {
 func requestAllowance(r *api.Request) (api.Response, error) {
 	var out allowance
 	err := r.Read(func(s *api.Scope) error {
-		var limit store.Value
-		if err := s.QueryRow("SELECT request_limit FROM accounts WHERE id=?", s.Profile.AccountID).Scan(&limit); err != nil {
-			return err
-		}
 		recent, err := recentRequestTitles(s, s.Profile.AccountID)
 		if err != nil {
 			return err
 		}
-		out = allowance{Limit: limit.JS(), Used: len(recent), Remaining: math.Max(0, api.Number(limit.JS())-float64(len(recent)))}
-		if len(recent) > 0 {
-			at, err := resetTime(recent[0].latest)
-			if err != nil {
-				return err
-			}
-			out.ResetsAt = at
-		}
-		return nil
+		out, err = allowanceFromRecent(s, recent)
+		return err
 	})
 	if err != nil {
 		return api.Response{}, err
 	}
 	return api.JSON(out), nil
+}
+
+func allowanceFromRecent(s *api.Scope, recent []recentTitle) (allowance, error) {
+	var limit store.Value
+	if err := s.QueryRow("SELECT request_limit FROM accounts WHERE id=?", s.Profile.AccountID).Scan(&limit); err != nil {
+		return allowance{}, err
+	}
+	out := allowance{Limit: limit.JS(), Used: len(recent), Remaining: math.Max(0, api.Number(limit.JS())-float64(len(recent)))}
+	if len(recent) > 0 {
+		at, err := resetTime(recent[0].latest)
+		if err != nil {
+			return allowance{}, err
+		}
+		out.ResetsAt = at
+	}
+	return out, nil
 }
 
 func resetTime(latest string) (string, error) {
