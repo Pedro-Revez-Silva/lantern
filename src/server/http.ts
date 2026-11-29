@@ -34,7 +34,7 @@ import { routeFileBindings } from './file-bindings.ts'
 import { ensureAcquisitionUpgradeSchema, routeAcquisitionUpgrades } from './acquisition-upgrades.ts'
 import { routeCombinedEpisodes } from './combined-episodes.ts'
 import { provisionCombinedConversionSchema } from './combined-conversion.ts'
-import { routeCombinedDownloads } from './combined-downloads.ts'
+import { provisionCombinedDownloadsSchema, routeCombinedDownloads } from './combined-downloads.ts'
 import { routeEpisodeParts } from './episode-parts-review.ts'
 import {
   confirmPartsOwnership,
@@ -2485,6 +2485,7 @@ export function getStore() {
       ensureMediaVersionsSchema(store)
       ensureSegmentSchema(store)
       provisionCombinedConversionSchema(store)
+      provisionCombinedDownloadsSchema(store)
       ensureTorrentIdentitySchema(store)
       ensureDownloaderBindingSchema(store)
       ensureHistoryImportSchema(store)

@@ -427,6 +427,40 @@ CREATE TABLE IF NOT EXISTS combined_episode_conversions (
       BEGIN SELECT RAISE(ABORT,'Combined episode conversions are immutable.'); END;
     CREATE TRIGGER IF NOT EXISTS combined_episode_conversions_no_delete BEFORE DELETE ON combined_episode_conversions
       BEGIN SELECT RAISE(ABORT,'Combined episode conversions are immutable.'); END;
+CREATE TABLE IF NOT EXISTS combined_download_imports (
+      id TEXT PRIMARY KEY,
+      set_id TEXT NOT NULL UNIQUE REFERENCES combined_episode_sets(id),
+      file_id TEXT NOT NULL UNIQUE REFERENCES files(id),
+      job_id TEXT NOT NULL, file_index INTEGER NOT NULL,
+      preview_id TEXT NOT NULL UNIQUE, review_digest TEXT NOT NULL,
+      title_id TEXT NOT NULL,
+      path TEXT NOT NULL UNIQUE,
+      device TEXT NOT NULL, inode TEXT NOT NULL, size TEXT NOT NULL, mtime TEXT NOT NULL,
+      root_digest TEXT NOT NULL,
+      proof TEXT NOT NULL, proof_digest TEXT NOT NULL,
+      evidence TEXT NOT NULL,
+      actor_id TEXT NOT NULL REFERENCES profiles(id), actor_account_id TEXT NOT NULL,
+      at INTEGER NOT NULL,
+      UNIQUE(job_id,file_index)
+    );
+    CREATE INDEX IF NOT EXISTS combined_download_imports_identity ON combined_download_imports(device,inode);
+    CREATE TRIGGER IF NOT EXISTS combined_download_imports_no_update BEFORE UPDATE ON combined_download_imports
+      BEGIN SELECT RAISE(ABORT,'Combined download imports are immutable.'); END;
+    CREATE TRIGGER IF NOT EXISTS combined_download_imports_no_delete BEFORE DELETE ON combined_download_imports
+      BEGIN SELECT RAISE(ABORT,'Combined download imports are immutable.'); END;
+CREATE TABLE IF NOT EXISTS combined_download_staging (
+      id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL CHECK(kind IN ('candidate','preview')),
+      profile_id TEXT NOT NULL, account_id TEXT NOT NULL,
+      job_id TEXT NOT NULL, file_index INTEGER NOT NULL,
+      path TEXT NOT NULL,
+      device TEXT NOT NULL, inode TEXT NOT NULL, size TEXT NOT NULL, mtime TEXT NOT NULL,
+      proof TEXT NOT NULL, proof_digest TEXT NOT NULL,
+      data TEXT NOT NULL DEFAULT '{}', digest TEXT,
+      created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+      confirmed_at INTEGER, set_id TEXT
+    );
+    CREATE INDEX IF NOT EXISTS combined_download_staging_profile ON combined_download_staging(profile_id,kind,created_at);
 CREATE TABLE episode_part_sets (
       id TEXT PRIMARY KEY,
       title_id TEXT NOT NULL REFERENCES titles(id),

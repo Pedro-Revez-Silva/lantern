@@ -1,0 +1,126 @@
+{
+  "headers": [
+    {
+      "name": "Content-Type"
+    },
+    {
+      "name": "Cache-Control"
+    }
+  ],
+  "rows": [
+    {
+      "table": "combined_download_staging",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "combined_download_imports",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "download_jobs",
+      "orderBy": [
+        "id"
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "name": "reject a member before inspecting download review data",
+      "method": "GET",
+      "path": "/api/manage/combined-downloads/reviews/{{download-pending}}?query=1",
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 403
+    },
+    {
+      "name": "reject any query on download review routes",
+      "method": "GET",
+      "path": "/api/manage/combined-downloads/reviews/{{download-pending}}?query=1",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 400
+    },
+    {
+      "name": "reject an invalid download review identifier",
+      "method": "GET",
+      "path": "/api/manage/combined-downloads/reviews/invalid",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 404
+    },
+    {
+      "name": "read a download review in its expiry grace period",
+      "method": "GET",
+      "path": "/api/manage/combined-downloads/reviews/{{download-pending}}",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200
+    },
+    {
+      "name": "read an expired download review",
+      "method": "GET",
+      "path": "/api/manage/combined-downloads/reviews/{{download-expired}}",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200
+    },
+    {
+      "name": "conceal another profile’s download review",
+      "method": "GET",
+      "path": "/api/manage/combined-downloads/reviews/{{download-foreign}}",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200
+    },
+    {
+      "name": "cancel an unconfirmed download review",
+      "method": "POST",
+      "path": "/api/manage/combined-downloads/reviews/{{download-pending}}/cancel",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "json": {},
+      "changesState": true
+    },
+    {
+      "name": "read the absent cancelled download review",
+      "method": "GET",
+      "path": "/api/manage/combined-downloads/reviews/{{download-pending}}",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200
+    },
+    {
+      "name": "retry download review cancellation",
+      "method": "POST",
+      "path": "/api/manage/combined-downloads/reviews/{{download-pending}}/cancel",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "json": {},
+      "changesState": true
+    }
+  ]
+}

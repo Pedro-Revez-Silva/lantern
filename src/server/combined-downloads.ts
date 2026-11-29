@@ -114,6 +114,11 @@ export function ensureCombinedDownloadSchema(store: Store) {
   ensureSegmentSchema(store)
   ensureFileBindingSchema(store)
   ensureCatalogueIdentitySchema(store)
+  provisionCombinedDownloadsSchema(store)
+  ensured.add(store)
+}
+
+export function provisionCombinedDownloadsSchema(store: Store) {
   ensureDownloadOriginSchema(store)
   store.db.exec(`
     CREATE TABLE IF NOT EXISTS combined_download_staging (
@@ -130,7 +135,6 @@ export function ensureCombinedDownloadSchema(store: Store) {
     );
     CREATE INDEX IF NOT EXISTS combined_download_staging_profile ON combined_download_staging(profile_id,kind,created_at);
   `)
-  ensured.add(store)
 }
 /** Restore contract (operations.ts island): unconfirmed tokens and reviews never survive. */
 export const COMBINED_DOWNLOAD_RESTORE_SQL =

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Profile } from '../src/lib/types.ts'
 import { provisionCombinedConversionSchema } from '../src/server/combined-conversion.ts'
+import { provisionCombinedDownloadsSchema } from '../src/server/combined-downloads.ts'
 import { startPartsPlayback } from '../src/server/episode-parts-playback.ts'
 import { fileRecordOwner } from '../src/server/file-record-owner.ts'
 import { streamFile } from '../src/server/library.ts'
@@ -75,5 +76,20 @@ test('Node can provision the conversion journal at boot before enabling writes',
       ['combined_episode_conversions_no_delete', 'trigger'],
       ['combined_episode_conversions_no_update', 'trigger'],
     ],
+  )
+})
+
+test('Node provisions download review state and immutable imports at boot', (t) => {
+  const store = new Store(':memory:', { demo: false })
+  t.after(() => store.close())
+  provisionCombinedDownloadsSchema(store)
+  provisionCombinedDownloadsSchema(store)
+  assert.deepEqual(
+    store
+      .all(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'combined_download_%' ORDER BY name",
+      )
+      .map(({ name }) => name),
+    ['combined_download_imports', 'combined_download_staging'],
   )
 })
