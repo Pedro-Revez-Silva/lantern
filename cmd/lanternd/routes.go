@@ -43,6 +43,10 @@ func validateFileRecords(env nodeenv.Options, chosen api.Selection) error {
 func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (frontdoor.Native, func(), error) {
 	env := nodeenv.Load(os.LookupEnv)
 	chosen := selection(cfg)
+	env.NativeSingleSignOn = slices.Contains(chosen.Groups, routes.OIDCGroup)
+	if env.NativeSingleSignOn && env.SingleSignOn.Config != nil && !chosen.All && !slices.Contains(chosen.Groups, "household-management") {
+		chosen.Groups = append(slices.Clone(chosen.Groups), "household-management")
+	}
 	all := routes.All(env)
 	if err := chosen.Validate(all); err != nil {
 		return nil, nil, err
@@ -158,6 +162,10 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 		logger.Warn("native routes are off: the schema cannot be checked, so unclaimed requests are proxied to Node", "database", db.Path(), "error", err)
 		closeRoutes()
 		return routes.UnavailableVODSessions{}, func() {}, nil
+	}
+	if env.NativeSingleSignOn && env.SingleSignOn.Config != nil && !slices.Contains(router.Enabled(), routes.OIDCGroup) {
+		closeRoutes()
+		return nil, nil, errors.New("Node must initialize the single sign-on tables before the native group starts")
 	}
 	if env.LanterndOwnsFileRecords() && !slices.Contains(router.Enabled(), routes.LibraryScanGroup) {
 		closeRoutes()

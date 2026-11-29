@@ -31,8 +31,8 @@ func main() {
 	problems := []error{checkSettings(env), checkCaches(env.Media), checkPaths(os.Args[1])}
 	fmt.Printf("Single sign-on configured: %t (LANTERN_OIDC)\n", env.SingleSignOnDefined)
 	fmt.Printf("Jellyfin address configured: %t (JELLYFIN_URL)\n", env.JellyfinMigration)
-	if env.SingleSignOnDefined || env.JellyfinMigration {
-		fmt.Println("Sign-in stays on Node with these settings.")
+	if env.JellyfinMigration {
+		fmt.Println("First sign-in with Jellyfin credentials stays on Node.")
 	}
 	if err := errors.Join(problems...); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -49,6 +49,13 @@ func checkSettings(env nodeenv.Options) error {
 	selection := api.Selection{All: cfg.NativeRoutes.All, Groups: cfg.NativeRoutes.Groups}
 	if err := selection.Validate(routes.All(env)); err != nil {
 		return fmt.Errorf("LANTERN_NATIVE_ROUTES would prevent startup: %w", err)
+	}
+	if env.SingleSignOnDefined {
+		if slices.Contains(selection.Groups, routes.OIDCGroup) {
+			fmt.Println("The native route selection includes single sign-on.")
+		} else {
+			fmt.Println("Single sign-on and the related identity groups stay on Node.")
+		}
 	}
 	if env.Notification.LanterndOwns() && !selection.All && !slices.Contains(selection.Groups, "notification-delivery") {
 		return fmt.Errorf("%s=lanternd requires notification-delivery in LANTERN_NATIVE_ROUTES; otherwise no worker runs", delivery.OwnerVariable)

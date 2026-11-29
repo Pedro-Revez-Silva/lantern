@@ -411,9 +411,9 @@ test('disabled and revoked households: refused before, during and after the call
 test('callback origin is the configured one; Host and X-Forwarded-Host are ignored', async (t) => {
   const f = await identityProviderFixture(t)
   const browser = f.browser()
-  const foreign = await browser.send('POST', 'http://lantern.lan:4317/api/auth/oidc/start', {
+  const foreign = await browser.send('POST', 'http://lantern.lan:48433/api/auth/oidc/start', {
     body: { purpose: 'sign-in' },
-    headers: { Origin: 'http://lantern.lan:4317' },
+    headers: { Origin: 'http://lantern.lan:48433' },
   })
   assert.equal(foreign.status, 409)
   assert.equal(foreign.body.code, 'identity-provider-origin')
@@ -721,4 +721,28 @@ test('provider codes and tokens are never stored; attempts do not outlive their 
     'created_at',
     'last_sign_in_at',
   ])
+})
+
+test('single sign-on management and household management share the device limit', async (t) => {
+  const f = await identityProviderFixture(t)
+  const admin = await f.ownerBrowser('alice', f.aliceOwner)
+  for (let count = 0; count < 10; count++) {
+    const reply =
+      count % 2 === 0
+        ? await admin.send('POST', '/api/auth/oidc/manage/invitation', {
+            profile: f.aliceOwner,
+            body: { accountId: f.bob, password: 'incorrect' },
+          })
+        : await admin.send('POST', '/api/household/devices', {
+            profile: f.aliceOwner,
+            body: { action: 'revoke-others', password: 'incorrect' },
+          })
+    assert.equal(reply.status, 403)
+  }
+  const refused = await admin.send('POST', '/api/auth/oidc/manage/invitation', {
+    profile: f.aliceOwner,
+    body: { accountId: f.bob, password: passwords.alice },
+  })
+  assert.equal(refused.status, 429)
+  assert.equal(f.store.one('SELECT COUNT(*) n FROM identity_provider_invitations')!.n, 0)
 })

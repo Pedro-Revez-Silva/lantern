@@ -1,0 +1,346 @@
+{
+  "headers": [
+    {
+      "name": "Content-Type"
+    },
+    {
+      "name": "Content-Length"
+    },
+    {
+      "name": "Cache-Control"
+    },
+    {
+      "name": "X-Content-Type-Options"
+    },
+    {
+      "name": "Set-Cookie"
+    },
+    {
+      "name": "Location"
+    },
+    {
+      "name": "Referrer-Policy"
+    },
+    {
+      "name": "Access-Control-Allow-Origin"
+    },
+    {
+      "name": "Access-Control-Allow-Methods"
+    },
+    {
+      "name": "Access-Control-Allow-Headers"
+    },
+    {
+      "name": "Access-Control-Max-Age"
+    }
+  ],
+  "rows": [
+    {
+      "table": "accounts",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "profiles",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "devices",
+      "orderBy": [
+        "token"
+      ]
+    },
+    {
+      "table": "device_accounts",
+      "orderBy": [
+        "device_token",
+        "account_id"
+      ]
+    },
+    {
+      "table": "account_sessions",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "identity_events",
+      "orderBy": [
+        "kind",
+        "account_id"
+      ],
+      "ignore": [
+        "id",
+        "at"
+      ]
+    },
+    {
+      "table": "identity_provider_attempts",
+      "orderBy": [
+        "state_hash"
+      ]
+    },
+    {
+      "table": "identity_provider_invitations",
+      "orderBy": [
+        "account_id"
+      ]
+    },
+    {
+      "table": "identity_provider_links",
+      "orderBy": [
+        "account_id"
+      ]
+    },
+    {
+      "table": "identity_provider_proofs",
+      "orderBy": [
+        "device_token",
+        "account_id"
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "name": "public bootstrap",
+      "method": "GET",
+      "path": "/api/bootstrap",
+      "status": 200,
+      "compare": "bytes"
+    },
+    {
+      "name": "signed-in bootstrap",
+      "method": "GET",
+      "path": "/api/bootstrap",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{admin}}"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "missing state",
+      "method": "GET",
+      "path": "/api/auth/oidc/callback",
+      "status": 303,
+      "compare": "bytes"
+    },
+    {
+      "name": "foreign state",
+      "method": "GET",
+      "path": "/api/auth/oidc/callback?state=unknown",
+      "status": 303,
+      "compare": "bytes"
+    },
+    {
+      "name": "callback ignores Host",
+      "method": "GET",
+      "path": "/api/auth/oidc/callback?state=unknown",
+      "status": 303,
+      "headers": {
+        "Host": "different.example.invalid",
+        "X-Forwarded-Host": "different.example.invalid"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "preflight",
+      "method": "OPTIONS",
+      "path": "/api/auth/oidc/start",
+      "status": 204,
+      "compare": "bytes"
+    },
+    {
+      "name": "missing mutation marker",
+      "method": "POST",
+      "path": "/api/auth/oidc/start",
+      "status": 403,
+      "json": {
+        "purpose": "sign-in"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "strict start body",
+      "method": "POST",
+      "path": "/api/auth/oidc/start",
+      "status": 400,
+      "headers": {
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "purpose": "sign-in",
+        "extra": true
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "unknown invitation",
+      "method": "POST",
+      "path": "/api/auth/oidc/start",
+      "status": 404,
+      "headers": {
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "purpose": "invitation",
+        "invitation": "{{unknownToken}}"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "link to another household",
+      "method": "POST",
+      "path": "/api/auth/oidc/start",
+      "status": 403,
+      "headers": {
+        "Cookie": "lantern_device={{admin}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "purpose": "link",
+        "accountId": "{{account}}",
+        "password": "{{proof}}"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "signed-out household",
+      "method": "GET",
+      "path": "/api/auth/oidc/household",
+      "status": 401,
+      "compare": "bytes"
+    },
+    {
+      "name": "household has no link",
+      "method": "GET",
+      "path": "/api/auth/oidc/household",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{admin}}"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "household profile match",
+      "method": "GET",
+      "path": "/api/auth/oidc/household",
+      "status": 409,
+      "headers": {
+        "X-Lantern-Profile": "different-profile",
+        "Cookie": "lantern_device={{admin}}"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "proof required to set password",
+      "method": "POST",
+      "path": "/api/auth/oidc/password",
+      "status": 403,
+      "headers": {
+        "Cookie": "lantern_device={{admin}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "password": "{{newPassword}}"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "unlink an unlinked household",
+      "method": "POST",
+      "path": "/api/auth/oidc/unlink",
+      "status": 404,
+      "headers": {
+        "Cookie": "lantern_device={{admin}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "accountId": "admin",
+        "password": "{{proof}}"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "managed households",
+      "method": "GET",
+      "path": "/api/auth/oidc/manage",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{admin}}"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "create invitation",
+      "method": "POST",
+      "path": "/api/auth/oidc/manage/invitation",
+      "status": 201,
+      "headers": {
+        "Cookie": "lantern_device={{admin}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "accountId": "{{account}}",
+        "password": "{{proof}}"
+      },
+      "fields": [
+        {
+          "path": "url",
+          "match": "^http://127[.]0[.]0[.]1:[0-9]+/signin\\?sso-invitation=[a-f0-9]{64}$"
+        },
+        {
+          "path": "expiresAt"
+        }
+      ]
+    },
+    {
+      "name": "cancel invitation",
+      "method": "POST",
+      "path": "/api/auth/oidc/manage/invitation/cancel",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{admin}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "accountId": "{{account}}",
+        "password": "{{proof}}"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "cancel a missing invitation",
+      "method": "POST",
+      "path": "/api/auth/oidc/manage/invitation/cancel",
+      "status": 404,
+      "headers": {
+        "Cookie": "lantern_device={{admin}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "accountId": "{{account}}",
+        "password": "{{proof}}"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "admin unlink an unlinked household",
+      "method": "POST",
+      "path": "/api/auth/oidc/manage/unlink",
+      "status": 404,
+      "headers": {
+        "Cookie": "lantern_device={{admin}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "accountId": "{{account}}",
+        "password": "{{proof}}"
+      },
+      "compare": "bytes"
+    }
+  ]
+}

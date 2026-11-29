@@ -136,6 +136,7 @@ func bootstrapOf(s *api.Session, env nodeenv.Options, device string) (bootstrapB
 		RecordingsConfigured: env.RecordingsConfigured,
 		Acquisition:          env.AcquisitionReady,
 		AllowSignup:          env.AllowSignup,
+		IdentityProvider:     env.SingleSignOn.Bootstrap(),
 		JellyfinQuickConnect: env.Compat.QuickConnectAvailable(),
 	}
 	if device == "" {

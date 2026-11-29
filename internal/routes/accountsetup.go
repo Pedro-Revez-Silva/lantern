@@ -24,16 +24,17 @@ const (
 )
 
 var (
-	setupPath       = regexp.MustCompile(`^([a-f0-9]{32})/invitation(/cancel)?$`)
-	setupIdentifier = regexp.MustCompile(`^[\x21-\x7e]{1,200}$`)
-	setupBody       = []api.Field{
-		{Name: "token", Check: api.Text(api.Matches(regexp.MustCompile(`^[a-f0-9]{64}$`)))},
+	setupPath              = regexp.MustCompile(`^([a-f0-9]{32})/invitation(/cancel)?$`)
+	identityLinkTokenShape = regexp.MustCompile(`^[a-f0-9]{64}$`)
+	setupIdentifier        = regexp.MustCompile(`^[\x21-\x7e]{1,200}$`)
+	setupBody              = []api.Field{
+		{Name: "token", Check: api.Text(api.Matches(identityLinkTokenShape))},
 		{Name: "password", Check: newSecret},
 	}
 	setupProofBody = []api.Field{{Name: "password", Check: secret}}
 )
 
-type setupQuery interface {
+type identityRowQuery interface {
 	QueryRow(string, ...any) store.Row
 }
 
@@ -111,7 +112,7 @@ func inspectSetupManagement(r *api.Request) (bool, error) {
 	}
 	var missing bool
 	err := r.ReadOpen(func(s *api.Session) error {
-		exists, err := setupTable(s, "account_setup_invitations")
+		exists, err := identityTablePresent(s, "account_setup_invitations")
 		if err != nil || !exists {
 			missing = !exists
 			return err
@@ -140,14 +141,14 @@ var (
 	setupSeerrQuery    = fmt.Sprintf(setupWaitingSelect, "instance_id", "seerr_migration_activations", "p.disabled=0")
 )
 
-func waitingSetupHousehold(q setupQuery, account string) (*setupHousehold, error) {
+func waitingSetupHousehold(q identityRowQuery, account string) (*setupHousehold, error) {
 	for _, migration := range []struct {
 		schema, source, query string
 	}{
 		{"jellyfin_migrations", "jellyfin", setupJellyfinQuery},
 		{"seerr_migration_activations", "seerr", setupSeerrQuery},
 	} {
-		exists, err := setupTable(q, migration.schema)
+		exists, err := identityTablePresent(q, migration.schema)
 		if err != nil {
 			return nil, err
 		}
@@ -162,11 +163,11 @@ func waitingSetupHousehold(q setupQuery, account string) (*setupHousehold, error
 	return nil, nil
 }
 
-func setupTable(q setupQuery, name string) (bool, error) {
+func identityTablePresent(q identityRowQuery, name string) (bool, error) {
 	return present(q.QueryRow("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", name))
 }
 
-func setupCandidate(q setupQuery, query, source, account string) (*setupHousehold, error) {
+func setupCandidate(q identityRowQuery, query, source, account string) (*setupHousehold, error) {
 	var username, sentinel, server, sourceUser, profile store.Value
 	err := q.QueryRow(query, account).Scan(&username, &sentinel, &server, &sourceUser, &profile)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -186,7 +187,7 @@ func setupCandidate(q setupQuery, query, source, account string) (*setupHousehol
 	if source == "seerr" && !strings.HasPrefix(credential, "seerr-migration-pending:") {
 		return nil, nil
 	}
-	exists, err := setupTable(q, "external_identities")
+	exists, err := identityTablePresent(q, "external_identities")
 	if err != nil {
 		return nil, err
 	}
@@ -219,8 +220,8 @@ func setupCandidate(q setupQuery, query, source, account string) (*setupHousehol
 	return &setupHousehold{account, name, credential, serverID, sourceID}, nil
 }
 
-func liveSetupInvitation(q setupQuery, column, key string, now int64) (*setupHousehold, error) {
-	exists, err := setupTable(q, "account_setup_invitations")
+func liveSetupInvitation(q identityRowQuery, column, key string, now int64) (*setupHousehold, error) {
+	exists, err := identityTablePresent(q, "account_setup_invitations")
 	if err != nil || !exists {
 		return nil, err
 	}

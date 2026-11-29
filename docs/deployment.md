@@ -104,7 +104,7 @@ caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
 
 The template listens on IPv4 by default. Configure the matching IPv6 bind before publishing an AAAA record. It serves the configured TLS name, sets forwarding headers, caps request bodies at 8 MB and streams responses. Use the HTTPS URL directly. The built-in front door limits connections and concurrent requests. Add request-rate limits and idle-connection controls at the public edge before admitting outside traffic. Verify an HTTPS sign-in returns a `Secure` session cookie and a same-origin write succeeds. Confirm that only the relay can reach the home listener and that the Node port is unpublished.
 
-OIDC sign-in stays on Node. Give lanternd and Node the same `LANTERN_OIDC_REDIRECT_URI` and use the origin of `LANTERN_PUBLIC_URL` for that callback. lanternd verifies the browser origin before forwarding the start request to Node. Verify the full sign-in through the HTTPS relay, including the provider callback and the secure session cookie. Setting `JELLYFIN_URL` for first sign-in with legacy Jellyfin credentials also keeps sign-in on Node.
+To opt in to Go account setup links and OpenID Connect, use `LANTERN_NATIVE_ROUTES=all,account-setup,oidc`. Give lanternd and Node the same OIDC settings and use the origin of `LANTERN_PUBLIC_URL` for `LANTERN_OIDC_REDIRECT_URI`. With `oidc` selected and configured, Node initializes the OIDC tables at startup and lanternd handles single sign-on and the shared household-management rate limit. Verify the provider callback and secure session cookie through the HTTPS relay. The first sign-in with legacy Jellyfin credentials remains on Node when `JELLYFIN_URL` is configured.
 
 ### Conservative loopback or staged route rollout
 

@@ -48,8 +48,11 @@ import { metadataAdministrator, routeMetadataSources } from './metadata-sources.
 import { seasonPresentation, titlePresentation } from './title-presentation.ts'
 import { metadataSourcesOptionsFromEnv } from './jellyfin-source.ts'
 import { jellyfinCompatOptionsFromEnv } from './jellyfin-compat/config.ts'
-import { identityProviderOptionsFromEnv } from './identity-provider-config.ts'
-import { routeIdentityProvider } from './identity-provider.ts'
+import {
+  identityProviderOptionsFromEnv,
+  identityProviderState,
+} from './identity-provider-config.ts'
+import { ensureIdentityProviderSchema, routeIdentityProvider } from './identity-provider.ts'
 import { routeArtwork } from './artwork-store.ts'
 import { routeJellyfinMigration } from './jellyfin-migration.ts'
 import { routeLibraryAccess } from './library-access.ts'
@@ -2457,6 +2460,11 @@ export function getStore() {
       ensureDownloaderBindingSchema(store)
       ensureHistoryImportSchema(store)
       ensureAcquisitionUpgradeSchema(store)
+      if (
+        process.env.LANTERN_NATIVE_ROUTES?.split(',').some((name) => name.trim() === 'oidc') &&
+        identityProviderState(store).state === 'ready'
+      )
+        ensureIdentityProviderSchema(store)
       // Before any media opens: an enabled reviewed lifecycle policy refuses older players again.
       if (fileOwner === 'lanternd') {
         ensureFileBindingSchema(store)

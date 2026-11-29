@@ -166,14 +166,14 @@ func routeName(route api.Route) string {
 }
 
 func TestFamilyMembersAreRoutesOfTheirGroup(t *testing.T) {
-	for _, env := range []nodeenv.Options{{}, {SingleSignOnDefined: true}} {
+	for _, env := range []nodeenv.Options{{}, {SingleSignOnDefined: true}, {SingleSignOnDefined: true, NativeSingleSignOn: true}} {
 		all := All(env)
 		for _, family := range rateFamilies {
 			for _, member := range family.Members {
 				if member.Mode == singleSignOnMember {
 					for _, route := range all {
-						if route.Group == family.Group && env.SingleSignOnDefined && route.Withheld == "" {
-							t.Errorf("%s counts %s only when single sign-on is configured, but group %s stays native then", member.Node, family.Bucket, family.Group)
+						if route.Group == family.Group && env.SingleSignOnDefined && (route.Withheld == "") != env.NativeSingleSignOn {
+							t.Errorf("%s counts %s only when single sign-on is configured, but the ownership of group %s differs from the single sign-on group", member.Node, family.Bucket, family.Group)
 						}
 					}
 					continue

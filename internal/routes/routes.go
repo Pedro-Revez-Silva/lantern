@@ -39,7 +39,7 @@ func AllWithTVTuner(env nodeenv.Options, owner *livetv.OwnerLock) []api.Route {
 	h := sessions{env: env}
 	ready := bootstrapReady(env)
 	withheld := ""
-	if env.SingleSignOnDefined {
+	if env.SingleSignOnDefined && !env.NativeSingleSignOn {
 		withheld = singleSignOnWithheld
 	}
 	signInWithheld := withheld
@@ -59,6 +59,7 @@ func AllWithTVTuner(env nodeenv.Options, owner *livetv.OwnerLock) []api.Route {
 	vod := newVODRoutes(mediaEnv{media: env.Media, playback: env.Playback})
 	catalogue := catalogueRoutes{media: env.Media, acquisition: env.AcquisitionReady}
 	playbackRoutes := append(recordingGroup(env), vod.routes()...)
+	playbackRoutes = append(playbackRoutes, newOIDCRoutes(env).routes()...)
 	playbackRoutes = append(playbackRoutes, newTVGuideRoutes(env)...)
 	tv := newTVRefresh(env)
 	playbackRoutes = append(playbackRoutes, tv.routes()...)

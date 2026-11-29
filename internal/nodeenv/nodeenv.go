@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"lantern/internal/delivery"
+	"lantern/internal/identityprovider"
 	"lantern/internal/jsstring"
 	"lantern/internal/media"
 )
@@ -24,6 +25,8 @@ type Options struct {
 	AcquisitionReady     bool
 	SecureCookies        bool
 	SingleSignOnDefined  bool
+	NativeSingleSignOn   bool
+	SingleSignOn         identityprovider.Settings
 	Compat               Compat
 	Media                media.Options
 	Notification         delivery.Env
@@ -89,6 +92,7 @@ func Load(lookup func(string) (string, bool)) Options {
 		AcquisitionReady:     len(acquisitionMissing(text)) == 0,
 		SecureCookies:        text("LANTERN_SECURE_COOKIES") == "true",
 		SingleSignOnDefined:  singleSignOn,
+		SingleSignOn:         identityprovider.Load(lookup),
 		Media:                media.LoadOptions(lookup),
 		Notification:         delivery.LoadEnv(lookup),
 		TV:                   loadTV(lookup),

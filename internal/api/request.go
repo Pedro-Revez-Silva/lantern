@@ -54,6 +54,10 @@ func (r *Request) bind(ctx context.Context, q store.Querier) (*Scope, error) {
 	return scope, nil
 }
 
+func (r *Request) Cookie(name string) (string, bool) {
+	return cookie(r.HTTP, name)
+}
+
 func (r *Request) SearchParam(name string) (string, bool) {
 	return searchParam(r.HTTP, name)
 }
@@ -254,8 +258,12 @@ func (s *Session) Profiles(device string) ([]Profile, error) {
 	return s.kernel.profiles(s.ctx, s.q, device)
 }
 
+func (s *Session) ActiveProfile(device string) (Profile, error) {
+	return s.kernel.active(s.ctx, s.q, device)
+}
+
 func (s *Session) ActiveScope(device string) (*Scope, error) {
-	profile, err := s.kernel.active(s.ctx, s.q, device)
+	profile, err := s.ActiveProfile(device)
 	if err != nil {
 		return nil, err
 	}

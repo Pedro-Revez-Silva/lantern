@@ -4,14 +4,19 @@ import { join, resolve } from 'node:path'
 import { Store, id } from '../../src/server/store.ts'
 import { createAccount } from '../../src/server/domain.ts'
 import { handleRequest } from '../../src/server/http.ts'
-import type { IdentityProviderOptions } from '../../src/server/identity-provider-config.ts'
+import {
+  identityProviderState,
+  type IdentityProviderOptions,
+} from '../../src/server/identity-provider-config.ts'
+import { ensureIdentityProviderSchema } from '../../src/server/identity-provider.ts'
+import { nativeIdentityProvider } from './identity-provider-native.ts'
 import {
   controlledIssuer,
   type ControlledIssuer,
   type IssuerUser,
 } from './identity-provider-issuer.ts'
 
-export const ORIGIN = 'http://127.0.0.1:4317'
+export const ORIGIN = 'http://127.0.0.1:48433'
 export const REDIRECT = `${ORIGIN}/api/auth/oidc/callback`
 export const passwords = { alice: 'alice-household-password', bob: 'bob-household-password' }
 export const users: Record<string, IssuerUser> = {
@@ -32,9 +37,15 @@ export class Browser {
   readonly jar = new Map<string, string>()
   readonly store: () => Store
   readonly origin: string
-  constructor(store: () => Store, origin = ORIGIN) {
+  readonly dispatch: (request: Request) => Promise<Response>
+  constructor(
+    store: () => Store,
+    origin = ORIGIN,
+    dispatch = (request: Request) => handleRequest(store(), request),
+  ) {
     this.store = store
     this.origin = origin
+    this.dispatch = dispatch
   }
   cookieHeader() {
     return [...this.jar].map(([k, v]) => `${k}=${v}`).join('; ')
@@ -61,8 +72,7 @@ export class Browser {
     }
     if (init.profile) headers.set('X-Lantern-Profile', init.profile)
     const url = path.startsWith('http') ? path : `${ORIGIN}${path}`
-    const response = await handleRequest(
-      this.store(),
+    const response = await this.dispatch(
       new Request(url, {
         method,
         headers,
@@ -114,13 +124,14 @@ export async function identityProviderFixture(
     storeOptions?: Record<string, unknown>
   } = {},
 ) {
-  const base = resolve('.data/test-tmp')
+  const base = process.env.LANTERN_TEST_IDENTITY_TMPDIR ?? resolve('.data/test-tmp')
   await mkdir(base, { recursive: true })
   const root = await mkdtemp(join(base, 'identity-provider-'))
   const dbPath = join(root, 'lantern.db')
   const suffix = id().slice(0, 8)
   const usernames = { alice: `alice-${suffix}`, bob: `bob-${suffix}` }
   const issuer: ControlledIssuer = await controlledIssuer({
+    clientSecret: id(),
     users: Object.values(users).map((u) =>
       u.preferredUsername === 'alice' ? { ...u, preferredUsername: usernames.alice } : u,
     ),
@@ -139,7 +150,22 @@ export async function identityProviderFixture(
         }
   const storeOptions = { identityProvider: providerOptions(), ...options.storeOptions }
   let store = new Store(dbPath, storeOptions)
+  const binary = process.env.LANTERN_TEST_NATIVE_IDENTITY
+  const native = binary ? nativeIdentityProvider(binary, root, dbPath) : undefined
+  const prepareNative = () => {
+    if (!native) return
+    if (identityProviderState(store).state === 'ready') ensureIdentityProviderSchema(store)
+    native.reopen()
+  }
+  const browserSession = () =>
+    new Browser(
+      () => store,
+      ORIGIN,
+      native ? (request) => native.send(request, store.options.identityProvider) : undefined,
+    )
+  prepareNative()
   t.after(async () => {
+    await native?.close()
     store.close()
     await issuer.close()
     await rm(root, { recursive: true, force: true })
@@ -171,17 +197,19 @@ export async function identityProviderFixture(
     configure(next: Partial<IdentityProviderOptions> | null) {
       store.options.identityProvider =
         next === null ? undefined : { ...providerOptions()!, ...next }
+      prepareNative()
     },
     reopen() {
       store.close()
       store = new Store(dbPath, store.options)
+      prepareNative()
       return store
     },
     browser() {
-      return new Browser(() => store)
+      return browserSession()
     },
     async ownerBrowser(username: 'alice' | 'bob', profileId: string) {
-      const browser = new Browser(() => store)
+      const browser = browserSession()
       await browser.login(usernames[username], passwords[username])
       const selected = await browser.select(profileId)
       if (selected.status !== 200) throw new Error(`select ${selected.status}`)
