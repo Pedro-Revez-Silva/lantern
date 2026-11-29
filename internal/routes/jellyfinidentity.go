@@ -128,6 +128,22 @@ func renewJellyfinKey(s *api.Session, identity jellyfinIdentity) error {
 	return err
 }
 
+func touchJellyfinActivity(s *api.Session, identity jellyfinIdentity) error {
+	now := s.Now()
+	if !identity.needsActivityRefresh(now) {
+		return nil
+	}
+	device := identity.scope.Device
+	if _, err := s.Exec(`UPDATE account_sessions SET last_seen_at=?
+  WHERE device_token=? AND account_id=? AND (last_seen_at IS NULL OR last_seen_at<?)`,
+		now, device, identity.scope.Profile.AccountID, now-60000); err != nil {
+		return err
+	}
+	_, err := s.Exec(`UPDATE jellyfin_compat_devices SET last_seen_at=?
+  WHERE device_token=? AND (last_seen_at IS NULL OR last_seen_at<?)`, now, device, now-60000)
+	return err
+}
+
 func (c *jellyfinCall) requireSelf(s *api.Scope, value string) error {
 	if value == "" || jsunicode.ToLower(value) == "me" {
 		return nil
@@ -203,7 +219,7 @@ func (c *jellyfinCall) authenticatedRead(
 		}
 		now := s.Now()
 		renew = c.token() != "" && identity.needsKeyRenewal(now)
-		refresh = !content && !renew && identity.needsActivityRefresh(now)
+		refresh = c.token() != "" && identity.needsActivityRefresh(now)
 		return nil
 	})
 	if err != nil {
@@ -212,10 +228,7 @@ func (c *jellyfinCall) authenticatedRead(
 	if err := answer.encode(); err != nil {
 		return jellyfinResponse{}, err
 	}
-	if refresh {
-		return jellyfinResponse{}, api.ErrUnproven
-	}
-	return answer, c.aliases.flush(c.request, authenticated, renew)
+	return answer, c.aliases.flush(c.request, authenticated, renew, refresh)
 }
 
 func (c *jellyfinCall) hasNativeRead() bool {

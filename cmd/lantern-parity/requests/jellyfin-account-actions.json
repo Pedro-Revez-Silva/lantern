@@ -1,0 +1,65 @@
+{
+  "headers": [
+    { "name": "Content-Type" },
+    { "name": "Cache-Control" },
+    { "name": "Access-Control-Allow-Origin" },
+    { "name": "X-Content-Type-Options" }
+  ],
+  "requests": [
+    {
+      "name": "unknown pending request",
+      "path": "/QuickConnect/Connect?Secret=unknown",
+      "status": 404
+    },
+    {
+      "name": "preview needs a native cookie",
+      "path": "/jellyfin/QuickConnect/Authorize?Code=123456",
+      "status": 401
+    },
+    {
+      "name": "invalid app name",
+      "method": "POST",
+      "path": "/Auth/Keys",
+      "headers": { "X-Emby-Token": "{{ownerToken}}" },
+      "status": 400
+    },
+    {
+      "name": "create API key",
+      "method": "POST",
+      "path": "/jellyfin/Auth/Keys?App=Parity",
+      "headers": { "X-Emby-Token": "{{ownerToken}}" },
+      "status": 204
+    },
+    {
+      "name": "list key from creating device",
+      "path": "/Auth/Keys",
+      "headers": { "X-Emby-Token": "{{ownerToken}}" },
+      "status": 200,
+      "fields": [
+        { "path": "Items.0.AccessToken", "match": "^[0-9a-f]{32}$" },
+        { "path": "Items.0.DeviceId", "match": "^api-key-[0-9a-f]{32}$" },
+        { "path": "Items.0.DateCreated", "match": "^\d{4}-\d\d-\d\dT[0-9:.]+Z$" },
+        { "path": "Items.0.DateLastActivity", "match": "^\d{4}-\d\d-\d\dT[0-9:.]+Z$" }
+      ]
+    },
+    {
+      "name": "unknown key aliases",
+      "method": "DELETE",
+      "path": "/Auth/Keys/invalid/trailing",
+      "headers": { "X-Emby-Token": "{{ownerToken}}" },
+      "status": 404
+    }
+  ],
+  "rows": [
+    {
+      "table": "jellyfin_compat_devices",
+      "orderBy": ["kind", "client"],
+      "ignore": ["device_token", "key_id", "device_id", "created_at", "last_seen_at"]
+    },
+    {
+      "table": "identity_events",
+      "orderBy": ["kind", "detail"],
+      "ignore": ["id", "at"]
+    }
+  ]
+}

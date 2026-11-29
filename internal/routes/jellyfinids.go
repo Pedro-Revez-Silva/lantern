@@ -168,8 +168,8 @@ func (ids *jellyfinAliases) loadTitleIDs(s *api.Scope, titles []media.Row) error
 	return nil
 }
 
-func (ids *jellyfinAliases) flush(r *api.Request, previous jellyfinIdentity, renew bool) error {
-	if !renew && len(ids.pending) == 0 {
+func (ids *jellyfinAliases) flush(r *api.Request, previous jellyfinIdentity, renew, refresh bool) error {
+	if !renew && !refresh && len(ids.pending) == 0 {
 		return nil
 	}
 	batch, err := ids.encodePending()
@@ -187,6 +187,11 @@ func (ids *jellyfinAliases) flush(r *api.Request, previous jellyfinIdentity, ren
 		}
 		if renew {
 			if err := renewJellyfinKey(s, identity); err != nil {
+				return err
+			}
+		}
+		if refresh {
+			if err := touchJellyfinActivity(s, identity); err != nil {
 				return err
 			}
 		}

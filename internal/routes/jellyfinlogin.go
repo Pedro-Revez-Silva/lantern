@@ -132,7 +132,7 @@ func (h jellyfinRoutes) login(c *jellyfinCall) (jellyfinResponse, error) {
 		if client.id == "" {
 			return api.Fail(400, "The client did not identify its device.")
 		}
-		if err := jellyfinIssueDevice(s, device, account.id, profile, client); err != nil {
+		if err := jellyfinIssueDevice(s, device, account.id, profile, client, "session"); err != nil {
 			return err
 		}
 		identity, err := jellyfinDeviceScope(s, device)
@@ -158,6 +158,23 @@ func (h jellyfinRoutes) login(c *jellyfinCall) (jellyfinResponse, error) {
 		return jellyfinResponse{}, api.Busy()
 	}
 	return answer, err
+}
+
+func (c *jellyfinCall) issuedSession(token, device string) (jellyfinResponse, error) {
+	return c.authenticatedRead(false, func(s *api.Session) (jellyfinIdentity, error) {
+		return jellyfinDeviceScope(s, device)
+	}, func(identity jellyfinIdentity) (jellyfinResponse, error) {
+		scope := identity.scope
+		user, err := c.userDTO(scope, scope.Profile, c.request.Now())
+		if err != nil {
+			return jellyfinResponse{}, err
+		}
+		session, err := c.sessionDTO(identity)
+		if err != nil {
+			return jellyfinResponse{}, err
+		}
+		return jellyfinJSON(jellyfinRow{"User": user, "SessionInfo": session, "AccessToken": token, "ServerId": c.config.id}), nil
+	})
 }
 
 func jellyfinLookupAccount(r *api.Request, handle, key string) (storedAccount, error) {
@@ -232,10 +249,12 @@ func jellyfinChooseProfile(s *api.Session, accountID, profileName string) (strin
 	return id, nil
 }
 
-func jellyfinIssueDevice(s *api.Session, device, accountID, profileID string, client jellyfinClient) error {
-	if _, err := s.Exec(`DELETE FROM devices WHERE token IN (
+func jellyfinIssueDevice(s *api.Session, device, accountID, profileID string, client jellyfinClient, kind string) error {
+	if kind == "session" {
+		if _, err := s.Exec(`DELETE FROM devices WHERE token IN (
 		SELECT device_token FROM jellyfin_compat_devices WHERE profile_id=? AND device_id=? AND kind='session')`, profileID, client.id); err != nil {
-		return err
+			return err
+		}
 	}
 	if _, err := s.Exec("INSERT INTO devices (token,expires_at) VALUES (?,?)", device, s.Now()+sessionDuration); err != nil {
 		return err
@@ -249,17 +268,21 @@ func jellyfinIssueDevice(s *api.Session, device, accountID, profileID string, cl
 	if _, err := s.ActiveScope(device); err != nil {
 		return err
 	}
-	label := jellyfinClip("Jellyfin · "+client.name+" · "+client.device, 120)
+	prefix, event := "Jellyfin", "jellyfin-signed-in"
+	if kind == "api-key" {
+		prefix, event = "Jellyfin API key", "jellyfin-api-key-created"
+	}
+	label := jellyfinClip(prefix+" · "+client.name+" · "+client.device, 120)
 	if _, err := s.Exec("UPDATE account_sessions SET label=? WHERE device_token=? AND account_id=?", label, device, accountID); err != nil {
 		return err
 	}
 	if _, err := s.Exec(`INSERT INTO jellyfin_compat_devices
 		(device_token,key_id,kind,profile_id,account_id,client,device_name,device_id,app_version,created_at,last_seen_at)
-		VALUES (?,?,'session',?,?,?,?,?,?,?,?)`, device, randomHex(16), profileID, accountID,
+		VALUES (?,?,?,?,?,?,?,?,?,?,?)`, device, randomHex(16), kind, profileID, accountID,
 		client.name, client.device, client.id, client.version, s.Now(), s.Now()); err != nil {
 		return err
 	}
-	return identityEvent(s, accountID, profileID, "jellyfin-signed-in", nil, struct {
+	return identityEvent(s, accountID, profileID, event, nil, struct {
 		Client string `json:"client"`
 		Device string `json:"device"`
 	}{client.name, client.device})

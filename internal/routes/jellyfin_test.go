@@ -58,6 +58,9 @@ func newCompatFixtureWithMedia(t *testing.T, options media.Options) *compatFixtu
 		key_id TEXT UNIQUE NOT NULL, kind TEXT NOT NULL, profile_id TEXT NOT NULL REFERENCES profiles(id), account_id TEXT NOT NULL
 		REFERENCES accounts(id), client TEXT NOT NULL, device_name TEXT NOT NULL, device_id TEXT NOT NULL,
 		app_version TEXT NOT NULL, created_at INTEGER NOT NULL, last_seen_at INTEGER, capabilities TEXT NOT NULL DEFAULT '{}')`)
+	storetest.Exec(t, raw, `CREATE TABLE jellyfin_compat_quick_connect (
+  secret_hash TEXT PRIMARY KEY,code TEXT UNIQUE,client TEXT,device_name TEXT,device_id TEXT,app_version TEXT,
+  created_at INTEGER,expires_at INTEGER,profile_id TEXT,account_id TEXT,approved_at INTEGER)`)
 	storetest.Exec(t, raw, `CREATE TABLE jellyfin_compat_display_preferences (
 		profile_id TEXT NOT NULL REFERENCES profiles(id), preference_id TEXT NOT NULL, client TEXT NOT NULL,
 		value TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(profile_id,preference_id,client))`)

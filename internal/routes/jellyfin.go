@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"lantern/internal/api"
 	"lantern/internal/jsjson"
@@ -31,6 +32,7 @@ var jellyfinTables = []store.Table{
 	{Name: "settings", Columns: []string{"key", "value"}},
 	{Name: "jellyfin_compat_devices", Columns: []string{"device_token", "key_id", "kind", "profile_id", "account_id", "client", "device_name", "device_id", "app_version", "created_at", "last_seen_at", "capabilities"}},
 	{Name: "jellyfin_compat_aliases", Columns: []string{"alias", "kind", "native_id"}},
+	{Name: "jellyfin_compat_quick_connect", Columns: []string{"secret_hash", "code", "client", "device_name", "device_id", "app_version", "created_at", "expires_at", "profile_id", "account_id", "approved_at"}},
 	{Name: "device_accounts", Columns: []string{"device_token", "account_id"}},
 	{Name: "account_sessions", Columns: []string{"label"}},
 	{Name: "profiles", Columns: []string{"preferences"}},
@@ -66,12 +68,18 @@ type jellyfinConfig struct {
 	quick            bool
 }
 
+type jellyfinState struct {
+	mu   sync.Mutex
+	keys map[string]jellyfinReveal
+}
+
 type jellyfinRoutes struct {
 	options nodeenv.Options
+	state   *jellyfinState
 }
 
 func jellyfinRoute(env nodeenv.Options) api.Route {
-	h := jellyfinRoutes{options: env}
+	h := jellyfinRoutes{options: env, state: &jellyfinState{keys: map[string]jellyfinReveal{}}}
 	tables := jellyfinTables
 	if jellyfinID(env.Compat.LegacyServerID) != "" {
 		tables = append(slices.Clone(tables), store.Table{Name: "external_identities", Columns: []string{
@@ -376,6 +384,14 @@ func (h jellyfinRoutes) claim(r *api.Request) (http.Handler, bool) {
 			return nil, false
 		}
 		answer, err := h.login(&call)
+		return jellyfinClaimResult(answer, err)
+	}
+	if call.quickConnectRoute() {
+		answer, err := h.quickConnect(&call)
+		return jellyfinClaimResult(answer, err)
+	}
+	if call.keyRoute() || call.method == http.MethodPost && call.path == "sessions/logout" {
+		answer, err := h.accountAction(&call)
 		return jellyfinClaimResult(answer, err)
 	}
 	if call.method == http.MethodGet {
