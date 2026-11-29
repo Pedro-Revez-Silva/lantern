@@ -65,6 +65,7 @@ func AllWithTVTuner(env nodeenv.Options, owner *livetv.OwnerLock) []api.Route {
 	playbackRoutes = append(playbackRoutes, tv.playbackRoutes(owner)...)
 	return handBackUnprovenDates(append([]api.Route{
 		versionLabelsRoute(env, withheld),
+		APIFallbackRoute(),
 		{Group: "preferences", Method: http.MethodGet, Path: "preferences", Tables: preferenceTables, Handle: readPreferences},
 		{Group: "preferences", Method: http.MethodPost, Path: "preferences", Tables: preferenceTables, Handle: savePreferences},
 		{Group: "household", Method: http.MethodGet, Path: "household", Tables: householdTables, Handle: household},
@@ -95,7 +96,7 @@ func AllWithTVTuner(env nodeenv.Options, owner *livetv.OwnerLock) []api.Route {
 		{Group: "household-management", Method: http.MethodPost, Path: "manage/accounts", Tables: managementTables, Ready: ready, ReadyReason: serverIDPending, Withheld: withheld, Inspect: h.inspectNewHousehold, ProxyCount: managementCount, Handle: h.createHousehold},
 		{Group: "household-management", Method: http.MethodPost, Path: "manage/accounts/:account", Where: householdKey.MatchString, Tables: managementTables, Ready: ready, ReadyReason: serverIDPending, Withheld: withheld, ProxyCount: managementCount, Handle: h.editHousehold},
 		{Group: "household-management", Method: http.MethodPost, Path: "manage/accounts/:account/password", Where: resetKey.MatchString, Tables: managementTables, Ready: ready, ReadyReason: serverIDPending, Withheld: withheld, ProxyCount: managementCount, Handle: h.resetHouseholdPassword},
-		{Group: "household-management", Method: http.MethodPost, Path: "media-versions/*", Where: labelsCounted, Tables: managementTables, Ready: ready, ReadyReason: serverIDPending, Withheld: withheld, Count: managementCount},
+		{Group: "household-management", Method: http.MethodPost, Path: "media-versions/*", Where: labelsCounted, Tables: managementTables, Ready: ready, ReadyReason: serverIDPending, Withheld: withheld, Count: fallbackCount(managementCount)},
 		{Group: "tv-pairing", Method: http.MethodPost, Path: "tv-pairing", Access: api.PairingAccess, Tables: tvPairingTables, Handle: startPairing},
 		{Group: "tv-pairing", Method: http.MethodGet, Path: "tv-pairing/status", Access: api.OpenAccess, Tables: tvPairingTables, Handle: pairingStatus},
 		{Group: "tv-pairing", Method: http.MethodPost, Path: "tv-pairing/approve", Tables: tvPairingTables, Handle: approvePairing},

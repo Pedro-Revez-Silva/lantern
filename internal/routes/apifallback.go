@@ -1,0 +1,111 @@
+package routes
+
+import (
+	"net/http"
+	"regexp"
+	"strings"
+
+	"lantern/internal/api"
+	"lantern/internal/nodepath"
+)
+
+const APIFallbackGroup = "api-fallback"
+
+func APIFallbackRoute() api.Route {
+	return api.Route{Group: APIFallbackGroup, LastResort: true, NotReady: "unclaimed API handling awaits review", Handle: unclaimedAPI}
+}
+
+var playbackFallbackPath = regexp.MustCompile(`^playback/[a-f0-9]{32}/(.+)$`)
+
+func unclaimedAPI(r *api.Request) (api.Response, error) {
+	path, _ := nodepath.APIPath(nodepath.Pathname(r.HTTP))
+	method := r.HTTP.Method
+	fail := func(message string) (api.Response, error) {
+		return api.Response{}, api.Fail(404, message)
+	}
+	switch {
+	case strings.HasPrefix(path, "media-versions/"):
+		return fail("Unknown version endpoint.")
+	case strings.HasPrefix(path, "recordings/"):
+		return fail("Unknown recording endpoint.")
+	case strings.HasPrefix(path, "tv-pairing/"):
+		err := r.Read(func(s *api.Scope) error {
+			_, err := s.RequireManager()
+			return err
+		})
+		if err != nil {
+			return api.Response{}, err
+		}
+		if method == http.MethodGet {
+			if err := codeLookupFamily.hit(r, r.Profile.AccountID); err != nil {
+				return api.Response{}, err
+			}
+			return fail("No pending TV connection matches this code.")
+		}
+	case path == "dvr-rules" || strings.HasPrefix(path, "dvr-rules/"):
+		if method != http.MethodGet {
+			if err := r.RateLimit("dvr-rules:"+r.Device, 30); err != nil {
+				return api.Response{}, err
+			}
+		} else if pieces := strings.Split(path, "/"); len(pieces) == 2 && pieces[1] != "" {
+			return fail("Recording rule unavailable.")
+		}
+		return fail("Unknown recording rule endpoint.")
+	case playbackFallbackPath.MatchString(path):
+		resource := playbackFallbackPath.FindStringSubmatch(path)[1]
+		if resource == "ownership" || resource == "heartbeat" {
+			if method != http.MethodPost {
+				return api.Response{}, api.Fail(405, "This playback ownership method is not supported.")
+			}
+		}
+		if method == http.MethodGet || method == http.MethodHead {
+			return fail("Playback resource unavailable.")
+		}
+	case path == "tv/programmes" || strings.HasPrefix(path, "tv/programmes/"):
+		if err := programmeSearchFamily.hit(r, r.Device); err != nil {
+			return api.Response{}, err
+		}
+		if method == http.MethodGet {
+			return fail("This programme is no longer available. Search again for current airings.")
+		}
+		return fail("Unknown programme search endpoint.")
+	}
+	for _, prefix := range unknownEndpointPrefixes {
+		if path != prefix.path && !strings.HasPrefix(path, prefix.path+"/") {
+			continue
+		}
+		if prefix.limit != 0 && (prefix.countGet || method != http.MethodGet) {
+			limit := prefix.limit
+			switch {
+			case prefix.path == "dvr-episodes" && method == http.MethodGet:
+				limit = 120
+			case prefix.path == "recording-edits" && strings.HasSuffix(path, "/preview"):
+				limit = 20
+			}
+			if err := r.RateLimit(prefix.bucket+":"+r.Device, limit); err != nil {
+				return api.Response{}, err
+			}
+		}
+		return fail(prefix.message)
+	}
+	return fail("Unknown endpoint.")
+}
+
+var unknownEndpointPrefixes = []struct {
+	path, message, bucket string
+	limit                 int
+	countGet              bool
+}{
+	{"notification-delivery", "Unknown notification delivery endpoint.", "", 0, false},
+	{"history-import", "Unknown history import endpoint.", "history-import", 30, false},
+	{"recording-edits", "Unknown trim endpoint.", "recording-edits", 10, false},
+	{"dvr-episodes", "Unknown native-episode endpoint.", "dvr-episodes", 30, true},
+	{"manage/tuner-policy", "Unknown tuner policy endpoint.", "", 0, false},
+	{"manage/job-event-retention", "Unknown job event retention endpoint.", "", 0, false},
+}
+
+func fallbackCount(count *api.Count) *api.Count {
+	withFallback := *count
+	withFallback.FallbackAfterCount = true
+	return &withFallback
+}

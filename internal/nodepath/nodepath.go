@@ -2,6 +2,7 @@ package nodepath
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 	"unicode/utf8"
 )
@@ -48,6 +49,12 @@ func APIPath(pathname string) (string, bool) {
 		return "", false
 	}
 	return strings.TrimSuffix(rest, "/"), true
+}
+
+func InAPI(pathname string) bool {
+	first, _, _ := strings.Cut(strings.TrimPrefix(pathname, "/"), "/")
+	decoded, err := url.PathUnescape(first)
+	return err == nil && strings.EqualFold(decoded, "api")
 }
 
 func Decodable(pathname string) bool {

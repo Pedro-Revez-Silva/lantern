@@ -25,10 +25,11 @@ const (
 )
 
 type StaticClient struct {
-	root     *os.Root
-	shell    []byte
-	notFound []byte
-	paths    clientRoutes
+	root           *os.Root
+	shell          []byte
+	notFound       []byte
+	apiUnsupported []byte
+	paths          clientRoutes
 }
 
 type clientRoutes struct {
@@ -68,6 +69,14 @@ func (s *StaticClient) load() error {
 	}
 	if len(s.notFound) == 0 {
 		return errors.New("static client not-found document is empty")
+	}
+	s.apiUnsupported, err = s.root.ReadFile(apiMethodFile)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if len(s.apiUnsupported) != 0 && (!strings.Contains(string(s.apiUnsupported), apiMethodTarget) ||
+		!strings.Contains(string(s.apiUnsupported), apiMethodTime)) {
+		return errors.New("static client unsupported API document is invalid")
 	}
 	manifest, err := s.root.ReadFile(routeManifest)
 	if err != nil {
@@ -128,7 +137,7 @@ func fileMethod(method string) bool {
 func (s *StaticClient) asset(w http.ResponseWriter, r *http.Request, path string) bool {
 	decoded, _ := url.PathUnescape(path)
 	name := filepath.Clean("." + decoded)
-	if strings.HasPrefix(name, "..") || name == shellFile || name == notFoundFile || name == routeManifest {
+	if strings.HasPrefix(name, "..") || name == shellFile || name == notFoundFile || name == apiMethodFile || name == routeManifest {
 		return false
 	}
 	file, err := s.root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)

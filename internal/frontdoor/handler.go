@@ -197,6 +197,9 @@ func (h *Handler) route(r *http.Request, plan requestPlan) http.Handler {
 		return h.health
 	}
 	if h.native != nil && !plan.node.IsZero() {
+		if handler, ok := h.unsupportedAPI(r, nodePathname(r)); ok {
+			return handler
+		}
 		if handler, ok := h.native.Claim(r); ok {
 			return handler
 		}

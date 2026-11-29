@@ -1,0 +1,294 @@
+{
+  "headers": [
+    {
+      "name": "Content-Type"
+    },
+    {
+      "name": "Content-Length"
+    },
+    {
+      "name": "Cache-Control"
+    },
+    {
+      "name": "X-Content-Type-Options"
+    },
+    {
+      "name": "Access-Control-Allow-Origin"
+    },
+    {
+      "name": "Access-Control-Allow-Headers"
+    },
+    {
+      "name": "Access-Control-Allow-Methods"
+    },
+    {
+      "name": "Access-Control-Max-Age"
+    }
+  ],
+  "requests": [
+    {
+      "name": "root checks sign-in",
+      "method": "GET",
+      "path": "/api",
+      "status": 401,
+      "headers": {},
+      "compare": "bytes"
+    },
+    {
+      "name": "root falls through after authentication",
+      "method": "GET",
+      "path": "/api/",
+      "status": 404,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "unknown path checks sign-in",
+      "method": "GET",
+      "path": "/api/missing",
+      "status": 401,
+      "headers": {},
+      "compare": "bytes"
+    },
+    {
+      "name": "unknown path checks marker before sign-in",
+      "method": "POST",
+      "path": "/api/missing",
+      "status": 403,
+      "headers": {},
+      "compare": "bytes"
+    },
+    {
+      "name": "unknown path checks origin before sign-in",
+      "method": "POST",
+      "path": "/api/missing",
+      "status": 403,
+      "headers": {
+        "X-Lantern-Request": "1",
+        "Origin": "https://elsewhere.invalid"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "supported write verb requires sign-in",
+      "method": "PATCH",
+      "path": "/api/missing",
+      "status": 401,
+      "headers": {
+        "X-Lantern-Request": "1"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "unknown mutation after auth",
+      "method": "DELETE",
+      "path": "/api/missing",
+      "status": 404,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "unknown path checks expected profile",
+      "method": "GET",
+      "path": "/api/missing?profile=member",
+      "status": 409,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "unknown HEAD has no body",
+      "method": "HEAD",
+      "path": "/api/missing",
+      "status": 404,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "browser pairing header gets CORS",
+      "method": "GET",
+      "path": "/api/missing",
+      "status": 401,
+      "headers": {
+        "Authorization": "LanternPair fixture"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "TV auth paths refuse before profile resolution",
+      "method": "GET",
+      "path": "/api/auth/missing",
+      "status": 403,
+      "headers": {
+        "Authorization": "LanternDevice fixture"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "unknown auth POST finishes without a profile",
+      "method": "POST",
+      "path": "/api/auth/missing",
+      "status": 404,
+      "headers": {
+        "X-Lantern-Request": "1"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "OIDC is disabled before profile resolution",
+      "method": "GET",
+      "path": "/api/auth/oidc/missing",
+      "status": 404,
+      "headers": {},
+      "compare": "bytes"
+    },
+    {
+      "name": "account setup has its own method check",
+      "method": "PATCH",
+      "path": "/api/auth/setup",
+      "status": 405,
+      "headers": {
+        "X-Lantern-Request": "1"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "recordings give their endpoint error",
+      "method": "GET",
+      "path": "/api/recordings/unknown/bogus",
+      "status": 404,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "versions give their endpoint error",
+      "method": "GET",
+      "path": "/api/media-versions/film/bogus",
+      "status": 404,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "history export wrong method is counted",
+      "method": "POST",
+      "path": "/api/history-export",
+      "status": 404,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "uppercase API prefix reaches fallback",
+      "method": "GET",
+      "path": "/API/unknown",
+      "status": 404,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "Node-compatible dot removal",
+      "method": "GET",
+      "path": "/api/one/../unknown",
+      "status": 404,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "preflight precedes origin and device",
+      "method": "OPTIONS",
+      "path": "/api/missing",
+      "status": 204,
+      "headers": {
+        "Origin": "https://elsewhere.invalid"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "bad UTF-8 precedes preflight",
+      "method": "OPTIONS",
+      "path": "/api/%FF",
+      "status": 400,
+      "headers": {},
+      "compare": "bytes"
+    },
+    {
+      "name": "HEAD invalid URL retains Node framing",
+      "method": "HEAD",
+      "path": "/api/%C0%AF",
+      "status": 400,
+      "headers": {},
+      "compare": "bytes"
+    },
+    {
+      "name": "TanStack rejects a non-HTML Accept on unsupported verbs",
+      "method": "PUT",
+      "path": "/api/missing",
+      "status": 406,
+      "headers": {
+        "Accept": "application/json"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "POST to a read-only endpoint returns unknown",
+      "method": "POST",
+      "path": "/api/history",
+      "status": 404,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "auth-free health remains earlier than profile resolution",
+      "method": "GET",
+      "path": "/api/health",
+      "status": 200,
+      "headers": {},
+      "compare": "bytes"
+    },
+    {
+      "name": "native route remains earlier than fallback",
+      "method": "GET",
+      "path": "/api/preferences",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "bytes"
+    },
+    {
+      "name": "TanStack dispatches unsupported method to HTML",
+      "method": "PUT",
+      "path": "/api/where",
+      "status": 200,
+      "headers": {
+        "Accept": "text/html"
+      },
+      "bodyMasks": [
+        {
+          "pattern": "u:[0-9]{13}"
+        }
+      ]
+    }
+  ]
+}

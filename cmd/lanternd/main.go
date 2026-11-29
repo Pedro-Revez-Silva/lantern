@@ -10,10 +10,12 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
+	"slices"
 	"syscall"
 
 	"lantern/internal/config"
 	"lantern/internal/frontdoor"
+	"lantern/internal/routes"
 	"lantern/internal/store"
 )
 
@@ -88,6 +90,9 @@ func run(logger *slog.Logger) error {
 			return fmt.Errorf("LANTERN_STATIC_CLIENT_DIR: %w", err)
 		}
 		defer static.Close()
+	}
+	if slices.Contains(cfg.NativeRoutes.Groups, routes.APIFallbackGroup) && !static.HasUnsupportedAPI() {
+		return errors.New("api-fallback requires the static client build with the unsupported API document")
 	}
 	database, releaseSchema, err := store.PrepareSchema(ctx, cfg.Database, cfg.SchemaOwner == config.SchemaOwnerGo)
 	if err != nil {

@@ -46,7 +46,7 @@ func historyExportRoutes() []api.Route {
 	count := historyExportFamily.countDevice(nil)
 	routes := []api.Route{{Group: "history-export", Method: "GET", Path: "history-export", Tables: historyExportTables, ProxyCount: count, Inspect: inspectHistoryExport, Handle: exportHistory}}
 	for _, method := range []string{"POST", "DELETE", "PATCH", "HEAD"} {
-		routes = append(routes, api.Route{Group: "history-export", Method: method, Path: "history-export", Tables: historyExportTables, Count: count})
+		routes = append(routes, api.Route{Group: "history-export", Method: method, Path: "history-export", Tables: historyExportTables, Count: fallbackCount(count)})
 	}
 	return routes
 }

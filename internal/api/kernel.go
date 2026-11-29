@@ -241,6 +241,10 @@ func (k *Kernel) admit(r *http.Request, access Access, params map[string]string)
 }
 
 func (k *Kernel) counted(r *http.Request, access Access, params map[string]string, count *Count) (http.Handler, bool) {
+	return k.countedWithReply(r, access, params, count, nil)
+}
+
+func (k *Kernel) countedWithReply(r *http.Request, access Access, params map[string]string, count *Count, reply Handler) (http.Handler, bool) {
 	request, err := k.admit(r, access, params)
 	if err != nil {
 		return k.refuse(err), true
@@ -255,6 +259,9 @@ func (k *Kernel) counted(r *http.Request, access Access, params map[string]strin
 	}
 	if err := request.RateLimit(count.Key(request), count.Limit); err != nil {
 		return k.refuse(err), true
+	}
+	if reply != nil {
+		return k.proceed(request, reply), true
 	}
 	request.restoreBody()
 	frontdoor.MarkRateLimitCounted(r, request.countedFamily)

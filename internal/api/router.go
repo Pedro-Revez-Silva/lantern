@@ -38,6 +38,7 @@ type Route struct {
 	NotReady    string
 	StartupOnly bool
 	Always      bool
+	LastResort  bool
 	Start       func(*Kernel) string
 	Count       *Count
 	ProxyCount  *Count
@@ -50,10 +51,11 @@ type Route struct {
 }
 
 type Count struct {
-	When   func(*Request) bool
-	Key    func(*Request) string
-	Limit  int
-	Before func(*Request) error
+	When               func(*Request) bool
+	Key                func(*Request) string
+	Limit              int
+	Before             func(*Request) error
+	FallbackAfterCount bool
 }
 
 var KernelTables = []store.Table{
@@ -90,6 +92,21 @@ func (s Selection) Validate(routes []Route) error {
 	if len(unknown) > 0 {
 		return fmt.Errorf("unknown route group %s; the groups are %s", strings.Join(unknown, ", "), strings.Join(known, ", "))
 	}
+	for _, route := range routes {
+		if !route.LastResort || !s.includes(route.Group, notReady(routes, route.Group)) {
+			continue
+		}
+		var missing []string
+		for _, group := range known {
+			if group != route.Group && !s.includes(group, notReady(routes, group)) {
+				missing = append(missing, group)
+			}
+		}
+		if len(missing) != 0 {
+			return fmt.Errorf("%s requires every other route group; enable %s", route.Group, strings.Join(missing, ", "))
+		}
+	}
+
 	return nil
 }
 
@@ -98,10 +115,11 @@ func (s Selection) includes(group, notReady string) bool {
 }
 
 type Router struct {
-	kernel  *Kernel
-	routes  []claimed
-	enabled []string
-	waiting []string
+	kernel     *Kernel
+	routes     []claimed
+	enabled    []string
+	waiting    []string
+	lastResort Handler
 }
 
 type claimed struct {
@@ -227,6 +245,10 @@ func NewRouter(ctx context.Context, kernel *Kernel, routes []Route, selection Se
 		}
 		for _, route := range routes {
 			if route.Group == group && !route.Always {
+				if route.LastResort {
+					router.lastResort = route.Handle
+					continue
+				}
 				routeReady := route.Ready
 				if startupOnly {
 					routeReady = nil
@@ -246,6 +268,16 @@ func NewRouter(ctx context.Context, kernel *Kernel, routes []Route, selection Se
 			router.routes = append(router.routes, claimed{group: route.Group, method: route.Method, segments: strings.Split(route.Path, "/"), except: route.Except, where: route.Where, access: route.Access, handle: route.Handle, matchPath: route.MatchPath, claimOpen: route.ClaimOpen})
 		}
 	}
+	if router.lastResort != nil && len(disabled) != 0 {
+		group := disabled[0]
+		return nil, disabled, fmt.Errorf("the API fallback requires all route groups to be ready; %s is unavailable (%s %s)", group.Group, group.Reason, strings.Join(group.Missing, ", "))
+	}
+	for _, route := range routes {
+		if route.LastResort && selection.includes(route.Group, notReady(routes, route.Group)) && router.lastResort == nil {
+			return nil, disabled, fmt.Errorf("%s is unavailable", route.Group)
+		}
+	}
+
 	return router, disabled, nil
 }
 
@@ -307,10 +339,20 @@ func (rt *Router) Waiting() []string {
 	return rt.waiting
 }
 
+func (rt *Router) APIFallbackEnabled() bool { return rt.lastResort != nil }
+
 func (rt *Router) Claim(r *http.Request) (http.Handler, bool) {
 	pathname := nodepath.Pathname(r)
 	path, ok := nodepath.APIPath(pathname)
 	decodable := ok && nodepath.Decodable(pathname)
+	fallbackPath := nodepath.InAPI(pathname)
+	if rt.lastResort != nil && fallbackPath && !nodepath.Decodable(pathname) {
+		return ReservedRouteProtocol(r.Method, false), true
+	}
+	if rt.lastResort != nil && fallbackPath && r.Method == http.MethodOptions {
+		return ReservedRouteProtocol(r.Method, true), true
+	}
+
 	for _, route := range rt.routes {
 		if route.claimOpen != nil {
 			if !route.matchPath(r) {
@@ -339,6 +381,9 @@ func (rt *Router) Claim(r *http.Request) (http.Handler, bool) {
 			}
 		}
 		if route.count != nil {
+			if rt.lastResort != nil && route.count.FallbackAfterCount {
+				return rt.kernel.countedWithReply(r, route.access, params, route.count, rt.lastResort)
+			}
 			return rt.kernel.counted(r, route.access, params, route.count)
 		}
 		if !rt.ready(r, route) {
@@ -355,6 +400,10 @@ func (rt *Router) Claim(r *http.Request) (http.Handler, bool) {
 		}
 		return rt.kernel.serve(route.handle, route.access, params), true
 	}
+	if rt.lastResort != nil && fallbackPath {
+		return rt.kernel.fallback(r, pathname, path, rt.lastResort), true
+	}
+
 	return nil, false
 }
 
