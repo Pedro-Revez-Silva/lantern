@@ -44,8 +44,15 @@ func newScanFixture(t *testing.T, budget string, withEmpty bool) (*fixture, stri
 	}
 	storetest.Exec(t, f.raw, string(ddl))
 	scanner := &libraryScanner{media: env.Media, budget: budget}
-	routes := libraryScanRoutes(env)
-	routes[0].Start, routes[0].Handle = scanner.start, scanner.handle
+	routes := libraryScanRoutes(env, nil)
+	start := routes[0].Start
+	routes[0].Start = func(k *api.Kernel) string {
+		if reason := start(k); reason != "" {
+			return reason
+		}
+		return scanner.start(k)
+	}
+	routes[0].Handle = scanner.handle
 	r, disabled, err := api.NewRouter(t.Context(), f.kernel, routes, api.Selection{Groups: []string{LibraryScanGroup}})
 	if err != nil || len(disabled) != 0 || !slices.Contains(r.Enabled(), LibraryScanGroup) {
 		t.Fatal(err, disabled)

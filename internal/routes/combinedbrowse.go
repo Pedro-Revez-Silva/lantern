@@ -17,6 +17,7 @@ import (
 	"lantern/internal/jsjson"
 	"lantern/internal/jsstring"
 	"lantern/internal/media"
+	"lantern/internal/mediaproc"
 	"lantern/internal/nodepath"
 	"lantern/internal/store"
 )
@@ -38,15 +39,20 @@ const (
 
 var combinedCursor = regexp.MustCompile(`^[0-9]{1,5}$`)
 
-type combinedRoutes struct{ media media.Options }
+type combinedRoutes struct {
+	media  media.Options
+	runner *mediaproc.Runner
+}
 
-func (c combinedRoutes) browseRoutes(withheld string) []api.Route {
+func (c *combinedRoutes) browseRoutes(withheld string) []api.Route {
 	tables := []store.Table{
 		{Name: "combined_episode_staging", Columns: []string{"id", "kind", "profile_id", "account_id", "library_id", "library_digest", "path", "relative", "device", "inode", "size", "mtime", "data", "created_at", "expires_at", "confirmed_at"}},
 	}
 	return []api.Route{
 		{Group: LibraryScanGroup, Method: http.MethodGet, Path: combinedPath + "/*", Where: combinedBrowseMatch,
 			Tables: tables, Withheld: withheld, NotReady: libraryScanNotReady, Handle: c.browse},
+		{Group: LibraryScanGroup, Method: http.MethodGet, Path: combinedPath + "/*", Where: combinedCandidateMatch,
+			Tables: tables, Withheld: withheld, NotReady: libraryScanNotReady, Handle: c.inspectCandidate},
 		{Group: LibraryScanGroup, Method: http.MethodPost, Path: combinedPath + "/*", Where: combinedCancelMatch,
 			Tables: tables, Withheld: withheld, NotReady: libraryScanNotReady, Handle: c.cancel},
 	}
@@ -78,8 +84,12 @@ func combinedCancelMatch(path string) bool {
 }
 
 func combinedRequestParts(r *api.Request) []string {
+	return combinedPathParts(combinedRequestPath(r))
+}
+
+func combinedRequestPath(r *api.Request) string {
 	path, _ := nodepath.APIPath(nodepath.Pathname(r.HTTP))
-	return combinedPathParts(path)
+	return path
 }
 
 func combinedAdmin(s *api.Scope) error {

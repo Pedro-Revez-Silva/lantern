@@ -742,3 +742,21 @@ func TestAStreamStillTimesOutIfItsChildExitsBeforeTheConsumerReads(t *testing.T)
 	_, err = r.Run(t.Context(), slot, job)
 	failure(t, err, 503, MessageTooSlow)
 }
+
+func TestCombinedProbeKeepsNodeArgumentOrderWithAnOpenDescriptor(t *testing.T) {
+	source, err := os.Open(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	runner := &Runner{}
+	args := append(Args("-v", "error"), LocalProtocol(), LocalFormat())
+	args = append(args, Args("-show_streams", "-show_format", "-of", "json")...)
+	args = append(args, InputAt(0))
+	argv, files, _, err := runner.render(Job{Program: FFprobe, Args: args, Inputs: []Input{Source(source)}})
+	expected := []string{"-v", "error", "-protocol_whitelist", FilePipe, "-format_whitelist", LocalMediaFormats,
+		"-show_streams", "-show_format", "-of", "json", "/proc/self/fd/3"}
+	if err != nil || !slices.Equal(argv, expected) || !slices.Equal(files, []*os.File{source}) {
+		t.Fatalf("arguments: %q, descriptors: %v, error: %v", argv, files, err)
+	}
+}

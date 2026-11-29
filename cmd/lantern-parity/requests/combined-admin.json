@@ -48,6 +48,19 @@
       "orderBy": [
         "id"
       ]
+    },
+    {
+      "table": "media_claims",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "media_claim_resources",
+      "orderBy": [
+        "claim_id",
+        "ordinal"
+      ]
     }
   ],
   "requests": [
@@ -161,6 +174,47 @@
         }
       ],
       "changesState": true
+    },
+    {
+      "name": "registration inspect refuses the conversion token",
+      "method": "GET",
+      "path": "/api/manage/combined-episodes/candidates/{{conversion}}",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 404
+    },
+    {
+      "name": "unreadable timeline is refused without staging changes",
+      "method": "GET",
+      "path": "/api/manage/combined-episodes/candidates/{{broken}}",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 409
+    },
+    {
+      "name": "stage the exact decoded video and audio timeline",
+      "method": "GET",
+      "path": "/api/manage/combined-episodes/candidates/{{candidate}}",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "changesState": true,
+      "fields": [
+        {
+          "path": "candidateId",
+          "match": "^[a-f0-9]{32}$"
+        },
+        {
+          "path": "expiresAt",
+          "match": "^\\d{13}$"
+        }
+      ]
     },
     {
       "name": "reject unknown review fields",

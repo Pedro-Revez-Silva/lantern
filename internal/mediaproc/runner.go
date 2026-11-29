@@ -509,10 +509,16 @@ func (r *Runner) render(job Job) ([]string, []*os.File, []byte, error) {
 		if err != nil || formats != LocalMediaFormats {
 			return nil, nil, nil, ErrArgs
 		}
-		argv = append(argv, "-format_whitelist", formats)
+		wroteFormat := false
 		wroteProtocol := false
 		for _, arg := range job.Args[:len(job.Args)-1] {
 			switch arg.policy {
+			case formatPolicy:
+				if wroteFormat {
+					return nil, nil, nil, ErrArgs
+				}
+				wroteFormat = true
+				argv = append(argv, "-format_whitelist", formats)
 			case protocolPolicy:
 				if wroteProtocol {
 					return nil, nil, nil, ErrArgs
@@ -524,6 +530,9 @@ func (r *Runner) render(job Job) ([]string, []*os.File, []byte, error) {
 			default:
 				return nil, nil, nil, ErrArgs
 			}
+		}
+		if !wroteFormat {
+			argv = slices.Insert(argv, 0, "-format_whitelist", formats)
 		}
 		if !wroteProtocol {
 			argv = slices.Insert(argv, 2, "-protocol_whitelist", protocols)

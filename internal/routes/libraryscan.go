@@ -61,11 +61,12 @@ type scanAccess struct {
 	claim  func(context.Context, []api.ClaimResource) (*api.Claim, error)
 }
 
-func libraryScanRoutes(env nodeenv.Options) []api.Route {
-	return (&libraryScanner{media: env.Media, budget: env.LibraryScanMaxFiles}).routes(env)
+func libraryScanRoutes(env nodeenv.Options, vod *vodRoutes) []api.Route {
+	return (&libraryScanner{media: env.Media, budget: env.LibraryScanMaxFiles}).routes(env, vod)
 }
 
-func (scanner *libraryScanner) routes(env nodeenv.Options) []api.Route {
+func (scanner *libraryScanner) routes(env nodeenv.Options, vod *vodRoutes) []api.Route {
+	combined := &combinedRoutes{media: env.Media}
 	withheld := env.Media.NodeRelative()
 	if !env.LanterndOwnsFileRecords() {
 		withheld = "Node owns file records"
@@ -74,13 +75,24 @@ func (scanner *libraryScanner) routes(env nodeenv.Options) []api.Route {
 	definitions := []api.Route{{
 		Group: LibraryScanGroup, Method: http.MethodPost, Path: "library/scan",
 		Tables: libraryScanTables, StartupOnly: true, Withheld: withheld, NotReady: libraryScanNotReady,
-		Start: scanner.start, Handle: scanner.handle,
+		Start: func(kernel *api.Kernel) string {
+			if reason := scanner.start(kernel); reason != "" {
+				return reason
+			}
+			if vod != nil && vod.runner != nil {
+				combined.runner = vod.runner
+			} else {
+				combined.runner = mediaproc.New(mediaproc.Config{Slots: playbackSlotLimit(env.Playback.Concurrency)})
+				kernel.OnClose(combined.runner.Close)
+			}
+			return ""
+		}, Handle: scanner.handle,
 	}, {
 		Group: LibraryScanGroup, Method: http.MethodGet, Path: "library/status",
 		Withheld: withheld, NotReady: libraryScanNotReady, Handle: status.status,
 	}, fileBindingRoutes{media: env.Media}.route(withheld)}
 	definitions = append(definitions, consolidationRoutes(withheld)...)
-	return append(definitions, combinedRoutes{media: env.Media}.browseRoutes(withheld)...)
+	return append(definitions, combined.browseRoutes(withheld)...)
 }
 
 func (s *libraryScanner) start(kernel *api.Kernel) string {
