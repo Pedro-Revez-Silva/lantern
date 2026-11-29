@@ -263,14 +263,16 @@ func readSubtitleCapabilities(reply *jsjson.Object) (subtitleCapabilities, strin
 	return subtitleCapabilities{revision, languages, methods, subtitlePaidAvailable{available, maximum}, dry}, ""
 }
 
-func subtitleOwnerWire(op mediaproc.SubtitleOperation, values ...any) *jsjson.Object {
-	request := jsjson.NewObject()
-	request.Set("protocol", float64(1))
-	request.Set("op", string(op))
+func subtitleFields(values ...any) *jsjson.Object {
+	object := jsjson.NewObject()
 	for i := 0; i < len(values); i += 2 {
-		request.Set(values[i].(string), values[i+1])
+		object.Set(values[i].(string), values[i+1])
 	}
-	return request
+	return object
+}
+
+func subtitleOwnerWire(op mediaproc.SubtitleOperation, values ...any) *jsjson.Object {
+	return subtitleFields(append([]any{"protocol", float64(1), "op", string(op)}, values...)...)
 }
 
 func (o *subtitleOwnerRoutes) call(ctx context.Context, call mediaproc.SubtitleOwnerCall) mediaproc.SubtitleOwnerOutcome {

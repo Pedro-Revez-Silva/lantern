@@ -224,7 +224,7 @@ func (o *subtitleOwnerRoutes) executeSubtitleRun(ctx context.Context, kernel *ap
 		if err := writeSubtitleRunResult(w, id, result, false); err != nil {
 			return err
 		}
-		if err := recordSubtitleOwnerEvent(w, id, "owner_result", result.state, nil, map[string]string{"outcome": result.outcome}); err != nil {
+		if err := recordSubtitleOwnerEvent(w, id, "owner_result", result.state, nil, subtitleFields("outcome", result.outcome)); err != nil {
 			return err
 		}
 		return settleSubtitleProtection(w, live, protection)
@@ -448,7 +448,7 @@ func (o *subtitleOwnerRoutes) reconcile(r *api.Request, id string) (api.Response
 		if err := settleSubtitleProtection(w, current, lock); err != nil {
 			return err
 		}
-		return recordSubtitleOwnerEvent(w, id, "reconciled", state, w.Profile.ID, map[string]any{"outcome": outcome})
+		return recordSubtitleOwnerEvent(w, id, "reconciled", state, w.Profile.ID, subtitleFields("outcome", outcome))
 	})
 	if err != nil {
 		return api.Response{}, err

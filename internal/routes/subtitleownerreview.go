@@ -611,12 +611,12 @@ func (o *subtitleOwnerRoutes) finishSubtitleReview(r *api.Request, input subtitl
 				problem, w.Now(), input.RequestID); err != nil {
 				return err
 			}
-			if err := recordSubtitleOwnerEvent(w, input.RequestID, "refused", "refused", r.Profile.ID, map[string]string{"outcome": problem}); err != nil {
+			if err := recordSubtitleOwnerEvent(w, input.RequestID, "refused", "refused", r.Profile.ID, subtitleFields("outcome", problem)); err != nil {
 				return err
 			}
 		} else {
-			digest := digestText(subtitleCanonical(map[string]any{"id": input.RequestID, "input": inputDigest, "owner": result.digest,
-				"binding": binding, "review": result.review}))
+			digest := digestText(subtitleCanonical(subtitleFields("id", input.RequestID, "input", inputDigest, "owner", result.digest,
+				"binding", binding, "review", result.review)))
 			review, err := jsjson.Marshal(result.review)
 			if err != nil {
 				return err

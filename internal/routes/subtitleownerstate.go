@@ -444,7 +444,7 @@ func (o *subtitleOwnerRoutes) withdrawRuns(kernel *api.Kernel, revision int64) {
 	slices.Sort(withdrawn)
 	for _, id := range withdrawn {
 		_ = kernel.BackgroundWrite(context.WithoutCancel(kernel.Context()), func(w *api.Background) error {
-			return recordSubtitleOwnerEvent(w, id, "policy_withdrawn", "running", nil, map[string]int64{"revision": revision})
+			return recordSubtitleOwnerEvent(w, id, "policy_withdrawn", "running", nil, subtitleFields("revision", revision))
 		})
 	}
 }
