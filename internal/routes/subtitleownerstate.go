@@ -397,6 +397,8 @@ func (o *subtitleOwnerRoutes) setPolicy(r *api.Request) (api.Response, error) {
 		State    string `json:"state"`
 		Revision int64  `json:"revision"`
 	}{state, expected + 1}
+	o.permit.Lock()
+	defer o.permit.Unlock()
 	err = r.Write(func(w *api.Writing) error {
 		if err := subtitleOwnerAdmin(&w.Scope); err != nil {
 			return err

@@ -39,12 +39,13 @@ var subtitleOwnerCode = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
 var subtitleOwnerMethods = []string{"existing", "providers", "local_transcription", "paid_translation", "paid_transcription"}
 
 type subtitleOwnerRoutes struct {
-	env   nodeenv.SubtitleOwner
-	media media.Options
-	mu    sync.Mutex
-	runs  map[string]subtitleOwnerRun
-	proc  *mediaproc.SubtitleOwnerProcess
-	cache subtitleCapabilitiesCache
+	env    nodeenv.SubtitleOwner
+	media  media.Options
+	mu     sync.Mutex
+	permit sync.RWMutex
+	runs   map[string]subtitleOwnerRun
+	proc   *mediaproc.SubtitleOwnerProcess
+	cache  subtitleCapabilitiesCache
 }
 
 type subtitleOwnerSetup struct {

@@ -76,7 +76,7 @@ printf '%s\n' '{"protocol":1,"op":"run","ok":false,"refusal":"permit_withdrawn"}
 	identity := lifetime.Identity()
 	var seen []SubtitleStep
 	out := process.Call(t.Context(), SubtitleOwnerCall{Operation: SubtitleRun, Request: subtitleTestRequest(SubtitleRun), Lifetime: lifetime,
-		Permit: func(step SubtitleStep) bool {
+		Permit: func(step SubtitleStep, grant func() bool) bool {
 			if other, err := OpenSubtitleLifetime(lockPath, &identity); !errors.Is(err, ErrLifetimeBusy) {
 				if other != nil {
 					other.Close()
@@ -84,7 +84,7 @@ printf '%s\n' '{"protocol":1,"op":"run","ok":false,"refusal":"permit_withdrawn"}
 				t.Errorf("lifetime returned %v while a child held it", err)
 			}
 			seen = append(seen, step)
-			return step == SubtitleRead
+			return step == SubtitleRead && grant()
 		}})
 	if !slices.Equal(seen, []SubtitleStep{SubtitleRead, SubtitlePublish}) ||
 		!out.Sent || out.EffectPermitted || out.Reply == nil || out.Code == nil || *out.Code != 0 {

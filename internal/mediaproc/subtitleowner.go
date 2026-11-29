@@ -48,7 +48,7 @@ type SubtitleOwnerCall struct {
 	Operation SubtitleOperation
 	Request   *jsjson.Object
 	Lifetime  *SubtitleLifetime
-	Permit    func(SubtitleStep) bool
+	Permit    func(SubtitleStep, func() bool) bool
 	Timeout   time.Duration
 }
 
@@ -315,14 +315,19 @@ func subtitleReplies(ctx context.Context, stdout io.Reader, input io.Writer, cal
 				continue
 			}
 			<-initial
-			if ctx.Err() != nil || !inputOpen.Load() || !permitSubtitleStep(call.Permit, SubtitleStep(step)) {
-				endInput()
-				continue
+			granted := false
+			grant := func() bool {
+				if granted || ctx.Err() != nil || !inputOpen.Load() {
+					return false
+				}
+				_, err := io.WriteString(input, `{"protocol":1,"permit":`+strconv.Itoa(seq)+"}\n")
+				granted = err == nil
+				return granted
 			}
-			effectPermitted = effectPermitted || step != string(SubtitleRead)
-			if _, err := io.WriteString(input, `{"protocol":1,"permit":`+strconv.Itoa(seq)+"}\n"); err != nil {
+			if !permitSubtitleStep(call.Permit, SubtitleStep(step), grant) || !granted {
 				endInput()
 			}
+			effectPermitted = effectPermitted || granted && step != string(SubtitleRead)
 			continue
 		}
 		_, boolean := subtitleField(object, "ok").(bool)
@@ -339,7 +344,7 @@ func subtitleReplies(ctx context.Context, stdout io.Reader, input io.Writer, cal
 	return reply, effectPermitted
 }
 
-func permitSubtitleStep(permit func(SubtitleStep) bool, step SubtitleStep) (allowed bool) {
+func permitSubtitleStep(permit func(SubtitleStep, func() bool) bool, step SubtitleStep, grant func() bool) (allowed bool) {
 	if permit == nil {
 		return false
 	}
@@ -348,7 +353,7 @@ func permitSubtitleStep(permit func(SubtitleStep) bool, step SubtitleStep) (allo
 			allowed = false
 		}
 	}()
-	return permit(step)
+	return permit(step, grant)
 }
 
 func subtitleField(object *jsjson.Object, key string) any {

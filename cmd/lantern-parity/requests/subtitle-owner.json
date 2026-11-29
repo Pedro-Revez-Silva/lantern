@@ -105,6 +105,35 @@
       }
     },
     {
+      "name": "roll back failed review reservation",
+      "method": "POST",
+      "path": "/api/manage/subtitle-owner/reviews",
+      "status": 500,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "requestId": "11111111111111111111111111111111",
+        "titleId": "caption-film",
+        "episodeId": null,
+        "fileId": "caption-source",
+        "action": "generate",
+        "language": "pt-PT",
+        "captionId": null,
+        "reason": "missing",
+        "methods": [
+          "existing",
+          "providers"
+        ],
+        "paid": {
+          "allowed": false,
+          "ceilingMicrousd": "0"
+        }
+      }
+    },
+    {
       "name": "prepare subtitle generation",
       "method": "POST",
       "path": "/api/manage/subtitle-owner/reviews",
@@ -457,6 +486,191 @@
         "Cookie": "lantern_device={{owner}}",
         "X-Lantern-Profile": "owner",
         "X-Lantern-Request": "1"
+      }
+    },
+    {
+      "name": "reenable owner policy",
+      "method": "POST",
+      "path": "/api/manage/subtitle-owner/policy",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "state": "on",
+        "expectedRevision": 2
+      }
+    },
+    {
+      "name": "prepare generation before publication withdrawal",
+      "method": "POST",
+      "path": "/api/manage/subtitle-owner/reviews",
+      "status": 201,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "requestId": "55555555555555555555555555555555",
+        "titleId": "another-film",
+        "episodeId": null,
+        "fileId": "another-source",
+        "action": "generate",
+        "language": "pt-PT",
+        "captionId": null,
+        "reason": "missing",
+        "methods": [
+          "existing",
+          "providers"
+        ],
+        "paid": {
+          "allowed": false,
+          "ceilingMicrousd": "0"
+        }
+      }
+    },
+    {
+      "name": "start generation before publication withdrawal",
+      "method": "POST",
+      "path": "/api/manage/subtitle-owner/requests/55555555555555555555555555555555/confirm",
+      "status": 202,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "digest": "{{digest5}}",
+        "acknowledge": true,
+        "paidAcknowledge": false
+      }
+    },
+    {
+      "name": "withdraw policy before publication",
+      "method": "POST",
+      "path": "/api/manage/subtitle-owner/policy",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "state": "off",
+        "expectedRevision": 3
+      }
+    },
+    {
+      "name": "read cancelled publication",
+      "method": "GET",
+      "path": "/api/manage/subtitle-owner/requests/55555555555555555555555555555555",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      }
+    },
+    {
+      "name": "enable owner for a surviving helper",
+      "method": "POST",
+      "path": "/api/manage/subtitle-owner/policy",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "state": "on",
+        "expectedRevision": 4
+      }
+    },
+    {
+      "name": "prepare a request with a surviving owner helper",
+      "method": "POST",
+      "path": "/api/manage/subtitle-owner/reviews",
+      "status": 201,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "requestId": "66666666666666666666666666666666",
+        "titleId": "another-film",
+        "episodeId": null,
+        "fileId": "another-source",
+        "action": "generate",
+        "language": "en",
+        "captionId": null,
+        "reason": "missing",
+        "methods": [
+          "existing",
+          "providers"
+        ],
+        "paid": {
+          "allowed": false,
+          "ceilingMicrousd": "0"
+        }
+      }
+    },
+    {
+      "name": "start a request with a surviving owner helper",
+      "method": "POST",
+      "path": "/api/manage/subtitle-owner/requests/66666666666666666666666666666666/confirm",
+      "status": 202,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "digest": "{{digest6}}",
+        "acknowledge": true,
+        "paidAcknowledge": false
+      }
+    },
+    {
+      "name": "read request with surviving helper",
+      "method": "GET",
+      "path": "/api/manage/subtitle-owner/requests/66666666666666666666666666666666",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      }
+    },
+    {
+      "name": "refuse reconciliation while a helper holds the lock",
+      "method": "POST",
+      "path": "/api/manage/subtitle-owner/requests/66666666666666666666666666666666/reconcile",
+      "status": 409,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "digest": "{{digest6}}"
+      }
+    },
+    {
+      "name": "reconcile after the helper closes",
+      "method": "POST",
+      "path": "/api/manage/subtitle-owner/requests/66666666666666666666666666666666/reconcile",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "digest": "{{digest6}}"
       }
     }
   ],

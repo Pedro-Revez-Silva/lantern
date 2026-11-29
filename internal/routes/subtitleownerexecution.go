@@ -182,7 +182,9 @@ func (o *subtitleOwnerRoutes) executeSubtitleRun(ctx context.Context, kernel *ap
 	defer claim.Abandon()
 	defer stop()
 	digest := scanText(row, "owner_digest")
-	permit := func(_ mediaproc.SubtitleStep) bool {
+	permit := func(_ mediaproc.SubtitleStep, grant func() bool) bool {
+		o.permit.RLock()
+		defer o.permit.RUnlock()
 		if ctx.Err() != nil {
 			return false
 		}
@@ -202,7 +204,7 @@ func (o *subtitleOwnerRoutes) executeSubtitleRun(ctx context.Context, kernel *ap
 			allow = o.checkConfirmation(&b.As(profile).Scope, live, binding) == nil
 			return nil
 		})
-		return err == nil && allow && ctx.Err() == nil
+		return err == nil && allow && grant()
 	}
 	acknowledge := struct {
 		Scope bool `json:"scope"`
@@ -323,6 +325,7 @@ func (o *subtitleOwnerRoutes) cancel(r *api.Request, id string) (api.Response, e
 	var bestEffort bool
 	var ownerDigest any
 	var cancel context.CancelFunc
+	o.permit.Lock()
 	err = r.Write(func(w *api.Writing) error {
 		if err := subtitleOwnerAdmin(&w.Scope); err != nil {
 			return err
@@ -353,11 +356,12 @@ func (o *subtitleOwnerRoutes) cancel(r *api.Request, id string) (api.Response, e
 		}
 		return api.Fail(409, "This subtitle request can no longer be cancelled.")
 	})
+	if err == nil && cancel != nil {
+		cancel()
+	}
+	o.permit.Unlock()
 	if err != nil {
 		return api.Response{}, err
-	}
-	if cancel != nil {
-		cancel()
 	}
 	if bestEffort {
 		if _, reason := o.setup(); reason == "" {
