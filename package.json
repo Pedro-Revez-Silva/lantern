@@ -13,6 +13,7 @@
     "tv:build": "node --experimental-strip-types scripts/build-tv.mts",
     "media-fs:build": "node --experimental-strip-types scripts/build-media-fs.mts",
     "build": "vite build",
+    "build:static": "LANTERN_BUILD_STATIC=true vite build && node scripts/static-client-routes.mjs",
     "start": "node scripts/serve.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test tests/*.test.ts",

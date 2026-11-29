@@ -81,6 +81,14 @@ func run(logger *slog.Logger) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	var static *frontdoor.StaticClient
+	if cfg.StaticClient != "" {
+		static, err = frontdoor.OpenStaticClient(cfg.StaticClient)
+		if err != nil {
+			return fmt.Errorf("LANTERN_STATIC_CLIENT_DIR: %w", err)
+		}
+		defer static.Close()
+	}
 	releaseSchema, err := store.PrepareSchema(ctx, cfg.Database, cfg.SchemaOwner == config.SchemaOwnerGo)
 	if err != nil {
 		return fmt.Errorf("%s: %w", config.SchemaOwnerVariable, err)
@@ -96,7 +104,7 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 	listener = frontdoor.LimitConnections(listener, cfg.MaxConnections)
-	handler := frontdoor.New(frontdoor.Options{Config: cfg, Native: native, Logger: logger})
+	handler := frontdoor.New(frontdoor.Options{Config: cfg, Native: native, Static: static, Logger: logger})
 	server := frontdoor.NewServer(handler, logger)
 	logger.Info("lanternd listening", "address", listener.Addr().String(), "upstream", cfg.Upstream, "public_origin", cfg.PublicOrigin.String(), "trusted_proxies", len(cfg.TrustedProxies), "max_body_bytes", cfg.MaxBodyBytes, "max_connections", cfg.MaxConnections, "max_requests_per_client", cfg.MaxRequestsPerClient)
 	if !cfg.PublicOrigin.IsZero() && cfg.SingleSignOnOrigin.IsZero() {

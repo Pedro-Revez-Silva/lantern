@@ -1,0 +1,51 @@
+{
+  "headers": [
+    { "name": "Content-Type" },
+    { "name": "Content-Length" },
+    { "name": "Content-Encoding" },
+    { "name": "Cache-Control" },
+    { "name": "X-Content-Type-Options" },
+    { "name": "Set-Cookie" },
+    { "name": "Content-Security-Policy" },
+    { "name": "Vary" },
+    { "name": "ETag" },
+    { "name": "Last-Modified" },
+    { "name": "Accept-Ranges" },
+    { "name": "Content-Range" },
+    { "name": "Location" }
+  ],
+  "requests": [
+    {
+      "name": "root serves the application",
+      "path": "/",
+      "status": 200,
+      "compare": "none",
+      "headers": { "Accept-Encoding": "gzip, br" }
+    },
+    { "name": "sign-in document", "path": "/signin", "status": 200, "compare": "none" },
+    { "name": "title deep link", "path": "/title/slice14a-film", "status": 200, "compare": "none" },
+    { "name": "title deep link HEAD", "method": "HEAD", "path": "/title/slice14a-film", "status": 200 },
+    { "name": "not-found view", "path": "/missing/document", "status": 404, "compare": "none" },
+    { "name": "not-found view HEAD", "method": "HEAD", "path": "/missing/document", "status": 404 },
+    { "name": "missing asset uses document fallback", "path": "/assets/missing.js", "status": 404, "compare": "none" },
+    { "name": "unknown route slash normalization", "path": "/missing/?q=%20", "status": 307 },
+    { "name": "route slash normalization", "path": "/title//slice14a-film/?q=%20&x=~", "status": 307 },
+    { "name": "case-insensitive HTML route", "path": "/Browse", "status": 200, "compare": "none" },
+    { "name": "percent-decoded HTML route", "path": "/%62rowse", "status": 200, "compare": "none" },
+    { "name": "unacceptable document type", "path": "/browse", "headers": { "Accept": "application/json" }, "status": 406 },
+    { "name": "invalid URL encoding", "path": "/title/%FF", "status": 400 },
+    { "name": "generated shell stays private", "path": "/_shell.html", "status": 404, "compare": "none" },
+    { "name": "public static asset", "path": "/favicon.svg", "status": 200 },
+    { "name": "public static asset HEAD", "method": "HEAD", "path": "/favicon.svg", "status": 200 },
+    { "name": "font asset", "path": "/fonts/manrope-latin.woff2", "status": 200 },
+    { "name": "hashed CSS", "path": "/assets/{{css}}", "status": 200 },
+    {
+      "name": "hashed app JS with compression, range and revalidation requests",
+      "path": "/assets/{{js}}",
+      "headers": { "Accept-Encoding": "gzip, br", "Range": "bytes=0-5", "If-None-Match": "*" },
+      "status": 200
+    },
+    { "name": "hashed app JS HEAD", "method": "HEAD", "path": "/assets/{{js}}", "status": 200 },
+    { "name": "encoded asset prefix uses the ordinary cache", "path": "/%61ssets/{{js}}", "status": 200 }
+  ]
+}

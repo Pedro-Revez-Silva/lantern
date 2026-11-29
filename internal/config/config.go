@@ -56,6 +56,7 @@ type Config struct {
 	Database     string
 	Demo         bool
 	SchemaOwner  string
+	StaticClient string
 }
 
 type NativeRoutes struct {
@@ -170,6 +171,7 @@ func LoadWith(lookup func(string) string, resolve Resolver) (Config, error) {
 		cfg.Database = DefaultDatabase
 	}
 	cfg.Demo = lookup("LANTERN_DEMO") != "false"
+	cfg.StaticClient = lookup("LANTERN_STATIC_CLIENT_DIR")
 	if cfg.SchemaOwner == SchemaOwnerGo && cfg.Demo {
 		problems = append(problems, errors.New("LANTERN_SCHEMA_OWNER=lanternd requires LANTERN_DEMO=false"))
 	}

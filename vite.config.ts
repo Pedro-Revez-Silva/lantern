@@ -7,8 +7,11 @@ export default defineConfig(({ mode }) => {
     if ((key.startsWith('LANTERN_') || key === 'JELLYFIN_URL') && process.env[key] === undefined)
       process.env[key] = value
   }
+  const staticClient = process.env.LANTERN_BUILD_STATIC === 'true'
   return {
-    plugins: [tanstackStart(), react()],
+    plugins: [tanstackStart(staticClient ? { spa: { enabled: true } } : {}), react()],
+    ...(staticClient ? { build: { outDir: 'dist/static' } } : {}),
     server: { host: '127.0.0.1', port: 4317, strictPort: true },
+    preview: { host: '127.0.0.1' },
   }
 })

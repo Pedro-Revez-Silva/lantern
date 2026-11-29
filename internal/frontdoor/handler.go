@@ -48,6 +48,7 @@ func (d Deadlines) withDefaults() Deadlines {
 type Options struct {
 	Config    config.Config
 	Native    Native
+	Static    *StaticClient
 	Logger    *slog.Logger
 	Timeouts  UpstreamTimeouts
 	Deadlines Deadlines
@@ -61,6 +62,7 @@ type Handler struct {
 	deadlines Deadlines
 	health    http.Handler
 	native    Native
+	static    *StaticClient
 	policy    originPolicy
 	proxy     http.Handler
 }
@@ -94,6 +96,7 @@ func New(options Options) *Handler {
 		deadlines: deadlines,
 		health:    health,
 		native:    options.Native,
+		static:    options.Static,
 		policy:    policy,
 		proxy:     fallback,
 	}
@@ -195,6 +198,11 @@ func (h *Handler) route(r *http.Request, plan requestPlan) http.Handler {
 	}
 	if h.native != nil && !plan.node.IsZero() {
 		if handler, ok := h.native.Claim(r); ok {
+			return handler
+		}
+	}
+	if h.static != nil {
+		if handler, ok := h.static.claim(r); ok {
 			return handler
 		}
 	}
