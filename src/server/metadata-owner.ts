@@ -22,13 +22,13 @@ export function nativeMetadataPath(method: string, path: string) {
 }
 
 export async function ownNodeMetadata(store: Store, database: string) {
-  if (store.options.nativeMetadata || process.platform !== 'linux' || database === ':memory:')
-    return
+  if (process.platform !== 'linux' || database === ':memory:') return
+  const role = store.options.nativeMetadata ? 'parked' : 'writer'
   const { dev, ino } = statSync(database, { bigint: true })
   const owner = createServer((socket) => socket.destroy())
   await new Promise<void>((resolve, reject) => {
     owner.once('error', reject)
-    owner.listen(`\0lantern-metadata-v1-${dev}-${ino}`, () => {
+    owner.listen(`\0lantern-metadata-v1-${dev}-${ino}-${role}`, () => {
       owner.removeListener('error', reject)
       resolve()
     })

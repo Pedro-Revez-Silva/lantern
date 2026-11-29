@@ -116,3 +116,22 @@ test('cutover blocks metadata writes and rechecks a remaining catalogue writer',
     store.close()
   }
 })
+
+test(
+  'both parked owners are also refused for the same database',
+  { skip: process.platform !== 'linux' },
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lantern-metadata-parked-'))
+    const path = join(root, 'library.sqlite')
+    const first = new Store(path, { demo: false, nativeMetadata: true })
+    const second = new Store(path, { demo: false, nativeMetadata: true })
+    try {
+      await ownNodeMetadata(first, path)
+      await assert.rejects(ownNodeMetadata(second, path), /metadata ownership lock/)
+    } finally {
+      first.close()
+      second.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)

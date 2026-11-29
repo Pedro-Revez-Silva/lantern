@@ -101,13 +101,14 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 		return nil, nil, errors.New("TV ownership conflict: native TV ownership requires recordings to be unconfigured until DVR capture is ported")
 	}
 	metadataHere := slices.Contains(chosen.Groups, routes.MetadataGroup)
-	releaseMetadata := func() {}
-	if metadataHere {
-		lease, err := lockMetadataOwner(cfg.Database)
-		if err != nil {
-			return nil, nil, err
+	lease, err := lockMetadataMode(cfg.Database, metadataHere)
+	if err != nil {
+		return nil, nil, err
+	}
+	releaseMetadata := func() {
+		if lease != nil {
+			lease.Close()
 		}
-		releaseMetadata = func() { lease.Close() }
 	}
 	keepMetadata := false
 	defer func() {
@@ -128,7 +129,8 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 			return nil, nil, err
 		}
 		logger.Warn("native routes are off: the database cannot be opened, so unclaimed requests are proxied to Node", "database", cfg.Database, "error", err)
-		return routes.UnavailableVODSessions{}, func() {}, nil
+		keepMetadata = true
+		return routes.UnavailableVODSessions{}, releaseMetadata, nil
 	}
 	kernel := api.NewKernel(api.Options{
 		Store:         db,
@@ -179,7 +181,8 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 			return nil, nil, fmt.Errorf("metadata cutover unavailable: %s", reason)
 		}
 		logger.Warn("native routes are off: "+reason+"; unclaimed requests are proxied to Node", "database", db.Path())
-		return routes.UnavailableVODSessions{}, func() {}, nil
+		keepMetadata = true
+		return routes.UnavailableVODSessions{}, releaseMetadata, nil
 	}
 	if env.LanterndOwnsFileRecords() {
 		releaseFileRecords, err = store.LockFileRecords(ctx, db.Path())
@@ -237,7 +240,8 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 			return nil, nil, err
 		}
 		logger.Warn("native routes are off: the schema cannot be checked, so unclaimed requests are proxied to Node", "database", db.Path(), "error", err)
-		return routes.UnavailableVODSessions{}, func() {}, nil
+		keepMetadata = true
+		return routes.UnavailableVODSessions{}, releaseMetadata, nil
 	}
 	if env.NativeSingleSignOn && env.SingleSignOn.Config != nil && !slices.Contains(router.Enabled(), routes.OIDCGroup) {
 		return nil, nil, errors.New("Node must initialize the single sign-on tables before the native group starts")
