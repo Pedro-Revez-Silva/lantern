@@ -212,6 +212,9 @@ func (m tvGuideModel) playback(channel, status string, age any) (bool, any, erro
 			allowed = false
 		}
 		for _, row := range current {
+			if restrictedProfile && !row["ends_at"].Truthy() {
+				allowed = false
+			}
 			ratings, err := tvProgrammeRatings(row)
 			if err != nil {
 				return false, nil, err
@@ -220,7 +223,7 @@ func (m tvGuideModel) playback(channel, status string, age any) (bool, any, erro
 			if err != nil {
 				return false, nil, err
 			}
-			if restrictedProfile && !row["ends_at"].Truthy() || m.restricted(classification) {
+			if m.restricted(classification) {
 				allowed = false
 				break
 			}
