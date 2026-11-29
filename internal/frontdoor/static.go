@@ -20,13 +20,15 @@ import (
 
 const (
 	shellFile     = "_shell.html"
+	notFoundFile  = "_not-found.html"
 	routeManifest = ".lantern-routes.json"
 )
 
 type StaticClient struct {
-	root  *os.Root
-	shell []byte
-	paths clientRoutes
+	root     *os.Root
+	shell    []byte
+	notFound []byte
+	paths    clientRoutes
 }
 
 type clientRoutes struct {
@@ -59,6 +61,13 @@ func (s *StaticClient) load() error {
 	}
 	if len(s.shell) == 0 {
 		return errors.New("static client shell is empty")
+	}
+	s.notFound, err = s.root.ReadFile(notFoundFile)
+	if err != nil {
+		return err
+	}
+	if len(s.notFound) == 0 {
+		return errors.New("static client not-found document is empty")
 	}
 	manifest, err := s.root.ReadFile(routeManifest)
 	if err != nil {
@@ -119,7 +128,7 @@ func fileMethod(method string) bool {
 func (s *StaticClient) asset(w http.ResponseWriter, r *http.Request, path string) bool {
 	decoded, _ := url.PathUnescape(path)
 	name := filepath.Clean("." + decoded)
-	if strings.HasPrefix(name, "..") || name == shellFile || name == routeManifest {
+	if strings.HasPrefix(name, "..") || name == shellFile || name == notFoundFile || name == routeManifest {
 		return false
 	}
 	file, err := s.root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
@@ -173,14 +182,16 @@ func (s *StaticClient) document(w http.ResponseWriter, r *http.Request, path str
 		return
 	}
 	status := http.StatusNotFound
+	body := s.notFound
 	if matchesRoute(path, s.paths.Documents) {
 		status = http.StatusOK
+		body = s.shell
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	if r.Method != http.MethodHead {
 		_ = http.NewResponseController(w).Flush()
-		_, _ = w.Write(s.shell)
+		_, _ = w.Write(body)
 	}
 }
 

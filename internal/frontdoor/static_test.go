@@ -14,6 +14,7 @@ func TestStaticClientServesDocumentsAndLeavesServerRoutesAlone(t *testing.T) {
 	dir := t.TempDir()
 	for name, content := range map[string]string{
 		shellFile:     "<html>shell</html>",
+		notFoundFile:  "<html>not found</html>",
 		routeManifest: `{"documents":["/","/browse","/title/$id"],"server":["/api/$","/System/$"]}`,
 		"favicon.svg": "<svg />",
 		"assets/x.js": "void 0;",
@@ -46,6 +47,7 @@ func TestStaticClientServesDocumentsAndLeavesServerRoutesAlone(t *testing.T) {
 	}
 	const html = "text/html; charset=utf-8"
 	const shell = "<html>shell</html>"
+	const missing = "<html>not found</html>"
 	for _, c := range []struct {
 		method, path, accept string
 		status               int
@@ -56,10 +58,11 @@ func TestStaticClientServesDocumentsAndLeavesServerRoutesAlone(t *testing.T) {
 		{"GET", "/%62rowse", "", 200, html, "", "", shell, ""},
 		{"GET", "/title/some%2Ftitle", "", 200, html, "", "", shell, ""},
 		{"HEAD", "/title/test", "", 200, html, "", "", "", ""},
-		{"GET", "/some/unknown", "", 404, html, "", "", shell, ""},
-		{"GET", "/private.css", "", 404, html, "", "", shell, ""},
-		{"GET", "/_shell.html", "", 404, html, "", "", shell, ""},
-		{"GET", "/.lantern-routes.json", "", 404, html, "", "", shell, ""},
+		{"GET", "/some/unknown", "", 404, html, "", "", missing, ""},
+		{"GET", "/private.css", "", 404, html, "", "", missing, ""},
+		{"GET", "/_shell.html", "", 404, html, "", "", missing, ""},
+		{"GET", "/_not-found.html", "", 404, html, "", "", missing, ""},
+		{"GET", "/.lantern-routes.json", "", 404, html, "", "", missing, ""},
 		{"GET", "/title//test/?z=%20&z=~&n", "", 307, "", "", "", "", "/title/test?z=+&z=%7E&n="},
 		{"GET", "/missing/", "", 307, "", "", "", "", "/missing"},
 		{"GET", "//browse?a=%20", "", 308, "", "", "", "", server.URL + "/browse?a=+"},

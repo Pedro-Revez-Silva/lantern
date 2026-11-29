@@ -11,4 +11,10 @@ for (const name of (await readdir(root, { recursive: true })).sort()) {
   const routes = /\bserver:\s*\{/.test(source) ? manifest.server : manifest.documents
   routes.push(route)
 }
-await writeFile('dist/static/client/.lantern-routes.json', JSON.stringify(manifest) + '\n')
+const { default: start } = await import('../dist/static/server/server.js')
+const notFound = await start.fetch(new Request('http://127.0.0.1/__lantern-static-not-found__'))
+if (notFound.status !== 404) throw new Error('Could not render the static not-found document.')
+await Promise.all([
+  writeFile('dist/static/client/.lantern-routes.json', JSON.stringify(manifest) + '\n'),
+  writeFile('dist/static/client/_not-found.html', await notFound.text()),
+])
