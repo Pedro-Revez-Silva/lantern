@@ -380,3 +380,18 @@ test('concurrent explicit matches cannot assign conflicting provider identities 
   )!
   assert.equal(JSON.parse(metadata.details).providerId, metadata.provider_id)
 })
+
+test('metadata import preserves a manual classification committed before its write', async (t) => {
+  const { store, pedro } = await fixture(t)
+  const first = await importMetadata(store, pedro, 'movie', 42)
+  const transaction = store.transaction.bind(store)
+  store.transaction = (work) => {
+    transaction(() => {
+      store.run('UPDATE titles SET age_rating=18 WHERE id=?', first.id)
+      store.run('INSERT INTO title_overrides (title_id) VALUES (?)', first.id)
+    })
+    return transaction(work)
+  }
+  const refreshed = await importMetadata(store, pedro, 'movie', 42)
+  assert.equal(refreshed.ageRating, 18)
+})

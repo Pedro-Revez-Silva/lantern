@@ -1,0 +1,187 @@
+{
+  "headers": [
+    {
+      "name": "Content-Type"
+    },
+    {
+      "name": "Cache-Control"
+    },
+    {
+      "name": "X-Content-Type-Options"
+    }
+  ],
+  "rows": [
+    {
+      "table": "titles",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "title_overrides",
+      "orderBy": [
+        "title_id"
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "name": "initial restricted catalogue",
+      "method": "GET",
+      "path": "/api/catalogue/page",
+      "status": 200,
+      "compare": "bytes",
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      }
+    },
+    {
+      "name": "film initially visible",
+      "method": "GET",
+      "path": "/api/titles/film",
+      "status": 200,
+      "compare": "bytes",
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      }
+    },
+    {
+      "name": "member cannot reclassify",
+      "method": "PATCH",
+      "path": "/api/titles/film",
+      "status": 403,
+      "compare": "bytes",
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "ageRating": 18
+      }
+    },
+    {
+      "name": "rejects out of range rating",
+      "method": "PATCH",
+      "path": "/api/titles/film",
+      "status": 400,
+      "compare": "bytes",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "ageRating": 22
+      }
+    },
+    {
+      "name": "raise rating",
+      "method": "PATCH",
+      "path": "/api/titles/film",
+      "status": 200,
+      "compare": "bytes",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "ageRating": 18
+      }
+    },
+    {
+      "name": "film exceeds age ceiling",
+      "method": "GET",
+      "path": "/api/titles/film",
+      "status": 404,
+      "compare": "bytes",
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      }
+    },
+    {
+      "name": "restricted catalogue removes film",
+      "method": "GET",
+      "path": "/api/catalogue/page",
+      "status": 200,
+      "compare": "bytes",
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      }
+    },
+    {
+      "name": "lower rating",
+      "method": "PATCH",
+      "path": "/api/titles/film",
+      "status": 200,
+      "compare": "bytes",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "ageRating": 8
+      }
+    },
+    {
+      "name": "film returns",
+      "method": "GET",
+      "path": "/api/titles/film",
+      "status": 200,
+      "compare": "bytes",
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      }
+    },
+    {
+      "name": "restricted catalogue restores film",
+      "method": "GET",
+      "path": "/api/catalogue/page",
+      "status": 200,
+      "compare": "bytes",
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      }
+    },
+    {
+      "name": "classify as unknown",
+      "method": "PATCH",
+      "path": "/api/titles/film",
+      "status": 200,
+      "compare": "bytes",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "json": {
+        "ageRating": null
+      }
+    },
+    {
+      "name": "unclassified film is hidden",
+      "method": "GET",
+      "path": "/api/titles/film",
+      "status": 404,
+      "compare": "bytes",
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      }
+    },
+    {
+      "name": "restricted catalogue removes unclassified film",
+      "method": "GET",
+      "path": "/api/catalogue/page",
+      "status": 200,
+      "compare": "bytes",
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      }
+    }
+  ]
+}

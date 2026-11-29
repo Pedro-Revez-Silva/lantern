@@ -403,9 +403,11 @@ export async function importMetadata(
       'Another metadata identity was linked while this request was running. Refresh and review the match.',
     )
   store.transaction(() => {
+    if (existing) titleRow(store, profile, titleId)
     store.run(
       `INSERT INTO titles (id,name,kind,year,overview,genres,age_rating,duration,poster,backdrop,external_ids) VALUES (?,?,?,?,?,?,?,?,?,?,?)
-      ON CONFLICT(id) DO UPDATE SET name=excluded.name,year=excluded.year,overview=excluded.overview,genres=excluded.genres,age_rating=excluded.age_rating,duration=excluded.duration,poster=excluded.poster,backdrop=excluded.backdrop,external_ids=excluded.external_ids`,
+      ON CONFLICT(id) DO UPDATE SET name=excluded.name,year=excluded.year,overview=excluded.overview,genres=excluded.genres,age_rating=CASE WHEN EXISTS (SELECT 1 FROM title_overrides WHERE title_id=titles.id)
+        THEN titles.age_rating ELSE excluded.age_rating END,duration=excluded.duration,poster=excluded.poster,backdrop=excluded.backdrop,external_ids=excluded.external_ids`,
       titleId,
       reviewed ? existing!.name : name,
       kind,

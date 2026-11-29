@@ -2199,6 +2199,9 @@ async function handleApiRequest(
       titleRow(store, current, itemId)
       const input = await body(request, z.object({ ageRating: age }))
       store.transaction(() => {
+        const fresh = checkedProfile()
+        requireManager(store, fresh, true)
+        titleRow(store, fresh, itemId)
         store.run('UPDATE titles SET age_rating=? WHERE id=?', input.ageRating, itemId)
         store.run('INSERT OR IGNORE INTO title_overrides (title_id) VALUES (?)', itemId)
       })
