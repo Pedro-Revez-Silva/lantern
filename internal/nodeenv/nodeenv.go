@@ -35,6 +35,11 @@ type Options struct {
 	TV                   TV
 	Playback             Playback
 	CompletedDownloader  CompletedDownloader
+	SubtitleEvidence     SubtitleEvidence
+}
+
+type SubtitleEvidence struct {
+	Catalogue, PathMap string
 }
 
 type CompletedDownloader struct {
@@ -92,6 +97,7 @@ func Load(lookup func(string) (string, bool)) Options {
 	enabled, compat := lookup("LANTERN_JELLYFIN_COMPAT")
 	quick, quickDefined := lookup("LANTERN_JELLYFIN_COMPAT_QUICK_CONNECT")
 	return Options{
+		SubtitleEvidence: SubtitleEvidence{Catalogue: text("LANTERN_SUBTITLER_CATALOGUE"), PathMap: text("LANTERN_SUBTITLER_PATH_MAP")},
 		CompletedDownloader: CompletedDownloader{
 			Kind:  text("LANTERN_DOWNLOADER"),
 			QBURL: text("LANTERN_QBITTORRENT_URL"), QBUser: text("LANTERN_QBITTORRENT_USERNAME"), QBPassword: text("LANTERN_QBITTORRENT_PASSWORD"),

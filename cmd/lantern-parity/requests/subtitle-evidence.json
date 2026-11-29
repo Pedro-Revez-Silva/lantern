@@ -1,0 +1,185 @@
+{
+  "headers": [
+    {
+      "name": "Content-Type"
+    },
+    {
+      "name": "Cache-Control"
+    }
+  ],
+  "requests": [
+    {
+      "name": "show both owner evidence records",
+      "method": "GET",
+      "path": "/api/subtitle-evidence/proof?file=evidence-film",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner"
+      }
+    },
+    {
+      "name": "use first file query value",
+      "method": "GET",
+      "path": "/api/subtitle-evidence/proof?file=evidence-film&file=missing&unknown=1",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner"
+      }
+    },
+    {
+      "name": "refuse cross-title file",
+      "method": "GET",
+      "path": "/api/subtitle-evidence/show?file=evidence-film&episode=one",
+      "status": 404,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner"
+      }
+    },
+    {
+      "name": "require an explicit file",
+      "method": "GET",
+      "path": "/api/subtitle-evidence/proof",
+      "status": 400,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner"
+      }
+    },
+    {
+      "name": "require a nonempty episode",
+      "method": "GET",
+      "path": "/api/subtitle-evidence/proof?file=evidence-film&episode=",
+      "status": 400,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner"
+      }
+    },
+    {
+      "name": "reject extra route parts",
+      "method": "GET",
+      "path": "/api/subtitle-evidence/proof/extra?file=evidence-film",
+      "status": 404,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner"
+      }
+    },
+    {
+      "name": "reject malformed title encoding",
+      "method": "GET",
+      "path": "/api/subtitle-evidence/%E0%A4%A?file=evidence-film",
+      "status": 404,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner"
+      }
+    },
+    {
+      "name": "disregard pending problem report",
+      "method": "GET",
+      "path": "/api/subtitle-evidence/proof?file=evidence-film",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner"
+      }
+    },
+    {
+      "name": "disregard outdated media fingerprint",
+      "method": "GET",
+      "path": "/api/subtitle-evidence/proof?file=evidence-film",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner"
+      }
+    },
+    {
+      "name": "disregard caption bytes changed after proof",
+      "method": "GET",
+      "path": "/api/subtitle-evidence/proof?file=evidence-film",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner"
+      }
+    },
+    {
+      "name": "disregard an oversized record",
+      "method": "GET",
+      "path": "/api/subtitle-evidence/proof?file=evidence-film",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner"
+      }
+    },
+    {
+      "name": "disregard another owner caption path",
+      "method": "GET",
+      "path": "/api/subtitle-evidence/proof?file=evidence-film",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner"
+      }
+    },
+    {
+      "name": "allow captions without an owner record",
+      "method": "GET",
+      "path": "/api/subtitle-evidence/proof?file=evidence-film",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner"
+      }
+    },
+    {
+      "name": "fail closed on an unsupported catalogue",
+      "method": "GET",
+      "path": "/api/subtitle-evidence/proof?file=evidence-film",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Profile": "owner"
+      }
+    }
+  ],
+  "rows": [
+    {
+      "table": "titles",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "episodes",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "files",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "subtitles",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "catalogued_file_identities",
+      "orderBy": [
+        "file_id",
+        "path"
+      ]
+    }
+  ]
+}
