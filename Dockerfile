@@ -100,7 +100,7 @@ ENV PATH=/usr/local/bin:/usr/bin:/bin TMPDIR=/data/tmp \
 USER 1000:1000
 EXPOSE 4317
 HEALTHCHECK --interval=30s --timeout=5s --start-period=70s --retries=3 \
-    CMD ["/bin/bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/4317; printf 'GET /lanternd/health HTTP/1.1\r\nHost: 127.0.0.1:4317\r\nConnection: close\r\n\r\n' >&3; read -r status <&3; [[ $status == 'HTTP/1.1 200 '* ]]"]
+    CMD ["/bin/bash", "-ec", "port=${LANTERN_LISTEN##*:}; exec 3<>/dev/tcp/127.0.0.1/$port; printf 'GET /lanternd/health HTTP/1.1\r\nHost: 127.0.0.1:%s\r\nConnection: close\r\n\r\n' \"$port\" >&3; read -r status <&3; [[ $status == 'HTTP/1.1 200 '* ]]"]
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["/usr/local/bin/lanternd"]
 
