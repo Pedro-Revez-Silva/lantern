@@ -1,4 +1,8 @@
-import { checkNodeFileBackgroundStartup, lockNodeBackgroundWork, requireNodeBackgroundWork } from './background-work-owner.ts'
+import {
+  checkNodeFileBackgroundStartup,
+  lockNodeBackgroundWork,
+  requireNodeBackgroundWork,
+} from './background-work-owner.ts'
 import { resolve } from 'node:path'
 import { serverOverview } from './overview.ts'
 import { routeDvrRules, wakeDvrRules } from './dvr-rules.ts'
