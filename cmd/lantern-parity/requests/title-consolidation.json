@@ -1,0 +1,282 @@
+{
+  "headers": [
+    {
+      "name": "Content-Type"
+    },
+    {
+      "name": "Content-Length"
+    },
+    {
+      "name": "Cache-Control"
+    },
+    {
+      "name": "X-Content-Type-Options"
+    },
+    {
+      "name": "Accept-Ranges"
+    },
+    {
+      "name": "Content-Range"
+    }
+  ],
+  "rows": [
+    {
+      "table": "library_sources",
+      "orderBy": [
+        "id"
+      ],
+      "ignore": [
+        "scanned_at",
+        "succeeded_at"
+      ]
+    },
+    {
+      "table": "library_probes",
+      "orderBy": [
+        "path"
+      ],
+      "ignore": [
+        "probed_at"
+      ]
+    },
+    {
+      "table": "titles",
+      "orderBy": [
+        "id"
+      ],
+      "ignore": [
+        "created_at"
+      ]
+    },
+    {
+      "table": "episodes",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "files",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "subtitles",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "catalogued_file_identities",
+      "orderBy": [
+        "file_id",
+        "path",
+        "device",
+        "inode",
+        "size",
+        "mtime"
+      ]
+    },
+    {
+      "table": "file_episode_sources",
+      "orderBy": [
+        "file_id"
+      ],
+      "ignore": [
+        "created_at"
+      ]
+    },
+    {
+      "table": "file_episode_coordinates",
+      "orderBy": [
+        "file_id"
+      ],
+      "ignore": [
+        "created_at"
+      ]
+    },
+    {
+      "table": "file_binding_current",
+      "orderBy": [
+        "file_id"
+      ],
+      "ignore": [
+        "correction_id",
+        "updated_at"
+      ]
+    },
+    {
+      "table": "file_binding_corrections",
+      "orderBy": [
+        "file_id",
+        "revision"
+      ],
+      "ignore": [
+        "id",
+        "at"
+      ]
+    },
+    {
+      "table": "settings",
+      "orderBy": [
+        "key"
+      ],
+      "ignore": [
+        "value"
+      ]
+    },
+    {
+      "table": "media_claims",
+      "orderBy": [
+        "id"
+      ]
+    },
+    {
+      "table": "media_claim_resources",
+      "orderBy": [
+        "claim_id",
+        "ordinal"
+      ]
+    },
+    {
+      "table": "favorites",
+      "orderBy": [
+        "profile_id",
+        "title_id"
+      ]
+    },
+    {
+      "table": "title_redirects",
+      "orderBy": [
+        "old_id"
+      ],
+      "ignore": [
+        "consolidation_id",
+        "created_at"
+      ]
+    },
+    {
+      "table": "title_consolidations",
+      "orderBy": [
+        "survivor_id"
+      ],
+      "ignore": [
+        "id",
+        "receipt",
+        "applied_at"
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "name": "preview a real move with a duplicate favourite and age warning",
+      "method": "POST",
+      "path": "/api/manage/title-consolidations/preview",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "json": {
+        "survivorId": "merge-survivor",
+        "absorbedIds": [
+          "{{absorbed}}"
+        ]
+      },
+      "changesState": false
+    },
+    {
+      "name": "require explicit classification acknowledgement",
+      "method": "POST",
+      "path": "/api/manage/title-consolidations",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 409,
+      "json": {
+        "survivorId": "merge-survivor",
+        "absorbedIds": [
+          "{{absorbed}}"
+        ],
+        "digest": "{{digest}}"
+      },
+      "changesState": true
+    },
+    {
+      "name": "confirm under the original digest",
+      "method": "POST",
+      "path": "/api/manage/title-consolidations",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "json": {
+        "survivorId": "merge-survivor",
+        "absorbedIds": [
+          "{{absorbed}}"
+        ],
+        "digest": "{{digest}}",
+        "acknowledge": true
+      },
+      "changesState": true,
+      "fields": [
+        {
+          "path": "id",
+          "match": "^[a-f0-9]{32}$"
+        },
+        {
+          "path": "appliedAt"
+        }
+      ]
+    },
+    {
+      "name": "replay before re-planning the already applied same review",
+      "method": "POST",
+      "path": "/api/manage/title-consolidations",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "json": {
+        "survivorId": "merge-survivor",
+        "absorbedIds": [
+          "{{absorbed}}"
+        ],
+        "digest": "{{digest}}",
+        "acknowledge": true
+      },
+      "changesState": true,
+      "fields": [
+        {
+          "path": "id",
+          "match": "^[a-f0-9]{32}$"
+        },
+        {
+          "path": "appliedAt"
+        }
+      ]
+    },
+    {
+      "name": "list the durable receipt",
+      "method": "GET",
+      "path": "/api/manage/title-consolidations",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "fields": [
+        {
+          "path": "*.id",
+          "match": "^[a-f0-9]{32}$"
+        },
+        {
+          "path": "*.appliedAt"
+        }
+      ]
+    }
+  ]
+}

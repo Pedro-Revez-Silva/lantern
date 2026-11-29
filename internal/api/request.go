@@ -105,6 +105,15 @@ func (s *Scope) Query(query string, args ...any) (*sql.Rows, error) {
 	return s.q.Query(s.ctx, query, args...)
 }
 
+func (s *Scope) TableInfo(table string) ([]store.Column, error) {
+	if tx, ok := s.q.(interface {
+		TableInfo(context.Context, string) ([]store.Column, error)
+	}); ok {
+		return tx.TableInfo(s.ctx, table)
+	}
+	return nil, errReadOnly
+}
+
 type Writing struct {
 	Scope
 	tx *store.Tx

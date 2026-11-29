@@ -11,6 +11,7 @@ import { scanLibrary } from '../src/server/library.ts'
 import { ensureLibrarySchema } from '../src/server/library-sources.ts'
 import { ensureCoordinateSchema } from '../src/server/source-coordinates.ts'
 import { Store } from '../src/server/store.ts'
+import { ensureTitleConsolidationSchema } from '../src/server/title-consolidation.ts'
 import { tvFixture } from './helpers/tv.ts'
 
 test('Node refuses inconsistent file record ownership at startup', () => {
@@ -50,6 +51,7 @@ test('cutover fences Node SQL on shared records and keeps other connections writ
   ensureFileBindingSchema(f.store)
   ensureCoordinateSchema(f.store)
   ensureSegmentSchema(f.store)
+  ensureTitleConsolidationSchema(f.store)
   assert.equal(f.store.one('SELECT COUNT(*) n FROM catalogued_file_identities')?.n, 0)
   protectFileRecords(f.store)
   assert.throws(
@@ -107,4 +109,32 @@ test('cutover leaves scheduled scan leases for Go and refuses the Node scan', as
     const response = await handleRequest(f.store, f.request(route, method))
     assert.equal(response.status, 503, await response.clone().text())
   }
+})
+
+test('Node writers cannot reattach rows to a title absorbed by Go', async (t) => {
+  const f = await tvFixture(t, true)
+  f.store.options.fileRecordOwner = 'lanternd'
+  ensureFileBindingSchema(f.store)
+  ensureCoordinateSchema(f.store)
+  ensureSegmentSchema(f.store)
+  ensureTitleConsolidationSchema(f.store)
+  protectFileRecords(f.store)
+  const writer = new Store(f.path)
+  t.after(() => writer.close())
+  writer.run(
+    "INSERT INTO titles (id,name,kind) VALUES ('keep','Keep','series'),('old','Old','series')",
+  )
+  writer.run(
+    "INSERT INTO title_consolidations VALUES ('merge','keep','[\"old\"]','digest','{}','{}',?,1)",
+    f.owner.id,
+  )
+  writer.run("INSERT INTO title_redirects VALUES ('old','keep','merge',1)")
+  assert.throws(
+    () => f.store.run("INSERT INTO favorites (profile_id,title_id) VALUES (?,'old')", f.owner.id),
+    /consolidated/,
+  )
+  f.store.run("INSERT INTO favorites (profile_id,title_id) VALUES (?,'keep')", f.owner.id)
+  writer.db.exec('CREATE TABLE later_extension (title_id TEXT NOT NULL)')
+  assert.throws(() => f.store.run("INSERT INTO later_extension VALUES ('old')"), /consolidated/)
+  f.store.run("INSERT INTO later_extension VALUES ('keep')")
 })

@@ -68,7 +68,7 @@ func libraryScanRoutes(env nodeenv.Options) []api.Route {
 		withheld = "Node owns file records"
 	}
 	status := catalogueRoutes{media: env.Media, acquisition: env.AcquisitionReady}
-	return []api.Route{{
+	definitions := []api.Route{{
 		Group: LibraryScanGroup, Method: http.MethodPost, Path: "library/scan",
 		Tables: libraryScanTables, StartupOnly: true, Withheld: withheld, NotReady: libraryScanNotReady,
 		Start: scanner.start, Handle: scanner.handle,
@@ -76,6 +76,7 @@ func libraryScanRoutes(env nodeenv.Options) []api.Route {
 		Group: LibraryScanGroup, Method: http.MethodGet, Path: "library/status",
 		Withheld: withheld, NotReady: libraryScanNotReady, Handle: status.status,
 	}, fileBindingRoutes{media: env.Media}.route(withheld)}
+	return append(definitions, consolidationRoutes(withheld)...)
 }
 
 func (s *libraryScanner) start(kernel *api.Kernel) string {

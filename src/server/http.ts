@@ -55,7 +55,7 @@ import { routeIdentityProvider } from './identity-provider.ts'
 import { routeArtwork } from './artwork-store.ts'
 import { routeJellyfinMigration } from './jellyfin-migration.ts'
 import { routeLibraryAccess } from './library-access.ts'
-import { routeTitleConsolidation } from './title-consolidation.ts'
+import { ensureTitleConsolidationSchema, routeTitleConsolidation } from './title-consolidation.ts'
 import { migratedSubtitle, routeJellyfinMigrationMedia } from './jellyfin-migration-presentation.ts'
 import { routeSeerrMigration } from './seerr-migration.ts'
 import { recordNativeWatchLater } from './watch-later-ledger.ts'
@@ -2458,6 +2458,7 @@ export function getStore() {
       if (fileOwner === 'lanternd') {
         ensureFileBindingSchema(store)
         ensureCoordinateSchema(store)
+        ensureTitleConsolidationSchema(store)
         ensureMediaClaimSchema(store)
         protectFileRecords(store)
       } else {

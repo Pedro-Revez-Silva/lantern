@@ -68,3 +68,29 @@ func (s *Store) columns(ctx context.Context, table string) ([]string, error) {
 	}
 	return names, nil
 }
+
+type Column struct {
+	Name, Type string
+	PrimaryKey int64
+}
+
+func (t *ReadTx) TableInfo(ctx context.Context, table string) ([]Column, error) {
+	if leadingWord(table) != table || table == "" {
+		return nil, fmt.Errorf("store: %q is not a plain table name", table)
+	}
+	rows, err := t.store.controlRows(ctx, t.conn, "PRAGMA table_info("+table+")")
+	if err != nil {
+		return nil, err
+	}
+	columns := make([]Column, 0, len(rows))
+	for _, row := range rows {
+		name, named := row[1].(string)
+		kind, typed := row[2].(string)
+		key, numbered := row[5].(int64)
+		if !named || !typed || !numbered {
+			return nil, fmt.Errorf("store: invalid column metadata for %s", table)
+		}
+		columns = append(columns, Column{name, kind, key})
+	}
+	return columns, nil
+}

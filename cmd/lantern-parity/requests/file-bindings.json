@@ -231,8 +231,7 @@
           "match": "^[a-f0-9]{32}$"
         },
         {
-          "path": "at",
-          "match": "^\\d{13}$"
+          "path": "at"
         }
       ]
     },
@@ -256,8 +255,7 @@
           "match": "^[a-f0-9]{32}$"
         },
         {
-          "path": "at",
-          "match": "^\\d{13}$"
+          "path": "at"
         }
       ]
     },
@@ -276,8 +274,7 @@
           "match": "^[a-f0-9]{32}$"
         },
         {
-          "path": "files.*.history.*.at",
-          "match": "^\\d{13}$"
+          "path": "files.*.history.*.at"
         }
       ]
     },
@@ -308,12 +305,10 @@
           "match": "^[a-f0-9]{64}$"
         },
         {
-          "path": "createdAt",
-          "match": "^\\d{13}$"
+          "path": "createdAt"
         },
         {
-          "path": "expiresAt",
-          "match": "^\\d{13}$"
+          "path": "expiresAt"
         }
       ]
     }

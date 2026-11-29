@@ -317,6 +317,7 @@ func (s *Store) Query(ctx context.Context, query string, args ...any) (*sql.Rows
 }
 
 type ReadTx struct {
+	store   *Store
 	conn    *sql.Conn
 	cursors []*sql.Rows
 }
@@ -366,7 +367,7 @@ func (s *Store) Read(ctx context.Context, work func(*ReadTx) error) error {
 		return err
 	}
 	defer state.detach()
-	tx := &ReadTx{conn: conn}
+	tx := &ReadTx{store: s, conn: conn}
 	defer func() {
 		tx.closeCursors()
 		s.end(conn)
@@ -418,7 +419,7 @@ func (s *Store) writeAs(ctx context.Context, class Durability, work func(*Tx) er
 	defer state.detach()
 	began := time.Now()
 	defer func() { s.budget.record(began, time.Now(), s.waiting.Load() > 0) }()
-	tx := &Tx{ReadTx{conn: conn}}
+	tx := &Tx{ReadTx{store: s, conn: conn}}
 	open := true
 	defer func() {
 		tx.closeCursors()

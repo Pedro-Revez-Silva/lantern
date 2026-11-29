@@ -135,6 +135,7 @@ export class Store {
   readonly lifecycle = new AbortController()
   readonly disposers = new Set<() => void>()
   options: StoreOptions
+  checkConsolidatedReferences?: () => void
   constructor(path: string, options: StoreOptions = {}) {
     this.options = options
     if (path !== ':memory:') mkdirSync(dirname(resolve(path)), { recursive: true, mode: 0o700 })
@@ -513,6 +514,7 @@ export class Store {
     return this.db.prepare(sql).all(...values) as T[]
   }
   run(sql: string, ...values: SQLInputValue[]) {
+    this.checkConsolidatedReferences?.()
     return this.db.prepare(sql).run(...values)
   }
   transaction<T>(fn: () => T) {

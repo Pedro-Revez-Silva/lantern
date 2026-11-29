@@ -55,6 +55,8 @@ const tables = [
   'library_probes',
   'catalogued_file_identities',
   'title_metadata',
+  'title_redirects',
+  'title_consolidations',
   'file_episode_sources',
   'file_episode_coordinates',
   'file_binding_previews',
@@ -70,6 +72,40 @@ export function protectFileRecords(store: Store) {
     for (const operation of ['INSERT', 'UPDATE', 'DELETE'])
       store.db.exec(`CREATE TEMP TRIGGER native_file_records_${table}_${operation}
         BEFORE ${operation} ON main.${table} BEGIN SELECT RAISE(ABORT, '${unavailable}'); END`)
+  store.checkConsolidatedReferences = consolidatedReferenceFence(store)
+  store.checkConsolidatedReferences()
+}
+
+function consolidatedReferenceFence(store: Store) {
+  let schema: number | undefined
+  return () => {
+    const current = store.one<{ schema_version: number }>(
+      'PRAGMA main.schema_version',
+    )!.schema_version
+    if (schema === current) return
+    const validName = /^[a-z][a-z0-9_]*$/
+    for (const row of store.all<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type='table'",
+    )) {
+      if (!validName.test(row.name) || row.name.startsWith('sqlite_') || tables.includes(row.name))
+        continue
+      const columns = store.all<{ name: string }>(`PRAGMA main.table_info(${row.name})`)
+      let reference: string | undefined
+      if (columns.some((column) => column.name === 'title_id')) reference = 'NEW.title_id'
+      else if (row.name === 'external_identities')
+        reference = `CASE WHEN NEW.kind='series' THEN NEW.native_id END`
+      else if (row.name === 'media_keep_current')
+        reference = `CASE WHEN NEW.scope='title' THEN NEW.scope_id END`
+      if (!reference) continue
+      for (const operation of ['INSERT', 'UPDATE'])
+        store.db
+          .exec(`CREATE TEMP TRIGGER IF NOT EXISTS native_title_reference_${row.name}_${operation}
+          BEFORE ${operation} ON main.${row.name}
+          WHEN EXISTS (SELECT 1 FROM title_redirects WHERE old_id=${reference})
+          BEGIN SELECT RAISE(ABORT, 'This title was consolidated. Open the surviving title.'); END`)
+    }
+    if (!store.db.isTransaction) schema = current
+  }
 }
 
 const deferred = [
