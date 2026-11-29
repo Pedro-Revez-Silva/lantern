@@ -27,7 +27,7 @@ func operationalRegistry(env nodeenv.Options, vod vodRoutes) *opsmetrics.Registr
 		mediaproc.QueueLimit, nil, vod.operationalAggregate)
 }
 
-func operationalMetricsRoutes(metrics *opsmetrics.Registry) []api.Route {
+func (s *Services) operationalMetricsRoutes() []api.Route {
 	handle := func(r *api.Request) (api.Response, error) {
 		if err := operationalMetricsFamily.hit(r, r.Device); err != nil {
 			return api.Response{}, err
@@ -48,7 +48,7 @@ func operationalMetricsRoutes(metrics *opsmetrics.Registry) []api.Route {
 		if len(r.QueryPairs()) != 0 {
 			return api.Response{}, api.Fail(400, "Server metrics take no query parameters.")
 		}
-		payload, err := json.Marshal(metrics.Snapshot())
+		payload, err := json.Marshal(s.metrics.Snapshot())
 		if err != nil {
 			return api.Response{}, api.Fail(500, "Server metrics are unavailable right now.")
 		}
@@ -66,8 +66,7 @@ func operationalMetricsRoutes(metrics *opsmetrics.Registry) []api.Route {
 	const notReady = "operational metrics requires explicit process-local monitoring selection"
 	return []api.Route{
 		{Group: OperationalMetricsGroup, Method: "*", Path: "manage/metrics", NotReady: notReady, Handle: handle, Start: func(k *api.Kernel) string {
-			metrics.Start()
-			k.Go(metrics.Run)
+			s.StartMetrics(k)
 			return ""
 		}},
 		{Group: OperationalMetricsGroup, Method: "*", Path: "manage/metrics/*", NotReady: notReady, Handle: suffix},

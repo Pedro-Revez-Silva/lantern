@@ -32,10 +32,10 @@ func liveRouter(t *testing.T, f *fixture, selected bool, served func(*http.Reque
 			t.Fatal(err)
 		}
 		t.Cleanup(lock.Close)
-		routes = refresh.playbackRoutes(lock)
+		routes = refresh.newPlayback(lock).routes()
 		selection.Groups = []string{TVPlaybackGroup}
 	} else {
-		routes = refresh.playbackRoutes(nil)
+		routes = refresh.newPlayback(nil).routes()
 	}
 	router, disabled, err := api.NewRouter(t.Context(), f.kernel, routes, selection)
 	if err != nil || slices.Contains(router.Enabled(), TVPlaybackGroup) != selected {
@@ -233,7 +233,9 @@ func TestLivePlaybackSharesNativeGuideCatalogAndTunerBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(lock.Close)
-	router, disabled, err := api.NewRouter(t.Context(), f.kernel, AllWithTVTuner(env, lock), api.Selection{
+	services := NewServices(env)
+	services.SetTVTunerOwner(lock)
+	router, disabled, err := api.NewRouter(t.Context(), f.kernel, services.Routes(env), api.Selection{
 		Groups: []string{TVPlaybackGroup, TVRefreshGroup},
 	})
 	if err != nil || !slices.Equal(router.Enabled(), []string{TVRefreshGroup, TVPlaybackGroup}) {

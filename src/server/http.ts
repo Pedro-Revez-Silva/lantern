@@ -1,3 +1,4 @@
+import { lockNodeBackgroundWork, requireNodeBackgroundWork } from './background-work-owner.ts'
 import { resolve } from 'node:path'
 import { serverOverview } from './overview.ts'
 import { routeDvrRules, wakeDvrRules } from './dvr-rules.ts'
@@ -2356,6 +2357,7 @@ const globalStore = globalThis as typeof globalThis & { __lanternStore?: Promise
 export function getStore() {
   if (!globalStore.__lanternStore)
     globalStore.__lanternStore = (async () => {
+      requireNodeBackgroundWork(process.env)
       const demo = process.env.LANTERN_DEMO !== 'false'
       const fileOwner = fileRecordOwner(process.env)
       const tunerOwner = tvOwnership(process.env)
@@ -2441,12 +2443,16 @@ export function getStore() {
           .filter(Boolean),
       }
       let store: Store
+      let unlockJobs: (() => void) | undefined
       try {
+        unlockJobs = lockNodeBackgroundWork(database)
         store = new Store(database, options)
       } catch (error) {
+        unlockJobs?.()
         unlock?.()
         throw error
       }
+      if (unlockJobs) process.once('exit', unlockJobs)
       if (unlock) store.disposers.add(unlock)
       if (
         tunerOwner.tuner === 'lanternd' &&

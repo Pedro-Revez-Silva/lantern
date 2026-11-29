@@ -77,17 +77,18 @@ func New(now func() time.Time, tunerLimit, slotLimit, queueLimit int, live func(
 	return &Registry{now: now, tunerLimit: tunerLimit, slotLimit: slotLimit, queueLimit: queueLimit, live: live, vod: vod}
 }
 
-func (r *Registry) Start() {
+func (r *Registry) Start() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if !r.started.IsZero() {
-		return
+		return false
 	}
 	r.started = r.now()
 	for i := range r.counts {
 		r.counts[i].inFlight = make(map[uint64]time.Time)
 	}
 	r.sample(r.started)
+	return true
 }
 
 func (r *Registry) Run(ctx context.Context) {

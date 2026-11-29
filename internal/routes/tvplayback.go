@@ -48,11 +48,7 @@ type liveRoutes struct {
 	catchupCipher   cipher.AEAD
 }
 
-func (g *tvRefresh) playbackRoutes(owner *livetv.OwnerLock) []api.Route {
-	return g.liveRoutes(owner).routes()
-}
-
-func (g *tvRefresh) liveRoutes(owner *livetv.OwnerLock) *liveRoutes {
+func (g *tvRefresh) newPlayback(owner *livetv.OwnerLock) *liveRoutes {
 	live := &liveRoutes{
 		env: g.keys, owner: owner, catalog: g, provider: livetv.NewProvider(g.source),
 		tokens: livetv.NewTokens(), viewers: g.tuners,

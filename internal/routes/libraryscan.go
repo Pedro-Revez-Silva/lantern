@@ -62,7 +62,10 @@ type scanAccess struct {
 }
 
 func libraryScanRoutes(env nodeenv.Options) []api.Route {
-	scanner := &libraryScanner{media: env.Media, budget: env.LibraryScanMaxFiles}
+	return (&libraryScanner{media: env.Media, budget: env.LibraryScanMaxFiles}).routes(env)
+}
+
+func (scanner *libraryScanner) routes(env nodeenv.Options) []api.Route {
 	withheld := env.Media.NodeRelative()
 	if !env.LanterndOwnsFileRecords() {
 		withheld = "Node owns file records"

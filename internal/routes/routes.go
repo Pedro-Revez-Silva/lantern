@@ -8,7 +8,6 @@ import (
 
 	"lantern/internal/api"
 	"lantern/internal/delivery"
-	"lantern/internal/livetv"
 	"lantern/internal/nodeenv"
 	"lantern/internal/store"
 )
@@ -32,14 +31,10 @@ func bootstrapReady(env nodeenv.Options) func(context.Context, store.Querier) (b
 }
 
 func All(env nodeenv.Options) []api.Route {
-	return AllWithTVTuner(env, nil)
+	return NewServices(env).Routes(env)
 }
 
-func AllWithTVTuner(env nodeenv.Options, owner *livetv.OwnerLock) []api.Route {
-	return AllWithDVRCapture(env, owner, &DVRCapture{})
-}
-
-func AllWithDVRCapture(env nodeenv.Options, owner *livetv.OwnerLock, capture *DVRCapture) []api.Route {
+func (s *Services) Routes(env nodeenv.Options) []api.Route {
 	h := sessions{env: env}
 	ready := bootstrapReady(env)
 	withheld := ""
@@ -60,18 +55,19 @@ func AllWithDVRCapture(env nodeenv.Options, owner *livetv.OwnerLock, capture *DV
 		return err
 	})
 	signIn := signInReady(env)
-	vod := newVODRoutes(mediaEnv{media: env.Media, playback: env.Playback})
 	catalogue := catalogueRoutes{media: env.Media, acquisition: env.AcquisitionReady}
-	metrics := operationalRegistry(env, vod)
-	playbackRoutes := append(recordingGroup(env), vod.routes()...)
+	playbackRoutes := append(recordingGroup(env), s.vod.routes()...)
 	playbackRoutes = append(playbackRoutes, newOIDCRoutes(env).routes()...)
-	playbackRoutes = append(playbackRoutes, operationalMetricsRoutes(metrics)...)
+	playbackRoutes = append(playbackRoutes, s.operationalMetricsRoutes()...)
 	playbackRoutes = append(playbackRoutes, newTVGuideRoutes(env)...)
-	tv := newTVRefresh(env)
-	playbackRoutes = append(playbackRoutes, tv.routes()...)
-	live := tv.liveRoutes(owner)
-	playbackRoutes = append(playbackRoutes, live.routes()...)
-	playbackRoutes = append(playbackRoutes, capture.routes(live)...)
+	playbackRoutes = append(playbackRoutes, s.tv.routes()...)
+	playbackRoutes = append(playbackRoutes, s.live.routes()...)
+	playbackRoutes = append(playbackRoutes, s.capture.routes(s.live)...)
+	registered := personalRoutes(env, catalogue.routes(env))
+	registered = append(registered, playbackRoutes...)
+	registered = append(registered, s.scanner.routes(env)...)
+	registered = append(registered, s.jobs.routes(env)...)
+	registered = append(registered, jellyfinRouteWithVOD(env, &s.vod), jellyfinRetiredPlayRoute())
 	return handBackUnprovenDates(append([]api.Route{
 		versionLabelsRoute(env, withheld),
 		APIFallbackRoute(),
@@ -110,7 +106,7 @@ func AllWithDVRCapture(env nodeenv.Options, owner *livetv.OwnerLock, capture *DV
 		{Group: "tv-pairing", Method: http.MethodGet, Path: "tv-pairing/status", Access: api.OpenAccess, Tables: tvPairingTables, Handle: pairingStatus},
 		{Group: "tv-pairing", Method: http.MethodPost, Path: "tv-pairing/approve", Tables: tvPairingTables, Handle: approvePairing},
 		{Group: "tv-pairing", Method: http.MethodPost, Path: "tv-devices/disconnect", Access: api.DeviceAccess, Tables: tvPairingTables, Handle: disconnectTV},
-	}, append(append(personalRoutes(env, catalogue.routes(env)), playbackRoutes...), append(libraryScanRoutes(env), jellyfinRouteWithVOD(env, &vod), jellyfinRetiredPlayRoute())...)...))
+	}, registered...))
 }
 
 func recordingGroup(env nodeenv.Options) []api.Route {

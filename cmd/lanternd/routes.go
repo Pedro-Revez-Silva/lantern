@@ -8,8 +8,10 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 
 	"lantern/internal/api"
+	"lantern/internal/backgroundjobs"
 	"lantern/internal/config"
 	"lantern/internal/delivery"
 	"lantern/internal/frontdoor"
@@ -41,13 +43,18 @@ func validateFileRecords(env nodeenv.Options, chosen api.Selection) error {
 }
 
 func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (frontdoor.Native, func(), error) {
+	return startNativeRoutes(ctx, cfg, logger, (*routes.Services).PrepareBackground)
+}
+
+func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger, prepareBackground func(*routes.Services, *api.Kernel, *slog.Logger) *backgroundjobs.Worker) (frontdoor.Native, func(), error) {
 	env := nodeenv.Load(os.LookupEnv)
 	chosen := selection(cfg)
 	env.NativeSingleSignOn = slices.Contains(chosen.Groups, routes.OIDCGroup)
 	if env.NativeSingleSignOn && env.SingleSignOn.Config != nil && !chosen.All && !slices.Contains(chosen.Groups, "household-management") {
 		chosen.Groups = append(slices.Clone(chosen.Groups), "household-management")
 	}
-	all := routes.All(env)
+	services := routes.NewServices(env)
+	all := services.Routes(env)
 	if err := chosen.Validate(all); err != nil {
 		return nil, nil, err
 	}
@@ -58,7 +65,11 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 		return nil, nil, err
 	}
 	tv, err := tvOwnership(env, chosen)
+	if err != nil {
+		return nil, nil, err
+	}
 	tvHere := tv.playback || tv.guide
+	backgroundHere, err := backgroundSelection(env, chosen)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -74,58 +85,11 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 		if env.LanterndOwnsFileRecords() {
 			return nil, nil, fmt.Errorf("file records cannot move to lanternd: %w", err)
 		}
-		if tvHere {
+		if tvHere || backgroundHere {
 			return nil, nil, err
 		}
 		logger.Warn("native routes are off: the database cannot be opened, so unclaimed requests are proxied to Node", "database", cfg.Database, "error", err)
 		return routes.UnavailableVODSessions{}, func() {}, nil
-	}
-	if ready, reason := usable(ctx, db); !ready {
-		if cfg.SchemaOwner == config.SchemaOwnerGo || slices.Contains(chosen.Groups, routes.APIFallbackGroup) {
-			db.Close()
-			return nil, nil, fmt.Errorf("%s", reason)
-		}
-		if env.LanterndOwnsFileRecords() {
-			db.Close()
-			return nil, nil, fmt.Errorf("file records cannot move to lanternd: %s", reason)
-		}
-		if tvHere {
-			db.Close()
-			return nil, nil, errors.New(reason)
-		}
-		logger.Warn("native routes are off: "+reason+"; unclaimed requests are proxied to Node", "database", db.Path())
-		db.Close()
-		return routes.UnavailableVODSessions{}, func() {}, nil
-	}
-	releaseFileRecords := func() {}
-	if env.LanterndOwnsFileRecords() {
-		releaseFileRecords, err = store.LockFileRecords(ctx, db.Path())
-		if err != nil {
-			db.Close()
-			return nil, nil, err
-		}
-	}
-	var owner, guideWriter *livetv.OwnerLock
-	if tvHere {
-		owner, err = livetv.ClaimOwner(db.Path())
-		if err != nil {
-			releaseFileRecords()
-			db.Close()
-			return nil, nil, err
-		}
-	}
-	if tv.guide {
-		guideWriter, err = livetv.ClaimGuideWriter(db.Path())
-		if err != nil {
-			owner.Close()
-			releaseFileRecords()
-			db.Close()
-			return nil, nil, err
-		}
-	}
-	capture := &routes.DVRCapture{}
-	if tvHere {
-		all = routes.AllWithDVRCapture(env, owner, capture)
 	}
 	kernel := api.NewKernel(api.Options{
 		Store:         db,
@@ -135,41 +99,94 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 		SecureCookies: env.SecureCookies,
 		Hashes:        api.HashLimits{Concurrent: cfg.Hashes, Queue: api.DefaultHashLimits.Queue, Wait: api.DefaultHashLimits.Wait},
 	})
-	closeRoutes := func() {
+	var owner, guideWriter *livetv.OwnerLock
+	var releaseFileRecords, releaseBackground func()
+	closeRoutes := sync.OnceFunc(func() {
 		kernel.Close()
-		db.Close()
-		releaseFileRecords()
 		if guideWriter != nil {
 			guideWriter.Close()
 		}
 		if owner != nil {
 			owner.Close()
 		}
+		db.Close()
+		if releaseFileRecords != nil {
+			releaseFileRecords()
+		}
+		if releaseBackground != nil {
+			releaseBackground()
+		}
+	})
+	started := false
+	defer func() {
+		if !started {
+			closeRoutes()
+		}
+	}()
+	if ready, reason := usable(ctx, db); !ready {
+		if cfg.SchemaOwner == config.SchemaOwnerGo || slices.Contains(chosen.Groups, routes.APIFallbackGroup) {
+			return nil, nil, fmt.Errorf("%s", reason)
+		}
+		if env.LanterndOwnsFileRecords() {
+			return nil, nil, fmt.Errorf("file records cannot move to lanternd: %s", reason)
+		}
+		if tvHere || backgroundHere {
+			return nil, nil, errors.New(reason)
+		}
+		logger.Warn("native routes are off: "+reason+"; unclaimed requests are proxied to Node", "database", db.Path())
+		return routes.UnavailableVODSessions{}, func() {}, nil
+	}
+	if env.LanterndOwnsFileRecords() {
+		releaseFileRecords, err = store.LockFileRecords(ctx, db.Path())
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	if tvHere {
+		owner, err = livetv.ClaimOwner(db.Path())
+		if err != nil {
+			return nil, nil, err
+		}
+		services.SetTVTunerOwner(owner)
+	}
+	if tv.guide {
+		guideWriter, err = livetv.ClaimGuideWriter(db.Path())
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	var worker *backgroundjobs.Worker
+	if backgroundHere {
+		releaseBackground, err = store.LockBackgroundWork(ctx, db.Path())
+		if err != nil {
+			return nil, nil, err
+		}
+		worker = prepareBackground(services, kernel, logger)
+		if err := worker.Validate(ctx); err != nil {
+			return nil, nil, err
+		}
+		if !env.LanterndOwnsFileRecords() || !tv.guide {
+			return nil, nil, errors.New("native background work requires native library scanning and TV guide ownership")
+		}
 	}
 	router, disabled, err := api.NewRouter(ctx, kernel, all, chosen)
 	if err != nil {
 		if cfg.SchemaOwner == config.SchemaOwnerGo || slices.Contains(chosen.Groups, routes.APIFallbackGroup) {
-			closeRoutes()
 			return nil, nil, err
 		}
 		if env.LanterndOwnsFileRecords() {
-			closeRoutes()
 			return nil, nil, fmt.Errorf("file records cannot move to lanternd: %w", err)
 		}
-		if tvHere {
-			closeRoutes()
+		if tvHere || backgroundHere {
 			return nil, nil, err
 		}
 		logger.Warn("native routes are off: the schema cannot be checked, so unclaimed requests are proxied to Node", "database", db.Path(), "error", err)
-		closeRoutes()
 		return routes.UnavailableVODSessions{}, func() {}, nil
 	}
 	if env.NativeSingleSignOn && env.SingleSignOn.Config != nil && !slices.Contains(router.Enabled(), routes.OIDCGroup) {
-		closeRoutes()
 		return nil, nil, errors.New("Node must initialize the single sign-on tables before the native group starts")
 	}
 	if env.LanterndOwnsFileRecords() && !slices.Contains(router.Enabled(), routes.LibraryScanGroup) {
-		closeRoutes()
 		for _, group := range disabled {
 			if group.Group == routes.LibraryScanGroup {
 				return nil, nil, fmt.Errorf("file records cannot move to lanternd: %s (%s)", group.Reason, strings.Join(group.Missing, ", "))
@@ -178,16 +195,13 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 		return nil, nil, fmt.Errorf("file records cannot move to lanternd: the scanner is unavailable")
 	}
 	if tv.guide && !slices.Contains(router.Enabled(), routes.TVRefreshGroup) {
-		closeRoutes()
 		return nil, nil, errors.New("tv-dvr schema is unavailable")
 	}
 	if tv.playback && !slices.Contains(router.Enabled(), routes.TVPlaybackGroup) {
-		closeRoutes()
 		return nil, nil, errors.New("tv-playback schema is unavailable")
 	}
 	if tv.capture {
 		if !slices.Contains(router.Enabled(), routes.DVRCaptureGroup) {
-			closeRoutes()
 			for _, group := range disabled {
 				if group.Group == routes.DVRCaptureGroup {
 					return nil, nil, fmt.Errorf("dvr-hls-capture is unavailable: %s (%s)", group.Reason, strings.Join(group.Missing, ", "))
@@ -195,13 +209,20 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 			}
 			return nil, nil, errors.New("dvr-hls-capture schema or configuration is unavailable")
 		}
-		if err := capture.Start(ctx, kernel); err != nil {
-			closeRoutes()
+		if err := services.StartDVRCapture(ctx, kernel); err != nil {
 			return nil, nil, err
 		}
 	} else if tvHere {
 		if err := refusePendingCaptures(ctx, kernel); err != nil {
-			closeRoutes()
+			return nil, nil, err
+		}
+	}
+	if worker != nil {
+		if !slices.Contains(router.Enabled(), routes.BackgroundWorkGroup) {
+			return nil, nil, errors.New("native background work schema is unavailable")
+		}
+		services.StartMetrics(kernel)
+		if err := worker.Start(ctx); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -230,6 +251,7 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 	}
 	version, _ := db.SQLiteVersion(ctx)
 	logger.Info("native routes", "groups", strings.Join(router.Enabled(), ","), "waiting", strings.Join(router.Waiting(), ","), "available", strings.Join(api.Groups(all), ","), "LANTERN_NATIVE_ROUTES", cfg.NativeRoutes.String(), "database", db.Path(), "sqlite", version, "demo", cfg.Demo, "write_wait", cfg.WriteWait, "write_queue", cfg.WriteQueue)
+	started = true
 	return router, closeRoutes, nil
 }
 

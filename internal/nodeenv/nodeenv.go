@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 
+	"lantern/internal/backgroundjobs"
 	"lantern/internal/delivery"
 	"lantern/internal/identityprovider"
 	"lantern/internal/jsstring"
@@ -15,6 +16,7 @@ const FileRecordOwnerVariable = "LANTERN_FILE_RECORD_OWNER"
 func (o Options) LanterndOwnsFileRecords() bool { return o.FileRecordOwner == "lanternd" }
 
 type Options struct {
+	BackgroundWorkOwner  string
 	FileRecordOwner      string
 	LibraryScanMaxFiles  string
 	Demo                 bool
@@ -82,6 +84,7 @@ func Load(lookup func(string) (string, bool)) Options {
 	enabled, compat := lookup("LANTERN_JELLYFIN_COMPAT")
 	quick, quickDefined := lookup("LANTERN_JELLYFIN_COMPAT_QUICK_CONNECT")
 	return Options{
+		BackgroundWorkOwner:  text(backgroundjobs.OwnerVariable),
 		FileRecordOwner:      text(FileRecordOwnerVariable),
 		LibraryScanMaxFiles:  text("LANTERN_SCAN_MAX_FILES"),
 		Demo:                 demo,

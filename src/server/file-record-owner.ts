@@ -22,6 +22,10 @@ export function fileRecordOwner(env: NodeJS.ProcessEnv) {
 }
 
 export function lockNodeFileRecords(database: string): () => void {
+  return lockNodeDatabaseOwner(database, '.file-records-lock', 'file record')
+}
+
+export function lockNodeDatabaseOwner(database: string, suffix: string, work: string): () => void {
   if (database === ':memory:') return () => {}
   const path = resolve(database)
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
@@ -32,12 +36,12 @@ export function lockNodeFileRecords(database: string): () => void {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     resolved = join(realpathSync(dirname(path)), basename(path))
   }
-  const lock = new DatabaseSync(`${resolved}.file-records-lock`)
+  const lock = new DatabaseSync(resolved + suffix)
   try {
     lock.exec('BEGIN IMMEDIATE')
   } catch (error) {
     lock.close()
-    throw new Error('Could not lock file record ownership for this database.', { cause: error })
+    throw new Error(`Could not lock ${work} ownership for this database.`, { cause: error })
   }
   return () => lock.close()
 }
