@@ -472,6 +472,7 @@ func (v vodRoutes) startPlayback(r *api.Request, input startInput) (*jsjson.Obje
 		m.mu.Unlock()
 		return nil, err
 	}
+	v.metricsCache.Store(v.cache)
 	m.sequence++
 	reservation := m.sequence
 	m.pending[reservation] = []playbackTarget{original.target}

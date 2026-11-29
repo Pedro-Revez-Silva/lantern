@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 
 	"lantern/internal/api"
@@ -58,18 +59,19 @@ type vodRoutes struct {
 }
 
 type vodRuntime struct {
-	playback nodeenv.Playback
-	media    media.Options
-	kernel   *api.Kernel
-	life     context.Context
-	stop     context.CancelFunc
-	tasks    *api.Tasks
-	runner   *mediaproc.Runner
-	encoder  *vodEncoder
-	socket   *involvementListener
-	cache    *playbackCache
-	probes   *vodProbes
-	captions *vodCaptionIndexes
+	playback     nodeenv.Playback
+	media        media.Options
+	kernel       *api.Kernel
+	life         context.Context
+	stop         context.CancelFunc
+	tasks        *api.Tasks
+	runner       *mediaproc.Runner
+	encoder      *vodEncoder
+	socket       *involvementListener
+	cache        *playbackCache
+	metricsCache atomic.Pointer[playbackCache]
+	probes       *vodProbes
+	captions     *vodCaptionIndexes
 }
 
 func playbackSlotLimit(configured string) int {

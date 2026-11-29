@@ -1,0 +1,65 @@
+{
+  "headers": [
+    {"name": "Content-Type"},
+    {"name": "Cache-Control"},
+    {"name": "X-Content-Type-Options"}
+  ],
+  "requests": [
+    {
+      "name": "operational metrics baseline",
+      "path": "/api/manage/metrics",
+      "status": 200,
+      "headers": {"Cookie": "lantern_device={{owner}}"},
+      "fields": [
+        {"path": "generatedAt", "match": "^[0-9]{13}$"},
+        {"path": "observation.startedAt", "match": "^[0-9]{13}$"},
+        {"path": "observation.uptimeMs", "match": "^[0-9]+$"},
+        {"path": "observation.lastSampleAt", "match": "^[0-9]{13}$"},
+        {"path": "observation.window.coveredMs", "match": "^[0-9]+$"},
+        {"path": "timeline.*.at", "match": "^[0-9]{13}$"}
+      ]
+    },
+    {
+      "name": "metrics administrator required",
+      "path": "/api/manage/metrics",
+      "status": 403,
+      "headers": {"Cookie": "lantern_device={{member}}"}
+    },
+    {
+      "name": "metrics authentication required",
+      "path": "/api/manage/metrics",
+      "status": 401
+    },
+    {
+      "name": "metrics takes no query parameters",
+      "path": "/api/manage/metrics?unexpected=1",
+      "status": 400,
+      "headers": {"Cookie": "lantern_device={{owner}}"}
+    },
+    {
+      "name": "metrics is read-only",
+      "path": "/api/manage/metrics",
+      "method": "HEAD",
+      "status": 405,
+      "headers": {"Cookie": "lantern_device={{owner}}"}
+    },
+    {
+      "name": "metrics unknown nested endpoint",
+      "path": "/api/manage/metrics/nested",
+      "status": 404,
+      "headers": {"Cookie": "lantern_device={{owner}}"}
+    },
+    {
+      "name": "metrics normalizes one trailing slash",
+      "path": "/api/manage/metrics//",
+      "status": 404,
+      "headers": {"Cookie": "lantern_device={{owner}}"}
+    },
+    {
+      "name": "persisted playback measurements",
+      "path": "/api/playback/metrics",
+      "status": 200,
+      "headers": {"Cookie": "lantern_device={{owner}}"}
+    }
+  ]
+}

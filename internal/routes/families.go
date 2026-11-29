@@ -87,5 +87,7 @@ var setupTokenFamily = rateFamily{Bucket: "account-setup:", Limit: 5, Group: acc
 var setupManagementFamily = rateFamily{Bucket: "account-setup:manage:", Limit: 20, Group: accountSetupGroup, Members: []familyMember{
 	{Node: "http.ts: if (path.startsWith('manage/account-setup/')) {", Routes: []string{"* manage/account-setup/...target"}},
 }}
-
-var rateFamilies = []*rateFamily{&pairingFamily, &approvalFamily, &codeLookupFamily, &profileFamily, &loginFamily, &registrationFamily, &manageFamily, &historyExportFamily, &viewerFamily, &playbackFamily, &capabilitiesFamily, &ownershipFamily, &encoderCheckFamily, &coordinateFamily, &programmeSearchFamily, &setupGlobalFamily, &setupTokenFamily, &setupManagementFamily}
+var operationalMetricsFamily = rateFamily{Bucket: "operational-metrics:", Limit: 30, Group: OperationalMetricsGroup, Members: []familyMember{
+	{Node: "http.ts: if (path === 'manage/metrics' || path.startsWith('manage/metrics/')) {", Routes: []string{"* manage/metrics", "* manage/metrics/*"}},
+}}
+var rateFamilies = []*rateFamily{&pairingFamily, &approvalFamily, &codeLookupFamily, &profileFamily, &loginFamily, &registrationFamily, &manageFamily, &historyExportFamily, &viewerFamily, &playbackFamily, &capabilitiesFamily, &ownershipFamily, &encoderCheckFamily, &coordinateFamily, &programmeSearchFamily, &setupGlobalFamily, &setupTokenFamily, &setupManagementFamily, &operationalMetricsFamily}

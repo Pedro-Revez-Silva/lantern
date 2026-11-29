@@ -150,6 +150,7 @@ func (v vodRoutes) beginEncoderCheck(force bool) (*encoderCheck, error) {
 			e.status.State == "unavailable" && e.status.CheckedAt != nil && v.kernel.Now()-*e.status.CheckedAt < 60000) {
 			return nil, nil
 		}
+		v.metricsCache.Store(v.cache)
 		previous := e.status.State
 		e.status.State = "checking"
 		check = &encoderCheck{done: make(chan struct{})}

@@ -251,6 +251,7 @@ func (v vodRoutes) status(r *api.Request) (api.Response, error) {
 	if err := r.Read(func(s *api.Scope) error { _, err := s.RequireAdministrator(); return err }); err != nil {
 		return api.Response{}, err
 	}
+	v.metricsCache.Store(v.cache)
 	stats := v.cache.stats()
 	active, queued := v.runner.Load()
 	result := jsjson.NewObject()

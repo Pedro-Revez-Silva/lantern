@@ -53,6 +53,7 @@ func (v vodRoutes) startParts(r *api.Request, input versionStartInput) (*jsjson.
 		m.mu.Unlock()
 		return nil, err
 	}
+	v.metricsCache.Store(v.cache)
 	resources, targets := parts.ownerResources()
 	m.sequence++
 	reservation := m.sequence

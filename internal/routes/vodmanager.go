@@ -210,6 +210,7 @@ func (v vodRoutes) publish(r *api.Request, s *vodSession, original playbackSourc
 }
 
 func (v vodRoutes) sessionLocked(r *api.Request) (*vodSession, error) {
+	v.metricsCache.Store(v.cache)
 	id := r.Param("session")
 	m := v.manager
 	s := m.sessions[sha256.Sum256([]byte(id))]

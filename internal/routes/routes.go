@@ -62,8 +62,10 @@ func AllWithDVRCapture(env nodeenv.Options, owner *livetv.OwnerLock, capture *DV
 	signIn := signInReady(env)
 	vod := newVODRoutes(mediaEnv{media: env.Media, playback: env.Playback})
 	catalogue := catalogueRoutes{media: env.Media, acquisition: env.AcquisitionReady}
+	metrics := operationalRegistry(env, vod)
 	playbackRoutes := append(recordingGroup(env), vod.routes()...)
 	playbackRoutes = append(playbackRoutes, newOIDCRoutes(env).routes()...)
+	playbackRoutes = append(playbackRoutes, operationalMetricsRoutes(metrics)...)
 	playbackRoutes = append(playbackRoutes, newTVGuideRoutes(env)...)
 	tv := newTVRefresh(env)
 	playbackRoutes = append(playbackRoutes, tv.routes()...)
