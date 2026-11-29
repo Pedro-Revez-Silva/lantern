@@ -74,6 +74,35 @@ func TestSchemaMigrationRefusesAnOldDatabase(t *testing.T) {
 	}
 }
 
+func TestSchemaAdoptionRecognizesTheReviewedMediaMigration(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "lantern.sqlite")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("PRAGMA journal_mode=WAL;" + migration001); err != nil {
+		t.Fatal(err)
+	}
+	_, release, err := PrepareSchema(ctx, path, true)
+	if err == nil {
+		release()
+		t.Fatal("adopted a database missing the reviewed media schema")
+	}
+	if !strings.Contains(err.Error(), upgradeWithNode) {
+		t.Fatalf("error lacks upgrade instructions: %s", err)
+	}
+	if _, err := db.Exec(migration002); err != nil {
+		t.Fatal(err)
+	}
+	_, release, err = PrepareSchema(ctx, path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+}
+
 func TestSchemaOwnersCannotOverlap(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "lantern.sqlite")
@@ -109,7 +138,7 @@ func TestSchemaOwnersCannotOverlap(t *testing.T) {
 var nodeLiterals = regexp.MustCompile("(?s)/\\*.*?\\*/|//[^\\r\\n]*|`(?:\\\\.|[^`\\\\])*`|'(?:\\\\.|[^'\\\\\\r\\n])*'|\"(?:\\\\.|[^\"\\\\\\r\\n])*\"")
 var nodeDDL = regexp.MustCompile(`(?i)\b(?:CREATE\s+(?:(?:TEMP|TEMPORARY|UNIQUE|VIRTUAL)\s+)?|(?:ALTER|DROP)\s+)(?:TABLE|INDEX|TRIGGER|VIEW)\b`)
 
-func TestMigration001PinsNodeSchemaSources(t *testing.T) {
+func TestBootMigrationsPinNodeSchemaSources(t *testing.T) {
 	root := filepath.Join("..", "..", "src", "server")
 	hash := sha256.New()
 	var files int
@@ -138,7 +167,7 @@ func TestMigration001PinsNodeSchemaSources(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := fmt.Sprintf("%x", hash.Sum(nil))
-	pinned, err := os.ReadFile(filepath.Join("migrations", "001-node-sources.sha256"))
+	pinned, err := os.ReadFile(filepath.Join("migrations", "002-node-sources.sha256"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -14,6 +14,9 @@ import (
 //go:embed migrations/001-node-boot.sql
 var migration001 string
 
+//go:embed migrations/002-reviewed-media-administration.sql
+var migration002 string
+
 const upgradeWithNode = "start the Node deployment from this Lantern release with LANTERN_SCHEMA_OWNER=node to upgrade the database, then stop it before starting lanternd"
 
 func migrate(ctx context.Context, path string) error {
@@ -73,10 +76,23 @@ func migrate(ctx context.Context, path string) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, migration001); err != nil {
-		return fmt.Errorf("migration 001: %w", err)
+	if err := applyBootMigrations(ctx, tx); err != nil {
+		return err
 	}
 	return tx.Commit()
+}
+
+type migrationExecutor interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func applyBootMigrations(ctx context.Context, db migrationExecutor) error {
+	for _, migration := range []struct{ id, script string }{{"001", migration001}, {"002", migration002}} {
+		if _, err := db.ExecContext(ctx, migration.script); err != nil {
+			return fmt.Errorf("migration %s: %w", migration.id, err)
+		}
+	}
+	return nil
 }
 
 type schemaObject struct {
@@ -114,8 +130,8 @@ func adoptSchema(ctx context.Context, actual []schemaObject) error {
 		return err
 	}
 	defer conn.Close()
-	if _, err := conn.ExecContext(ctx, migration001); err != nil {
-		return fmt.Errorf("migration 001: %w", err)
+	if err := applyBootMigrations(ctx, conn); err != nil {
+		return err
 	}
 	expected, err := schemaObjects(ctx, conn)
 	if err != nil {

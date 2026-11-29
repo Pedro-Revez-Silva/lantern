@@ -2497,11 +2497,7 @@ export function getStore() {
       ensureLibrarySchema(store)
       ensureMediaVersionsSchema(store)
       ensureSegmentSchema(store)
-      provisionCombinedConversionSchema(store)
-      provisionCombinedDownloadsSchema(store)
       ensureTorrentIdentitySchema(store)
-      ensureSubtitleOwnerSchema(store)
-      protectSubtitleRequests(store)
       ensureDownloaderBindingSchema(store)
       ensureHistoryImportSchema(store)
       ensureAcquisitionUpgradeSchema(store)
@@ -2523,6 +2519,10 @@ export function getStore() {
       }
       applyRecordingLifecycleAtStartup(store)
       startBackgroundJobs(store)
+      provisionCombinedConversionSchema(store)
+      provisionCombinedDownloadsSchema(store)
+      ensureSubtitleOwnerSchema(store)
+      protectSubtitleRequests(store)
       // Establish configured hardware availability early; failures stay visible in Server status.
       if (vodEncoderConfig(store).backend === 'vaapi') void checkVodEncoder(store).catch(() => {})
       return store
