@@ -109,8 +109,10 @@ func (o *subtitleOwnerRoutes) confirm(r *api.Request, id string) (api.Response, 
 	if err != nil {
 		return api.Response{}, err
 	}
+	o.permit.RLock()
 	claim, err := o.reserveSubtitleRun(r, row, id, digest, binding, lock)
 	if err != nil {
+		o.permit.RUnlock()
 		lock.Close()
 		if latest, readErr := o.ownerRow(r, id); readErr == nil && !jsEqual(latest["state"], "reviewed") {
 			return o.requestResponse(r, id, 200)
@@ -122,6 +124,7 @@ func (o *subtitleOwnerRoutes) confirm(r *api.Request, id string) (api.Response, 
 	o.mu.Lock()
 	o.runs[id] = subtitleOwnerRun{ctx, stop, binding}
 	o.mu.Unlock()
+	o.permit.RUnlock()
 	response, responseErr := o.requestResponse(r, id, 202)
 	if !kernel.Go(func(context.Context) {
 		o.executeSubtitleRun(ctx, kernel, id, row, binding, claim, lock, stop)

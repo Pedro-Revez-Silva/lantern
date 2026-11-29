@@ -116,7 +116,9 @@ func NewSubtitleOwnerProcess(config SubtitleOwnerConfig) (*SubtitleOwnerProcess,
 		value, _ := environment.Get(name)
 		env = append(env, name+"="+value.(string))
 	}
-	return &SubtitleOwnerProcess{config: config, program: command, runner: New(Config{Slots: 4}), env: env}, nil
+	runner := &Runner{stopping: make(chan struct{}), spawns: make(chan spawnRequest)}
+	runner.spawnWorker.Go(runner.spawner)
+	return &SubtitleOwnerProcess{config: config, program: command, runner: runner, env: env}, nil
 }
 
 func (p *SubtitleOwnerProcess) Close() {
@@ -153,15 +155,6 @@ func (p *SubtitleOwnerProcess) Call(ctx context.Context, call SubtitleOwnerCall)
 	if err != nil || len(request) > maxSubtitleOwnerLine {
 		return SubtitleOwnerOutcome{}
 	}
-	slot, err := p.runner.Acquire(ctx)
-	if err != nil {
-		return SubtitleOwnerOutcome{}
-	}
-	defer slot.Release()
-	if !slot.begin(p.runner) {
-		return SubtitleOwnerOutcome{}
-	}
-	defer slot.end()
 	return p.call(ctx, call, request)
 }
 
