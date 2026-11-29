@@ -1,3 +1,4 @@
+import { requireNodeVodAdmission } from './file-record-owner.ts'
 /**
  * One checked Auto playback of a reviewed multipart episode (docs/episode-parts.md).
  *
@@ -488,6 +489,7 @@ export async function startPartsPlayback(
   titleId: string,
   input: PartsStartInput,
 ): Promise<PlaybackSession> {
+  requireNodeVodAdmission(store)
   if (input.partsContract !== PARTS_CONTRACT) fail(409, PARTS_CLIENT_REFUSAL)
   if (input.mode !== 'auto') fail(409, PARTS_MODE_REASON)
   if (active(store, device).id !== profile.id) fail(409, PROFILE_CHANGED)

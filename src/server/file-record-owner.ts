@@ -5,20 +5,38 @@ import { fail, type Store } from './store.ts'
 
 const setting = 'LANTERN_FILE_RECORD_OWNER'
 const group = 'library-scanning'
+const combinedReview = 'combined-review'
+
+function selectedRoutes(env: NodeJS.ProcessEnv) {
+  return new Set((env.LANTERN_NATIVE_ROUTES ?? '').split(',').map((name) => name.trim()))
+}
 const unavailable = 'File record management is owned by lanternd.'
 
 export function fileRecordOwner(env: NodeJS.ProcessEnv) {
   const owner = env[setting] || 'node'
   if (owner !== 'node' && owner !== 'lanternd')
     throw new Error(`${setting} must be node or lanternd.`)
-  const selected = (env.LANTERN_NATIVE_ROUTES ?? '')
-    .split(',')
-    .some((name) => name.trim() === group)
-  if (selected !== (owner === 'lanternd'))
+  const selected = selectedRoutes(env)
+  if (selected.has(group) !== (owner === 'lanternd'))
     throw new Error(`${group} and ${setting}=lanternd must be selected together.`)
   if (owner === 'lanternd' && env.LANTERN_DEMO !== 'false')
     throw new Error(`${setting}=lanternd requires LANTERN_DEMO=false.`)
+  if (
+    selected.has(combinedReview) &&
+    [group, 'vod', 'jellyfin'].some((name) => !selected.has(name))
+  )
+    throw new Error(
+      `${combinedReview} requires ${group}, vod and jellyfin to be selected explicitly.`,
+    )
   return owner
+}
+
+export function requireNodeVodAdmission(store: Store) {
+  if (
+    store.options.fileRecordOwner === 'lanternd' &&
+    selectedRoutes(process.env).has(combinedReview)
+  )
+    fail(503, 'VOD playback is owned by lanternd during combined episode review.')
 }
 
 export function lockNodeFileRecords(database: string): () => void {

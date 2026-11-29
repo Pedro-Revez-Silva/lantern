@@ -284,27 +284,32 @@ func sameAttestation(now fileIdentity, row Row) bool {
 }
 
 func (r *Resolver) setValid(set Row) (bool, error) {
+	reason, err := r.RangeUnavailability(set)
+	return err == nil && reason == "", err
+}
+
+func CombinedLibraryDigest(library Library) string {
+	return libraryDigest("combined-library-v1", library)
+}
+
+func (r *Resolver) RangeUnavailability(set Row) (string, error) {
 	file, err := r.fileByID(set["file_id"].JS())
-	if err != nil {
-		return false, err
-	}
-	if file == nil || file["present"].JS() != any(float64(1)) || !strictEqual(file["path"], set["path"]) {
-		return false, nil
+	if err != nil || file == nil || file["present"].JS() != any(float64(1)) || !strictEqual(file["path"], set["path"]) {
+		return "missing", err
 	}
 	libraryID := set.text("library_id")
 	if strings.HasPrefix(libraryID, "download-origin:") {
 		valid, err := r.downloadOriginValid(set)
 		if err != nil || !valid {
-			return false, err
+			return "download", err
 		}
 	} else {
 		library := r.libraryFor(libraryID, set.text("path"))
-		if library == nil || libraryDigest("combined-library-v1", *library) != set.text("library_digest") {
-			return false, nil
+		if library == nil || CombinedLibraryDigest(*library) != set.text("library_digest") {
+			return "library", nil
 		}
 	}
-	reason, err := r.attested(set.text("path"), set)
-	return err == nil && reason == "", err
+	return r.attested(set.text("path"), set)
 }
 
 type downloadRoot struct {

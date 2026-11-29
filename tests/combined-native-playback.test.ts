@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import type { Profile } from '../src/lib/types.ts'
+import { startPartsPlayback } from '../src/server/episode-parts-playback.ts'
+import { fileRecordOwner } from '../src/server/file-record-owner.ts'
+import { streamFile } from '../src/server/library.ts'
+import { startPlayback } from '../src/server/playback.ts'
+import { Store } from '../src/server/store.ts'
+
+test('combined review requires the three existing ownership groups', () => {
+  const env = {
+    LANTERN_FILE_RECORD_OWNER: 'lanternd',
+    LANTERN_DEMO: 'false',
+    LANTERN_NATIVE_ROUTES: 'library-scanning,combined-review,vod',
+  }
+  assert.throws(() => fileRecordOwner(env), /requires library-scanning, vod and jellyfin/)
+  assert.equal(
+    fileRecordOwner({
+      ...env,
+      LANTERN_NATIVE_ROUTES: env.LANTERN_NATIVE_ROUTES + ',jellyfin',
+    }),
+    'lanternd',
+  )
+})
+
+test('Node refuses new VOD readers while Go can confirm a combined review', async (t) => {
+  const routes = 'library-scanning,combined-review,vod,jellyfin'
+  const previous = process.env.LANTERN_NATIVE_ROUTES
+  process.env.LANTERN_NATIVE_ROUTES = routes
+  t.after(() => {
+    if (previous === undefined) delete process.env.LANTERN_NATIVE_ROUTES
+    else process.env.LANTERN_NATIVE_ROUTES = previous
+  })
+  const store = new Store(':memory:', { demo: false, fileRecordOwner: 'lanternd' })
+  t.after(() => store.close())
+  const profile = {} as Profile
+  const blocked = {
+    status: 503,
+    message: 'VOD playback is owned by lanternd during combined episode review.',
+  }
+  await assert.rejects(
+    startPlayback(store, profile, 'device', { fileId: 'source', mode: 'auto' }),
+    blocked,
+  )
+  await assert.rejects(
+    startPartsPlayback(store, profile, 'device', 'show', {
+      fileId: 'source',
+      episodeId: 'episode',
+      partsId: 'parts',
+      partsContract: 1,
+      mode: 'auto',
+    }),
+    blocked,
+  )
+  await assert.rejects(
+    streamFile(store, profile, 'source', new Request('http://127.0.0.1/')),
+    blocked,
+  )
+})

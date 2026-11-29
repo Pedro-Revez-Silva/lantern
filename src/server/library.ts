@@ -1,4 +1,4 @@
-import { requireNodeFileRecords } from './file-record-owner.ts'
+import { requireNodeFileRecords, requireNodeVodAdmission } from './file-record-owner.ts'
 import { mediaPath, inside, LOCAL_MEDIA_FORMATS } from './media-paths.ts'
 import { checkpoint, executionSignal } from './execution.ts'
 import {
@@ -1129,6 +1129,7 @@ export async function streamFile(
   fresh: () => Profile = () => profile,
   owned?: OwnedStreamRead,
 ) {
+  if (!owned) requireNodeVodAdmission(store)
   let read: VodRead | undefined = owned?.read,
     handed = false
   try {

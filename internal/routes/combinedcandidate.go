@@ -116,12 +116,7 @@ func (c *combinedRoutes) facts(s *api.Scope, row media.Row, timeline vod.Reviewe
 }
 
 func (c *combinedRoutes) inspectCandidate(r *api.Request) (api.Response, error) {
-	maximum := 120
-	path := combinedRequestPath(r)
-	if strings.Contains(path, "/candidates/") {
-		maximum = 20
-	}
-	if err := r.RateLimit("combined-episodes:"+r.Device, maximum); err != nil {
+	if err := combinedRate(r); err != nil {
 		return api.Response{}, err
 	}
 	id := combinedRequestParts(r)[1]

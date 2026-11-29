@@ -42,6 +42,7 @@ var combinedCursor = regexp.MustCompile(`^[0-9]{1,5}$`)
 type combinedRoutes struct {
 	media  media.Options
 	runner *mediaproc.Runner
+	vod    *vodRoutes
 }
 
 func (c *combinedRoutes) browseRoutes(withheld string) []api.Route {
@@ -53,6 +54,8 @@ func (c *combinedRoutes) browseRoutes(withheld string) []api.Route {
 			Tables: tables, Withheld: withheld, NotReady: libraryScanNotReady, Handle: c.browse},
 		{Group: LibraryScanGroup, Method: http.MethodGet, Path: combinedPath + "/*", Where: combinedCandidateMatch,
 			Tables: tables, Withheld: withheld, NotReady: libraryScanNotReady, Handle: c.inspectCandidate},
+		{Group: LibraryScanGroup, Method: http.MethodGet, Path: combinedPath + "/*", Where: combinedTitleMatch,
+			Tables: combinedTitleTables, Withheld: withheld, NotReady: libraryScanNotReady, Handle: c.titleRegistrations},
 		{Group: LibraryScanGroup, Method: http.MethodPost, Path: combinedPath + "/*", Where: combinedCancelMatch,
 			Tables: tables, Withheld: withheld, NotReady: libraryScanNotReady, Handle: c.cancel},
 	}
@@ -92,6 +95,21 @@ func combinedRequestPath(r *api.Request) string {
 	return path
 }
 
+func combinedRate(r *api.Request) error {
+	path := combinedRequestPath(r)
+	bucket, maximum := "combined-episodes:", 30
+	if r.HTTP.Method == http.MethodGet {
+		maximum = 120
+		switch {
+		case strings.Contains(path, "/conversions/"):
+			bucket, maximum = "combined-conversion-inspect:", 20
+		case strings.Contains(path, "/candidates/"):
+			maximum = 20
+		}
+	}
+	return r.RateLimit(bucket+r.Device, maximum)
+}
+
 func combinedAdmin(s *api.Scope) error {
 	if s.Profile.AccountID == api.DemoHousehold {
 		return api.Fail(403, "Demo profiles cannot register combined episodes. Use a native administrator.")
@@ -100,7 +118,7 @@ func combinedAdmin(s *api.Scope) error {
 }
 
 func (c combinedRoutes) browse(r *api.Request) (api.Response, error) {
-	if err := r.RateLimit("combined-episodes:"+r.Device, 120); err != nil {
+	if err := combinedRate(r); err != nil {
 		return api.Response{}, err
 	}
 	parts := combinedRequestParts(r)
@@ -111,7 +129,7 @@ func (c combinedRoutes) browse(r *api.Request) (api.Response, error) {
 }
 
 func (c combinedRoutes) cancel(r *api.Request) (api.Response, error) {
-	if err := r.RateLimit("combined-episodes:"+r.Device, 30); err != nil {
+	if err := combinedRate(r); err != nil {
 		return api.Response{}, err
 	}
 	if _, err := shaped(r, true, nil); err != nil {
@@ -164,12 +182,6 @@ func (t combinedToken) save(w *api.Writing, libraryID, libraryDigest string, now
 	return id, err
 }
 
-func combinedLibraryDigest(library media.Library) string {
-	data, _ := jsjson.Marshal([]any{"combined-library-v1", library.ID, library.Kind, library.Legacy,
-		library.Path, library.Physical, library.Exclusions})
-	return digestText(string(data))
-}
-
 func combinedOnline(library media.Library) bool {
 	return library.Online && library.Problem == "" && library.Physical != "" && library.Kind != "movies"
 }
@@ -178,7 +190,7 @@ func (c combinedRoutes) stagedLibrary(row media.Row) (media.Library, error) {
 	for _, library := range c.media.Resolve().Libraries {
 		if library.ID == scanText(row, "library_id") && combinedOnline(library) &&
 			(scanRoot{Library: library}).contains(scanText(row, "path")) &&
-			combinedLibraryDigest(library) == scanText(row, "library_digest") {
+			media.CombinedLibraryDigest(library) == scanText(row, "library_digest") {
 			return library, nil
 		}
 	}
@@ -224,7 +236,7 @@ func (c combinedRoutes) libraries(r *api.Request) (api.Response, error) {
 			if !ok {
 				continue
 			}
-			id, err := token.save(w, library.ID, combinedLibraryDigest(library), now)
+			id, err := token.save(w, library.ID, media.CombinedLibraryDigest(library), now)
 			if err != nil {
 				return err
 			}

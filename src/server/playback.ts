@@ -11,6 +11,7 @@ import { assertFileLibrary, titleScopeSql } from './library-access.ts'
 import { mediaPath, LOCAL_MEDIA_FORMATS } from './media-paths.ts'
 import { PlaybackCache, type CacheSourceOwner } from './playback-cache.ts'
 import { streamFile } from './library.ts'
+import { requireNodeVodAdmission } from './file-record-owner.ts'
 import { acquireMediaClaim, type MediaClaimResource } from './media-claims.ts'
 import { claimedFileBody, openFileBody, sameReadIdentity } from './media-file-reader.ts'
 import {
@@ -1135,6 +1136,7 @@ export async function startPlayback(
     burnInSubtitleMode?: PgsSelection | null
   },
 ) {
+  requireNodeVodAdmission(store)
   if (active(store, device).id !== profile.id)
     fail(409, 'The active profile changed. Reopen playback.')
   const burnIn = input.burnInSubtitleTrack ?? null

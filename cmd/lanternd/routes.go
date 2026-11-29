@@ -34,6 +34,13 @@ func validateFileRecords(env nodeenv.Options, chosen api.Selection) error {
 	if slices.Contains(chosen.Groups, routes.LibraryScanGroup) != env.LanterndOwnsFileRecords() {
 		return fmt.Errorf("%s and %s=lanternd must be selected together", routes.LibraryScanGroup, nodeenv.FileRecordOwnerVariable)
 	}
+	if slices.Contains(chosen.Groups, routes.CombinedReviewGroup) {
+		for _, group := range []string{routes.LibraryScanGroup, "vod", "jellyfin"} {
+			if !slices.Contains(chosen.Groups, group) {
+				return fmt.Errorf("%s requires %s to be selected explicitly", routes.CombinedReviewGroup, group)
+			}
+		}
+	}
 	if env.LanterndOwnsFileRecords() {
 		if reason := env.Media.NodeRelative(); reason != "" {
 			return fmt.Errorf("file records cannot move to lanternd: %s", reason)
@@ -198,6 +205,14 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 			}
 		}
 		return nil, nil, fmt.Errorf("file records cannot move to lanternd: the scanner is unavailable")
+	}
+	if slices.Contains(chosen.Groups, routes.CombinedReviewGroup) {
+		for _, group := range []string{"vod", "jellyfin", routes.CombinedReviewGroup} {
+			if !slices.Contains(router.Enabled(), group) {
+				closeRoutes()
+				return nil, nil, fmt.Errorf("%s cannot start because %s is unavailable", routes.CombinedReviewGroup, group)
+			}
+		}
 	}
 	if tv.guide && !slices.Contains(router.Enabled(), routes.TVRefreshGroup) {
 		return nil, nil, errors.New("tv-dvr schema is unavailable")

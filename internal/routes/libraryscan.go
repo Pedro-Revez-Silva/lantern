@@ -66,7 +66,7 @@ func libraryScanRoutes(env nodeenv.Options, vod *vodRoutes) []api.Route {
 }
 
 func (scanner *libraryScanner) routes(env nodeenv.Options, vod *vodRoutes) []api.Route {
-	combined := &combinedRoutes{media: env.Media}
+	combined := &combinedRoutes{media: env.Media, vod: vod}
 	withheld := env.Media.NodeRelative()
 	if !env.LanterndOwnsFileRecords() {
 		withheld = "Node owns file records"
@@ -92,7 +92,8 @@ func (scanner *libraryScanner) routes(env nodeenv.Options, vod *vodRoutes) []api
 		Withheld: withheld, NotReady: libraryScanNotReady, Handle: status.status,
 	}, fileBindingRoutes{media: env.Media}.route(withheld)}
 	definitions = append(definitions, consolidationRoutes(withheld)...)
-	return append(definitions, combined.browseRoutes(withheld)...)
+	definitions = append(definitions, combined.browseRoutes(withheld)...)
+	return append(definitions, combined.reviewRoutes(withheld)...)
 }
 
 func (s *libraryScanner) start(kernel *api.Kernel) string {

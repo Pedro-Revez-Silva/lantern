@@ -61,6 +61,18 @@
         "claim_id",
         "ordinal"
       ]
+    },
+    {
+      "table": "episode_file_segments",
+      "orderBy": [
+        "ordinal"
+      ]
+    },
+    {
+      "table": "subtitles",
+      "orderBy": [
+        "id"
+      ]
     }
   ],
   "requests": [
@@ -276,6 +288,138 @@
       "status": 200,
       "json": {},
       "changesState": true
+    },
+    {
+      "name": "read empty registration history",
+      "method": "GET",
+      "path": "/api/manage/combined-episodes/titles/show",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200
+    },
+    {
+      "name": "reject overlapping requested ranges",
+      "method": "POST",
+      "path": "/api/manage/combined-episodes/previews",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 400,
+      "json": {
+        "candidateId": "{{candidate}}",
+        "titleId": "show",
+        "evidence": " boundaries reviewed ",
+        "ranges": [
+          {
+            "episodeId": "one",
+            "start": 0.5,
+            "end": 2
+          },
+          {
+            "episodeId": "two",
+            "start": 1,
+            "end": 5.5
+          }
+        ]
+      }
+    },
+    {
+      "name": "review and verify exact decoded boundaries",
+      "method": "POST",
+      "path": "/api/manage/combined-episodes/previews",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 201,
+      "json": {
+        "candidateId": "{{candidate}}",
+        "titleId": "show",
+        "evidence": " boundaries reviewed ",
+        "ranges": [
+          {
+            "episodeId": "one",
+            "start": 0.5,
+            "end": 2
+          },
+          {
+            "episodeId": "two",
+            "start": 3,
+            "end": 5.5
+          }
+        ]
+      },
+      "changesState": true
+    },
+    {
+      "name": "reject a mismatched digest",
+      "method": "POST",
+      "path": "/api/manage/combined-episodes/previews/{{review}}/confirm",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 409,
+      "json": {
+        "digest": "0000000000000000000000000000000000000000000000000000000000000000",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "reject an episode renamed after the review",
+      "method": "POST",
+      "path": "/api/manage/combined-episodes/previews/{{review}}/confirm",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 409,
+      "json": {
+        "digest": "{{review-digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "register two ranges on the original file",
+      "method": "POST",
+      "path": "/api/manage/combined-episodes/previews/{{review}}/confirm",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "json": {
+        "digest": "{{review-digest}}",
+        "acknowledge": true
+      },
+      "changesState": true
+    },
+    {
+      "name": "replay a successful registration",
+      "method": "POST",
+      "path": "/api/manage/combined-episodes/previews/{{review}}/confirm",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "json": {
+        "digest": "{{review-digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "list the combined ranges and current availability",
+      "method": "GET",
+      "path": "/api/manage/combined-episodes/titles/show",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200
     }
   ]
 }
