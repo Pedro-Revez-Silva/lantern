@@ -35,14 +35,26 @@ export function startTvGuideBridge(store: Store, path = process.env.LANTERN_TV_G
     { requestTimeout: 10000, headersTimeout: 5000, maxHeaderSize: 8192 },
     async (request, response) => {
       const url = URL.parse(request.url ?? '/', 'http://lantern')
+      const programmes = url?.pathname === '/v1/programmes'
       const device = url?.searchParams.get('device')
       const profile = url?.searchParams.get('profile')
-      if (request.method !== 'GET' || url?.pathname !== '/v1' || !device || !profile) {
+      if (
+        request.method !== 'GET' ||
+        (url?.pathname !== '/v1' && !programmes) ||
+        !device ||
+        !profile
+      ) {
         response.writeHead(404).end()
         return
       }
       try {
-        const facts = await tvGuideFacts(store, device, profile, url.searchParams.get('channel'))
+        const facts = await tvGuideFacts(
+          store,
+          device,
+          profile,
+          url?.searchParams.get('channel') ?? null,
+          programmes,
+        )
         response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(facts))
       } catch (error) {
         if (error instanceof HttpError)

@@ -48,10 +48,10 @@ func newTVGuideRoutes(env nodeenv.Options) []api.Route {
 	for _, path := range []string{"tv", "tv/channel/:channel/*"} {
 		routes = append(routes, api.Route{
 			Group: "tv-guide", Method: http.MethodGet, Path: path, Tables: tvGuideTables,
-			NotReady: "native guide review pending", Withheld: withheld, Inspect: g.prepare, Handle: tvGuideReply,
+			NotReady: "native guide review pending", Withheld: withheld, Inspect: g.prepareGuide, Handle: tvGuideReply,
 		})
 	}
-	return routes
+	return append(routes, g.programmeRoutes(withheld)...)
 }
 
 type tvGuideReplyKey struct{}
@@ -60,8 +60,12 @@ func tvGuideReply(r *api.Request) (api.Response, error) {
 	return r.Context().Value(tvGuideReplyKey{}).(api.Response), nil
 }
 
-func (g tvGuideRoutes) prepare(r *api.Request) (bool, error) {
-	snapshot, err := g.snapshot(r)
+func (g tvGuideRoutes) prepareGuide(r *api.Request) (bool, error) {
+	return g.prepare(r, nil)
+}
+
+func (g tvGuideRoutes) prepare(r *api.Request, search *tvProgrammeRequest) (bool, error) {
+	snapshot, err := g.snapshot(r, search)
 	if errors.Is(err, api.ErrUnproven) {
 		return true, nil
 	}
@@ -75,7 +79,9 @@ func (g tvGuideRoutes) prepare(r *api.Request) (bool, error) {
 		if e != nil {
 			return e
 		}
-		if id := r.Param("channel"); id != "" {
+		if search != nil {
+			response, e = model.programmeSearch(*search)
+		} else if id := r.Param("channel"); id != "" {
 			response, e = model.detail(id)
 		} else {
 			response, e = model.list(r.SearchEntries())
@@ -86,7 +92,7 @@ func (g tvGuideRoutes) prepare(r *api.Request) (bool, error) {
 		return true, nil
 	}
 	var refusal *api.Error
-	if errors.As(err, &refusal) && refusal.Status == http.StatusConflict && refusal.Message == api.MessageProfileSwitched {
+	if search == nil && errors.As(err, &refusal) && refusal.Status == http.StatusConflict && refusal.Message == api.MessageProfileSwitched {
 		return false, api.Fail(http.StatusConflict, "The active profile changed. Reload the channel.")
 	}
 	if err != nil {
@@ -110,6 +116,9 @@ func (g tvGuideRoutes) readModel(s *api.Scope, snapshot tvGuideSnapshot) (tvGuid
 	if snapshot.Demo != (s.DemoFlag() != 0) {
 		return model, api.ErrUnproven
 	}
+	if limit := s.Profile.AgeLimit; limit != nil && math.IsNaN(api.Number(limit)) {
+		return model, api.ErrUnproven
+	}
 	if snapshot.Configured {
 		generation, err := firstRow(s, "SELECT value FROM settings WHERE key='tv_native_refresh_generation'")
 		if err != nil {
@@ -125,6 +134,10 @@ func (g tvGuideRoutes) readModel(s *api.Scope, snapshot tvGuideSnapshot) (tvGuid
 		return model, err
 	}
 	model.updatedAt = update["value"].JS()
+	model.nowText, err = jsdate.ISOString(model.now)
+	if err != nil || snapshot.ProgrammeSource != nil {
+		return model, err
+	}
 	admin, err := firstRow(s, `SELECT 1 FROM accounts a JOIN profiles p ON p.account_id=a.id
 		WHERE p.id=? AND a.disabled=0 AND p.disabled=0 AND p.is_manager=1 AND a.is_admin=1`, s.Profile.ID)
 	if err != nil {
@@ -133,8 +146,7 @@ func (g tvGuideRoutes) readModel(s *api.Scope, snapshot tvGuideSnapshot) (tvGuid
 	if (s.Profile.AccountID != api.DemoHousehold && admin != nil) != snapshot.Administrator {
 		return model, api.ErrUnproven
 	}
-	model.nowText, err = jsdate.ISOString(model.now)
-	return model, err
+	return model, nil
 }
 
 type tvGuideList struct {
@@ -152,13 +164,18 @@ func (m tvGuideModel) visible(row media.Row) (any, bool, error) {
 		!row["sample"].Truthy() && !m.Configured {
 		return nil, false, nil
 	}
-	key := m.queries.playlistKey
-	if binding := m.binding(api.JSString(row["id"].JS())); binding != "" {
-		key = digestText(key + binding)
-	}
+	key := m.classificationKey(api.JSString(row["id"].JS()))
 	age, err := tvClassificationAge(row, key)
 	visible := m.scope.Profile.AgeLimit == nil || age != nil && !(api.Number(age) > api.Number(m.scope.Profile.AgeLimit))
 	return age, visible, err
+}
+
+func (m tvGuideModel) classificationKey(id string) string {
+	key := m.queries.playlistKey
+	if binding := m.binding(id); binding != "" {
+		key = digestText(key + binding)
+	}
+	return key
 }
 
 func (s tvGuideSnapshot) binding(id string) string {
@@ -207,7 +224,7 @@ func (m tvGuideModel) list(filters map[string]string) (tvGuideList, error) {
 	case m.Demo:
 		list.Source = "demo"
 	}
-	rows, err := scanRows(m.scope, "SELECT * FROM tv_channels WHERE present=1 ORDER BY number,name")
+	rows, err := scanRows(m.scope, "SELECT * FROM tv_channels WHERE present=1 ORDER BY number,name,rowid")
 	if err != nil {
 		return list, err
 	}
@@ -310,10 +327,11 @@ func (m tvGuideModel) channel(row media.Row, age any, at float64, listing bool) 
 		dto.ClassificationRevision = jsjson.Some(revision)
 	}
 	var err error
-	dto.GuideStatus, err = m.queries.tvGuideStatus(m.scope, row, m.binding(id))
+	guide, err := m.queries.tvGuideState(m.scope, row, m.binding(id))
 	if err != nil {
 		return dto, err
 	}
+	dto.GuideStatus = guide.status
 	dto.Favorite, err = m.favorite(id)
 	if err != nil {
 		return dto, err

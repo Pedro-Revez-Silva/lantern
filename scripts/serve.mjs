@@ -22,6 +22,7 @@ const countedRateFamilies = new Set([
   'playback-capabilities',
   'playback-ownership',
   'recording-viewer',
+  'programme-search',
 ])
 const mime = {
   '.js': 'text/javascript',

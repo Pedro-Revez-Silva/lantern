@@ -10,10 +10,16 @@ import { refreshTv, tvChannel } from '../src/server/tv.ts'
 import { startTvGuideBridge } from '../src/server/tv-guide-bridge.ts'
 import { tvFixture } from './helpers/tv.ts'
 
-async function fromBridge(socketPath: string, device: string, profile: string, channel: string) {
+async function fromBridge(
+  socketPath: string,
+  device: string,
+  profile: string,
+  channel: string,
+  path = '/v1',
+) {
   const query = new URLSearchParams({ device, profile, channel })
   return new Promise<{ status: number; body: any }>((resolve, reject) => {
-    const req = request({ socketPath, path: '/v1?' + query.toString() }, (res) => {
+    const req = request({ socketPath, path: path + '?' + query.toString() }, (res) => {
       res.setEncoding('utf8')
       let parts = ''
       res.on('data', (part) => (parts += part))
@@ -59,6 +65,11 @@ test('guide bridge publishes the same catalog generation without provider addres
   })
   assert.ok(!JSON.stringify(first.body).includes(f.origin))
   assert.ok(!JSON.stringify(first.body).includes('public-provider-fixture'))
+  const search = await fromBridge(socket, f.device, f.owner.id, f.channel.id, '/v1/programmes')
+  assert.equal(search.status, 200)
+  assert.deepEqual(search.body.programmeSource, { loaded: true, problem: false })
+  assert.match(search.body.channels[channel.id].configuration, /^[a-f0-9]{64}$/)
+  assert.ok(!Object.hasOwn(search.body.channels[channel.id], 'revision'))
 
   f.state.badPlaylist = true
   await refreshTv(f.store, true)

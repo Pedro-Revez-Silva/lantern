@@ -165,16 +165,25 @@ func tvClassificationAge(channel media.Row, key string) (any, error) {
 }
 
 func (e recordingEnv) guideMatched(q recordingQueries, channel media.Row) (bool, error) {
-	status, err := e.tvGuideStatus(q, channel, "")
-	return status == "matched", err
+	state, err := e.tvGuideState(q, channel, "")
+	return state.status == "matched", err
 }
 
-func (e recordingEnv) tvGuideStatus(q recordingQueries, channel media.Row, binding string) (string, error) {
+type tvGuideState struct {
+	status string
+	mode   any
+	id     any
+}
+
+func (e recordingEnv) tvGuideState(q recordingQueries, channel media.Row, binding string) (tvGuideState, error) {
+	state := tvGuideState{mode: "auto"}
 	if channel["sample"].Truthy() {
-		return "demo", nil
+		state.status = "demo"
+		return state, nil
 	}
 	if e.tv.Guide == "" {
-		return "disabled", nil
+		state.status = "disabled"
+		return state, nil
 	}
 	mappingKey := e.guideKey
 	if binding != "" {
@@ -182,40 +191,42 @@ func (e recordingEnv) tvGuideStatus(q recordingQueries, channel media.Row, bindi
 	}
 	mapping, err := firstRow(q, "SELECT * FROM tv_channel_mapping WHERE channel_id=? AND source_key=?", channel["id"].JS(), mappingKey)
 	if err != nil {
-		return "", err
+		return state, err
 	}
-	mode := any("auto")
 	if mapping != nil && !mapping["mode"].IsNull() {
-		mode = mapping["mode"].JS()
+		state.mode = mapping["mode"].JS()
 	}
-	var guideID any
-	switch {
-	case mode == any("none"):
-		return "disabled", nil
-	case mode == any("manual"):
-		guideID = mapping["guide_id"].JS()
+	switch state.mode {
+	case "none":
+		state.status = "disabled"
+		return state, nil
+	case "manual":
+		state.id = mapping["guide_id"].JS()
 	default:
 		if mapping != nil || binding == "" {
-			guideID = channel["guide_id"].JS()
+			state.id = channel["guide_id"].JS()
 		}
 	}
 	source, err := firstRow(q, "SELECT value FROM settings WHERE key='tv_guide_source'")
 	if err != nil {
-		return "", err
+		return state, err
 	}
 	if source == nil || !jsEqual(source["value"], e.guideKey) {
-		return "unavailable", nil
+		state.status = "unavailable"
+		return state, nil
 	}
-	if truthy(guideID) {
-		guide, err := firstRow(q, "SELECT * FROM tv_guide_channels WHERE id=?", guideID)
+	if truthy(state.id) {
+		guide, err := firstRow(q, "SELECT * FROM tv_guide_channels WHERE id=?", state.id)
 		if err != nil {
-			return "", err
+			return state, err
 		}
 		if guide != nil {
-			return "matched", nil
+			state.status = "matched"
+			return state, nil
 		}
 	}
-	return "unmapped", nil
+	state.status = "unmapped"
+	return state, nil
 }
 
 func builtinAge(system, value string) any {

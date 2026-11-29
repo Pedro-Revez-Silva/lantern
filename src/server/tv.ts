@@ -631,7 +631,7 @@ export async function tvGuide(
   if (!Number.isFinite(at) || Math.abs(at - Date.now()) > 7 * 86400000)
     fail(400, 'Choose a guide time within seven days.')
   const rows = store
-    .all('SELECT * FROM tv_channels WHERE present=1 ORDER BY number,name')
+    .all('SELECT * FROM tv_channels WHERE present=1 ORDER BY number,name,rowid')
     .filter((r) =>
       r.sample
         ? !store.options.iptvPlaylist && store.options.demo
@@ -687,13 +687,25 @@ export async function tvGuideFacts(
   device: string,
   profileId: string,
   channel: string | null,
+  programmes = false,
 ) {
-  const requested = active(store, device)
-  if (requested.id !== profileId) fail(409, 'The active profile changed. Reload the channel.')
-  ensureDemo(store)
+  const current = () => {
+    const profile = active(store, device)
+    if (profile.id !== profileId)
+      fail(
+        409,
+        programmes
+          ? 'The active profile changed.'
+          : 'The active profile changed. Reload the channel.',
+      )
+    return profile
+  }
+  current()
+  if (!programmes) ensureDemo(store)
   await refreshTv(store)
-  const profile = currentViewer(store, requested, device)
+  const profile = current()
   const administrator =
+    !programmes &&
     profile.accountId !== 'demo-household' &&
     !!store.one(
       'SELECT 1 FROM accounts a JOIN profiles p ON p.account_id=a.id WHERE p.id=? AND a.disabled=0 AND p.disabled=0 AND p.is_manager=1 AND a.is_admin=1',
@@ -702,6 +714,7 @@ export async function tvGuideFacts(
   const state = runtime(store)
   const loaded = state.loadedKey === sourceSignature(store)
   const origins = allowedOrigins(store)
+  const search = programmes ? programmeSearchRuntime(store) : null
   const savedSalt =
     administrator &&
     store.one("SELECT value FROM settings WHERE key='tv_programme_source_salt'")?.value
@@ -719,6 +732,7 @@ export async function tvGuideFacts(
               ? 'transport'
               : 'hls',
           ...(reviewed ? { revision: channelClassificationRevision(store, id) } : {}),
+          ...(search?.channel(id) ? { configuration: recordingConfigurationKey(store, id) } : {}),
         },
       ]),
   )
@@ -749,6 +763,7 @@ export async function tvGuideFacts(
     bindings,
     channels,
     withoutStream,
+    programmeSource: search ? { loaded: search.loaded, problem: !!search.problem } : null,
   }
 }
 export async function tvChannel(store: Store, profile: Profile, id: string, device?: string) {

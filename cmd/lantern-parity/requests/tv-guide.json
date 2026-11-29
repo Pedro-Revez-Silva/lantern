@@ -148,6 +148,70 @@
       "name": "guide requires a profile",
       "path": "/api/tv",
       "status": 401
+    },
+    {
+      "name": "programme search with restricted results removed",
+      "path": "/api/tv/programmes?q=family",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{child}}"
+      },
+      "fields": [
+        {
+          "path": "serverTime",
+          "match": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$"
+        },
+        {
+          "path": "horizonEnd",
+          "match": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$"
+        },
+        {
+          "path": "nextCursor",
+          "match": "^[A-Za-z0-9_-]+$"
+        }
+      ]
+    },
+    {
+      "name": "exact airing review",
+      "path": "/api/tv/programmes/{{family}}/{{programme}}",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "fields": [
+        {
+          "path": "serverTime",
+          "match": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$"
+        },
+        {
+          "path": "review",
+          "match": "^[0-9a-f]{32}\\.[0-9a-f]{64}$"
+        }
+      ]
+    },
+    {
+      "name": "duplicate programme query",
+      "path": "/api/tv/programmes?q=family&q=other",
+      "status": 400,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      }
+    },
+    {
+      "name": "channel with unavailable airing",
+      "path": "/api/tv/programmes/{{family}}/{{missingProgramme}}",
+      "status": 404,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      }
+    },
+    {
+      "name": "programme cursor malformed",
+      "path": "/api/tv/programmes?q=family&cursor=x",
+      "status": 400,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      }
     }
   ],
   "rows": [

@@ -29,12 +29,19 @@ type tvGuideSnapshot struct {
 	Bindings         map[string]string      `json:"bindings"`
 	Channels         map[string]tvGuideFeed `json:"channels"`
 	WithoutStream    map[string]string      `json:"withoutStream"`
+	ProgrammeSource  *tvProgrammeSource     `json:"programmeSource"`
 }
 
 type tvGuideFeed struct {
-	Available bool   `json:"available"`
-	Format    string `json:"format"`
-	Revision  string `json:"revision"`
+	Available     bool   `json:"available"`
+	Format        string `json:"format"`
+	Revision      string `json:"revision"`
+	Configuration string `json:"configuration"`
+}
+
+type tvProgrammeSource struct {
+	Loaded  bool `json:"loaded"`
+	Problem bool `json:"problem"`
 }
 
 func ownedTVGuidePath(path string, mode os.FileMode) bool {
@@ -63,13 +70,20 @@ func tvGuideClient(path string) *http.Client {
 	}
 }
 
-func (g tvGuideRoutes) snapshot(r *api.Request) (tvGuideSnapshot, error) {
+func (g tvGuideRoutes) snapshot(r *api.Request, search *tvProgrammeRequest) (tvGuideSnapshot, error) {
 	snapshot := tvGuideSnapshot{}
 	params := url.Values{"device": {r.Device}, "profile": {r.Profile.ID}}
 	if id := r.Param("channel"); id != "" {
 		params.Set("channel", id)
 	}
-	request, err := http.NewRequestWithContext(r.Context(), http.MethodGet, "http://lantern/v1?"+params.Encode(), nil)
+	path := "/v1"
+	if search != nil {
+		path = "/v1/programmes"
+		if search.channel != "" {
+			params.Set("channel", search.channel)
+		}
+	}
+	request, err := http.NewRequestWithContext(r.Context(), http.MethodGet, "http://lantern"+path+"?"+params.Encode(), nil)
 	if err != nil {
 		return snapshot, api.ErrUnproven
 	}
@@ -84,7 +98,7 @@ func (g tvGuideRoutes) snapshot(r *api.Request) (tvGuideSnapshot, error) {
 	case http.StatusOK:
 		if err := decoder.Decode(&snapshot); err != nil || snapshot.Version != 1 ||
 			snapshot.PlaylistKey != g.queries.playlistKey || snapshot.GuideKey != g.queries.guideKey ||
-			snapshot.Configured != (g.queries.tv.Playlist != "") {
+			snapshot.Configured != (g.queries.tv.Playlist != "") || (snapshot.ProgrammeSource != nil) != (search != nil) {
 			return snapshot, api.ErrUnproven
 		}
 		return snapshot, nil
