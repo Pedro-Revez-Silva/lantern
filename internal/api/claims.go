@@ -196,6 +196,10 @@ func (k *Kernel) acquireClaim(ctx context.Context, kind string, resources []Clai
 	return c, nil
 }
 
+func (c *Claim) Owns(id string) bool {
+	return c.id == id
+}
+
 func (c *Claim) Lost() bool {
 	return c.ctx.Err() != nil
 }

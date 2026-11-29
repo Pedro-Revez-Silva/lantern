@@ -476,6 +476,10 @@ func (r *Resolver) segmentPlayables(titleID string) ([]Row, []Playable, error) {
 	return kept, playables, nil
 }
 
+func PartsLibraryDigest(library Library) string {
+	return libraryDigest("episode-parts-library-v1", library)
+}
+
 func (r *Resolver) memberValid(set, member Row) (bool, error) {
 	file, err := r.fileByID(member["file_id"].JS())
 	if err != nil {
@@ -489,7 +493,7 @@ func (r *Resolver) memberValid(set, member Row) (bool, error) {
 		return false, nil
 	}
 	library := r.libraryFor(member.text("library_id"), member.text("path"))
-	if library == nil || libraryDigest("episode-parts-library-v1", *library) != member.text("library_digest") {
+	if library == nil || PartsLibraryDigest(*library) != member.text("library_digest") {
 		return false, nil
 	}
 	reason, err := r.attested(member.text("path"), member)

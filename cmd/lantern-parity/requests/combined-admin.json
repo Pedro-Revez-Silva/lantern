@@ -17,7 +17,7 @@
     {
       "table": "combined_episode_sets",
       "orderBy": [
-        "id"
+        "file_id"
       ]
     },
     {

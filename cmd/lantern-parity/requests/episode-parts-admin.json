@@ -1,0 +1,260 @@
+{
+  "headers": [
+    {
+      "name": "Content-Type"
+    },
+    {
+      "name": "Cache-Control"
+    }
+  ],
+  "rows": [
+    {
+      "table": "episode_part_reviews",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "episode_part_sets",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "episode_part_members",
+      "orderBy": [
+        "set_id",
+        "ordinal"
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "name": "member is refused joined administration",
+      "method": "GET",
+      "path": "/api/manage/episode-parts?title=joined&episode=part-episode",
+      "headers": {
+        "Cookie": "lantern_device={{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 403
+    },
+    {
+      "name": "list part candidates in catalogue order",
+      "method": "GET",
+      "path": "/api/manage/episode-parts?title=joined&episode=part-episode",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200
+    },
+    {
+      "name": "inspect files in reverse catalogue order",
+      "method": "POST",
+      "path": "/api/manage/episode-parts/inspect",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "json": {
+        "titleId": "joined",
+        "episodeId": "part-episode",
+        "fileIds": [
+          "part-two",
+          "part-one"
+        ]
+      }
+    },
+    {
+      "name": "reject a missing file selection",
+      "method": "POST",
+      "path": "/api/manage/episode-parts/inspect",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 400,
+      "json": {
+        "titleId": "joined",
+        "episodeId": "part-episode",
+        "fileIds": [
+          "part-two",
+          "part-two"
+        ]
+      }
+    },
+    {
+      "name": "stage joined episode and track mapping for cancellation",
+      "method": "POST",
+      "path": "/api/manage/episode-parts/reviews",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "json": {
+        "titleId": "joined",
+        "episodeId": "part-episode",
+        "fileIds": [
+          "part-two",
+          "part-one"
+        ],
+        "audio": [
+          {
+            "members": [
+              1,
+              null
+            ]
+          }
+        ],
+        "captions": [
+          {
+            "members": [
+              null,
+              {
+                "kind": "sidecar",
+                "id": "part-en"
+              }
+            ]
+          }
+        ]
+      },
+      "changesState": true
+    },
+    {
+      "name": "cancel the pending joined review",
+      "method": "POST",
+      "path": "/api/manage/episode-parts/reviews/{{review}}/cancel",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "json": {},
+      "changesState": true
+    },
+    {
+      "name": "read the cancelled joined review",
+      "method": "GET",
+      "path": "/api/manage/episode-parts/reviews/{{review}}",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200
+    },
+    {
+      "name": "reject confirmation of a cancelled review",
+      "method": "POST",
+      "path": "/api/manage/episode-parts/reviews/{{review}}/confirm",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 409,
+      "json": {
+        "digest": "{{review-digest}}",
+        "acknowledged": true
+      }
+    },
+    {
+      "name": "stage joined episode and track mapping for confirmation",
+      "method": "POST",
+      "path": "/api/manage/episode-parts/reviews",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "json": {
+        "titleId": "joined",
+        "episodeId": "part-episode",
+        "fileIds": [
+          "part-two",
+          "part-one"
+        ],
+        "audio": [
+          {
+            "members": [
+              1,
+              null
+            ]
+          }
+        ],
+        "captions": [
+          {
+            "members": [
+              null,
+              {
+                "kind": "sidecar",
+                "id": "part-en"
+              }
+            ]
+          }
+        ]
+      },
+      "changesState": true
+    },
+    {
+      "name": "read the pending joined review",
+      "method": "GET",
+      "path": "/api/manage/episode-parts/reviews/{{review}}",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200
+    },
+    {
+      "name": "register the joined episode without changing the files",
+      "method": "POST",
+      "path": "/api/manage/episode-parts/reviews/{{review}}/confirm",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "json": {
+        "digest": "{{review-digest}}",
+        "acknowledged": true
+      },
+      "changesState": true
+    },
+    {
+      "name": "replay the joined episode receipt",
+      "method": "POST",
+      "path": "/api/manage/episode-parts/reviews/{{review}}/confirm",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "json": {
+        "digest": "{{review-digest}}",
+        "acknowledged": true
+      }
+    },
+    {
+      "name": "read the confirmed joined review",
+      "method": "GET",
+      "path": "/api/manage/episode-parts/reviews/{{review}}",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200
+    },
+    {
+      "name": "list registration and refuse reuse of registered members",
+      "method": "GET",
+      "path": "/api/manage/episode-parts?title=joined&episode=part-episode",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200
+    }
+  ]
+}

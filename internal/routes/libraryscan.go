@@ -93,7 +93,8 @@ func (scanner *libraryScanner) routes(env nodeenv.Options, vod *vodRoutes) []api
 	}, fileBindingRoutes{media: env.Media}.route(withheld)}
 	definitions = append(definitions, consolidationRoutes(withheld)...)
 	definitions = append(definitions, combined.browseRoutes(withheld)...)
-	return append(definitions, combined.reviewRoutes(withheld)...)
+	definitions = append(definitions, combined.reviewRoutes(withheld)...)
+	return append(definitions, (partsAdmin{combined}).routes()...)
 }
 
 func (s *libraryScanner) start(kernel *api.Kernel) string {
