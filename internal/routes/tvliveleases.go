@@ -132,7 +132,7 @@ func (m *liveRegistry) claim(r *api.Request, source liveSource, limit int, impli
 	return session, nil
 }
 
-func (m *liveRegistry) find(r *api.Request, id, channel string, heartbeat bool) (*liveSession, error) {
+func (m *liveRegistry) find(r *api.Request, id, channel string) (*liveSession, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	session := m.sessions[id]
@@ -144,9 +144,6 @@ func (m *liveRegistry) find(r *api.Request, id, channel string, heartbeat bool) 
 			return session, api.Fail(403, liveWrongSource)
 		}
 		return session, api.Fail(403, liveWrongViewer)
-	}
-	if heartbeat {
-		session.last = r.Now()
 	}
 	return session, nil
 }

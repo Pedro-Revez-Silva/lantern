@@ -98,6 +98,7 @@ func newTVPlaybackRoutes(env nodeenv.Options, owner *livetv.OwnerLock) []api.Rou
 		api.Route{Group: TVPlaybackGroup, Method: "*", Path: "tv/timeshift/:session/*", Where: nativeLiveLeasePath, Always: true, Handle: live.timeshift},
 		api.Route{Group: TVPlaybackGroup, Method: "*", Path: "tv/stream/:channel/*", MatchPath: nativeLiveStream, Always: true, Handle: live.stream},
 		api.Route{Group: TVPlaybackGroup, Method: "*", Path: "tv/catchup/:kind/:session/*", Where: nativeLiveLeasePath, Always: true, Handle: expiredNativeCatchup},
+		api.Route{Group: TVPlaybackGroup, Method: "*", Path: "tv/stream/*", MatchPath: nativeLiveStream, Always: true, Handle: unknownLiveEndpoint},
 	)
 }
 
@@ -139,6 +140,10 @@ func nativeLiveCapability(path string, request *http.Request) bool {
 var liveOK = struct {
 	OK bool `json:"ok"`
 }{true}
+
+func unknownLiveEndpoint(_ *api.Request) (api.Response, error) {
+	return api.Response{}, api.Fail(404, "Unknown endpoint.")
+}
 
 func expiredNativeCatchup(r *api.Request) (api.Response, error) {
 	if r.Param("kind") == "session" && r.HTTP.Method == http.MethodDelete {
@@ -355,7 +360,7 @@ func (l *liveRoutes) touch(r *api.Request) (api.Response, error) {
 }
 
 func (l *liveRoutes) remove(r *api.Request, stop bool) (api.Response, error) {
-	session, err := l.viewers.find(r, r.Param("session"), "", false)
+	session, err := l.viewers.find(r, r.Param("session"), "")
 	if err != nil && session != nil {
 		return api.Response{}, err
 	}
@@ -366,7 +371,7 @@ func (l *liveRoutes) remove(r *api.Request, stop bool) (api.Response, error) {
 }
 
 func (l *liveRoutes) own(r *api.Request, id string, explicit bool) (*liveSession, error) {
-	session, err := l.viewers.find(r, id, "", !explicit)
+	session, err := l.viewers.find(r, id, "")
 	if err != nil {
 		return nil, err
 	}

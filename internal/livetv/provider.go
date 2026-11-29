@@ -347,7 +347,7 @@ func (c *Catalog) parse(text string, base *url.URL) (map[string]string, error) {
 	for _, raw := range splitLines(text) {
 		line := jsstring.Trim(raw)
 		if strings.HasPrefix(line, "#EXTINF:") {
-			var name, guide string
+			var name, alternate, guide string
 			header := line
 			if comma := metadataComma(line); comma >= 0 {
 				header, name = line[:comma], jsstring.Trim(line[comma+1:])
@@ -356,12 +356,13 @@ func (c *Catalog) parse(text string, base *url.URL) (map[string]string, error) {
 				value := field[2] + field[3]
 				switch field[1] {
 				case "tvg-name":
-					if name == "" {
-						name = value
-					}
+					alternate = value
 				case "tvg-id":
 					guide = value
 				}
+			}
+			if name == "" {
+				name = alternate
 			}
 			if name == "" {
 				name = "Channel " + strconv.Itoa(count+1)

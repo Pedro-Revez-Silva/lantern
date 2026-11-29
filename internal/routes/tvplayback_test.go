@@ -182,6 +182,8 @@ func TestTVPlaybackKeepsNativeIDsWithGroupDisabled(t *testing.T) {
 		{http.MethodGet, "/api/tv/timeshift/" + id, 410},
 		{http.MethodGet, "/api/tv/stream/fixture?session=" + id, 410},
 		{http.MethodOptions, "/api/tv/stream/fixture?session=" + id, 204},
+		{http.MethodGet, "/api/tv/stream/?session=" + id, 404},
+		{http.MethodGet, "/api/tv/stream/fixture?session=" + strings.Repeat("f", 32) + "&session=" + id, 410},
 		{http.MethodGet, "/api/tv/stream/fixture?session=" + strings.Repeat("f", 32), 418},
 		{http.MethodPost, "/api/tv/playback/fixture", 418},
 	} {
