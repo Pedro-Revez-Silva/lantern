@@ -176,7 +176,7 @@ func (v *viewerRegistry) create(r *api.Request, p api.Profile, device, recording
 	if legacy {
 		resource = api.ArchiveScope()
 	}
-	claim, err := r.Kernel().AcquireIOClaim(context.Background(), "playback", []api.ClaimResource{resource})
+	claim, err := r.Kernel().AcquireIOClaim(r.Context(), "playback", []api.ClaimResource{resource})
 	if err != nil {
 		return nil, err
 	}
