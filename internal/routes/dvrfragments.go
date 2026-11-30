@@ -195,11 +195,11 @@ func captureTime(row media.Row, column string) (float64, error) {
 	return at, nil
 }
 
-func fragmentDuplicate(q recordingQueries, track, run, key string, at *float64, asset any) (bool, error) {
+func fragmentDuplicate(q recordingQueries, track, run, key string, at *float64, asset any, native bool) (bool, error) {
 	var found bool
 	err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM dvr_fragments WHERE track_id=? AND
-		((run_id=? AND source_key=?) OR starts_at=? OR (starts_at IS NULL AND ? IS NULL AND source_key=? AND asset=?)))`,
-		track, run, key, at, at, key, asset).Scan(&found)
+		((run_id=? AND source_key=?) OR starts_at=? OR (source_key=? AND asset=? AND (? OR (starts_at IS NULL AND ? IS NULL)))))`,
+		track, run, key, at, key, asset, native, at).Scan(&found)
 	return found, err
 }
 
@@ -243,7 +243,7 @@ func (r *captureRun) capturePart(ctx context.Context, source captureProvider, ba
 	var duplicate bool
 	err = r.kernel.BackgroundRead(ctx, func(b *api.Background) error {
 		var err error
-		duplicate, err = fragmentDuplicate(b, track, r.run, key, part.At, nil)
+		duplicate, err = fragmentDuplicate(b, track, r.run, key, part.At, nil, false)
 		if err != nil || duplicate {
 			return err
 		}
@@ -274,10 +274,11 @@ func (r *captureRun) capturePart(ctx context.Context, source captureProvider, ba
 	if err != nil {
 		return false, err
 	}
-	if part.At == nil {
+	native := source.transport != nil
+	if part.At == nil || native {
 		err = r.kernel.BackgroundRead(ctx, func(b *api.Background) error {
 			var err error
-			duplicate, err = fragmentDuplicate(b, track, r.run, key, nil, media.ArchiveHash(bytes))
+			duplicate, err = fragmentDuplicate(b, track, r.run, key, part.At, media.ArchiveHash(bytes), native)
 			return err
 		})
 		if err != nil || duplicate {
@@ -323,7 +324,7 @@ func (r *captureRun) capturePart(ctx context.Context, source captureProvider, ba
 				return err
 			}
 		}
-		duplicate, err = fragmentDuplicate(b, track, r.run, key, part.At, asset)
+		duplicate, err = fragmentDuplicate(b, track, r.run, key, part.At, asset, native)
 		if err != nil || duplicate {
 			return err
 		}

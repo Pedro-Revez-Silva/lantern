@@ -34,10 +34,15 @@ type captureFixture struct {
 
 func newCaptureFixture(t *testing.T, streams http.HandlerFunc) *captureFixture {
 	t.Helper()
+	return newCaptureFixtureWithSource(t, "/master.m3u8", "", streams)
+}
+
+func newCaptureFixtureWithSource(t *testing.T, source, mode string, streams http.HandlerFunc) *captureFixture {
+	t.Helper()
 	var address string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/channels" {
-			io.WriteString(w, "#EXTM3U\n#EXTINF:-1 tvg-id=\"playlist-family\",Family fixture\n"+address+"/master.m3u8\n#EXTINF:-1 tvg-id=\"other\",Another channel\n"+address+"/other.m3u8\n")
+			io.WriteString(w, "#EXTM3U\n#EXTINF:-1 tvg-id=\"playlist-family\",Family fixture\n"+address+source+"\n#EXTINF:-1 tvg-id=\"other\",Another channel\n"+address+"/other.m3u8\n")
 			return
 		}
 		streams(w, r)
@@ -46,7 +51,7 @@ func newCaptureFixture(t *testing.T, streams http.HandlerFunc) *captureFixture {
 	t.Cleanup(upstream.Close)
 	root := t.TempDir()
 	env := nodeenv.Options{
-		TV:    nodeenv.TV{Playlist: address + "/channels", PlaylistDefined: true, Tuners: "1", TunerOwner: "lanternd"},
+		TV:    nodeenv.TV{Playlist: address + "/channels", PlaylistDefined: true, Tuners: "1", TunerOwner: "lanternd", VideoMode: mode},
 		Media: media.Options{RecordingsRoot: filepath.Join(root, "archive"), PlaybackCacheRoot: filepath.Join(root, "vod"), LiveCacheRoot: filepath.Join(root, "live")},
 	}
 	f := &captureFixture{channel: liveChannel("playlist-family", "Family fixture"), other: liveChannel("other", "Another channel")}
@@ -69,7 +74,7 @@ func newCaptureFixture(t *testing.T, streams http.HandlerFunc) *captureFixture {
 	storetest.Exec(t, f.raw, "UPDATE profiles SET can_record=1 WHERE id='owner'")
 	storetest.Exec(t, f.raw, "INSERT INTO tv_channels (id,guide_id,name,number,age_rating,source_key) VALUES (?,'playlist-family','Family fixture',1,6,?)", f.channel, catalog.keys.playlistKey)
 	storetest.Exec(t, f.raw, "INSERT INTO tv_channels (id,guide_id,name,number,age_rating,source_key) VALUES (?,'other','Another channel',2,6,?)", f.other, catalog.keys.playlistKey)
-	pairs := [][2]string{{f.channel, address + "/master.m3u8"}, {f.other, address + "/other.m3u8"}}
+	pairs := [][2]string{{f.channel, address + source}, {f.other, address + "/other.m3u8"}}
 	slices.SortFunc(pairs, func(a, b [2]string) int { return strings.Compare(a[0], b[0]) })
 	encoded, _ := jsjson.Marshal(pairs)
 	revision := digestText(string(encoded))

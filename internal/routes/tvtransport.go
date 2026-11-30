@@ -491,9 +491,8 @@ func (l *liveRoutes) currentTransport(slot *liveSlot) *liveTransport {
 	return slot.transport
 }
 
-func (l *liveRoutes) beginDiscovery(r *api.Request, session *liveSession) (func(), error) {
+func (l *liveRoutes) beginDiscovery(ctx, holder context.Context, slot *liveSlot) (func(), error) {
 	m := l.viewers
-	slot := session.slot
 	for {
 		m.mu.Lock()
 		if slot.transport != nil {
@@ -514,10 +513,10 @@ func (l *liveRoutes) beginDiscovery(r *api.Request, session *liveSession) (func(
 		m.mu.Unlock()
 		select {
 		case <-pending:
-		case <-session.ctx.Done():
+		case <-holder.Done():
 			return nil, api.Fail(410, liveExpired)
-		case <-r.Context().Done():
-			return nil, r.Context().Err()
+		case <-ctx.Done():
+			return nil, ctx.Err()
 		}
 	}
 }

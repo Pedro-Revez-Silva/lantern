@@ -56,8 +56,8 @@ func (d *DVRCapture) schedule(r *api.Request) (api.Response, error) {
 	}
 	channel, id := r.Param("recording"), newID()
 	item := d.live.catalog.playbackChannel(r.Context(), channel, revision)
-	if !captureHLSAddress(item) {
-		return api.Response{}, api.Fail(409, dvrHLSOnly)
+	if item.URL == nil {
+		return api.Response{}, api.Fail(409, "Refresh the IPTV source before scheduling this channel.")
 	}
 	binding := d.live.recordingBinding(item, d.live.providerSource(item, revision))
 	d.worker.serial.Lock()

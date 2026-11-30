@@ -223,6 +223,16 @@ type mediaPlaylist struct {
 	previousEnd int64
 }
 
+var compactProgrammeZone = regexp.MustCompile(`[+-][0-9]{4}$`)
+
+func programmeTime(value string) (float64, bool) {
+	if zone := compactProgrammeZone.FindStringIndex(value); zone != nil {
+		separator := zone[0] + 3
+		value = value[:separator] + ":" + value[separator:]
+	}
+	return jsdate.Parse(value)
+}
+
 func Parts(text string) ([]Part, bool, error) {
 	lines, valid := playlistLines(text)
 	if !valid {
@@ -254,7 +264,7 @@ func (p *mediaPlaylist) line(line string) error {
 		}
 		p.durationSet = true
 	case "#EXT-X-PROGRAM-DATE-TIME":
-		at, ok := jsdate.Parse(value)
+		at, ok := programmeTime(value)
 		if !ok {
 			return api.Fail(502, "Invalid HLS programme time.")
 		}

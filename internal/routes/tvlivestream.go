@@ -110,7 +110,7 @@ func (l *liveRoutes) stream(r *api.Request) (api.Response, error) {
 	discover := resource.Root && parsed != nil && !strings.HasSuffix(strings.ToLower(parsed.Path), ".m3u8")
 	finishDiscovery := func() {}
 	if discover {
-		finishDiscovery, err = l.beginDiscovery(r, session)
+		finishDiscovery, err = l.beginDiscovery(r.Context(), session.ctx, session.slot)
 		if err != nil {
 			return api.Response{}, err
 		}

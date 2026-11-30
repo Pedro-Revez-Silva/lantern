@@ -192,9 +192,7 @@ func (r *captureRun) resolveSource(ctx context.Context) error {
 	if l.recordingBinding(item, r.source) != r.binding {
 		return api.Fail(409, captureSourceChanged)
 	}
-	if livetv.RawTS.MatchString(r.source.address) {
-		return api.Fail(503, "Native MPEG-TS recording is unavailable in the Go tuner owner.")
-	}
+
 	return nil
 }
 
@@ -252,6 +250,9 @@ func (r *captureRun) admit(ctx context.Context) (*liveSlot, func(), error) {
 	if err := r.guideAdmission(ctx); err != nil {
 		return nil, nil, err
 	}
+	if err := r.live.viewers.retryTransport(ctx, r.source, false); err != nil {
+		return nil, nil, err
+	}
 	slot, release, err := r.live.viewers.claimCapture(ctx, r.source, r.check)
 	if err != nil {
 		return nil, nil, err
@@ -274,7 +275,7 @@ func (r *captureRun) capture(ctx context.Context) error {
 	}
 	defer release()
 	source := captureProvider{run: r, slot: slot}
-	root, text, err := source.read(ctx, r.source.address, nil, true)
+	root, text, err := source.open(ctx)
 	if err != nil {
 		return err
 	}
@@ -323,25 +324,130 @@ func captureDelay(ctx context.Context, delay time.Duration) error {
 }
 
 type captureProvider struct {
-	run  *captureRun
-	slot *liveSlot
+	run       *captureRun
+	slot      *liveSlot
+	transport *liveTransport
 }
 
-func (p captureProvider) read(ctx context.Context, target string, span *dvr.Range, root bool) (*url.URL, string, error) {
-	address, data, err := p.fetch(ctx, target, span, root)
+func (p *captureProvider) open(ctx context.Context) (*url.URL, string, error) {
+	r := p.run
+	live := r.live
+	if output := live.currentTransport(p.slot); output != nil {
+		return p.openTransport(ctx, output)
+	}
+	if rawURL(r.source) {
+		output, _, err := live.beginTransport(p.slot, live.fetchTransport(r.source, p.slot))
+		if err != nil {
+			return nil, "", err
+		}
+		return p.openTransport(ctx, output)
+	}
+	address, err := livetv.Resolve(r.source.address, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	if !strings.HasSuffix(strings.ToLower(address.Path), ".m3u8") {
+		finish, err := live.beginDiscovery(ctx, ctx, p.slot)
+		if err != nil {
+			return nil, "", err
+		}
+		defer finish()
+		if output := live.currentTransport(p.slot); output != nil {
+			return p.openTransport(ctx, output)
+		}
+	}
+	return p.openProvider(ctx)
+}
+
+func (p *captureProvider) openProvider(ctx context.Context) (*url.URL, string, error) {
+	r := p.run
+	if err := r.check(ctx); err != nil {
+		return nil, "", err
+	}
+	work, cancel := context.WithCancel(p.slot.ctx)
+	stop := context.AfterFunc(ctx, cancel)
+	resource := livetv.Resource{Address: r.source.address, Root: true}
+	result, err := r.live.viewers.pool.Open(work, p.slot.ctx, p.slot.id, resource, func(work context.Context) (livetv.Result, error) {
+		return r.live.provider.Fetch(work, r.source.address, "", func() error { return r.live.checkSlot(work, p.slot) })
+	})
+	if err != nil {
+		stop()
+		cancel()
+		if refusal := r.check(ctx); refusal != nil {
+			return nil, "", refusal
+		}
+		return nil, "", err
+	}
+	done := func() { stop(); cancel(); _ = result.Body.Close() }
+	if err := r.check(ctx); err != nil {
+		done()
+		return nil, "", err
+	}
+	if result.Status < 200 || result.Status >= 300 {
+		done()
+		return nil, "", api.Fail(502, "The recording source is unavailable.")
+	}
+	if nativeStreamType.MatchString(result.Type()) {
+		stop()
+		output, started, err := r.live.beginTransport(p.slot, func(context.Context) (livetv.Result, func(), error) {
+			return result, done, nil
+		})
+		if !started {
+			done()
+		}
+		if err != nil {
+			return nil, "", err
+		}
+		return p.openTransport(ctx, output)
+	}
+	defer done()
+	bytes, err := livetv.ReadBounded(result.Body, dvr.MaxPlaylist)
+	if err == nil {
+		err = r.check(ctx)
+	}
+	return result.Address, jsstring.Decode(bytes), err
+}
+
+func (p *captureProvider) openTransport(ctx context.Context, output *liveTransport) (*url.URL, string, error) {
+	p.transport = output
+	return p.read(ctx, "master.m3u8", nil)
+}
+
+func (p captureProvider) resolve(target string, base *url.URL) (*url.URL, error) {
+	if p.transport == nil {
+		return livetv.Resolve(target, base)
+	}
+	if !validTransportResource(target) {
+		return nil, api.Fail(502, "Invalid native recording resource.")
+	}
+	return &url.URL{Path: target}, nil
+}
+
+func (p captureProvider) read(ctx context.Context, target string, span *dvr.Range) (*url.URL, string, error) {
+	address, data, err := p.fetch(ctx, target, span)
 	return address, jsstring.Decode(data), err
 }
 
-func (p captureProvider) fetch(ctx context.Context, target string, span *dvr.Range, root bool) (*url.URL, []byte, error) {
+func (p captureProvider) fetch(ctx context.Context, target string, span *dvr.Range) (*url.URL, []byte, error) {
 	r := p.run
 	if err := r.check(ctx); err != nil {
 		return nil, nil, err
+	}
+	if p.transport != nil {
+		if !validTransportResource(target) {
+			return nil, nil, api.Fail(502, "Invalid native recording resource.")
+		}
+		data, err := p.transport.read(ctx, target)
+		if err == nil {
+			err = r.check(ctx)
+		}
+		return &url.URL{Path: target}, data, err
 	}
 	byteRange := ""
 	if span != nil {
 		byteRange = fmt.Sprintf("bytes=%d-%d", span.Offset, span.Offset+span.Length-1)
 	}
-	resource := livetv.Resource{Address: target, Range: byteRange, Root: root}
+	resource := livetv.Resource{Address: target, Range: byteRange}
 	read := func(usePool bool) (livetv.Result, []byte, error) {
 		var result livetv.Result
 		var err error
@@ -365,20 +471,9 @@ func (p captureProvider) fetch(ctx context.Context, target string, span *dvr.Ran
 			return result, nil, err
 		}
 		if result.Status < 200 || result.Status >= 300 || span != nil && result.Status != 206 {
-			message := "A recording resource is unavailable or does not support its byte range."
-			if root {
-				message = "The recording source is unavailable."
-			}
-			return result, nil, api.Fail(502, message)
+			return result, nil, api.Fail(502, "A recording resource is unavailable or does not support its byte range.")
 		}
-		var limit int64 = media.ArchiveAssetLimit
-		if root {
-			if nativeStreamType.MatchString(result.Type()) {
-				return result, nil, api.Fail(503, "Native MPEG-TS recording is unavailable in the Go tuner owner.")
-			}
-			limit = dvr.MaxPlaylist
-		}
-		bytes, err := livetv.ReadBounded(result.Body, limit)
+		bytes, err := livetv.ReadBounded(result.Body, media.ArchiveAssetLimit)
 		if err == nil && span != nil && int64(len(bytes)) != span.Length {
 			err = api.Fail(502, "A recording resource returned an incomplete byte range.")
 		}
@@ -386,7 +481,7 @@ func (p captureProvider) fetch(ctx context.Context, target string, span *dvr.Ran
 	}
 	result, data, err := read(true)
 	var refusal *api.Error
-	if !root && errors.As(err, &refusal) && refusal.Status == 400 && strings.Contains(refusal.Message, "size limit") {
+	if errors.As(err, &refusal) && refusal.Status == 400 && strings.Contains(refusal.Message, "size limit") {
 		result, data, err = read(false)
 	}
 	if err == nil {
@@ -396,11 +491,11 @@ func (p captureProvider) fetch(ctx context.Context, target string, span *dvr.Ran
 }
 
 func (p captureProvider) asset(ctx context.Context, base *url.URL, resource dvr.Resource) ([]byte, error) {
-	target, err := livetv.Resolve(resource.URI, base)
+	target, err := p.resolve(resource.URI, base)
 	if err != nil {
 		return nil, err
 	}
-	_, bytes, err := p.fetch(ctx, target.String(), resource.Range, false)
+	_, bytes, err := p.fetch(ctx, target.String(), resource.Range)
 	return bytes, err
 }
 
@@ -441,11 +536,11 @@ func (r *captureRun) publishTracks(ctx context.Context, tracks []dvr.Track) erro
 func (r *captureRun) captureTracks(ctx context.Context, source captureProvider, root *url.URL, tracks []dvr.Track) (added, ended bool, err error) {
 	ended = true
 	for i, track := range tracks {
-		target, err := livetv.Resolve(track.URI, root)
+		target, err := source.resolve(track.URI, root)
 		if err != nil {
 			return false, false, err
 		}
-		_, text, err := source.read(ctx, target.String(), nil, false)
+		_, text, err := source.read(ctx, target.String(), nil)
 		if err != nil {
 			return false, false, err
 		}

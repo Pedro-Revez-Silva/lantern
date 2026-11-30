@@ -7,7 +7,7 @@ import (
 )
 
 func TestCapturePlaylistPreservesRangesDatesAndKeys(t *testing.T) {
-	text := "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:7\n#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n#EXT-X-PROGRAM-DATE-TIME:2026-10-26T12:00:00Z\n#EXTINF:2,\n#EXT-X-BYTERANGE:10@5\npart.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:3,\n#EXT-X-BYTERANGE:10\npart.ts\n#EXT-X-ENDLIST"
+	text := "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:7\n#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n#EXT-X-PROGRAM-DATE-TIME:2026-10-26T13:30:00.000+0130\n#EXTINF:2,\n#EXT-X-BYTERANGE:10@5\npart.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:3,\n#EXT-X-BYTERANGE:10\npart.ts\n#EXT-X-ENDLIST"
 	parts, ended, err := Parts(text)
 	if err != nil || !ended || len(parts) != 2 {
 		t.Fatal(parts, ended, err)

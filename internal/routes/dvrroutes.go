@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
-	"strings"
 
 	"lantern/internal/api"
 	"lantern/internal/jsjson"
@@ -16,8 +15,6 @@ import (
 )
 
 const DVRCaptureGroup = "dvr-hls-capture"
-
-const dvrHLSOnly = "This tuner owner supports recording provider HLS channels only."
 
 var dvrReview = regexp.MustCompile(`^[a-f0-9]{32}\.[a-f0-9]{64}$`)
 var dvrRevision = regexp.MustCompile(`^[a-f0-9]{64}$`)
@@ -67,21 +64,8 @@ func (d *DVRCapture) Start(ctx context.Context, k *api.Kernel) error {
 	if l.viewers.policyErr != nil {
 		return errors.New(tvInvalidGroups)
 	}
-	pending, err := d.validateExisting(ctx, k)
-	if err != nil {
+	if err := d.validateExisting(ctx, k); err != nil {
 		return err
-	}
-	if len(pending) > 0 && l.env.tv.Playlist != "" {
-		_, catalogue, err := l.catalog.loadPlaylist(ctx)
-		if err != nil {
-			return errors.New("dvr-hls-capture could not verify the playlist of pending recordings")
-		}
-		for _, row := range pending {
-			item := catalogue.channels[api.JSString(row["channel_id"].JS())]
-			if item.URL != nil && !captureHLSAddress(item) {
-				return errors.New("dvr-hls-capture cannot take over a pending recording from a channel without a declared HLS address")
-			}
-		}
 	}
 	d.worker = newCaptureWorker(k, l)
 	if err := d.worker.Recover(ctx); err != nil {
@@ -99,9 +83,8 @@ func (d *DVRCapture) Dispatch(ctx context.Context, recording string) (bool, erro
 	return d.worker.Dispatch(ctx, recording)
 }
 
-func (d *DVRCapture) validateExisting(ctx context.Context, k *api.Kernel) ([]media.Row, error) {
-	var pending []media.Row
-	err := k.BackgroundRead(ctx, func(b *api.Background) error {
+func (d *DVRCapture) validateExisting(ctx context.Context, k *api.Kernel) error {
+	return k.BackgroundRead(ctx, func(b *api.Background) error {
 		checks := []struct{ table, clause, problem string }{
 			{"dvr_tuner_policy", "state='on' AND mode IN ('reserve','preempt')",
 				"dvr-hls-capture requires the shared tuner policy"},
@@ -128,15 +111,8 @@ func (d *DVRCapture) validateExisting(ctx context.Context, k *api.Kernel) ([]med
 				return errors.New(check.problem)
 			}
 		}
-		var err error
-		pending, err = scanRows(b, "SELECT DISTINCT channel_id FROM dvr_recordings WHERE state IN ('scheduled','recording')")
-		return err
+		return nil
 	})
-	return pending, err
-}
-
-func captureHLSAddress(item tvLoadedChannel) bool {
-	return item.URL != nil && strings.HasSuffix(strings.ToLower(item.URL.Path), ".m3u8")
 }
 
 func (d *DVRCapture) response(r *api.Request, id string, status int) (api.Response, error) {
@@ -246,10 +222,6 @@ func (d *DVRCapture) retry(w *api.Writing, id string, row media.Row) error {
 	}
 	if episode {
 		return api.Fail(409, "This tuner owner cannot retry a reviewed native episode recording.")
-	}
-	item := d.live.catalog.currentCatalog().channels[api.JSString(row["channel_id"].JS())]
-	if item.URL != nil && !captureHLSAddress(item) {
-		return api.Fail(409, dvrHLSOnly)
 	}
 	_, err = w.Exec("UPDATE dvr_recordings SET state='scheduled',retry_at=0,lease_owner=NULL,lease_until=0,message='Retry requested.',updated_at=? WHERE id=?", w.Now(), id)
 	if err != nil {
