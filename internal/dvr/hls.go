@@ -238,7 +238,10 @@ func Parts(text string) ([]Part, bool, error) {
 }
 
 func (p *mediaPlaylist) line(line string) error {
-	tag, value, _ := strings.Cut(line, ":")
+	tag, value, tagged := strings.Cut(line, ":")
+	if !tagged && tag != "#EXT-X-DISCONTINUITY" {
+		tag = ""
+	}
 	switch tag {
 	case "#EXT-X-MEDIA-SEQUENCE":
 		sequence, _, _ := strings.Cut(value, ":")
@@ -257,7 +260,7 @@ func (p *mediaPlaylist) line(line string) error {
 		}
 		p.part.At = &at
 	case "#EXT-X-DISCONTINUITY":
-		p.part.Discontinuity = line == tag
+		p.part.Discontinuity = p.part.Discontinuity || line == tag
 	case "#EXT-X-BYTERANGE":
 		p.span = value
 	case "#EXT-X-MAP":

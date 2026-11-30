@@ -67,7 +67,7 @@ export function configureTVTunerOwner(database: string, ownership: ReturnType<ty
     ownership.tuner === 'node' ? takeLease(physical + '.tv-tuners', 'live TV tuner') : undefined
   try {
     const guide = takeLease(physical + '.tv-guide-writer', 'TV guide writer')
-    return { tuner, guide, capture }
+    return { tuner, guide }
   } catch (error) {
     tuner?.close()
     throw error
