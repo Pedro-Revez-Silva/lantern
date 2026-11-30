@@ -251,6 +251,24 @@ func remember(b *api.Background, value string) error {
 }
 
 func (d *DeliveryWorker) start(ctx context.Context) bool {
+	for ctx.Err() == nil {
+		runnable, err := d.initialize(ctx)
+		if err == nil {
+			return runnable
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		d.logger.Warn("notification delivery could not start; will retry", "error", err)
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Second):
+		}
+	}
+	return false
+}
+
+func (d *DeliveryWorker) initialize(ctx context.Context) (bool, error) {
 	switch {
 	case d.config.Outside:
 		d.logger.Warn("notification delivery holds alerts: lanternd cannot check the destination address exactly as Node does", "transport", d.config.Transport)
@@ -258,10 +276,7 @@ func (d *DeliveryWorker) start(ctx context.Context) bool {
 			_, err := b.Exec("UPDATE notification_deliveries SET state='held',lease_owner=NULL,lease_until=0,outcome=?,updated_at=? WHERE state IN ('queued','retry','sending')", outcomeHeldOutside, b.Now())
 			return err
 		})
-		if err != nil {
-			d.logger.Warn("notification delivery could not hold unsent alerts", "error", err)
-		}
-		return false
+		return false, err
 	case !d.config.Ready():
 		d.logger.Info("notification delivery is off on this server", "state", d.config.State)
 		err := d.kernel.BackgroundWrite(ctx, func(b *api.Background) error {
@@ -270,10 +285,7 @@ func (d *DeliveryWorker) start(ctx context.Context) bool {
 			}
 			return remember(b, "off")
 		})
-		if err != nil {
-			d.logger.Warn("notification delivery could not record that it is off", "error", err)
-		}
-		return false
+		return false, err
 	}
 	var previous store.Value
 	var enabled []string
@@ -300,25 +312,24 @@ func (d *DeliveryWorker) start(ctx context.Context) bool {
 		return rows.Err()
 	})
 	if err != nil {
-		d.logger.Warn("notification delivery could not start", "error", err)
-		return false
+		return false, err
 	}
 	if previous.JS() != any("on") {
 		for _, profileID := range enabled {
 			if err := d.baseline(ctx, profileID); err != nil {
-				d.logger.Warn("notification delivery could not baseline a profile", "error", err)
+				return false, err
 			}
 		}
 	}
 	if err := d.kernel.BackgroundWrite(ctx, func(b *api.Background) error { return remember(b, "on") }); err != nil {
-		d.logger.Warn("notification delivery could not record that it is on", "error", err)
+		return false, err
 	}
 	d.logger.Info("notification delivery runs in lanternd", "transport", d.config.Transport, "host", d.config.Host, "interval_ms", d.config.IntervalMs)
-	return true
+	return true, nil
 }
 
-func (d *DeliveryWorker) materializeFor(ctx context.Context, profile api.Profile) {
-	_ = d.kernel.BackgroundWrite(ctx, func(b *api.Background) error { return materialize(b.As(profile), d.media) })
+func (d *DeliveryWorker) materializeFor(ctx context.Context, profile api.Profile) error {
+	return d.kernel.BackgroundWrite(ctx, func(b *api.Background) error { return materialize(b.As(profile), d.media) })
 }
 
 func (d *DeliveryWorker) baseline(ctx context.Context, profileID string) error {
@@ -337,7 +348,9 @@ func (d *DeliveryWorker) baseline(ctx context.Context, profileID string) error {
 			return optOutProfile(b.As(api.Profile{ID: profileID}), profileID, messageProfileDisabled, outcomeProfileGone, b.Now())
 		})
 	}
-	d.materializeFor(ctx, profile)
+	if err := d.materializeFor(ctx, profile); err != nil {
+		return err
+	}
 	return d.kernel.BackgroundWrite(ctx, func(b *api.Background) error {
 		cursor, watermark, err := baselineValues(b.As(profile), profileID)
 		if err != nil {
@@ -388,7 +401,7 @@ func (d *DeliveryWorker) enqueuePass(ctx context.Context) error {
 			}
 			continue
 		}
-		d.materializeFor(ctx, profile)
+		_ = d.materializeFor(ctx, profile)
 		if err := d.enqueueProfile(ctx, profile); err != nil {
 			return err
 		}
