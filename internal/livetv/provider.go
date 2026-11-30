@@ -77,6 +77,10 @@ func address(raw string, base *url.URL) (*url.URL, error) {
 	return u, nil
 }
 
+func Resolve(raw string, base *url.URL) (*url.URL, error) {
+	return address(raw, base)
+}
+
 func (p *Provider) Fetch(ctx context.Context, raw, byteRange string, check func() error) (Result, error) {
 	target, err := address(raw, nil)
 	if err != nil {

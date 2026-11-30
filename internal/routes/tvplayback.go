@@ -216,27 +216,30 @@ func (l *liveRoutes) source(r *api.Request, channel string) (liveSource, error) 
 	if l.catalog.selection.problem != "" {
 		return liveSource{}, api.Fail(503, tvInvalidProgrammeSelection)
 	}
-	item := l.catalog.playbackChannel(r, channel, revision)
+	item := l.catalog.playbackChannel(r.Context(), channel, revision)
 	if item.URL == nil {
 		return liveSource{}, api.Fail(503, "Refresh the IPTV source before playing this channel.")
 	}
-	address := item.URL.String()
-	var programme int
+	source := l.providerSource(item, revision)
 	if entry, selected := l.catalog.selection.entries[channel]; selected {
-		if err := r.Read(func(s *api.Scope) error { return verifyTVProgramme(s, channel, address, entry) }); err != nil {
+		if err := r.Read(func(s *api.Scope) error { return verifyTVProgramme(s, channel, source.address, entry) }); err != nil {
 			return liveSource{}, liveReadError(err)
 		}
-		programme = entry.programme
 	}
-	if livetv.RawTS.MatchString(address) {
+	if livetv.RawTS.MatchString(source.address) {
 		if _, err := liveTransportMode(l.env); err != nil {
 			return liveSource{}, err
 		}
 	}
+	return source, nil
+}
+
+func (l *liveRoutes) providerSource(item tvLoadedChannel, revision string) liveSource {
+	address := item.URL.String()
 	return liveSource{
-		channel: channel, address: address, key: digestText(address + l.catalog.selection.binding(channel)),
-		group: l.viewers.policy.Group(item.URL), revision: revision, programme: programme,
-	}, nil
+		channel: item.id, address: address, key: digestText(address + l.catalog.selection.binding(item.id)),
+		group: l.viewers.policy.Group(item.URL), revision: revision, programme: l.catalog.selection.entries[item.id].programme,
+	}
 }
 
 func liveReadError(err error) error {
@@ -286,7 +289,7 @@ func (l *liveRoutes) checkViewer(ctx context.Context, session *liveSession) (api
 	return profile, liveReadError(err)
 }
 
-func liveCatalogRevision(s *api.Scope) (string, error) {
+func liveCatalogRevision(s recordingQueries) (string, error) {
 	row, err := firstRow(s, "SELECT value FROM settings WHERE key=?", tvPlaybackRevisionKey)
 	revision, _ := row["value"].JS().(string)
 	return revision, err

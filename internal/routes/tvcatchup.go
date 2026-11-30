@@ -105,7 +105,7 @@ func (l *liveRoutes) catchupCatalogFor(r *api.Request, channel string) (catchupC
 	if err != nil || out.catchup == "" || jsstring.Trim(l.env.tv.Catchup) != "reviewed" {
 		return out, err
 	}
-	catalog := l.catalog.recoverCatalog(r, out.live, out.catchup)
+	catalog := l.catalog.recoverCatalog(r.Context(), out.live, out.catchup)
 	out.item = catalog.channels[channel]
 	out.hint, out.hasHint = catalog.catchups[channel]
 	return out, nil

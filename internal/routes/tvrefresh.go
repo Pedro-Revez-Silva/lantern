@@ -250,11 +250,11 @@ func (g *tvRefresh) loadPlaylist(ctx context.Context) ([]tvLoadedChannel, tvCata
 	return channels, catalog, nil
 }
 
-func (g *tvRefresh) playbackChannel(r *api.Request, channel, revision string) tvLoadedChannel {
-	return g.recoverCatalog(r, revision, "").channels[channel]
+func (g *tvRefresh) playbackChannel(ctx context.Context, channel, revision string) tvLoadedChannel {
+	return g.recoverCatalog(ctx, revision, "").channels[channel]
 }
 
-func (g *tvRefresh) recoverCatalog(r *api.Request, revision, catchup string) tvCatalog {
+func (g *tvRefresh) recoverCatalog(ctx context.Context, revision, catchup string) tvCatalog {
 	if revision == "" {
 		return tvCatalog{}
 	}
@@ -275,7 +275,7 @@ func (g *tvRefresh) recoverCatalog(r *api.Request, revision, catchup string) tvC
 			select {
 			case <-current.done:
 				continue
-			case <-r.Context().Done():
+			case <-ctx.Done():
 				return tvCatalog{}
 			}
 		case g.publishesGuide || g.recoveryRevision == recovery && time.Since(g.attemptedAt) < time.Minute:
@@ -285,12 +285,12 @@ func (g *tvRefresh) recoverCatalog(r *api.Request, revision, catchup string) tvC
 		attempt := &tvRefreshAttempt{done: make(chan struct{})}
 		g.loading, g.attemptedAt, g.recoveryRevision = attempt, time.Now(), recovery
 		g.mu.Unlock()
-		_, catalog, err := g.loadPlaylist(r.Context())
+		_, catalog, err := g.loadPlaylist(ctx)
 		g.mu.Lock()
 		valid := err == nil && matches(catalog)
 		if valid {
 			g.catalog = catalog
-		} else if r.Context().Err() != nil {
+		} else if ctx.Err() != nil {
 			g.recoveryRevision = ""
 		}
 		g.loading = nil

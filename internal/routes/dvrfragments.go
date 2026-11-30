@@ -1,0 +1,351 @@
+package routes
+
+import (
+	"context"
+	"errors"
+	"math"
+	"net/url"
+
+	"lantern/internal/api"
+	"lantern/internal/dvr"
+	"lantern/internal/jsdate"
+	"lantern/internal/jsjson"
+	"lantern/internal/media"
+)
+
+func (r *captureRun) checkAdmission(ctx context.Context) error {
+	return r.kernel.BackgroundRead(ctx, func(b *api.Background) error {
+		if _, err := r.authority(b); err != nil {
+			return err
+		}
+		if r.starts > b.Now() || r.ends <= b.Now() {
+			return api.Fail(409, "The recording window changed.")
+		}
+		unproven, err := captureHasEpisodeIdentity(b, r.recording)
+		if err != nil {
+			return err
+		}
+		if unproven {
+			return api.ErrUnproven
+		}
+		return nil
+	})
+}
+
+func captureHasEpisodeIdentity(q recordingQueries, recording string) (bool, error) {
+	table, err := firstRow(q, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='dvr_recording_episode_identity'")
+	if err != nil || table == nil {
+		return false, err
+	}
+	var found bool
+	err = q.QueryRow("SELECT EXISTS(SELECT 1 FROM dvr_recording_episode_identity WHERE recording_id=?)", recording).Scan(&found)
+	return found, err
+}
+
+func (r *captureRun) guideAdmission(ctx context.Context) error {
+	var reason string
+	err := r.kernel.BackgroundWrite(ctx, func(b *api.Background) error {
+		if _, err := r.authority(b); err != nil {
+			return err
+		}
+		snapshot, err := firstRow(b, "SELECT * FROM dvr_recording_guide_policy WHERE recording_id=?", r.recording)
+		if err != nil || !jsEqual(snapshot["policy"], "guide-new-only") {
+			return err
+		}
+		recording, err := recordingRow(b, r.recording)
+		if err != nil {
+			return err
+		}
+		programme, ok := snapshot["programme_id"].Text()
+		if !ok {
+			return api.ErrUnproven
+		}
+		if jsEqual(recording["programme_id"], programme) {
+			reason, err = r.guidePolicyProblem(b, programme, snapshot["namespace"].JS())
+		} else {
+			reason = "The guide no longer lists this airing."
+		}
+		if err != nil {
+			return err
+		}
+		var at, message any
+		if reason != "" {
+			at, message = b.Now(), reason
+		}
+		_, err = b.Exec("UPDATE dvr_recording_guide_policy SET refused_at=?,refused_reason=? WHERE recording_id=?", at, message, r.recording)
+		return err
+	})
+	if err == nil && reason != "" {
+		return api.Fail(403, "Not captured: this schedule records only broadcasts the guide labels as new. "+reason+" Retry to check the guide again.")
+	}
+	return err
+}
+
+func (r *captureRun) guidePolicyProblem(q recordingQueries, programme string, expected any) (string, error) {
+	channel, err := firstRow(q, "SELECT * FROM tv_channels WHERE id=? AND present=1", r.channel)
+	if err != nil {
+		return "", err
+	}
+	if channel == nil {
+		return "The guide no longer lists this airing.", nil
+	}
+	env := r.live.env
+	binding := r.live.catalog.selection.binding(r.channel)
+	state, err := env.tvGuideState(q, channel, binding)
+	if err != nil {
+		return "", err
+	}
+	if state.status != "matched" || !truthy(state.id) {
+		return "The channel guide is unavailable, so this airing’s guide labels cannot be checked.", nil
+	}
+	row, err := firstRow(q, `SELECT p.id,e.namespace,e.newness FROM tv_programmes p
+		LEFT JOIN tv_programme_episode_evidence e ON p.id=e.programme_id WHERE p.id=? AND p.channel_id=?`, programme, r.channel)
+	if err != nil {
+		return "", err
+	}
+	if row == nil {
+		return "The guide no longer lists this airing.", nil
+	}
+	namespace := digestText("guide-episode-evidence:" + env.guideKey + ":" + api.JSString(state.id) + binding)[:32]
+	sourceReason := "This airing’s guide labels are not from the channel’s current guide source."
+	if !row["namespace"].IsNull() && !jsEqual(row["namespace"], namespace) {
+		return sourceReason, nil
+	}
+	switch row["newness"].JS() {
+	case "new":
+		if expected != namespace {
+			return sourceReason, nil
+		}
+	case "repeat":
+		return "The guide labels this airing as a repeat.", nil
+	case "conflicting":
+		return "The guide’s new and repeat labels for this airing conflict.", nil
+	default:
+		return "The guide does not label this airing as new.", nil
+	}
+	return "", nil
+}
+
+func (r *captureRun) segmentAge(b *api.Background, part dvr.Part) (any, error) {
+	channel, err := firstRow(b, "SELECT * FROM tv_channels WHERE id=?", r.channel)
+	if err != nil {
+		return nil, err
+	}
+	env := r.live.env
+	floor, err := env.classificationAge(channel)
+	if err != nil {
+		return nil, err
+	}
+	state, err := env.tvGuideState(b, channel, r.live.catalog.selection.binding(r.channel))
+	if err != nil || state.status == "disabled" {
+		return floor, err
+	}
+	if state.status != "matched" || part.At == nil {
+		return nil, nil
+	}
+	end := *part.At + part.Duration*1000
+	from, err := jsdate.ISOString(*part.At)
+	if err != nil {
+		return nil, err
+	}
+	until, err := jsdate.ISOString(end)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := scanRows(b, `SELECT p.*,r.ratings FROM tv_programmes p
+		LEFT JOIN tv_programme_ratings r ON r.programme_id=p.id WHERE p.channel_id=?
+		AND p.starts_at<? AND (p.ends_at>? OR p.ends_at IS NULL) ORDER BY p.starts_at LIMIT 101`, r.channel, until, from)
+	if err != nil || len(entries) > 100 {
+		return nil, err
+	}
+	covered, age := *part.At, floor
+	for _, entry := range entries {
+		start, err := captureTime(entry, "starts_at")
+		if err != nil {
+			return nil, err
+		}
+		if entry["ends_at"].IsNull() || start > covered {
+			return nil, nil
+		}
+		end, err := captureTime(entry, "ends_at")
+		if err != nil {
+			return nil, err
+		}
+		value, err := env.programmeAge(b, floor, entry)
+		if err != nil || value == nil {
+			return nil, err
+		}
+		age, covered = math.Max(api.Number(age), api.Number(value)), max(covered, end)
+	}
+	if covered < end {
+		return nil, nil
+	}
+	return age, nil
+}
+
+func captureTime(row media.Row, column string) (float64, error) {
+	value, ok := row[column].Text()
+	if !ok {
+		return 0, api.ErrUnproven
+	}
+	at, ok := jsdate.Parse(value)
+	if !ok {
+		return 0, api.ErrUnproven
+	}
+	return at, nil
+}
+
+func fragmentDuplicate(q recordingQueries, track, run, key string, at *float64, asset any) (bool, error) {
+	var found bool
+	err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM dvr_fragments WHERE track_id=? AND
+		((run_id=? AND source_key=?) OR starts_at=? OR (starts_at IS NULL AND ? IS NULL AND source_key=? AND asset=?)))`,
+		track, run, key, at, at, key, asset).Scan(&found)
+	return found, err
+}
+
+type heldCaptureAsset struct {
+	hash  string
+	claim *api.Claim
+}
+
+func (r *captureRun) putCaptureAsset(ctx context.Context, data []byte) (heldCaptureAsset, error) {
+	hash := media.ArchiveHash(data)
+	claim, err := r.kernel.AcquireIOClaim(ctx, "capture", []api.ClaimResource{api.AssetScope(hash)})
+	if err != nil {
+		return heldCaptureAsset{}, err
+	}
+	check := func() error {
+		return r.kernel.BackgroundRead(ctx, func(b *api.Background) error {
+			if _, err := r.authority(b); err != nil {
+				return err
+			}
+			return claim.CheckBackground(b)
+		})
+	}
+	err = r.archive.Publish(r.live.env.media, r.identity, api.Number(r.live.env.maximumBytes), hash, data, check)
+	if err != nil {
+		claim.Release()
+		var refusal *media.Refusal
+		if errors.As(err, &refusal) {
+			err = api.Fail(refusal.Status, refusal.Message)
+		}
+		return heldCaptureAsset{}, err
+	}
+	return heldCaptureAsset{hash: hash, claim: claim}, nil
+}
+
+func (r *captureRun) capturePart(ctx context.Context, source captureProvider, base *url.URL, track string, part dvr.Part) (bool, error) {
+	raw, err := jsjson.Marshal([]any{part.Sequence, part.URI, part.Range})
+	if err != nil {
+		return false, err
+	}
+	key := digestText(string(raw))
+	var duplicate bool
+	err = r.kernel.BackgroundRead(ctx, func(b *api.Background) error {
+		var err error
+		duplicate, err = fragmentDuplicate(b, track, r.run, key, part.At, nil)
+		if err != nil || duplicate {
+			return err
+		}
+		_, err = r.fragmentAuthority(b, part)
+		return err
+	})
+	if err != nil || duplicate {
+		return false, err
+	}
+	if part.Map != nil && part.Key != nil {
+		return false, api.Fail(502, "Encrypted initialization fragments are not supported by recording yet.")
+	}
+	var held []heldCaptureAsset
+	defer func() {
+		for _, asset := range held {
+			asset.claim.Release()
+		}
+	}()
+	put := func(bytes []byte) (string, error) {
+		asset, err := r.putCaptureAsset(ctx, bytes)
+		if err != nil {
+			return "", err
+		}
+		held = append(held, asset)
+		return asset.hash, nil
+	}
+	bytes, err := source.asset(ctx, base, part.Resource)
+	if err != nil {
+		return false, err
+	}
+	if part.At == nil {
+		err = r.kernel.BackgroundRead(ctx, func(b *api.Background) error {
+			var err error
+			duplicate, err = fragmentDuplicate(b, track, r.run, key, nil, media.ArchiveHash(bytes))
+			return err
+		})
+		if err != nil || duplicate {
+			return false, err
+		}
+	}
+	asset, err := put(bytes)
+	if err != nil {
+		return false, err
+	}
+	var init, keyAsset, iv any
+	if part.Map != nil {
+		bytes, err := source.asset(ctx, base, *part.Map)
+		if err != nil {
+			return false, err
+		}
+		init, err = put(bytes)
+		if err != nil {
+			return false, err
+		}
+	}
+	if part.Key != nil {
+		bytes, err := source.asset(ctx, base, dvr.Resource{URI: part.Key.URI})
+		if err != nil {
+			return false, err
+		}
+		if len(bytes) != 16 {
+			return false, api.Fail(502, "A recording key is not a valid AES-128 key.")
+		}
+		keyAsset, err = put(bytes)
+		if err != nil {
+			return false, err
+		}
+		iv = part.Key.IV
+	}
+	err = r.kernel.BackgroundWrite(ctx, func(b *api.Background) error {
+		age, err := r.fragmentAuthority(b, part)
+		if err != nil {
+			return err
+		}
+		for _, asset := range held {
+			if err := asset.claim.CheckBackground(b); err != nil {
+				return err
+			}
+		}
+		duplicate, err = fragmentDuplicate(b, track, r.run, key, part.At, asset)
+		if err != nil || duplicate {
+			return err
+		}
+		_, err = b.Exec("UPDATE dvr_recordings SET age_rating=MAX(age_rating,?),updated_at=? WHERE id=?", age, b.Now(), r.recording)
+		if err != nil {
+			return err
+		}
+		_, err = b.Exec("INSERT INTO dvr_fragments VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+			newID(), track, r.run, key, asset, part.Duration, part.At, part.Discontinuity, init, keyAsset, iv, b.Now())
+		return err
+	})
+	return err == nil && !duplicate, err
+}
+
+func (r *captureRun) fragmentAuthority(b *api.Background, part dvr.Part) (any, error) {
+	actor, err := r.authority(b)
+	if err != nil {
+		return nil, err
+	}
+	age, err := r.segmentAge(b, part)
+	if err == nil && !recordingAllowed(actor, age) {
+		err = api.Fail(403, captureFragmentLimit)
+	}
+	return age, err
+}

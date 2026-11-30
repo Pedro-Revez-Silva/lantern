@@ -12,7 +12,6 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"lantern/internal/jsjson"
 	"lantern/internal/jsstring"
 	"lantern/internal/store"
 )
@@ -186,6 +185,10 @@ func openArchive(options Options, db DB, root string) (archiveDirectory, error) 
 }
 
 func (d archiveDirectory) verify(options Options, identity string) error {
+	return d.verifyLayout(options, identity, false)
+}
+
+func (d archiveDirectory) verifyLayout(options Options, identity string, initializing bool) error {
 	actual, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(d.fd))
 	if err != nil {
 		return err
@@ -200,11 +203,10 @@ func (d archiveDirectory) verify(options Options, identity string) error {
 	if identity == "" {
 		return ErrArchiveUninitialised
 	}
-	quoted, err := jsjson.Marshal(identity)
+	marker, err := archiveMarker(identity)
 	if err != nil {
 		return err
 	}
-	marker := `{"format":"lantern-recordings-v1","id":` + string(quoted) + "}\n"
 	if !names[".owner"] {
 		if len(names) > 0 {
 			return &Refusal{503, MessageArchiveNotEmpty}
@@ -238,6 +240,9 @@ func (d archiveDirectory) verify(options Options, identity string) error {
 	for _, name := range []string{"assets", "staging"} {
 		info, err := d.entry(name)
 		if missing(err) {
+			if initializing {
+				continue
+			}
 			return ErrArchiveUninitialised
 		}
 		if err != nil {

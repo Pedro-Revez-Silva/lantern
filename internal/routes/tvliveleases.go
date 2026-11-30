@@ -15,6 +15,7 @@ const liveLeaseMillis = 45_000
 
 type liveRegistry struct {
 	mu        sync.Mutex
+	started   sync.Once
 	kernel    *api.Kernel
 	life      context.Context
 	sessions  map[string]*liveSession
@@ -36,6 +37,7 @@ type liveSlot struct {
 	transport          *liveTransport
 	discovery          chan struct{}
 	unbufferedProvider bool
+	captures           map[*captureHolder]bool
 }
 
 type liveSession struct {
@@ -61,18 +63,20 @@ func newLiveRegistry(opt nodeenv.TV) *liveRegistry {
 }
 
 func (m *liveRegistry) start(k *api.Kernel, check func(context.Context, *liveSession) error) {
-	m.kernel, m.life = k, k.Context()
-	k.Go(func(ctx context.Context) {
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				m.sweep(ctx, check)
+	m.started.Do(func() {
+		m.kernel, m.life = k, k.Context()
+		k.Go(func(ctx context.Context) {
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					m.sweep(ctx, check)
+				}
 			}
-		}
+		})
 	})
 }
 
@@ -349,6 +353,18 @@ func (l *liveRoutes) authorizeViewer(ctx context.Context, session *liveSession, 
 func (l *liveRoutes) checkSlot(ctx context.Context, slot *liveSlot) error {
 	for _, session := range l.viewers.slotViewers(slot) {
 		if l.authorize(ctx, session, false) == nil {
+			return nil
+		}
+	}
+	m := l.viewers
+	m.mu.Lock()
+	captures := make([]*captureHolder, 0, len(slot.captures))
+	for capture := range slot.captures {
+		captures = append(captures, capture)
+	}
+	m.mu.Unlock()
+	for _, capture := range captures {
+		if capture.ctx.Err() == nil && capture.check(ctx) == nil {
 			return nil
 		}
 	}
