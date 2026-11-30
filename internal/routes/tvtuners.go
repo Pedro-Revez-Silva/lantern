@@ -88,11 +88,15 @@ func (g *tvRefresh) tunerStatus(q recordingQueries) (tvTunerStats, error) {
 	g.tuners.mu.Lock()
 	viewers := make(map[*liveSlot]int)
 	archives := make([]*liveArchive, 0, len(g.tuners.slots))
+	transports := make([]*liveTransport, 0, len(g.tuners.slots))
 	for _, session := range g.tuners.sessions {
 		viewers[session.slot]++
 	}
 	for _, slot := range g.tuners.slots {
 		channel := tvTunerChannel{ID: slot.source.channel, Viewers: viewers[slot], Mode: "provider", State: "connected"}
+		if slot.transport != nil && slot.source.programme != 0 {
+			channel.Programme = slot.source.programme
+		}
 		if slot.ctx.Err() != nil {
 			channel.State = "stopping"
 		}
@@ -108,10 +112,22 @@ func (g *tvRefresh) tunerStatus(q recordingQueries) (tvTunerStats, error) {
 		}
 		stats.Channels = append(stats.Channels, channel)
 		archives = append(archives, slot.shift)
+		transports = append(transports, slot.transport)
 	}
 	stats.Used, stats.Viewers = len(g.tuners.slots), len(g.tuners.sessions)
 	g.tuners.mu.Unlock()
 	for i, archive := range archives {
+		if transport := transports[i]; transport != nil {
+			channel := &stats.Channels[i]
+			state, size := transport.status()
+			channel.Mode, channel.VideoMode = "native", transport.mode
+			if channel.State != "stopping" {
+				channel.State = state
+			}
+			stats.CacheBytes += float64(size)
+			channel.Timeshift = transport.Facts()
+			continue
+		}
 		if archive == nil {
 			continue
 		}

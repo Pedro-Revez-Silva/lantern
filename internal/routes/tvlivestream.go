@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -66,9 +67,14 @@ func (l *liveRoutes) stream(r *api.Request) (api.Response, error) {
 		if sessionID == "" || token != "" {
 			return api.Response{}, api.Fail(403, "A native resource requires its own live session.")
 		}
-		return api.Response{}, api.Fail(404, "Unknown live resource.")
+		if !validTransportResource(native) {
+			return api.Response{}, api.Fail(404, shiftUnknown)
+		}
 	}
 	if session == nil {
+		if err := l.viewers.retryTransport(r.Context(), source, true); err != nil {
+			return api.Response{}, err
+		}
 		session, err = l.viewers.claim(r, source, true)
 		if err != nil {
 			return api.Response{}, err
@@ -86,8 +92,34 @@ func (l *liveRoutes) stream(r *api.Request) (api.Response, error) {
 	if byteRange != "" && !livetv.Range.MatchString(byteRange) {
 		return api.Response{}, api.Fail(416, "Invalid byte range.")
 	}
+	if output := l.currentTransport(session.slot); output != nil {
+		return l.transportResource(r, session, output, native, cap, capped)
+	}
+	if token == "" && rawURL(source) {
+		output, _, err := l.beginTransport(session.slot, l.fetchTransport(source, session.slot))
+		if err != nil {
+			return api.Response{}, err
+		}
+		return l.transportResource(r, session, output, native, cap, capped)
+	}
+	if native != "" {
+		return api.Response{}, api.Fail(404, "Unknown live resource.")
+	}
 	resource := livetv.Resource{Address: target, Range: byteRange, Root: token == ""}
-	ctx, done, err := l.viewers.borrow(r, session)
+	parsed, _ := url.Parse(source.address)
+	discover := resource.Root && parsed != nil && !strings.HasSuffix(strings.ToLower(parsed.Path), ".m3u8")
+	finishDiscovery := func() {}
+	if discover {
+		finishDiscovery, err = l.beginDiscovery(r, session)
+		if err != nil {
+			return api.Response{}, err
+		}
+		defer finishDiscovery()
+		if output := l.currentTransport(session.slot); output != nil {
+			return l.transportResource(r, session, output, "", cap, capped)
+		}
+	}
+	ctx, done, detach, err := l.viewers.borrowLive(r, session, resource.Root)
 	if err != nil {
 		return api.Response{}, err
 	}
@@ -138,12 +170,24 @@ func (l *liveRoutes) stream(r *api.Request) (api.Response, error) {
 	case upstream.Status < 200 || upstream.Status >= 300:
 		done()
 		return api.Response{}, api.Fail(502, "The channel source is unavailable. Try again later.")
+	case resource.Root && source.programme != 0 && (upstream.Manifest() || !nativeStreamType.MatchString(upstream.Type())):
+		done()
+		return api.Response{}, api.Fail(409, tvProgrammeProvider)
 	case upstream.Manifest():
 		defer done()
 		return l.liveManifest(ctx, r, session, binding, upstream, cap, capped, resource.Root)
 	case resource.Root && nativeStreamType.MatchString(upstream.Type()):
-		done()
-		return api.Response{}, api.Fail(503, "Native MPEG-TS playback is unavailable in the Go tuner owner.")
+		detach()
+		output, started, err := l.beginTransport(session.slot, func(context.Context) (livetv.Result, func(), error) {
+			return upstream, done, nil
+		})
+		if !started {
+			done()
+		}
+		if err != nil {
+			return api.Response{}, err
+		}
+		return l.transportResource(r, session, output, "", cap, capped)
 	case resource.Root && capped:
 		done()
 		return api.Response{}, api.Fail(422, fmt.Sprintf(

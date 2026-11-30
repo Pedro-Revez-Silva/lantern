@@ -1,0 +1,15 @@
+{
+  "cases": [
+    { "mode": "copy", "path": "/raw.ts", "renditions": 3, "video": [0], "repeats": 1 },
+    { "mode": "adaptive", "path": "/raw-transport", "renditions": 4, "video": [0, 1], "repeats": 20 },
+    { "mode": "copy", "path": "/selected.ts", "renditions": 2, "video": [0], "repeats": 1, "programme": 7 }
+  ],
+  "requests": [
+    { "method": "POST", "resource": "lease" },
+    { "method": "GET", "resource": "master" },
+    { "method": "GET", "resource": "variant" },
+    { "method": "GET", "resource": "segment" },
+    { "method": "HEAD", "resource": "segment" },
+    { "method": "DELETE", "resource": "lease" }
+  ]
+}

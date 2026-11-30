@@ -11,13 +11,13 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 
 	"lantern/internal/api"
 	"lantern/internal/jsdate"
 	"lantern/internal/jsstring"
 	"lantern/internal/livetv"
 	"lantern/internal/mediaproc"
-	"lantern/internal/nodeenv"
 	"lantern/internal/nodepath"
 	"lantern/internal/tvsource"
 )
@@ -33,24 +33,19 @@ const (
 	liveProfileChange = "The active profile changed. Reload the channel."
 )
 
-func ValidateTVPlayback(env nodeenv.Options) error {
-	if jsstring.Trim(env.TV.ProgramSelections) != "" {
-		return errors.New("native live playback requires an empty LANTERN_IPTV_PROGRAM_SELECTIONS until the selected-programme transport is ported")
-	}
-	return nil
-}
-
 type liveRoutes struct {
-	env           recordingEnv
-	owner         *livetv.OwnerLock
-	catalog       *tvRefresh
-	provider      *livetv.Provider
-	tokens        *livetv.Tokens
-	viewers       *liveRegistry
-	archiveCache  *liveArchiveCache
-	archiveRunner *mediaproc.Runner
-	catchupKey    [32]byte
-	catchupCipher cipher.AEAD
+	env             recordingEnv
+	owner           *livetv.OwnerLock
+	catalog         *tvRefresh
+	provider        *livetv.Provider
+	tokens          *livetv.Tokens
+	viewers         *liveRegistry
+	archiveCache    *liveArchiveCache
+	archiveRunner   *mediaproc.Runner
+	liveCacheOnce   sync.Once
+	transportRunner *mediaproc.Runner
+	catchupKey      [32]byte
+	catchupCipher   cipher.AEAD
 }
 
 func (g *tvRefresh) playbackRoutes(owner *livetv.OwnerLock) []api.Route {
@@ -147,11 +142,12 @@ func (l *liveRoutes) inspectStream(r *api.Request) (bool, error) {
 }
 
 type liveSource struct {
-	channel  string
-	address  string
-	key      string
-	group    tvsource.TunerGroup
-	revision string
+	channel   string
+	address   string
+	key       string
+	group     tvsource.TunerGroup
+	revision  string
+	programme int
 }
 
 func (l *liveRoutes) checkScope(s *api.Scope, channel string) (bool, error) {
@@ -217,16 +213,29 @@ func (l *liveRoutes) source(r *api.Request, channel string) (liveSource, error) 
 	if l.viewers.policyErr != nil {
 		return liveSource{}, api.Fail(503, tvInvalidGroups)
 	}
+	if l.catalog.selection.problem != "" {
+		return liveSource{}, api.Fail(503, tvInvalidProgrammeSelection)
+	}
 	item := l.catalog.playbackChannel(r, channel, revision)
 	if item.URL == nil {
 		return liveSource{}, api.Fail(503, "Refresh the IPTV source before playing this channel.")
 	}
 	address := item.URL.String()
+	var programme int
+	if entry, selected := l.catalog.selection.entries[channel]; selected {
+		if err := r.Read(func(s *api.Scope) error { return verifyTVProgramme(s, channel, address, entry) }); err != nil {
+			return liveSource{}, liveReadError(err)
+		}
+		programme = entry.programme
+	}
 	if livetv.RawTS.MatchString(address) {
-		return liveSource{}, api.Fail(503, "Native MPEG-TS playback is unavailable in the Go tuner owner.")
+		if _, err := liveTransportMode(l.env); err != nil {
+			return liveSource{}, err
+		}
 	}
 	return liveSource{
-		channel: channel, address: address, key: digestText(address), group: l.viewers.policy.Group(item.URL), revision: revision,
+		channel: channel, address: address, key: digestText(address + l.catalog.selection.binding(channel)),
+		group: l.viewers.policy.Group(item.URL), revision: revision, programme: programme,
 	}, nil
 }
 
@@ -268,6 +277,9 @@ func (l *liveRoutes) checkViewer(ctx context.Context, session *liveSession) (api
 		revision, err := liveCatalogRevision(s)
 		if err == nil && revision != session.source.revision {
 			return api.Fail(409, liveSourceChange)
+		}
+		if err == nil && session.source.programme != 0 {
+			return verifyTVProgramme(s, session.source.channel, session.source.address, l.catalog.selection.entries[session.source.channel])
 		}
 		return err
 	})
@@ -320,6 +332,9 @@ func (l *liveRoutes) leaseResponse(session *liveSession, profile api.Profile, cl
 func (l *liveRoutes) open(r *api.Request) (api.Response, error) {
 	source, err := l.source(r, r.Param("channel"))
 	if err != nil {
+		return api.Response{}, err
+	}
+	if err := l.viewers.retryTransport(r.Context(), source, false); err != nil {
 		return api.Response{}, err
 	}
 	session, err := l.viewers.claim(r, source, false)

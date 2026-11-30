@@ -6,7 +6,14 @@ import (
 	"math"
 	"regexp"
 
+	"lantern/internal/api"
 	"lantern/internal/jsstring"
+)
+
+const (
+	tvInvalidProgrammeSelection = "Live TV programme selections are misconfigured. An administrator must correct LANTERN_IPTV_PROGRAM_SELECTIONS and restart Lantern."
+	tvStaleProgrammeSelection   = "This channel’s programme selection no longer matches its source. An administrator must review it in TV settings."
+	tvProgrammeProvider         = "A programme selection applies only to raw MPEG transport stream channels. An administrator must review it in TV settings."
 )
 
 var tvChannelID = regexp.MustCompile(`^tv-[a-f0-9]{24}$`)
@@ -79,4 +86,16 @@ func (s tvSelection) binding(channel string) string {
 		return fmt.Sprintf(":programme=%d:%s", entry.programme, entry.revision)
 	}
 	return ""
+}
+
+func verifyTVProgramme(q recordingQueries, channel, address string, entry tvSelectionEntry) error {
+	salt, err := currentTVSourceSalt(q)
+	if err != nil {
+		return err
+	}
+	revision := tvProgrammeSourceRevision(channel, address, salt)
+	if salt == nil || revision == nil || *revision != entry.revision {
+		return api.Fail(409, tvStaleProgrammeSelection)
+	}
+	return nil
 }

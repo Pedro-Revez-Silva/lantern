@@ -29,6 +29,14 @@ func (l *liveRoutes) setupArchive(k *api.Kernel) {
 	if tvTimeshiftMinutes(l.env.tv.TimeshiftMinutes) <= 0 {
 		return
 	}
+	l.ensureLiveCache(k)
+}
+
+func (l *liveRoutes) ensureLiveCache(k *api.Kernel) {
+	l.liveCacheOnce.Do(func() { l.openLiveCache(k) })
+}
+
+func (l *liveRoutes) openLiveCache(k *api.Kernel) {
 	options := l.env.media
 	liveRoot := options.LiveCacheRoot
 	if liveRoot == "" {
@@ -54,8 +62,10 @@ func (l *liveRoutes) setupArchive(k *api.Kernel) {
 	limit = min(float64(math.MaxInt64/2), max(limit, 8*1048576))
 	l.archiveCache = &liveArchiveCache{dir: cache, limit: int64(limit)}
 	l.archiveRunner = mediaproc.New(mediaproc.Config{Slots: l.viewers.policy.Limit})
+	l.transportRunner = mediaproc.New(mediaproc.Config{Slots: l.viewers.policy.Limit, Live: true})
 	k.OnClose(l.archiveCache.Close)
 	k.OnClose(l.archiveRunner.Close)
+	k.OnClose(l.transportRunner.Close)
 }
 
 func cleanTVArchiveCache(dir *cacheDirectory) error {
@@ -67,12 +77,22 @@ func cleanTVArchiveCache(dir *cacheDirectory) error {
 		if name == nativeCacheLock || name == nativeCacheMarker {
 			continue
 		}
-		if !liveArchiveFile.MatchString(name) {
+		if !liveArchiveFile.MatchString(name) && !rawCacheDirectory.MatchString(name) {
 			return errors.New("the live cache contains unrecognised data")
 		}
 	}
 	for _, name := range names {
-		if name != nativeCacheLock && name != nativeCacheMarker {
+		if rawCacheDirectory.MatchString(name) {
+			fd, done, err := dir.held()
+			if err != nil {
+				return err
+			}
+			err = cleanTransportDirectory(fd, name, nil)
+			done()
+			if err != nil {
+				return err
+			}
+		} else if name != nativeCacheLock && name != nativeCacheMarker {
 			id, ok := dir.identityAt(name)
 			if !ok {
 				return errors.New("the live cache contains an invalid file")
@@ -213,7 +233,7 @@ func (l *liveRoutes) startArchive(session *liveSession, profile api.Profile, res
 	slot := session.slot
 	r := l.viewers
 	r.mu.Lock()
-	if slot.shift != nil || slot.ctx.Err() != nil {
+	if slot.shift != nil || slot.transport != nil || slot.ctx.Err() != nil {
 		r.mu.Unlock()
 		return
 	}

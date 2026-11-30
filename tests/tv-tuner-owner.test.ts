@@ -19,6 +19,18 @@ test('the Node follower accepts native provider retention without taking the tun
   assert.deepEqual(ownership, { tuner: 'lanternd', guide: false })
 })
 
+test('the Node follower leaves selected-programme tuning to the native owner', () => {
+  assert.deepEqual(
+    tvOwnership({
+      LANTERN_NATIVE_ROUTES: 'tv-playback',
+      LANTERN_TV_TUNER_OWNER: 'lanternd',
+      LANTERN_IPTV_PROGRAM_SELECTIONS:
+        '[{"channelId":"tv-000000000000000000000000","sourceRevision":"00000000000000000000000000000000","programmeId":7}]',
+    }),
+    { tuner: 'lanternd', guide: false },
+  )
+})
+
 test('only the configured tuner owner can admit and capture in Node', async (t) => {
   const store = new Store(':memory:', {
     tvTunerOwner: 'lanternd',

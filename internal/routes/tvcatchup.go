@@ -209,7 +209,8 @@ func (l *liveRoutes) evaluateCatchup(s *api.Scope, channel media.Row, catalog ca
 		}
 		return status("unsupported")
 	}
-	if !catalog.hasHint || channel["sample"].Truthy() {
+	_, selected := l.catalog.selection.entries[id]
+	if !catalog.hasHint || channel["sample"].Truthy() || selected || l.catalog.selection.problem != "" {
 		return unsupported(), nil
 	}
 	template, ok := livetv.ParseCatchup(catalog.hint, catalog.item.URL.String())

@@ -31,11 +31,6 @@ func tvOwnership(env nodeenv.Options, selection api.Selection) (tvSelection, err
 	if tv.guide && slices.Contains(selection.Groups, "tv-guide") {
 		return tv, errors.New("TV ownership conflict: tv-dvr and the Node-backed tv-guide cannot be selected together")
 	}
-	if tv.playback {
-		if err := routes.ValidateTVPlayback(env); err != nil {
-			return tv, errors.New("TV ownership conflict: " + err.Error())
-		}
-	}
 	return tv, nil
 }
 

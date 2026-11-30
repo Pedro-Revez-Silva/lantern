@@ -25,13 +25,16 @@ type liveRegistry struct {
 }
 
 type liveSlot struct {
-	id     string
-	source liveSource
-	ctx    context.Context
-	cancel context.CancelFunc
-	users  int
-	reads  int
-	shift  *liveArchive
+	id        string
+	source    liveSource
+	ctx       context.Context
+	cancel    context.CancelFunc
+	settled   chan struct{}
+	users     int
+	reads     int
+	shift     *liveArchive
+	transport *liveTransport
+	discovery chan struct{}
 }
 
 type liveSession struct {
@@ -149,7 +152,7 @@ func (m *liveRegistry) acquireSlotLocked(source liveSource) (*liveSlot, error) {
 			}
 		}
 		ctx, cancel := context.WithCancel(m.life)
-		slot = &liveSlot{id: newSessionID(), source: source, ctx: ctx, cancel: cancel}
+		slot = &liveSlot{id: newSessionID(), source: source, ctx: ctx, cancel: cancel, settled: make(chan struct{})}
 		m.slots[source] = slot
 	}
 	slot.users++
@@ -218,38 +221,50 @@ func (m *liveRegistry) releaseSlotLocked(slot *liveSlot) {
 		slot.cancel()
 		if slot.reads == 0 {
 			delete(m.slots, slot.source)
+			close(slot.settled)
 		}
 	}
 }
 
 func (m *liveRegistry) borrow(r *api.Request, session *liveSession) (context.Context, func(), error) {
+	ctx, done, _, err := m.borrowLive(r, session, false)
+	return ctx, done, err
+}
+
+func (m *liveRegistry) borrowLive(r *api.Request, session *liveSession, transferable bool) (context.Context, func(), func(), error) {
 	m.mu.Lock()
 	if m.expiredLocked(session, r.Now()) {
 		m.mu.Unlock()
-		return nil, nil, api.Fail(410, liveExpired)
+		return nil, nil, nil, api.Fail(410, liveExpired)
 	}
 	slot := session.slot
 	if slot.reads >= 512 {
 		m.mu.Unlock()
-		return nil, nil, api.Fail(503, "Too many live requests are open. Retry shortly.")
+		return nil, nil, nil, api.Fail(503, "Too many live requests are open. Retry shortly.")
 	}
 	slot.reads++
 	m.mu.Unlock()
 
-	ctx, cancel := context.WithCancel(r.Context())
-	stop := context.AfterFunc(session.ctx, cancel)
+	parent := r.Context()
+	if transferable {
+		parent = slot.ctx
+	}
+	ctx, cancel := context.WithCancel(parent)
+	stopRequest := context.AfterFunc(r.Context(), cancel)
+	stopViewer := context.AfterFunc(session.ctx, cancel)
+	detach := func() { stopRequest(); stopViewer() }
 	settled := make(chan struct{})
 	done := func() {
-		stop()
+		detach()
 		cancel()
 		m.finishSlotRead(slot)
 		close(settled)
 	}
 	if !m.kernel.Go(func(context.Context) { <-settled }) {
 		done()
-		return nil, nil, api.Fail(503, "Live playback is unavailable.")
+		return nil, nil, nil, api.Fail(503, "Live playback is unavailable.")
 	}
-	return ctx, done, nil
+	return ctx, done, detach, nil
 }
 
 func (m *liveRegistry) finishSlotRead(slot *liveSlot) {
@@ -258,6 +273,38 @@ func (m *liveRegistry) finishSlotRead(slot *liveSlot) {
 	slot.reads--
 	if slot.users == 0 && slot.reads == 0 {
 		delete(m.slots, slot.source)
+		close(slot.settled)
+	}
+}
+
+func (m *liveRegistry) retryTransport(ctx context.Context, source liveSource, implicit bool) error {
+	m.mu.Lock()
+	slot := m.slots[source]
+	if slot == nil || slot.transport == nil || implicit && slot.ctx.Err() != nil {
+		m.mu.Unlock()
+		return nil
+	}
+	transport := slot.transport
+	transport.mu.Lock()
+	terminal := transport.err != nil || transport.ended
+	transport.mu.Unlock()
+	if terminal {
+		for _, session := range m.sessions {
+			if session.slot == slot {
+				m.releaseLocked(session)
+			}
+		}
+	}
+	closing := slot.ctx.Err() != nil
+	m.mu.Unlock()
+	if !closing {
+		return nil
+	}
+	select {
+	case <-slot.settled:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 

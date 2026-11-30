@@ -146,6 +146,8 @@ type Job struct {
 	MaxOutput   int
 	Destination *Destination
 	Stream      chan<- []byte
+	transport   io.ReadCloser
+	liveDir     *os.File
 }
 
 type Config struct {
@@ -153,6 +155,7 @@ type Config struct {
 	Lookup    func(string) (string, bool)
 	Programs  map[Program]string
 	Directory string
+	Live      bool
 }
 
 type pinned struct {
@@ -196,7 +199,11 @@ func New(cfg Config) *Runner {
 	if lookup == nil {
 		lookup = os.LookupEnv
 	}
-	r := &Runner{programs: map[Program]pinned{}, missing: map[Program]error{}, directory: cfg.Directory, limit: max(1, min(4, cfg.Slots)), stopping: make(chan struct{}), spawns: make(chan spawnRequest)}
+	maxSlots := 4
+	if cfg.Live {
+		maxSlots = 16
+	}
+	r := &Runner{programs: map[Program]pinned{}, missing: map[Program]error{}, directory: cfg.Directory, limit: max(1, min(maxSlots, cfg.Slots)), stopping: make(chan struct{}), spawns: make(chan spawnRequest)}
 	if cfg.Slots == 0 {
 		r.limit = DefaultSlots
 	}
@@ -392,6 +399,10 @@ func (f *failures) get() error {
 }
 
 func (r *Runner) render(job Job) ([]string, []*os.File, []byte, error) {
+	if job.transport != nil {
+		args, files, err := renderLiveTransport(job)
+		return args, files, nil, err
+	}
 	descriptors := map[*os.File]int{}
 	var files []*os.File
 	var stdin []byte
@@ -624,7 +635,7 @@ func (r *Runner) run(ctx context.Context, slot *Slot, job Job, diagnostics *enco
 		return "", err
 	}
 	var stdinReader, stdinWriter *os.File
-	if atlas != nil {
+	if atlas != nil || job.transport != nil {
 		if stdinReader, stdinWriter, err = os.Pipe(); err != nil {
 			reader.Close()
 			writer.Close()
@@ -706,7 +717,11 @@ func (r *Runner) run(ctx context.Context, slot *Slot, job Job, diagnostics *enco
 	if stdinWriter != nil {
 		workers.Go(func() {
 			defer stdinWriter.Close()
-			_, _ = stdinWriter.Write(atlas)
+			if job.transport != nil {
+				_, _ = io.Copy(stdinWriter, job.transport)
+			} else {
+				_, _ = stdinWriter.Write(atlas)
+			}
 		})
 	}
 	output := make(chan error, 1)
@@ -737,6 +752,9 @@ func (r *Runner) run(ctx context.Context, slot *Slot, job Job, diagnostics *enco
 	}
 	_ = syscall.Kill(-pid, syscall.SIGKILL)
 	<-exited
+	if job.transport != nil {
+		_ = job.transport.Close()
+	}
 	if stdinWriter != nil {
 		stdinWriter.Close()
 	}

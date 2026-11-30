@@ -58,12 +58,20 @@ type providerProbeStream struct {
 	PacketCount    probeNumber `json:"nb_read_packets"`
 	Extradata      string
 	Tags           struct{ Language string }
+	Disposition    struct {
+		AttachedPic int `json:"attached_pic"`
+		Description int `json:"visual_impaired"`
+		Hearing     int `json:"hearing_impaired"`
+		Commentary  int `json:"comment"`
+		Clean       int `json:"clean_effects"`
+	}
 }
 
 type providerProbeResult struct {
 	Streams  []providerProbeStream
 	Programs []struct {
-		Number int `json:"program_num"`
+		Number  int `json:"program_num"`
+		Streams []providerProbeStream
 	}
 	Packets []struct {
 		StreamIndex    int `json:"stream_index"`
