@@ -62,7 +62,7 @@ type retentionPreview struct {
 
 func (c *backgroundControl) retentionRoute() api.Route {
 	return api.Route{
-		Group: BackgroundWorkGroup, Method: "*", Path: jobRetentionPath + "/*", Handle: c.retention,
+		Group: BackgroundWorkGroup, Method: "*", Path: jobRetentionPath + "/*", MatchPath: operatorAPIMethod, Handle: c.retention,
 		Tables: []store.Table{
 			{Name: "job_event_retention", Columns: []string{"state", "actor_account_id", "message", "confirmed_at", "updated_at", "last_pass_at", "last_pass_deleted", "last_pass_cutoff", "total_deleted"}},
 			{Name: "job_event_retention_previews", Columns: []string{"id", "profile_id", "account_id", "retention_days", "keep_per_job", "base_revision", "change", "digest", "created_at", "expires_at", "confirmed_revision"}},

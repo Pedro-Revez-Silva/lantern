@@ -44,7 +44,7 @@ type overview struct {
 }
 
 func overviewRoutes(env nodeenv.Options) []api.Route {
-	return []api.Route{{
+	return []api.Route{operatorPreflight(OperatorStatusGroup, "manage/status", false), {
 		Group: OperatorStatusGroup, Method: http.MethodGet, Path: "manage/status",
 		NotReady: "server overview awaits parity review",
 		Tables: []store.Table{

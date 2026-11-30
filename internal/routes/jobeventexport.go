@@ -56,14 +56,14 @@ type jobExportEvent struct {
 }
 
 func jobEventExportRoutes() []api.Route {
-	return []api.Route{{
+	return []api.Route{operatorPreflight(JobEventExportGroup, "manage/job-event-export", false), {
 		Group: JobEventExportGroup, Method: "*", Path: "manage/job-event-export", NotReady: "job event export awaits parity review",
 		Tables: []store.Table{
 			{Name: "background_jobs", Columns: []string{"id", "kind", "title_id", "state", "attempts", "next_at", "updated_at"}},
 			{Name: "background_events", Columns: []string{"id", "job_id", "kind", "at"}},
 			{Name: "titles", Columns: []string{"id", "age_rating"}},
 		},
-		Handle: jobEventExport,
+		MatchPath: operatorAPIMethod, Handle: jobEventExport,
 	}}
 }
 

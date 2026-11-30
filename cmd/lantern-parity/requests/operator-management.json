@@ -49,7 +49,7 @@
       "method": "POST",
       "path": "/api/requests/report-title/retry",
       "status": 404,
-      "headers": {"Cookie": "lantern_device={{owner}}"}
+      "headers": {"Cookie": "lantern_device={{owner}}", "X-Lantern-Request": "1"}
     }
   ]
 }

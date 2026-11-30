@@ -117,6 +117,7 @@ func (c *backgroundControl) routes(env nodeenv.Options) []api.Route {
 			Withheld: withheld, Tables: backgroundTables, StartupOnly: true, Handle: readAutomation},
 		{Group: BackgroundWorkGroup, Method: http.MethodPost, Path: "manage/automation", Handle: c.configure},
 		{Group: BackgroundWorkGroup, Method: http.MethodPost, Path: "manage/jobs/...job", Handle: c.retry},
+		operatorPreflight(BackgroundWorkGroup, jobRetentionPath, true),
 		c.retentionRoute(),
 	}
 }
