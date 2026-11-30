@@ -514,6 +514,28 @@ test('timeouts and retryable responses resend with the same delivery ID; permane
   assertPrivate(JSON.stringify(notificationDeliveryStatus(flaky, f.owner)), [down.url, SECRET])
 })
 
+test('only one notification delivery worker can own a database', async (t) => {
+  const target = await receiver(t)
+  const base = resolve('.data/test-tmp')
+  await mkdir(base, { recursive: true })
+  const dir = await mkdtemp(join(base, 'notification-owner-'))
+  const path = join(dir, 'lantern.sqlite')
+  const config = options(hook(target.url))
+  const first = new Store(path, config)
+  const second = new Store(path, config)
+  t.after(async () => {
+    first.close()
+    second.close()
+    await Promise.all([settleNotificationDelivery(first), settleNotificationDelivery(second)])
+    await rm(dir, { recursive: true, force: true })
+  })
+  assert.ok(startNotificationDelivery(first))
+  assert.throws(() => startNotificationDelivery(second), /notification delivery ownership/i)
+  first.close()
+  await settleNotificationDelivery(first)
+  assert.ok(startNotificationDelivery(second))
+})
+
 test('a restart mid-send resends the leased delivery with the same ID only after the lease expires', async (t) => {
   const hookServer = await receiver(t, (n) => (n === 1 ? { delayMs: 10000 } : { status: 204 }))
   const base = resolve('.data/test-tmp')
@@ -536,6 +558,7 @@ test('a restart mid-send resends the leased delivery with the same ID only after
   }
   assert.equal(hookServer.received.length, 1)
   first.close() // the in-flight attempt is abandoned with its lease intact
+  await settleNotificationDelivery(first)
 
   const second = new Store(path, options(config))
   t.after(() => second.close())
@@ -889,5 +912,8 @@ test('LANTERN_NOTIFICATION_DELIVERY_OWNER=lanternd leaves the outbox untouched a
   )
   assert.equal(startNotificationDelivery(store), null)
   assert.equal(store.one("SELECT state FROM notification_deliveries WHERE id='d'")!.state, 'queued')
-  assert.equal(store.one("SELECT value FROM settings WHERE key='notification_delivery_runtime'"), undefined)
+  assert.equal(
+    store.one("SELECT value FROM settings WHERE key='notification_delivery_runtime'"),
+    undefined,
+  )
 })

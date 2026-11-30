@@ -21,6 +21,7 @@ import {
   type NotificationWebhookPayload,
 } from '../lib/notification-delivery.ts'
 import { Store, fail, id, type Row } from './store.ts'
+import { lockDatabaseDirectory } from './database-owner.ts'
 import { profileDto, visible } from './domain.ts'
 import { withLibraryScope } from './library-access.ts'
 import { materializeInbox } from './activity.ts'
@@ -867,9 +868,11 @@ export class NotificationDeliveryWorker {
   private again = false
   private stopped = false
   readonly intervalMs: number
-  constructor(store: Store, intervalMs: number) {
+  private readonly release: () => void
+  constructor(store: Store, intervalMs: number, release: () => void) {
     this.store = store
     this.intervalMs = intervalMs
+    this.release = release
     store.disposers.add(() => this.stop())
   }
   start() {
@@ -890,6 +893,7 @@ export class NotificationDeliveryWorker {
       })
       .finally(() => {
         this.running = null
+        if (this.stopped) this.release()
         if (this.again && !this.stopped) {
           this.again = false
           this.wake()
@@ -900,6 +904,7 @@ export class NotificationDeliveryWorker {
     this.stopped = true
     if (this.timer) clearInterval(this.timer)
     this.timer = null
+    if (!this.running) this.release()
   }
   async settled() {
     while (this.running) await this.running
@@ -927,7 +932,6 @@ export function startNotificationDelivery(store: Store) {
     return null
   }
   const config = resolveNotificationWebhook(store)
-  const previous = store.one('SELECT value FROM settings WHERE key=?', RUNTIME_KEY)?.value
   const remember = (value: string) =>
     store.run(
       'INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
@@ -945,6 +949,30 @@ export function startNotificationDelivery(store: Store) {
     workers.set(store, null)
     return null
   }
+  const database = store.db.location()
+  let release = () => {}
+  if (database) {
+    try {
+      release = lockDatabaseDirectory(database, '.notification-delivery-lock')
+    } catch (cause) {
+      throw new Error('Could not lock notification delivery ownership.', { cause })
+    }
+  }
+  try {
+    return startActiveDelivery(store, config, remember, release)
+  } catch (error) {
+    release()
+    throw error
+  }
+}
+
+function startActiveDelivery(
+  store: Store,
+  config: Ready,
+  remember: (value: string) => unknown,
+  release: () => void,
+) {
+  const previous = store.one('SELECT value FROM settings WHERE key=?', RUNTIME_KEY)?.value
   store.transaction(() =>
     store.run(
       `UPDATE notification_deliveries SET state='held',lease_owner=NULL,lease_until=0,outcome='The server’s delivery destination changed. Review before sending.',updated_at=? WHERE state IN ('queued','retry','sending') AND fingerprint<>?`,
@@ -970,7 +998,7 @@ export function startNotificationDelivery(store: Store) {
         )
     }
   remember('on')
-  const worker = new NotificationDeliveryWorker(store, config.intervalMs)
+  const worker = new NotificationDeliveryWorker(store, config.intervalMs, release)
   workers.set(store, worker)
   liveWorkers.add(worker)
   store.disposers.add(() => liveWorkers.delete(worker))

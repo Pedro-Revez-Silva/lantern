@@ -94,6 +94,10 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 	if slices.Contains(chosen.Groups, routes.VersionLabelsGroup) && !chosen.All && !slices.Contains(chosen.Groups, "household-management") {
 		return nil, nil, errors.New("version-labels requires household-management for their shared request limit")
 	}
+	deliveryHere, err := deliverySelection(logger, env, chosen)
+	if err != nil {
+		return nil, nil, err
+	}
 	if err := validateFileRecords(env, chosen); err != nil {
 		return nil, nil, err
 	}
@@ -127,7 +131,6 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 			releaseMetadata()
 		}
 	}()
-	deliveryHere := logDeliveryOwner(logger, env, chosen)
 	db, err := store.OpenWith(cfg.Database, store.Limits{WriteWait: cfg.WriteWait, WriteQueue: cfg.WriteQueue, Fairness: store.Fairness{Window: cfg.WriteWindow, BurstWrites: cfg.WriteBurst, BurstHeld: cfg.WriteBurstHeld}})
 	if err != nil {
 		if cfg.SchemaOwner == config.SchemaOwnerGo || slices.Contains(chosen.Groups, routes.APIFallbackGroup) {
@@ -136,7 +139,7 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 		if env.LanterndOwnsFileRecords() {
 			return nil, nil, fmt.Errorf("file records cannot move to lanternd: %w", err)
 		}
-		if tvHere || backgroundHere || subtitleHere || metadataHere {
+		if tvHere || backgroundHere || subtitleHere || metadataHere || deliveryHere {
 			return nil, nil, err
 		}
 		logger.Warn("native routes are off: the database cannot be opened, so unclaimed requests are proxied to Node", "database", cfg.Database, "error", err)
@@ -153,7 +156,7 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 		Hashes:        api.HashLimits{Concurrent: cfg.Hashes, Queue: api.DefaultHashLimits.Queue, Wait: api.DefaultHashLimits.Wait},
 	})
 	var owner, guideWriter *livetv.OwnerLock
-	var releaseFileRecords, releaseBackground, releaseSubtitleOwner func()
+	var releaseFileRecords, releaseBackground, releaseSubtitleOwner, releaseDelivery func()
 	closeRoutes := sync.OnceFunc(func() {
 		kernel.Close()
 		if guideWriter != nil {
@@ -163,6 +166,9 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 			owner.Close()
 		}
 		db.Close()
+		if releaseDelivery != nil {
+			releaseDelivery()
+		}
 		if releaseFileRecords != nil {
 			releaseFileRecords()
 		}
@@ -186,7 +192,7 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 		if env.LanterndOwnsFileRecords() {
 			return nil, nil, fmt.Errorf("file records cannot move to lanternd: %s", reason)
 		}
-		if tvHere || backgroundHere {
+		if tvHere || backgroundHere || deliveryHere {
 			return nil, nil, errors.New(reason)
 		}
 		if metadataHere {
@@ -246,7 +252,7 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 		if env.LanterndOwnsFileRecords() {
 			return nil, nil, fmt.Errorf("file records cannot move to lanternd: %w", err)
 		}
-		if tvHere || backgroundHere || subtitleHere || metadataHere {
+		if tvHere || backgroundHere || subtitleHere || metadataHere || deliveryHere {
 			return nil, nil, err
 		}
 		logger.Warn("native routes are off: the schema cannot be checked, so unclaimed requests are proxied to Node", "database", db.Path(), "error", err)
@@ -329,6 +335,13 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 		logger.Warn("route group proxied to Node: the kernel's own tables are missing", "group", group.Group, "missing", strings.Join(group.Missing, ", "))
 	}
 	if deliveryHere {
+		if !slices.Contains(router.Enabled(), routes.NotificationDeliveryGroup) && !slices.Contains(router.Waiting(), routes.NotificationDeliveryGroup) {
+			return nil, nil, errors.New("native notification delivery is unavailable")
+		}
+		releaseDelivery, err = store.LockNotificationDelivery(ctx, db.Path())
+		if err != nil {
+			return nil, nil, err
+		}
 		worker := routes.NewDeliveryWorker(kernel, env, logger, os.LookupEnv, delivery.Timing{})
 		kernel.Go(worker.Run)
 	}
@@ -339,18 +352,16 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 	return router, func() { closeRoutes(); releaseMetadata() }, nil
 }
 
-func logDeliveryOwner(logger *slog.Logger, env nodeenv.Options, chosen api.Selection) bool {
-	selected := chosen.All || slices.Contains(chosen.Groups, "notification-delivery")
-	switch {
-	case env.Notification.LanterndOwns() && selected:
-		logger.Info("lanternd owns notification delivery; Node does not start its worker", delivery.OwnerVariable, delivery.OwnerLanternd)
-		return true
-	case env.Notification.LanterndOwns():
-		logger.Warn("notification delivery runs nowhere: " + delivery.OwnerVariable + "=lanternd stops Node's worker, but LANTERN_NATIVE_ROUTES does not include notification-delivery")
-	default:
+func deliverySelection(logger *slog.Logger, env nodeenv.Options, chosen api.Selection) (bool, error) {
+	if !env.Notification.LanterndOwns() {
 		logger.Info("Node owns notification delivery", delivery.OwnerVariable, env.Notification.Owner)
+		return false, nil
 	}
-	return false
+	if !chosen.All && !slices.Contains(chosen.Groups, routes.NotificationDeliveryGroup) {
+		return false, errors.New(delivery.OwnerVariable + "=lanternd requires the notification-delivery route group")
+	}
+	logger.Info("lanternd owns notification delivery; Node does not start its worker", delivery.OwnerVariable, delivery.OwnerLanternd)
+	return true, nil
 }
 
 func usable(ctx context.Context, db *store.Store) (bool, string) {

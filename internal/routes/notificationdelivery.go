@@ -12,8 +12,9 @@ import (
 	"lantern/internal/store"
 )
 
+const NotificationDeliveryGroup = "notification-delivery"
+
 const (
-	deliveryGroup          = "notification-delivery"
 	deliveryUnsent         = "('queued','retry','sending','held')"
 	deliveryProfileBacklog = 25
 	deliveryGlobalBacklog  = 500
@@ -41,7 +42,7 @@ var deliveryTables = []store.Table{
 	{Name: "titles", Columns: []string{"id", "age_rating"}},
 }
 
-var deliveryFamily = rateFamily{Bucket: "notification-delivery:", Limit: 20, Group: deliveryGroup, Members: []familyMember{
+var deliveryFamily = rateFamily{Bucket: "notification-delivery:", Limit: 20, Group: NotificationDeliveryGroup, Members: []familyMember{
 	{Node: "http.ts: if (method !== 'GET') rateLimit(`notification-delivery:${device}`, 20) / if (path === 'notification-delivery' || path.startsWith('notification-delivery/')) {",
 		Routes:  []string{"POST notification-delivery/opt-in", "POST notification-delivery/opt-out", "POST notification-delivery/test", "POST notification-delivery/held/send", "POST notification-delivery/held/discard"},
 		Counted: []string{"POST notification-delivery", "POST notification-delivery/...rest", "DELETE notification-delivery", "DELETE notification-delivery/...rest", "PATCH notification-delivery", "PATCH notification-delivery/...rest", "HEAD notification-delivery", "HEAD notification-delivery/...rest"}},
@@ -74,7 +75,7 @@ func (d deliveryRoutes) routes(env nodeenv.Options) []api.Route {
 	withheld := deliveryWithheld(env)
 	count := deliveryFamily.countDevice(nil)
 	route := func(method, path string, handle api.Handler) api.Route {
-		out := api.Route{Group: deliveryGroup, Method: method, Path: path, Tables: deliveryTables, Withheld: withheld, Handle: handle}
+		out := api.Route{Group: NotificationDeliveryGroup, Method: method, Path: path, Tables: deliveryTables, Withheld: withheld, Handle: handle}
 		if method == http.MethodPost {
 			out.ProxyCount = count
 		}
@@ -90,7 +91,7 @@ func (d deliveryRoutes) routes(env nodeenv.Options) []api.Route {
 	}
 	for _, method := range []string{http.MethodPost, http.MethodDelete, http.MethodPatch, http.MethodHead} {
 		for _, path := range []string{"notification-delivery", "notification-delivery/...rest"} {
-			routes = append(routes, api.Route{Group: deliveryGroup, Method: method, Path: path, Tables: deliveryTables, Withheld: withheld,
+			routes = append(routes, api.Route{Group: NotificationDeliveryGroup, Method: method, Path: path, Tables: deliveryTables, Withheld: withheld,
 				Count: fallbackCount(count)})
 		}
 	}
