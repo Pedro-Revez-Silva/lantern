@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"regexp"
 	"strings"
@@ -58,7 +57,7 @@ func (l *liveRoutes) stream(r *api.Request) (api.Response, error) {
 		return api.Response{}, api.Fail(403, "A paused range requires its own live session.")
 	}
 	if len(views) > 0 {
-		return api.Response{}, api.Fail(410, "This paused range expired. Return to live or seek again.")
+		return l.shiftResource(r, session, views[0], native, cap, capped)
 	}
 	if native != "" {
 		if sessionID == "" || token != "" {
@@ -202,28 +201,7 @@ func (l *liveRoutes) liveMedia(ctx context.Context, r *api.Request, session *liv
 			if r.HTTP.Method == http.MethodHead {
 				return
 			}
-			controller := http.NewResponseController(w)
-			buffer := make([]byte, 64<<10)
-			for {
-				if l.authorize(ctx, session, false) != nil {
-					panic(http.ErrAbortHandler)
-				}
-				n, err := upstream.Body.Read(buffer)
-				if n > 0 {
-					if l.authorize(ctx, session, false) != nil {
-						panic(http.ErrAbortHandler)
-					}
-					if _, writeErr := w.Write(buffer[:n]); writeErr != nil || controller.Flush() != nil {
-						panic(http.ErrAbortHandler)
-					}
-				}
-				if errors.Is(err, io.EOF) {
-					return
-				}
-				if err != nil {
-					panic(http.ErrAbortHandler)
-				}
-			}
+			streamVerifiedLive(w, upstream.Body, func() error { return l.authorize(ctx, session, false) })
 		}}
 }
 

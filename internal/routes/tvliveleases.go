@@ -31,6 +31,7 @@ type liveSlot struct {
 	cancel context.CancelFunc
 	users  int
 	reads  int
+	shift  *liveArchive
 }
 
 type liveSession struct {
@@ -44,6 +45,9 @@ type liveSession struct {
 	cancel   context.CancelFunc
 	implicit bool
 	last     int64
+	shiftMu  sync.Mutex
+	clock    bool
+	view     *liveShiftView
 }
 
 func newLiveRegistry(opt nodeenv.TV) *liveRegistry {
@@ -182,6 +186,12 @@ func (m *liveRegistry) touch(session *liveSession) bool {
 	return true
 }
 
+func (m *liveRegistry) current(session *liveSession) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.sessions[session.id] == session && !m.expiredLocked(session, m.kernel.Now())
+}
+
 func (m *liveRegistry) release(session *liveSession) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -255,22 +265,28 @@ func (m *liveRegistry) slotViewers(slot *liveSlot) []*liveSession {
 }
 
 func (l *liveRoutes) authorize(ctx context.Context, session *liveSession, renew bool) error {
+	_, err := l.authorizeViewer(ctx, session, renew)
+	return err
+}
+
+func (l *liveRoutes) authorizeViewer(ctx context.Context, session *liveSession, renew bool) (api.Profile, error) {
 	if err := session.ctx.Err(); err != nil {
-		return api.Fail(410, liveExpired)
+		return api.Profile{}, api.Fail(410, liveExpired)
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return api.Profile{}, err
 	}
-	if err := l.check(ctx, session); err != nil {
+	profile, err := l.checkViewer(ctx, session)
+	if err != nil {
 		if ctx.Err() == nil {
 			l.viewers.release(session)
 		}
-		return err
+		return api.Profile{}, err
 	}
 	if renew && !l.viewers.touch(session) || session.ctx.Err() != nil {
-		return api.Fail(410, liveExpired)
+		return api.Profile{}, api.Fail(410, liveExpired)
 	}
-	return nil
+	return profile, nil
 }
 
 func (l *liveRoutes) checkSlot(ctx context.Context, slot *liveSlot) error {

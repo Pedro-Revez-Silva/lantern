@@ -1,0 +1,58 @@
+{
+  "headers": [{ "name": "Content-Type" }, { "name": "Cache-Control" }],
+  "requests": [
+    {
+      "name": "status through the explicit lease",
+      "path": "/api/tv/timeshift/{{lease}}?clock=1",
+      "status": 200
+    },
+    {
+      "name": "seek rejects multiple locations",
+      "method": "POST",
+      "path": "/api/tv/timeshift/{{lease}}",
+      "body": { "at": 0, "oldest": true },
+      "status": 400
+    },
+    {
+      "name": "oldest is refused while retention is off",
+      "method": "POST",
+      "path": "/api/tv/timeshift/{{lease}}",
+      "body": { "oldest": true },
+      "status": 409
+    },
+    {
+      "name": "a paused resource needs an explicit lease",
+      "path": "/api/tv/stream/{{channel}}?view={{view}}",
+      "status": 403
+    },
+    {
+      "name": "a paused playlist is refused while retention is off",
+      "path": "{{live}}&view={{view}}",
+      "status": 409
+    },
+    {
+      "name": "a paused segment HEAD request is refused while retention is off",
+      "method": "HEAD",
+      "path": "{{live}}&view={{view}}&native=seg0-000000000.ts",
+      "status": 409
+    },
+    {
+      "name": "a paused request with a guessed resource name is refused",
+      "path": "{{live}}&view={{view}}&native=../../master.m3u8",
+      "status": 404
+    },
+    {
+      "name": "return to live retains the lease",
+      "method": "DELETE",
+      "path": "/api/tv/timeshift/{{lease}}",
+      "status": 200
+    },
+    {
+      "name": "heartbeat after return to live",
+      "method": "POST",
+      "path": "/api/tv/session/{{lease}}",
+      "status": 200
+    }
+  ],
+  "tables": []
+}

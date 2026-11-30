@@ -233,15 +233,22 @@ func liveReadError(err error) error {
 }
 
 func (l *liveRoutes) check(ctx context.Context, session *liveSession) error {
+	_, err := l.checkViewer(ctx, session)
+	return err
+}
+
+func (l *liveRoutes) checkViewer(ctx context.Context, session *liveSession) (api.Profile, error) {
 	if err := l.checkOwner(); err != nil {
-		return err
+		return api.Profile{}, err
 	}
 	request := session.request
 	request.HTTP = (&http.Request{}).WithContext(ctx)
+	var profile api.Profile
 	err := request.ReadLive(func(s *api.Scope) error {
 		if s.Profile.ID != session.profile {
 			return api.Fail(409, liveProfileChange)
 		}
+		profile = s.Profile
 		_, err := l.checkScope(s, session.source.channel)
 		if err != nil {
 			return err
@@ -252,7 +259,7 @@ func (l *liveRoutes) check(ctx context.Context, session *liveSession) error {
 		}
 		return err
 	})
-	return liveReadError(err)
+	return profile, liveReadError(err)
 }
 
 func liveCatalogRevision(s *api.Scope) (string, error) {
@@ -276,18 +283,6 @@ type liveLeaseDTO struct {
 	Timeshift liveShiftDTO `json:"timeshift"`
 }
 
-type liveShiftDTO struct {
-	Available bool   `json:"available"`
-	Reason    string `json:"reason"`
-	Message   string `json:"message"`
-	Maximum   int    `json:"maximumSeconds"`
-	Window    any    `json:"window"`
-	View      any    `json:"view"`
-}
-
-var tvShiftOff = liveShiftDTO{Reason: "off", Message: "Pause and rewind are not turned on for this server."}
-var tvShiftInvalid = liveShiftDTO{Reason: "invalid", Message: "Pause and rewind are unavailable because of a server setting. Ask the server owner to check it."}
-
 func tvTimeshiftMinutes(raw string) int {
 	raw = jsstring.Trim(raw)
 	if raw == "" {
@@ -300,20 +295,13 @@ func tvTimeshiftMinutes(raw string) int {
 	return value
 }
 
-func (l *liveRoutes) shiftStatus(session *liveSession) liveShiftDTO {
-	if !session.implicit && tvTimeshiftMinutes(l.env.tv.TimeshiftMinutes) == -1 {
-		return tvShiftInvalid
-	}
-	return tvShiftOff
-}
-
 func (s *liveSession) streamURL() string {
 	return "/api/tv/stream/" + url.PathEscape(s.source.channel) + "?profile=" + url.QueryEscape(s.profile) + "&session=" + s.id
 }
 
-func (l *liveRoutes) leaseResponse(session *liveSession) api.Response {
+func (l *liveRoutes) leaseResponse(session *liveSession, profile api.Profile, clock bool) api.Response {
 	return api.JSON(liveLeaseDTO{
-		ID: session.id, ChannelID: session.source.channel, StreamURL: session.streamURL(), Lease: 45, Timeshift: l.shiftStatus(session),
+		ID: session.id, ChannelID: session.source.channel, StreamURL: session.streamURL(), Lease: 45, Timeshift: l.shiftStatus(session, profile, clock),
 	})
 }
 
@@ -326,11 +314,12 @@ func (l *liveRoutes) open(r *api.Request) (api.Response, error) {
 	if err != nil {
 		return api.Response{}, err
 	}
-	if err := l.authorize(r.Context(), session, false); err != nil {
+	profile, err := l.authorizeViewer(r.Context(), session, false)
+	if err != nil {
 		l.viewers.release(session)
 		return api.Response{}, err
 	}
-	return l.leaseResponse(session), nil
+	return l.leaseResponse(session, profile, liveShiftClock(r)), nil
 }
 
 func (l *liveRoutes) touch(r *api.Request) (api.Response, error) {
@@ -340,11 +329,11 @@ func (l *liveRoutes) touch(r *api.Request) (api.Response, error) {
 	if r.HTTP.Method != http.MethodPost {
 		return api.Response{}, api.Fail(404, "Unknown endpoint.")
 	}
-	session, err := l.own(r, r.Param("session"), false)
+	session, profile, err := l.own(r, r.Param("session"), false)
 	if err != nil {
 		return api.Response{}, err
 	}
-	return l.leaseResponse(session), nil
+	return l.leaseResponse(session, profile, false), nil
 }
 
 func (l *liveRoutes) remove(r *api.Request, stop bool) (api.Response, error) {
@@ -352,57 +341,28 @@ func (l *liveRoutes) remove(r *api.Request, stop bool) (api.Response, error) {
 	if err != nil && session != nil {
 		return api.Response{}, err
 	}
-	if stop && session != nil {
-		l.viewers.release(session)
+	if session != nil {
+		if stop {
+			l.viewers.release(session)
+		} else {
+			session.shiftMu.Lock()
+			session.view = nil
+			session.shiftMu.Unlock()
+		}
 	}
 	return api.JSON(liveOK), nil
 }
 
-func (l *liveRoutes) own(r *api.Request, id string, explicit bool) (*liveSession, error) {
+func (l *liveRoutes) own(r *api.Request, id string, explicit bool) (*liveSession, api.Profile, error) {
 	session, err := l.viewers.find(r, id, "")
 	if err != nil {
-		return nil, err
+		return nil, api.Profile{}, err
 	}
 	if explicit && session.implicit {
-		return nil, api.Fail(409, "Pause and rewind need a current Lantern app. Reload the channel.")
+		return nil, api.Profile{}, api.Fail(409, "Pause and rewind need a current Lantern app. Reload the channel.")
 	}
-	return session, l.authorize(r.Context(), session, true)
-}
-
-func (l *liveRoutes) timeshift(r *api.Request) (api.Response, error) {
-	switch r.HTTP.Method {
-	case http.MethodDelete:
-		return l.remove(r, false)
-	case http.MethodPost:
-		if err := validateLiveSeek(r); err != nil {
-			return api.Response{}, err
-		}
-	case http.MethodGet:
-	default:
-		return api.Response{}, api.Fail(404, "Unknown endpoint.")
-	}
-	session, err := l.own(r, r.Param("session"), true)
-	if err != nil {
-		return api.Response{}, err
-	}
-	status := l.shiftStatus(session)
-	if r.HTTP.Method == http.MethodPost {
-		return api.Response{}, api.Fail(409, status.Message)
-	}
-	return api.JSON(status), nil
-}
-
-func validateLiveSeek(r *api.Request) error {
-	trueValue := func(value any) (any, bool) { return value, value == true }
-	args, err := shaped(r, true, []api.Field{
-		{Name: "at", Check: finiteBetween(0, 10_000_000), Optional: true},
-		{Name: "behind", Check: finiteBetween(0, 3600), Optional: true},
-		{Name: "oldest", Check: trueValue, Optional: true},
-	})
-	if err == nil && len(args.Keys()) != 1 {
-		return api.Fail(400, "Choose exactly one of at, behind or oldest.")
-	}
-	return err
+	profile, err := l.authorizeViewer(r.Context(), session, true)
+	return session, profile, err
 }
 
 func liveUnavailablePath(r *http.Request) bool {

@@ -21,8 +21,9 @@ func liveChannel(guide, name string) string {
 	return "tv-" + digestText(guide + ":" + name)[:24]
 }
 
-func liveRouter(t *testing.T, f *fixture, selected bool, served func(*http.Request)) {
+func liveRouter(t *testing.T, f *fixture, selected bool, served func(*http.Request)) *liveRegistry {
 	t.Helper()
+	refresh := newTVRefresh(f.env)
 	var routes []api.Route
 	selection := api.Selection{All: !selected}
 	if selected {
@@ -31,10 +32,10 @@ func liveRouter(t *testing.T, f *fixture, selected bool, served func(*http.Reque
 			t.Fatal(err)
 		}
 		t.Cleanup(lock.Close)
-		routes = newTVRefresh(f.env).playbackRoutes(lock)
+		routes = refresh.playbackRoutes(lock)
 		selection.Groups = []string{TVPlaybackGroup}
 	} else {
-		routes = newTVRefresh(f.env).playbackRoutes(nil)
+		routes = refresh.playbackRoutes(nil)
 	}
 	router, disabled, err := api.NewRouter(t.Context(), f.kernel, routes, selection)
 	if err != nil || slices.Contains(router.Enabled(), TVPlaybackGroup) != selected {
@@ -52,6 +53,7 @@ func liveRouter(t *testing.T, f *fixture, selected bool, served func(*http.Reque
 		handler.ServeHTTP(w, r)
 	}))
 	t.Cleanup(f.server.Close)
+	return refresh.tuners
 }
 
 func startLive(t *testing.T, f *fixture, channel, device string) liveLeaseDTO {
@@ -119,7 +121,7 @@ func TestTVPlaybackOwnsLeasesAndFMP4ProviderLinks(t *testing.T) {
 
 	session := startLive(t, f, one, ownerToken)
 	second := startLive(t, f, one, memberToken)
-	if session.Timeshift != tvShiftOff || second.ID == session.ID {
+	if session.Timeshift.Available || session.Timeshift.Reason == nil || *session.Timeshift.Reason != "off" || second.ID == session.ID {
 		t.Fatal(session, second)
 	}
 	status, body := f.send(http.MethodPost, "/api/tv/playback/"+two, ownerToken, "")
