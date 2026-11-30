@@ -283,7 +283,7 @@ func (w *captureWorker) capture(ctx context.Context, cancel context.CancelFunc, 
 	heartbeat, stopHeartbeat := context.WithCancel(ctx)
 	done := make(chan struct{})
 	var heartbeatErr error
-	go func() {
+	if !w.kernel.Go(func(context.Context) {
 		defer close(done)
 		ticker := time.NewTicker(5 * time.Second)
 		defer ticker.Stop()
@@ -301,7 +301,9 @@ func (w *captureWorker) capture(ctx context.Context, cancel context.CancelFunc, 
 				}
 			}
 		}
-	}()
+	}) {
+		close(done)
+	}
 	window := time.Duration(max(0, run.ends+8000-w.kernel.Now())) * time.Millisecond
 	capture, stopCapture := context.WithTimeout(ctx, window)
 	err := run.capture(capture)
