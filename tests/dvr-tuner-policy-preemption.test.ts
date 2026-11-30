@@ -423,7 +423,8 @@ test('a held provider response is torn down before the capture opens its provide
 for (const change of ['permission', 'guide', 'source'] as const)
   test(`owner, guide and source are rechecked after the victim's cleanup wait (${change})`, async (t) => {
     const provider = await heldProvider(t)
-    const { promise: gate, resolve: resume } = Promise.withResolvers<void>()
+    let resume!: () => void
+    const gate = new Promise<void>((resolve) => (resume = resolve))
     t.after(() => resume())
     const f = await fixture(
       t,
