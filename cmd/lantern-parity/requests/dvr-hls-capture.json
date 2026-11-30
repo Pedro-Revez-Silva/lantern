@@ -1,0 +1,237 @@
+{
+  "requests": [
+    {
+      "name": "captured recording details",
+      "path": "/api/recordings/{{recording}}",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "fields": [
+        {
+          "path": "events.*.at",
+          "match": "^[0-9]{13}$"
+        }
+      ]
+    },
+    {
+      "name": "captured recording list",
+      "path": "/api/recordings?own=true",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "fields": [
+        {
+          "path": "items.*.events.*.at",
+          "match": "^[0-9]{13}$"
+        }
+      ]
+    },
+    {
+      "name": "stored master",
+      "path": "/api/recordings/{{recording}}/master.m3u8",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      }
+    },
+    {
+      "name": "stored track",
+      "path": "/api/recordings/{{recording}}/track/{{recording}}-0",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      }
+    },
+    {
+      "name": "stored asset bytes",
+      "path": "/api/recordings/{{recording}}/asset/{{asset}}",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      }
+    },
+    {
+      "name": "stored init bytes",
+      "path": "/api/recordings/{{recording}}/asset/{{init}}",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      }
+    },
+    {
+      "name": "invalid manual padding",
+      "path": "/api/recordings/{{channel}}/schedule",
+      "status": 400,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "json": {
+        "durationSeconds": 30,
+        "paddingBeforeSeconds": 60
+      }
+    },
+    {
+      "name": "unknown guide programme",
+      "path": "/api/recordings/{{channel}}/schedule",
+      "status": 409,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "json": {
+        "programmeId": "different"
+      }
+    },
+    {
+      "name": "stale metadata revision",
+      "path": "/api/recordings/{{recording}}/metadata",
+      "status": 409,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "json": {
+        "title": "DVR rename",
+        "description": "",
+        "revision": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "save recording metadata",
+      "path": "/api/recordings/{{recording}}/metadata",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "json": {
+        "title": " DVR rename ",
+        "description": " Fixture description "
+      },
+      "fields": [
+        {
+          "path": "events.*.at",
+          "match": "^[0-9]{13}$"
+        }
+      ],
+      "changesState": true
+    },
+    {
+      "name": "cannot stop a terminal recording",
+      "path": "/api/recordings/{{recording}}/control",
+      "status": 409,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "json": {
+        "action": "stop"
+      }
+    },
+    {
+      "name": "schedule forecast",
+      "path": "/api/recordings/plan",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "fields": [
+        {
+          "path": "generatedAt",
+          "match": "^[0-9]{13}$"
+        },
+        {
+          "path": "items.*.captureStartsAt",
+          "match": "^[0-9]{13}$"
+        }
+      ]
+    }
+  ],
+  "rows": [
+    {
+      "table": "dvr_recordings",
+      "orderBy": [
+        "id"
+      ],
+      "ignore": [
+        "updated_at",
+        "lease_owner",
+        "lease_until"
+      ]
+    },
+    {
+      "table": "dvr_tracks",
+      "orderBy": [
+        "id"
+      ],
+      "ignore": []
+    },
+    {
+      "table": "dvr_fragments",
+      "orderBy": [
+        "track_id",
+        "starts_at",
+        "rowid"
+      ],
+      "ignore": [
+        "id",
+        "run_id",
+        "created_at"
+      ]
+    },
+    {
+      "table": "dvr_events",
+      "orderBy": [
+        "recording_id",
+        "rowid"
+      ],
+      "ignore": [
+        "id",
+        "at"
+      ]
+    },
+    {
+      "table": "dvr_recording_guide_policy",
+      "orderBy": [
+        "recording_id"
+      ],
+      "ignore": []
+    },
+    {
+      "table": "dvr_progress",
+      "orderBy": [
+        "recording_id",
+        "profile_id"
+      ],
+      "ignore": []
+    },
+    {
+      "table": "media_claims",
+      "orderBy": [
+        "id"
+      ],
+      "ignore": []
+    },
+    {
+      "table": "media_claim_resources",
+      "orderBy": [
+        "claim_id",
+        "ordinal"
+      ],
+      "ignore": []
+    }
+  ]
+}
