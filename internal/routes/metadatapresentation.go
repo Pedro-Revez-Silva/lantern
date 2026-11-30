@@ -171,8 +171,11 @@ func presentationNames(value any, key string, limit int) []string {
 	return names
 }
 
-func presentationFacts(data any, kind, country string) *titlePresentationFacts {
-	label, _ := metadataCertification(data, kind, country)
+func presentationFacts(data any, kind, country string) (*titlePresentationFacts, error) {
+	label, _, err := metadataCertification(data, kind, country)
+	if err != nil {
+		return nil, err
+	}
 	backdrop := metadataImage(metadataField(data, "backdrop_path"), "w1280")
 	out := &titlePresentationFacts{
 		Overview:         metadataText(metadataField(data, "overview"), 4000),
@@ -199,7 +202,7 @@ func presentationFacts(data any, kind, country string) *titlePresentationFacts {
 		out.Episodes = presentationPositive(metadataField(data, "number_of_episodes"))
 		out.Networks = presentationNames(metadataField(data, "networks"), "name", 4)
 	}
-	return out
+	return out, nil
 }
 
 func presentationPeople(out *titleProviderPresentation, data any, kind string) {
@@ -396,7 +399,10 @@ func (h MetadataService) providerTitlePresentation(r *api.Request, titleID strin
 			return nil
 		}
 		out.State, out.Message = "ready", ""
-		out.Facts = presentationFacts(data, original.Kind, h.tmdb.country)
+		out.Facts, err = presentationFacts(data, original.Kind, h.tmdb.country)
+		if err != nil {
+			return err
+		}
 		presentationPeople(&out, data, original.Kind)
 		out.Related, err = presentationRelated(t.model, s.Profile.AgeLimit != nil, titleID, original, metadataField(data, "recommendations"))
 		return err

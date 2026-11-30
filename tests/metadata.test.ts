@@ -139,7 +139,7 @@ async function fixture(
       },
       ...(['GET', 'HEAD'].includes(method) ? {} : { body: JSON.stringify(body ?? {}) }),
     })
-  return { store, pedro, kids, calls, req, movie, series }
+  return { store, pedro, kids, device, calls, req, movie, series }
 }
 async function media(t: TestContext) {
   const base = resolve('.data/test-tmp')
@@ -435,4 +435,33 @@ test('import stores trailers only when the provider key is a string', async (t) 
   assert.equal(title.metadata!.trailer, null)
   const { details } = store.one('SELECT details FROM title_metadata WHERE title_id=?', title.id)!
   assert.equal(JSON.parse(details).trailer, null)
+})
+
+test('malformed movie certifications leave the restricted catalogue unchanged', async (t) => {
+  const { store, kids, pedro, device, req, movie } = await fixture(t)
+  store.run(
+    "INSERT INTO titles(id,name,kind,age_rating,overview,poster) VALUES('metadata-film','Rated film','movie',15,'Original overview','original.jpg')",
+  )
+  store.run(
+    "INSERT INTO title_metadata(title_id,provider_id,kind,details) VALUES('metadata-film',42,'movie','{}')",
+  )
+  store.run('UPDATE profiles SET age_limit=15 WHERE id=?', kids.id)
+  Object.assign(movie.release_dates, { results: {} })
+  const before = store.one("SELECT * FROM titles WHERE id='metadata-film'")
+  await selectProfile(store, device, kids.id)
+  const restricted = await handleRequest(store, req('catalogue/page'))
+  assert.equal(restricted.status, 200)
+  const catalogueBefore = await restricted.json()
+  assert.ok(catalogueBefore.items.some((item: { id: string }) => item.id === 'metadata-film'))
+  await selectProfile(store, device, pedro.id)
+  const refreshed = await handleRequest(
+    store,
+    req('metadata/import', 'POST', { kind: 'movie', providerId: 42 }),
+  )
+  assert.equal(refreshed.status, 500)
+  assert.deepEqual(store.one("SELECT * FROM titles WHERE id='metadata-film'"), before)
+  await selectProfile(store, device, kids.id)
+  const catalogue = await handleRequest(store, req('catalogue/page'))
+  assert.equal(catalogue.status, 200)
+  assert.deepEqual(await catalogue.json(), catalogueBefore)
 })

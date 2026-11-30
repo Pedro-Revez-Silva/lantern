@@ -87,7 +87,10 @@ func (h MetadataService) gatherAttachment(r *api.Request, id int64) (attachmentP
 	if name == "" {
 		return facts, payload, api.Fail(502, "The provider returned incomplete series metadata.")
 	}
-	label, _ := metadataCertification(data, "series", h.tmdb.country)
+	label, _, err := metadataCertification(data, "series", h.tmdb.country)
+	if err != nil {
+		return facts, payload, err
+	}
 	details := buildMetadataDetails(data, h.tmdb.country, label, r.Now())
 	encoded, err := jsjson.Marshal(details)
 	if err != nil {

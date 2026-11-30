@@ -112,30 +112,42 @@ func metadataMedia(kind string) string {
 	return "tv"
 }
 
-func metadataCertification(data any, kind, country string) (*string, *int64) {
-	const unbounded = math.MaxInt
+func metadataCertification(data any, kind, country string) (*string, *int64, error) {
+	source, field := "release_dates", "certification"
+	if kind == "series" {
+		source, field = "content_ratings", "rating"
+	}
+	malformed := api.Fail(500, "Lantern could not complete this request.")
+	results := metadataField(metadataField(data, source), "results")
+	regions, ok := results.([]any)
+	if !ok && results != nil {
+		return nil, nil, malformed
+	}
 	var certs []any
-	field := "rating"
-	if kind == "movie" {
-		field = "certification"
-		releases := metadataField(data, "release_dates")
-		for _, value := range metadataArray(metadataField(releases, "results"), unbounded) {
-			if metadataField(value, "iso_3166_1") == country {
-				certs = metadataArray(metadataField(value, "release_dates"), unbounded)
-				break
-			}
+	for _, region := range regions {
+		if region == nil {
+			return nil, nil, malformed
 		}
-	} else {
-		ratings := metadataField(data, "content_ratings")
-		for _, value := range metadataArray(metadataField(ratings, "results"), unbounded) {
-			if metadataField(value, "iso_3166_1") == country {
-				certs = append(certs, value)
-			}
+		if metadataField(region, "iso_3166_1") != country {
+			continue
 		}
+		if kind == "series" {
+			certs = append(certs, region)
+			continue
+		}
+		list := metadataField(region, "release_dates")
+		certs, ok = list.([]any)
+		if !ok && list != nil {
+			return nil, nil, malformed
+		}
+		break
 	}
 	var label *string
 	var age *int64
 	for _, value := range certs {
+		if value == nil {
+			return nil, nil, malformed
+		}
 		text := metadataText(metadataField(value, field), 20)
 		match := tmdbRating.FindStringSubmatch(text)
 		if match == nil {
@@ -146,7 +158,7 @@ func metadataCertification(data any, kind, country string) (*string, *int64) {
 			age, label = &number, &text
 		}
 	}
-	return label, age
+	return label, age, nil
 }
 
 type metadataCast struct {

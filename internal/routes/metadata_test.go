@@ -329,3 +329,37 @@ func TestMetadataImportIgnoresNonStringTrailerKeys(t *testing.T) {
 		t.Fatal("the stored trailer was not null")
 	}
 }
+
+func TestMalformedTMDBCertificationLeavesTheRestrictedCatalogueUnchanged(t *testing.T) {
+	client := metadataFake(t, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"id":82,"title":"Malformed refresh","overview":"Changed overview","poster_path":"/changed.jpg","release_dates":{"results":{}}}`)
+	})
+	f, _, router := newMetadataFixture(t, client)
+	storetest.Exec(t, f.raw, "INSERT INTO titles(id,name,kind,age_rating,overview,poster) VALUES('metadata-film','Rated film','movie',15,'Original overview','original.jpg')")
+	storetest.Exec(t, f.raw, "INSERT INTO title_metadata(title_id,provider_id,kind,details) VALUES('metadata-film',82,'movie','{}')")
+	storetest.Exec(t, f.raw, "UPDATE profiles SET age_limit=15 WHERE id='member'")
+	path := "/api/catalogue/page"
+	status, before := f.send("GET", path, memberToken, "")
+	if status != 200 || !strings.Contains(before, `"id":"metadata-film"`) {
+		t.Fatalf("restricted catalogue before refresh: %d %s", status, before)
+	}
+	r := httptest.NewRequest("POST", "/api/metadata/import", strings.NewReader(`{"kind":"movie","providerId":82}`))
+	r.Header.Set("X-Lantern-Request", "1")
+	r.Header.Set("Cookie", "lantern_device="+ownerToken)
+	handler, ok := router.Claim(r)
+	if !ok {
+		t.Fatal("metadata import was not claimed")
+	}
+	refreshed := httptest.NewRecorder()
+	handler.ServeHTTP(refreshed, r)
+	status, after := f.send("GET", path, memberToken, "")
+	if status != 200 || after != before {
+		t.Errorf("restricted catalogue changed after refresh: %d %s, before %s", status, after, before)
+	}
+	if refreshed.Code != 500 || !strings.Contains(refreshed.Body.String(), "Lantern could not complete this request.") {
+		t.Errorf("malformed refresh: %d %s", refreshed.Code, refreshed.Body.String())
+	}
+	if got := count(t, f, "SELECT COUNT(*) FROM titles WHERE id='metadata-film' AND name='Rated film' AND age_rating=15 AND overview='Original overview' AND poster='original.jpg'"); got != 1 {
+		t.Error("malformed certification changed the stored title")
+	}
+}

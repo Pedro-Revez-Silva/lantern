@@ -231,7 +231,10 @@ func (h MetadataService) receiveMetadata(r *api.Request, input importMetadataInp
 	if metadataField(data, "id") != float64(input.providerID) || metadataField(data, "adult") == true {
 		return api.Response{}, api.Fail(404, "This title is not available.")
 	}
-	label, age := metadataCertification(data, input.kind, h.tmdb.country)
+	label, age, err := metadataCertification(data, input.kind, h.tmdb.country)
+	if err != nil {
+		return api.Response{}, err
+	}
 	if _, err := importMetadataAge(r.Profile, basis, age); err != nil {
 		return api.Response{}, err
 	}
