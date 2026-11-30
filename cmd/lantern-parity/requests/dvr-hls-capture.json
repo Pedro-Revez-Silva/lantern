@@ -153,6 +153,244 @@
           "path": "items.*.captureStartsAt"
         }
       ]
+    },
+    {
+      "name": "captured recording details, path form: trailing slash",
+      "path": "/api/recordings/{{recording}}/",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "fields": [
+        {
+          "path": "events.*.at"
+        }
+      ]
+    },
+    {
+      "name": "captured recording details, path form: doubled slash before the last segment",
+      "path": "/api/recordings//{{recording}}",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "length"
+    },
+    {
+      "name": "captured recording details, path form: empty last segment",
+      "path": "/api/recordings//",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "length"
+    },
+    {
+      "name": "stored master, path form: trailing slash",
+      "path": "/api/recordings/{{recording}}/master.m3u8/",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      }
+    },
+    {
+      "name": "stored master, path form: doubled slash before the last segment",
+      "path": "/api/recordings/{{recording}}//master.m3u8",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "fields": [
+        {
+          "path": "events.*.at"
+        }
+      ]
+    },
+    {
+      "name": "stored master, path form: empty last segment",
+      "path": "/api/recordings/{{recording}}//",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "fields": [
+        {
+          "path": "events.*.at"
+        }
+      ]
+    },
+    {
+      "name": "stored master, path form: doubled slash after the first segment",
+      "path": "/api/recordings//{{recording}}/master.m3u8",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      }
+    },
+    {
+      "name": "stored track, path form: trailing slash",
+      "path": "/api/recordings/{{recording}}/track/{{recording}}-0/",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      }
+    },
+    {
+      "name": "stored track, path form: doubled slash before the last segment",
+      "path": "/api/recordings/{{recording}}/track//{{recording}}-0",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      }
+    },
+    {
+      "name": "stored track, path form: empty last segment",
+      "path": "/api/recordings/{{recording}}/track//",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      }
+    },
+    {
+      "name": "stored track, path form: doubled slash after the first segment",
+      "path": "/api/recordings//{{recording}}/track/{{recording}}-0",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      }
+    },
+    {
+      "name": "stored asset bytes, path form: trailing slash",
+      "path": "/api/recordings/{{recording}}/asset/{{asset}}/",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      }
+    },
+    {
+      "name": "stored asset bytes, path form: doubled slash before the last segment",
+      "path": "/api/recordings/{{recording}}/asset//{{asset}}",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      }
+    },
+    {
+      "name": "stored asset bytes, path form: empty last segment",
+      "path": "/api/recordings/{{recording}}/asset//",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      }
+    },
+    {
+      "name": "stored asset bytes, path form: doubled slash after the first segment",
+      "path": "/api/recordings//{{recording}}/asset/{{asset}}",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      }
+    },
+    {
+      "name": "invalid manual padding, path form: trailing slash",
+      "path": "/api/recordings/{{channel}}/schedule/",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "json": {
+        "durationSeconds": 30,
+        "paddingBeforeSeconds": 60
+      }
+    },
+    {
+      "name": "invalid manual padding, path form: doubled slash before the last segment",
+      "path": "/api/recordings/{{channel}}//schedule",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "json": {
+        "durationSeconds": 30,
+        "paddingBeforeSeconds": 60
+      }
+    },
+    {
+      "name": "invalid manual padding, path form: empty last segment",
+      "path": "/api/recordings/{{channel}}//",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "json": {
+        "durationSeconds": 30,
+        "paddingBeforeSeconds": 60
+      }
+    },
+    {
+      "name": "invalid manual padding, path form: doubled slash after the first segment",
+      "path": "/api/recordings//{{channel}}/schedule",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "json": {
+        "durationSeconds": 30,
+        "paddingBeforeSeconds": 60
+      }
+    },
+    {
+      "name": "stale metadata revision, path form: trailing slash",
+      "path": "/api/recordings/{{recording}}/metadata/",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "json": {
+        "title": "DVR rename",
+        "description": "",
+        "revision": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "stale metadata revision, path form: doubled slash before the last segment",
+      "path": "/api/recordings/{{recording}}//metadata",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "json": {
+        "title": "DVR rename",
+        "description": "",
+        "revision": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "stale metadata revision, path form: empty last segment",
+      "path": "/api/recordings/{{recording}}//",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "json": {
+        "title": "DVR rename",
+        "description": "",
+        "revision": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "stale metadata revision, path form: doubled slash after the first segment",
+      "path": "/api/recordings//{{recording}}/metadata",
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "X-Lantern-Request": "1",
+        "Content-Type": "application/json"
+      },
+      "method": "POST",
+      "json": {
+        "title": "DVR rename",
+        "description": "",
+        "revision": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
     }
   ],
   "rows": [

@@ -47,6 +47,7 @@ func (d *DVRCapture) routes(live *liveRoutes) []api.Route {
 		{Method: http.MethodPost, Path: "recordings/:recording/schedule/*", Handle: d.schedule},
 		{Method: http.MethodPost, Path: "recordings/:recording/control/*", Handle: d.control},
 		{Method: http.MethodPost, Path: "recordings/:recording/metadata/*", Handle: d.metadata},
+		{Method: "*", Path: "recordings/...alias", Where: recordingEmptyComponent, Handle: d.emptyComponent},
 	}
 	for i := range group {
 		group[i].Group, group[i].NotReady = DVRCaptureGroup, "native HLS capture review pending"
