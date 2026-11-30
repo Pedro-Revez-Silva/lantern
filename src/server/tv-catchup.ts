@@ -270,7 +270,8 @@ function evaluate(store: Store, rt: Rt, channelId: string): Evaluation {
     store.transaction(() => {
       const fresh = currentDecision(store, channelId)
       if (
-        fresh?.id !== decision.id ||
+        !fresh ||
+        fresh.id !== decision.id ||
         fresh.state !== 'active' ||
         actorEligible(store, fresh.actor_id, fresh.actor_account_id)
       )
