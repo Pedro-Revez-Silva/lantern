@@ -178,10 +178,11 @@ It defaults to `LANTERN_SCHEMA_OWNER=lanternd`, `LANTERN_UPSTREAM=none`, and
 image and supplies a Node upstream. For a direct run outside the image, build the web client with
 `bun run build:static` and set `LANTERN_STATIC_CLIENT_DIR` to `dist/static/client`.
 
-Go can create a fresh non-demo database or adopt one already on the current boot schema. If
-adoption reports an older layout, start the same release's Node deployment with
-`LANTERN_SCHEMA_OWNER=node` to apply its upgrades. Stop that deployment before starting the Go
-owner with the same volume. The schema ownership lock is stored beside the SQLite file.
+Go creates the complete non-demo schema on a fresh database. For a cutover, keep a verified
+pre-upgrade backup, stop all services using the SQLite file, then start the Go owner with the
+same database path. Go adds missing feature schema and applies supported legacy migrations on
+startup. It keeps existing feature data and identifiers. The schema ownership lock is stored
+beside the SQLite file.
 
 To run the Go background worker, explicitly include `background-work` in
 `LANTERN_NATIVE_ROUTES` and set `LANTERN_BACKGROUND_WORK_OWNER=lanternd` on both processes

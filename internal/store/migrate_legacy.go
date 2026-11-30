@@ -117,6 +117,10 @@ func upgradeLegacyRebuilds(ctx context.Context, tx *sql.Tx, before, expected []s
 		}
 		switch table.name {
 		case segmentTable:
+			legacyDefinition := strings.Replace(table.definition, "CHECK(ordinal BETWEEN 1 AND 8)", "CHECK(ordinal IN (1,2))", 1)
+			if !slices.Equal(tableDefinition(legacyDefinition), tableDefinition(object.definition)) {
+				return fmt.Errorf("unsupported legacy definition for %s", table.name)
+			}
 			if len(currentObjects) != len(indexesAndTriggers) ||
 				!everySchemaObjectPresent(indexesAndTriggers, currentObjects) {
 				return fmt.Errorf("unsupported indexes or triggers for %s", table.name)
@@ -135,6 +139,10 @@ func upgradeLegacyRebuilds(ctx context.Context, tx *sql.Tx, before, expected []s
 				}
 			}
 		case bindingTable:
+			legacyDefinition := strings.Replace(table.definition, ",'deluge'", "", 1)
+			if !slices.Equal(tableDefinition(legacyDefinition), tableDefinition(object.definition)) {
+				return fmt.Errorf("unsupported legacy definition for %s", table.name)
+			}
 			var broken int
 			if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM pragma_foreign_key_check(?)", bindingTable).Scan(&broken); err != nil {
 				return err
@@ -219,8 +227,7 @@ func backfillLegacyGrants(ctx context.Context, tx *sql.Tx) error {
 	}
 	defer rows.Close()
 	type grant struct {
-		device, account string
-		expiry          int64
+		device, account, expiry any
 	}
 	var missing []grant
 	for rows.Next() {
