@@ -443,3 +443,52 @@ func TestTMDBImportSurvivesItsFirstWaiterLeaving(t *testing.T) {
 		t.Errorf("expected one provider call and one committed title, got %d calls", calls.Load())
 	}
 }
+
+func TestMetadataSeasonHandlesLegacyDatesBeforeCommitting(t *testing.T) {
+	for _, tc := range []struct {
+		name, date string
+		status     int
+		loaded     int
+	}{
+		{"supported", "31 Dec 1999", 200, 1},
+		{"unproven", "31 December 1999 GMT", 409, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			client := metadataFake(t, func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				fmt.Fprint(w, `{"season_number":2,"episodes":[{"episode_number":1,"name":"Refreshed episode"}]}`)
+			})
+			f, _, router := newMetadataFixture(t, client)
+			storetest.Exec(t, f.raw, "INSERT INTO titles(id,name,kind) VALUES('metadata-series','Series','series')")
+			storetest.Exec(t, f.raw, "INSERT INTO title_metadata(title_id,provider_id,kind,details) VALUES('metadata-series',84,'series',?)", fmt.Sprintf(`{"refreshedAt":%q}`, tc.date))
+			storetest.Exec(t, f.raw, "INSERT INTO title_seasons(title_id,number,name,episode_count) VALUES('metadata-series',2,'Season 2',1)")
+			storetest.Exec(t, f.raw, "INSERT INTO episodes VALUES('native-ep','metadata-series',2,1,'Original episode')")
+			r := httptest.NewRequest("POST", "/api/metadata/metadata-series/seasons/2", nil)
+			r.Header.Set("X-Lantern-Request", "1")
+			r.Header.Set("Cookie", "lantern_device="+ownerToken)
+			handler, ok := router.Claim(r)
+			if !ok {
+				t.Fatal("metadata season route was not claimed")
+			}
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+			if w.Code != tc.status {
+				t.Errorf("season load returned %d %s, want %d", w.Code, w.Body.String(), tc.status)
+			}
+			if tc.loaded == 1 && (!strings.Contains(w.Body.String(), fmt.Sprintf(`"refreshedAt":%q`, tc.date)) ||
+				!strings.Contains(w.Body.String(), `"name":"Refreshed episode"`)) {
+				t.Errorf("season response lost its date or updated episode: %s", w.Body.String())
+			}
+			if got := count(t, f, "SELECT loaded FROM title_seasons WHERE title_id='metadata-series'"); got != tc.loaded {
+				t.Errorf("stored loaded=%d, want %d", got, tc.loaded)
+			}
+			if got := count(t, f, "SELECT COUNT(*) FROM episodes WHERE id='native-ep' AND name='Refreshed episode'"); got != tc.loaded {
+				t.Errorf("stored %d refreshed episodes, want %d", got, tc.loaded)
+			}
+			if got := calls.Load(); int(got) != tc.loaded {
+				t.Errorf("provider was called %d times, want %d", got, tc.loaded)
+			}
+		})
+	}
+}

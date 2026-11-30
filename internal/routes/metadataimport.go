@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"math"
+	"net/http"
 	"strconv"
 
 	"lantern/internal/api"
@@ -348,14 +349,18 @@ func (h MetadataService) metadataTitleResponse(r *api.Request, titleID string, e
 	}
 	var response *catalogue.Title
 	err = r.Read(func(s *api.Scope) error {
-		model, err := catalogue.NewModel(s, h.media)
-		if err != nil {
-			return err
-		}
-		response, err = model.TitleByID(titleID)
+		response, err = h.metadataTitle(s, titleID)
 		return err
 	})
 	return api.JSON(response), err
+}
+
+func (h MetadataService) metadataTitle(s *api.Scope, titleID string) (*catalogue.Title, error) {
+	model, err := catalogue.NewModel(s, h.media)
+	if err != nil {
+		return nil, err
+	}
+	return model.TitleByID(titleID)
 }
 
 func writeMetadataEpisodes(w *api.Writing, titleID string, number int64, data any) error {
@@ -381,33 +386,39 @@ func writeMetadataEpisodes(w *api.Writing, titleID string, number int64, data an
 	return err
 }
 
-func metadataSeasonIdentity(s *api.Scope, titleID string, number int64) (int64, error) {
+type metadataSeasonMapping struct {
+	providerID int64
+	details    string
+}
+
+func seasonMapping(s *api.Scope, titleID string, number int64) (metadataSeasonMapping, error) {
+	var mapping metadataSeasonMapping
 	if _, err := s.TitleRow(titleID); err != nil {
-		return 0, err
+		return mapping, err
 	}
-	var id int64
-	err := s.QueryRow("SELECT provider_id FROM title_metadata WHERE title_id=? AND kind='series'", titleID).Scan(&id)
+	err := s.QueryRow("SELECT provider_id,CASE WHEN typeof(details)='text' THEN details ELSE '' END FROM title_metadata WHERE title_id=? AND kind='series'", titleID).
+		Scan(&mapping.providerID, &mapping.details)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, api.Fail(404, metadataSeasonMissing)
+		return mapping, api.Fail(404, metadataSeasonMissing)
 	}
 	if err != nil {
-		return 0, err
+		return mapping, err
 	}
 	attached, err := reviewedMetadata(s, titleID)
 	if err != nil {
-		return 0, err
+		return mapping, err
 	}
 	if attached {
-		return 0, api.Fail(409, metadataAttachedSeason)
+		return mapping, api.Fail(409, metadataAttachedSeason)
 	}
 	season, err := catalogueHas(s, "SELECT 1 FROM title_seasons WHERE title_id=? AND number=?", titleID, number)
 	if err != nil {
-		return 0, err
+		return mapping, err
 	}
 	if !season {
-		return 0, api.Fail(404, metadataSeasonMissing)
+		return mapping, api.Fail(404, metadataSeasonMissing)
 	}
-	return id, nil
+	return mapping, nil
 }
 
 func (h MetadataService) loadMetadataSeason(r *api.Request) (api.Response, error) {
@@ -416,31 +427,53 @@ func (h MetadataService) loadMetadataSeason(r *api.Request) (api.Response, error
 	}
 	number, _ := strconv.ParseInt(r.Param("season"), 10, 64)
 	titleID := r.Param("title")
-	err := h.populateSeason(r.Context(), r.Kernel(), r.Read, r.Write, titleID, number)
-	return h.metadataTitleResponse(r, titleID, err)
+	if err := h.populateSeason(r.Context(), r.Kernel(), r.Read, r.Write, titleID, number, true); err != nil {
+		return api.Response{}, err
+	}
+	response, err := h.metadataTitleResponse(r, titleID, nil)
+	if err == nil {
+		payload, err := jsjson.Marshal(response.Body)
+		if err == nil {
+			return api.Response{Status: http.StatusOK, Payload: payload}, nil
+		}
+	}
+	return api.JSON(nil), nil
 }
 
-func (h MetadataService) populateSeason(ctx context.Context, kernel *api.Kernel, read func(func(*api.Scope) error) error, write func(func(*api.Writing) error) error, titleID string, number int64) error {
-	var id int64
+func (h MetadataService) populateSeason(ctx context.Context, kernel *api.Kernel, read func(func(*api.Scope) error) error, write func(func(*api.Writing) error) error, titleID string, number int64, requireTitleResponse bool) error {
+	var mapping metadataSeasonMapping
 	err := read(func(s *api.Scope) error {
 		var err error
-		id, err = metadataSeasonIdentity(s, titleID, number)
+		mapping, err = seasonMapping(s, titleID, number)
+		if err != nil || !requireTitleResponse {
+			return err
+		}
+		_, err = h.metadataTitle(s, titleID)
+		if errors.Is(err, catalogue.ErrUnprovenDate) {
+			return api.Fail(409, "The stored metadata refresh date cannot be read. The season was not changed.")
+		}
+		if errors.Is(err, api.ErrUnproven) {
+			return api.UnprovenData()
+		}
 		return err
 	})
 	if err != nil {
 		return err
 	}
-	data, err := h.tmdb.get(ctx, kernel, metadataSeasonPath(id, number))
+	data, err := h.tmdb.get(ctx, kernel, metadataSeasonPath(mapping.providerID, number))
 	if err != nil {
 		return err
 	}
 	return write(func(w *api.Writing) error {
-		current, err := metadataSeasonIdentity(&w.Scope, titleID, number)
+		current, err := seasonMapping(&w.Scope, titleID, number)
 		if err != nil {
 			return err
 		}
-		if current != id {
+		if current.providerID != mapping.providerID {
 			return api.Fail(409, metadataConcurrentLink)
+		}
+		if requireTitleResponse && current.details != mapping.details {
+			return api.Fail(409, "Title metadata changed while this request was running. Refresh and try again.")
 		}
 		return writeMetadataEpisodes(w, titleID, number, data)
 	})

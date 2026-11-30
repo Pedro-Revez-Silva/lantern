@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -21,6 +23,7 @@ var (
 	family       = regexp.MustCompile(familyShape)
 	dateOnly     = regexp.MustCompile(dateShape)
 	utcString    = regexp.MustCompile(utcShape)
+	legacyDay    = regexp.MustCompile(`^(\d{1,2}) ([A-Za-z]{3}) (\d{4})$`)
 	monthNames   = []string{"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}
 	ErrTimeRange = errors.New("jsdate: the time value is outside the range a JavaScript Date holds")
 )
@@ -33,6 +36,9 @@ func Known(text string) bool {
 	if match := utcString.FindStringSubmatch(text); match != nil {
 		day, hour, minute, second := atoi(match[1], 0), atoi(match[4], 0), atoi(match[5], 0), atoi(match[6], 0)
 		return match[3][0] != '0' && day >= 1 && day <= 31 && hour <= 23 && minute <= 59 && second <= 59
+	}
+	if match := legacyDay.FindStringSubmatch(text); match != nil {
+		return legacyMonth(match[2]) != 0
 	}
 	return family.MatchString(text)
 }
@@ -92,6 +98,35 @@ func parseUTCString(match []string) (float64, bool) {
 	return clip(float64(days*msPerDay + int64(hour)*3600000 + int64(minute)*60000 + int64(second)*1000))
 }
 
+func legacyMonth(text string) int {
+	return slices.IndexFunc(monthNames, func(name string) bool { return strings.EqualFold(name, text) }) + 1
+}
+
+func parseLegacyDay(match []string) (float64, bool) {
+	day, month, year := atoi(match[1], 0), legacyMonth(match[2]), atoi(match[3], 0)
+	if day < 1 || day > 31 || month == 0 {
+		return 0, false
+	}
+	switch {
+	case year < 50:
+		year += 2000
+	case year < 100:
+		year += 1900
+	}
+	localMidnight := time.Date(year, time.Month(month), day, 0, 0, 0, 0, time.UTC)
+	_, previous := localMidnight.Add(-24 * time.Hour).In(time.Local).Zone()
+	first := localMidnight.Add(-time.Duration(previous) * time.Second)
+	if _, offset := first.In(time.Local).Zone(); offset == previous {
+		return clip(float64(first.UnixMilli()))
+	}
+	_, next := localMidnight.Add(24 * time.Hour).In(time.Local).Zone()
+	second := localMidnight.Add(-time.Duration(next) * time.Second)
+	if _, offset := second.In(time.Local).Zone(); offset == next {
+		return clip(float64(second.UnixMilli()))
+	}
+	return clip(float64(first.UnixMilli()))
+}
+
 func Parse(text string) (float64, bool) {
 	if !Known(text) {
 		return 0, false
@@ -101,6 +136,9 @@ func Parse(text string) (float64, bool) {
 	}
 	if match := utcString.FindStringSubmatch(text); match != nil {
 		return parseUTCString(match)
+	}
+	if match := legacyDay.FindStringSubmatch(text); match != nil {
+		return parseLegacyDay(match)
 	}
 	match := family.FindStringSubmatch(text)
 	if match == nil {

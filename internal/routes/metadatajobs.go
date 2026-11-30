@@ -118,7 +118,7 @@ func (h MetadataService) LoadAcquisitionMetadata(ctx context.Context, kernel *ap
 				return fn(w)
 			})
 		}
-		if err := h.populateSeason(ctx, kernel, read, write, titleID, season); err != nil {
+		if err := h.populateSeason(ctx, kernel, read, write, titleID, season, false); err != nil {
 			return false, err
 		}
 	}
