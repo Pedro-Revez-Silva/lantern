@@ -79,6 +79,55 @@ func TestFreshSchemaCreatesDVRRulesBeforeTrimJobs(t *testing.T) {
 	}
 }
 
+func TestSchemaMigrationCompletesNodeBootAndPreservesFirstUseState(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "lantern.sqlite")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyBootMigrations(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`
+		INSERT INTO settings VALUES ('jellyfin-compat:server-id','0123456789abcdef0123456789abcdef');
+		INSERT INTO accounts (id,username,name,password) VALUES ('old','house','House','fixture');
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_, release, err := PrepareSchema(ctx, path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	db, err = sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var id, signingKey, account, policy string
+	err = db.QueryRow(`SELECT
+		(SELECT value FROM settings WHERE key='jellyfin-compat:server-id'),
+		(SELECT value FROM settings WHERE key='jellyfin-compat:signing-key'),
+		(SELECT name FROM accounts WHERE id='old'),
+		(SELECT state FROM recording_lifecycle_policy WHERE id='recordings')`).Scan(&id, &signingKey, &account, &policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != "0123456789abcdef0123456789abcdef" || account != "House" || policy != "off" {
+		t.Fatal("first-use migration changed existing state or failed to initialize the policy")
+	}
+	if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(signingKey) {
+		t.Fatal("Jellyfin signing key is not 32 lowercase hex-encoded bytes")
+	}
+}
+
 func TestSchemaMigrationRefusesAnOldDatabase(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "lantern.sqlite")

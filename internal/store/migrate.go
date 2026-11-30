@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	_ "embed"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -19,6 +21,9 @@ var migration002 string
 
 //go:embed migrations/003-dvr-reviewed-scheduling.sql
 var migration003 string
+
+//go:embed migrations/004-first-use.sql
+var migration004 string
 
 const upgradeWithNode = "start the Node deployment from this Lantern release with LANTERN_SCHEMA_OWNER=node to upgrade the database, then stop it before starting lanternd"
 
@@ -61,13 +66,19 @@ func migrate(ctx context.Context, path string) error {
 		if mode != "wal" {
 			return fmt.Errorf("database journal mode is %s, expected WAL; %s", mode, upgradeWithNode)
 		}
-		return adoptSchema(ctx, actual)
-	}
-	if err := conn.QueryRowContext(ctx, "PRAGMA journal_mode=WAL").Scan(&mode); err != nil {
-		return err
+		if err := adoptSchema(ctx, actual); err != nil {
+			return err
+		}
+	} else {
+		if err := conn.QueryRowContext(ctx, "PRAGMA journal_mode=WAL").Scan(&mode); err != nil {
+			return err
+		}
 	}
 	if mode != "wal" {
 		return fmt.Errorf("could not initialize WAL journal mode (SQLite selected %s)", mode)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		return err
 	}
 	for _, statement := range []string{"PRAGMA foreign_keys=ON", "PRAGMA synchronous=FULL"} {
 		if _, err := conn.ExecContext(ctx, statement); err != nil {
@@ -79,10 +90,36 @@ func migrate(ctx context.Context, path string) error {
 		return err
 	}
 	defer tx.Rollback()
-	if err := applyBootMigrations(ctx, tx); err != nil {
+	if len(actual) == 0 {
+		if err := applyBootMigrations(ctx, tx); err != nil {
+			return err
+		}
+	}
+	if err := applyFirstUseMigration(ctx, tx); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+func applyFirstUseMigration(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, migration004); err != nil {
+		return fmt.Errorf("migration 004: %w", err)
+	}
+	for _, setting := range []struct {
+		key   string
+		bytes int
+	}{
+		{"jellyfin-compat:server-id", 16},
+		{"jellyfin-compat:signing-key", 32},
+		{"media_lifecycle_instance", 16},
+	} {
+		value := make([]byte, setting.bytes)
+		rand.Read(value)
+		if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO settings(key,value) VALUES (?,?)", setting.key, hex.EncodeToString(value)); err != nil {
+			return fmt.Errorf("migration 004: seed %s: %w", setting.key, err)
+		}
+	}
+	return nil
 }
 
 type migrationExecutor interface {
