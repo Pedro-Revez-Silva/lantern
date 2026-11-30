@@ -821,7 +821,7 @@ func (h sessions) inspectNewHousehold(r *api.Request) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return jsunicode.Deferred(input.text("username")), nil
+	return r.HandBack(jsunicode.Deferred(input.text("username")), unprovenUsername())
 }
 
 type householdCreated struct {

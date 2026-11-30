@@ -44,6 +44,22 @@ func TestSignInRechecksThePasswordInsideItsTransaction(t *testing.T) {
 	}
 }
 
+func TestStandaloneSignInUsesLocalPasswordsWhileImportedActivationIsPending(t *testing.T) {
+	f := newFixtureWith(t, nodeenv.Options{AllowSignup: true, Standalone: true, JellyfinMigration: true})
+	password := nodeHash(t, "correct horse battery")
+	storetest.Exec(t, f.raw, "UPDATE accounts SET password=? WHERE id='home'", password)
+	storetest.Exec(t, f.raw, "CREATE TABLE jellyfin_migration_activations (account_id TEXT PRIMARY KEY, state TEXT NOT NULL)")
+	storetest.Exec(t, f.raw, "INSERT INTO jellyfin_migration_activations VALUES ('linked','pending')")
+	status, body := f.send("POST", "/api/auth/login", "", `{"username":"owner","password":"correct horse battery"}`)
+	if status != 200 {
+		t.Fatalf("local sign-in returned %d: %s", status, body)
+	}
+	for _, username := range []string{"owner", "linked", "missing"} {
+		status, body := f.send("POST", "/api/auth/login", "", `{"username":"`+username+`","password":"wrong"}`)
+		expect(t, status, body, 401, `{"error":"`+messageLegacyPassword+`"}`)
+	}
+}
+
 func TestRegistrationRechecksTheUsernameInsideItsTransaction(t *testing.T) {
 	f := newFixtureWith(t, nodeenv.Options{AllowSignup: true})
 	got := changedBeforeTheWrite(t, f, []string{"INSERT INTO accounts (id, username, name, password) VALUES ('rival', 'newcomer', 'Rival', 'scrypt:x:y')"}, "POST", "/api/auth/register", `{"username":"Newcomer","password":"long enough secret","name":"New Home"}`)

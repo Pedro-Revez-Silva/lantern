@@ -45,6 +45,14 @@ func invalidFields() error {
 
 var ErrUnproven = errors.New("api: stored data is in a form Go has not proven it reads as Node does")
 
+func UnprovenData() error {
+	return &Error{Status: 409, Code: "standalone-data-unavailable", Message: "This operation needs stored data that this standalone Lantern server cannot interpret."}
+}
+
+func nativeUnavailable() error {
+	return &Error{Status: 503, Code: "native-route-unavailable", Message: "This operation is unavailable in the server's current configuration."}
+}
+
 func Busy() error {
 	return busy()
 }

@@ -113,7 +113,10 @@ func inspectAllowance(r *api.Request) (bool, error) {
 		}
 		return err
 	})
-	return toNode, err
+	if err != nil {
+		return false, err
+	}
+	return r.HandBack(toNode, api.Fail(409, "This standalone Lantern server cannot read the stored request date."))
 }
 
 func requestAllowance(r *api.Request) (api.Response, error) {
@@ -232,6 +235,9 @@ func pendingHold(s *api.Scope, interestID string) (bool, error) {
 }
 
 func reviewHeld(r *api.Request) (bool, error) {
+	if r.Standalone() {
+		return false, nil
+	}
 	held := false
 	err := r.Read(func(s *api.Scope) error {
 		var err error
@@ -283,6 +289,9 @@ func reviewRequest(r *api.Request) (api.Response, error) {
 			return err
 		}
 		if held {
+			if r.Standalone() {
+				return api.Fail(409, "This request is still held by a Seerr import. Standalone Lantern cannot release the hold.")
+			}
 			return api.Busy()
 		}
 		if _, err := w.Exec(`INSERT INTO request_decisions (interest_id,state,note,reviewed_by) VALUES (?,?,?,?) ON CONFLICT(interest_id) DO UPDATE SET state=excluded.state,note=excluded.note,reviewed_by=excluded.reviewed_by,updated_at=CURRENT_TIMESTAMP`, interestID, state, note, w.Profile.ID); err != nil {

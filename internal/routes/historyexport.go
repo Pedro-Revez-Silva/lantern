@@ -382,7 +382,10 @@ func inspectHistoryExport(r *api.Request) (bool, error) {
 		}
 		return err
 	})
-	return toNode, err
+	if err != nil {
+		return false, err
+	}
+	return r.HandBack(toNode, api.Fail(409, "Viewing history cannot be exported because it contains a date this standalone Lantern server cannot interpret."))
 }
 
 func exportHistory(r *api.Request) (api.Response, error) {

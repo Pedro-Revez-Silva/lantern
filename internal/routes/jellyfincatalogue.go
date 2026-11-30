@@ -153,6 +153,9 @@ func (h jellyfinRoutes) readCatalogue(c *jellyfinCall, s *api.Scope) (jellyfinRe
 		item, err := h.itemDetail(c, s, matches[1])
 		return jellyfinJSON(item), err
 	}
+	if c.request.Standalone() {
+		return jellyfinResponse{}, api.Fail(404, "Not found.")
+	}
 	return jellyfinResponse{}, api.ErrUnproven
 }
 

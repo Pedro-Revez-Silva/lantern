@@ -29,7 +29,7 @@ func (l *liveRoutes) stream(r *api.Request) (api.Response, error) {
 	sessionID, _ := r.SearchParam("session")
 	native, _ := r.SearchParam("native")
 	views := r.SearchValues("view")
-	if sessionID == "" && nativeLiveStream(r.HTTP) {
+	if sessionID == "" && (nativeLiveStream(r.HTTP) || l.standalone && token != "") {
 		return api.Response{}, api.Fail(410, liveExpired)
 	}
 	var source liveSource

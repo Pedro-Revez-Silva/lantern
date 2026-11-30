@@ -141,6 +141,7 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 		Logger:        logger,
 		Origin:        frontdoor.ExternalOrigin,
 		SecureCookies: env.SecureCookies,
+		Standalone:    env.Standalone,
 		Hashes:        api.HashLimits{Concurrent: cfg.Hashes, Queue: api.DefaultHashLimits.Queue, Wait: api.DefaultHashLimits.Wait},
 	})
 	var owner, guideWriter *livetv.OwnerLock

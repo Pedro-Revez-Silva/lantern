@@ -222,7 +222,7 @@ func (h jellyfinRoutes) jellyfinPlayResource(c *jellyfinCall) (jellyfinResponse,
 			}
 		}
 	}
-	if jellyfinGUID.MatchString(id) && !nativeVODSessionID(id) {
+	if jellyfinGUID.MatchString(id) && !nativeVODSessionID(id) && !c.request.Standalone() {
 		return jellyfinResponse{}, api.ErrUnproven
 	}
 	if !nativeVODSessionID(id) && id != "" && c.token() == "" {
@@ -344,7 +344,7 @@ func (h jellyfinRoutes) jellyfinPlaybackReport(c *jellyfinCall) (jellyfinRespons
 		id = jellyfinString(jellyfinField(body, "playsessionid"))
 	}
 	id = jsunicode.ToLower(id)
-	if jellyfinGUID.MatchString(id) && !nativeVODSessionID(id) {
+	if jellyfinGUID.MatchString(id) && !nativeVODSessionID(id) && !c.request.Standalone() {
 		if raw != nil {
 			c.request.HTTP.Body = io.NopCloser(bytes.NewReader(raw))
 		}

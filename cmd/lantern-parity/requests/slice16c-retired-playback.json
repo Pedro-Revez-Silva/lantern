@@ -1,0 +1,51 @@
+{
+  "headers": [
+    { "name": "Content-Type" },
+    { "name": "Content-Length" },
+    { "name": "Cache-Control" },
+    { "name": "X-Content-Type-Options" }
+  ],
+  "requests": [
+    {
+      "name": "retired VOD resource",
+      "path": "/api/playback/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/master.m3u8",
+      "status": 404,
+      "headers": { "Cookie": "lantern_device={{owner}}" },
+      "compare": "bytes"
+    },
+    {
+      "name": "retired VOD ownership",
+      "method": "POST",
+      "path": "/api/playback/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/ownership",
+      "status": 404,
+      "headers": { "Cookie": "lantern_device={{owner}}", "X-Lantern-Request": "1" },
+      "body": {},
+      "compare": "bytes"
+    },
+    {
+      "name": "retired live lease renewal",
+      "method": "POST",
+      "path": "/api/tv/session/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": 410,
+      "headers": { "Cookie": "lantern_device={{owner}}", "X-Lantern-Request": "1" },
+      "compare": "bytes"
+    },
+    {
+      "name": "retired live lease close",
+      "method": "DELETE",
+      "path": "/api/tv/session/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": 200,
+      "headers": { "Cookie": "lantern_device={{owner}}", "X-Lantern-Request": "1" },
+      "compare": "bytes"
+    },
+    {
+      "name": "retired catch-up lease",
+      "method": "POST",
+      "path": "/api/tv/catchup/session/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": 410,
+      "headers": { "Cookie": "lantern_device={{owner}}", "X-Lantern-Request": "1" },
+      "body": {},
+      "compare": "bytes"
+    }
+  ]
+}

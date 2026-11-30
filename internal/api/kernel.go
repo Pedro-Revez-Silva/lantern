@@ -29,6 +29,7 @@ type Options struct {
 	Origin                  func(*http.Request) origin.Origin
 	Hashes                  HashLimits
 	SecureCookies           bool
+	Standalone              bool
 }
 
 type Kernel struct {
@@ -42,6 +43,7 @@ type Kernel struct {
 	limits                  *RateLimiter
 	hasher                  *hasher
 	secureCookies           bool
+	standalone              bool
 	life                    context.Context
 	cancel                  context.CancelFunc
 	closing                 sync.Mutex
@@ -132,6 +134,7 @@ func NewKernel(options Options) *Kernel {
 		limits:                  NewRateLimiter(clock),
 		hasher:                  newHasher(options.Hashes),
 		secureCookies:           options.SecureCookies,
+		standalone:              options.Standalone,
 		life:                    life,
 		cancel:                  cancel,
 		closeDone:               make(chan struct{}),
@@ -278,6 +281,12 @@ func (k *Kernel) inspected(r *http.Request, access Access, params map[string]str
 		return k.refuse(err), true
 	}
 	if toNode || handle == nil {
+		if k.standalone {
+			if handle == nil {
+				return k.refuse(nativeUnavailable()), true
+			}
+			return k.refuse(UnprovenData()), true
+		}
 		request.restoreBody()
 		frontdoor.MarkRateLimitCounted(r, request.countedFamily)
 		return nil, false
@@ -318,6 +327,9 @@ type errorBody struct {
 func (k *Kernel) failure(r *http.Request, err error) Response {
 	if errors.Is(err, ErrUnproven) {
 		err = busy()
+		if k.standalone {
+			err = UnprovenData()
+		}
 	}
 	var known *Error
 	if errors.As(err, &known) {

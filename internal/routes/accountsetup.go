@@ -124,6 +124,12 @@ func inspectSetupManagement(r *api.Request) (bool, error) {
 		_, err = waitingSetupHousehold(s, match[1])
 		return err
 	})
+	if r.Standalone() {
+		if missing {
+			return false, api.Fail(503, "Account setup is unavailable until the server's setup schema is initialized.")
+		}
+		return false, err
+	}
 	return missing || err != nil, nil
 }
 

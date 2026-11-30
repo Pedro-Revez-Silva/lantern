@@ -52,9 +52,10 @@ var (
 )
 
 type vodRoutes struct {
-	media     media.Options
-	ownership *vodOwnership
-	manager   *vodManager
+	media      media.Options
+	standalone bool
+	ownership  *vodOwnership
+	manager    *vodManager
 	*vodRuntime
 }
 
@@ -531,7 +532,25 @@ func (v vodRoutes) inspectSubtitle(r *api.Request) (bool, error) {
 	err := r.Read(func(s *api.Scope) error {
 		present, err := firstRow(s, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='jellyfin_migration_subtitles'")
 		toNode = present != nil
-		return err
+		if err != nil || !toNode || !r.Standalone() {
+			return err
+		}
+		file, err := firstRow(s, `SELECT f.* FROM jellyfin_migration_subtitles m JOIN files f ON f.id=m.file_id WHERE m.id=?`, id)
+		if err != nil || file == nil {
+			toNode = false
+			return err
+		}
+		if _, err := s.TitleRow(api.JSString(file["title_id"].JS())); err != nil {
+			return err
+		}
+		allowed, err := v.fileAllowed(s, file)
+		if err != nil {
+			return err
+		}
+		if !allowed || !file["present"].Truthy() {
+			return api.Fail(404, messageSubtitleGone)
+		}
+		return api.Fail(409, "This subtitle was imported from Jellyfin and requires Lantern with Node.")
 	})
 	return toNode, err
 }

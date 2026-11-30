@@ -476,7 +476,10 @@ func inspectOpenSubmissions(r *api.Request) (bool, error) {
 		}
 		return nil
 	})
-	return open, err
+	if err != nil {
+		return false, err
+	}
+	return r.HandBack(open, api.Fail(409, "Notifications cannot be updated until the outstanding Radarr or Sonarr request is reconciled in Lantern with Node."))
 }
 
 func (a activityRoutes) inbox(r *api.Request) (api.Response, error) {

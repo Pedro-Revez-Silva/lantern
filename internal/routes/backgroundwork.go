@@ -60,11 +60,14 @@ type Services struct {
 
 func NewServices(env nodeenv.Options) *Services {
 	vod := newVODRoutes(mediaEnv{media: env.Media, playback: env.Playback})
+	vod.standalone = env.Standalone
 	tv := newTVRefresh(env)
+	live := tv.newPlayback(nil)
+	live.standalone = env.Standalone
 	return &Services{
 		scanner: &libraryScanner{media: env.Media, budget: env.LibraryScanMaxFiles},
 		tv:      tv,
-		live:    tv.newPlayback(nil),
+		live:    live,
 		vod:     vod,
 		metrics: operationalRegistry(env, vod),
 	}

@@ -97,6 +97,9 @@ func (h jellyfinRoutes) login(c *jellyfinCall) (jellyfinResponse, error) {
 	handle, profileName, _ := strings.Cut(jsstring.Trim(jsunicode.NFKC(username)), "/")
 	handle = jsstring.WellFormed(jsunicode.ToLower(jsstring.Trim(handle)))
 	if jsunicode.Deferred(handle) {
+		if r.Standalone() {
+			return jellyfinResponse{}, unprovenUsername()
+		}
 		r.HTTP.Body = io.NopCloser(bytes.NewReader(raw))
 		return jellyfinResponse{}, api.ErrUnproven
 	}
@@ -106,19 +109,22 @@ func (h jellyfinRoutes) login(c *jellyfinCall) (jellyfinResponse, error) {
 	if err != nil {
 		return jellyfinResponse{}, err
 	}
-	if pending {
+	if pending && !r.Standalone() {
 		r.HTTP.Body = io.NopCloser(bytes.NewReader(raw))
 		return jellyfinResponse{}, api.ErrUnproven
 	}
 	if err := r.RateLimit("jellyfin-login:"+key, 10); err != nil {
 		return jellyfinResponse{}, err
 	}
+	if pending {
+		account.password = ""
+	}
 	matched, err := r.VerifySecretInConstantTime(password, account.password)
 	if err != nil {
 		return jellyfinResponse{}, err
 	}
-	if account.id == "" || !matched {
-		return jellyfinResponse{}, api.Fail(401, messageIncorrect)
+	if account.id == "" || pending || !matched {
+		return jellyfinResponse{}, rejectedPassword(r, h.options.JellyfinMigration)
 	}
 	client := c.client()
 	token := randomHex(16)
@@ -134,6 +140,9 @@ func (h jellyfinRoutes) login(c *jellyfinCall) (jellyfinResponse, error) {
 			return err
 		}
 		if pending {
+			if r.Standalone() {
+				return api.Fail(401, messageLegacyPassword)
+			}
 			return api.Busy()
 		}
 		profile, err := jellyfinChooseProfile(s, account.id, profileName)
@@ -165,7 +174,7 @@ func (h jellyfinRoutes) login(c *jellyfinCall) (jellyfinResponse, error) {
 		}
 		return c.aliases.insertPending(s)
 	})
-	if errors.Is(err, api.ErrUnproven) {
+	if !r.Standalone() && errors.Is(err, api.ErrUnproven) {
 		return jellyfinResponse{}, api.Busy()
 	}
 	return answer, err

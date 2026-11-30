@@ -30,6 +30,17 @@ type Request struct {
 	scopeCheck    func(*Scope) error
 }
 
+func (r *Request) Standalone() bool {
+	return r.kernel.standalone
+}
+
+func (r *Request) HandBack(needed bool, refusal error) (bool, error) {
+	if needed && r.Standalone() {
+		return false, refusal
+	}
+	return needed, nil
+}
+
 func (r *Request) Param(name string) string {
 	return r.params[name]
 }

@@ -398,6 +398,9 @@ func (c recordingRoutes) asset(r *api.Request, row media.Row, key string) ([]byt
 	err = r.Read(func(s *api.Scope) error {
 		file, err := media.OpenForServing(c.env.media, s, media.ArchiveAsset(key))
 		if errors.Is(err, media.ErrArchiveUninitialised) {
+			if r.Standalone() {
+				return api.Fail(409, "Initialize the recording archive before opening these assets.")
+			}
 			return api.ErrUnproven
 		}
 		var refusal *media.Refusal

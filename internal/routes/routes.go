@@ -43,7 +43,7 @@ func (s *Services) Routes(env nodeenv.Options) []api.Route {
 		withheld = singleSignOnWithheld
 	}
 	signInWithheld := withheld
-	if signInWithheld == "" && env.JellyfinMigration {
+	if signInWithheld == "" && env.JellyfinMigration && !env.Standalone {
 		signInWithheld = migrationWithheld
 	}
 	managementCount := manageFamily.countDevice(nil)

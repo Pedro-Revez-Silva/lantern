@@ -89,19 +89,30 @@ func (v vodRoutes) sessionRoutes() []api.Route {
 		{Group: "vod", Method: http.MethodPost, Path: "media-versions/:title/:action/*", Where: versionEndpoint("progress"), NotReady: vodNotReady, Withheld: withheld, Ready: versionProgressReady, ReadyReason: "Node creates the media version tables on the first version request", Inspect: v.inspectVersionProgress, Handle: v.saveVersionProgress},
 		{Group: "vod", Method: http.MethodPost, Path: "media-versions/:title/:action/*", Where: versionEndpoint("playback"), NotReady: vodNotReady, Withheld: withheld, Tables: startTables, Inspect: v.inspectVersionStart, Handle: v.startVersion},
 		{Group: "vod", Method: http.MethodPost, Path: "media-versions/*", Where: func(path string) bool { return strings.HasSuffix(path, "/playback") }, NotReady: vodNotReady, Count: fallbackCount(playbackFamily.countDevice(nil))},
-		{Group: "vod", Method: http.MethodPost, Path: "playback/:session/...resource", Where: nodeVODSessionRoute("capabilities"), Count: capabilitiesFamily.countDevice(nil)},
-		{Group: "vod", Method: http.MethodPost, Path: "playback/:session/...resource", Where: nodeVODSessionRoute("ownership", "heartbeat"), Count: ownershipFamily.countWhen(func(r *api.Request) bool {
-			return strings.Trim(r.HTTP.URL.RawQuery, "&") == ""
-		})},
-		{Group: "vod", Method: http.MethodPost, Path: "playback/:session/ownership", Always: true, Where: nativeVODSessionPath, Handle: v.confirm},
-		{Group: "vod", Method: http.MethodPost, Path: "playback/:session/heartbeat", Always: true, Where: nativeVODSessionPath, Handle: v.heartbeat},
-		{Group: "vod", Method: http.MethodPost, Path: "playback/:session/capabilities", Always: true, Where: nativeVODSessionPath, Handle: v.capabilityEvidence},
-		{Group: "vod", Method: http.MethodPost, Path: "playback/:session/metrics", Always: true, Where: nativeVODSessionPath, Handle: v.metrics},
-		{Group: "vod", Method: http.MethodPost, Path: "playback/:session/stop", Always: true, Where: nativeVODSessionPath, Handle: v.stopSession},
-		{Group: "vod", Method: "*", Path: "playback/:session/...resource", Always: true, Where: nativeVODSessionPath, Handle: v.sessionResource},
+		{Group: "vod", Method: http.MethodPost, Path: "playback/:session/ownership", Always: true, Where: v.sessionPath, Handle: v.confirm},
+		{Group: "vod", Method: http.MethodPost, Path: "playback/:session/heartbeat", Always: true, Where: v.sessionPath, Handle: v.heartbeat},
+		{Group: "vod", Method: http.MethodPost, Path: "playback/:session/capabilities", Always: true, Where: v.sessionPath, Handle: v.capabilityEvidence},
+		{Group: "vod", Method: http.MethodPost, Path: "playback/:session/metrics", Always: true, Where: v.sessionPath, Handle: v.metrics},
+		{Group: "vod", Method: http.MethodPost, Path: "playback/:session/stop", Always: true, Where: v.sessionPath, Handle: v.stopSession},
+		{Group: "vod", Method: "*", Path: "playback/:session/...resource", Always: true, Where: v.sessionPath, Handle: v.sessionResource},
 		{Group: "vod", Method: "*", Path: "playback/:session", Always: true, Where: nativeVODSessionPath, Handle: v.sessionResource},
 	}
+	if !v.standalone {
+		routes = append(routes,
+			api.Route{Group: "vod", Method: http.MethodPost, Path: "playback/:session/...resource", Where: nodeVODSessionRoute("capabilities"), Count: capabilitiesFamily.countDevice(nil)},
+			api.Route{Group: "vod", Method: http.MethodPost, Path: "playback/:session/...resource", Where: nodeVODSessionRoute("ownership", "heartbeat"), Count: ownershipFamily.countWhen(func(r *api.Request) bool {
+				return strings.Trim(r.HTTP.URL.RawQuery, "&") == ""
+			})},
+		)
+	}
 	return routes
+}
+
+func (v vodRoutes) sessionPath(path string) bool {
+	if v.standalone {
+		return playbackFallbackPath.MatchString(path)
+	}
+	return nativeVODSessionPath(path)
 }
 
 func versionEndpoint(action string) func(string) bool {

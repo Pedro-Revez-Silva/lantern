@@ -120,7 +120,22 @@ func recordingCursor(raw, scope string) (float64, string, error) {
 	if jsstring.Length(raw) > 512 {
 		return 0, "", expired
 	}
-	decoded, err := nodeBase64URL(raw)
+	var encoded strings.Builder
+	for _, unit := range jsstring.Units(raw) {
+		char := byte(unit)
+		if char == '=' {
+			break
+		}
+		switch {
+		case char == '+' || char == '-':
+			encoded.WriteByte('-')
+		case char == '/' || char == '_':
+			encoded.WriteByte('_')
+		case char >= 'A' && char <= 'Z', char >= 'a' && char <= 'z', char >= '0' && char <= '9':
+			encoded.WriteByte(char)
+		}
+	}
+	decoded, err := nodeBase64URL(encoded.String())
 	if err != nil {
 		return 0, "", expired
 	}
@@ -193,7 +208,7 @@ func (c recordingRoutes) list(r *api.Request) (api.Response, error) {
 
 func (c recordingRoutes) inspectList(r *api.Request) (bool, error) {
 	filters := recordingFilters{r.SearchEntries()}
-	if raw, ok := filters.get("cursor"); ok && raw != "" && jsstring.Length(raw) <= 512 && !canonicalBase64URL.MatchString(raw) {
+	if raw, ok := filters.get("cursor"); ok && raw != "" && jsstring.Length(raw) <= 512 && !canonicalBase64URL.MatchString(raw) && !r.Standalone() {
 		return true, nil
 	}
 	toNode := false
@@ -370,7 +385,7 @@ func (c recordingRoutes) inspectViewer(r *api.Request) (bool, error) {
 	if err := viewerFamily.hit(r, r.Device); err != nil {
 		return false, err
 	}
-	return call.token != "" && !c.viewers.known(call.token), nil
+	return !r.Standalone() && call.token != "" && !c.viewers.known(call.token), nil
 }
 
 func (c recordingRoutes) viewerVerify(recording string) func(*api.Scope) error {
@@ -425,7 +440,7 @@ type closedViewer struct {
 }
 
 func (c recordingRoutes) inspectResource(r *api.Request) (bool, error) {
-	if r.Profile.AccountID == "demo-household" {
+	if r.Standalone() || r.Profile.AccountID == "demo-household" {
 		return false, nil
 	}
 	viewers := r.SearchValues("viewer")

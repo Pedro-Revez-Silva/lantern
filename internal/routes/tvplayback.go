@@ -46,6 +46,7 @@ type liveRoutes struct {
 	transportRunner *mediaproc.Runner
 	catchupKey      [32]byte
 	catchupCipher   cipher.AEAD
+	standalone      bool
 }
 
 func (g *tvRefresh) newPlayback(owner *livetv.OwnerLock) *liveRoutes {
@@ -89,12 +90,34 @@ func (live *liveRoutes) routes() []api.Route {
 		}
 	}
 	return append(routes,
-		api.Route{Group: TVPlaybackGroup, Method: "*", Path: "tv/session/:session/*", Where: nativeLiveLeasePath, Always: true, Handle: live.touch},
-		api.Route{Group: TVPlaybackGroup, Method: "*", Path: "tv/timeshift/:session/*", Where: nativeLiveLeasePath, Always: true, Handle: live.timeshift},
-		api.Route{Group: TVPlaybackGroup, Method: "*", Path: "tv/stream/:channel/*", MatchPath: nativeLiveStream, Always: true, Handle: live.stream},
-		api.Route{Group: TVPlaybackGroup, Method: "*", Path: "tv/catchup/:kind/:session/*", Where: nativeLiveLeasePath, Always: true, Handle: live.catchupLeaseRoute},
+		api.Route{Group: TVPlaybackGroup, Method: "*", Path: "tv/session/:session/*", Where: live.leasePath, Always: true, Handle: live.touch},
+		api.Route{Group: TVPlaybackGroup, Method: "*", Path: "tv/timeshift/:session/*", Where: live.leasePath, Always: true, Handle: live.timeshift},
+		api.Route{Group: TVPlaybackGroup, Method: "*", Path: "tv/stream/:channel/*", MatchPath: live.streamLeasePath, Always: true, Handle: live.stream},
+		api.Route{Group: TVPlaybackGroup, Method: "*", Path: "tv/catchup/:kind/:session/*", Where: live.leasePath, Always: true, Handle: live.catchupLeaseRoute},
 		api.Route{Group: TVPlaybackGroup, Method: "*", Path: "tv/stream/*", MatchPath: nativeLiveStream, Always: true, Handle: unknownLiveEndpoint},
 	)
+}
+
+func (l *liveRoutes) streamLeasePath(r *http.Request) bool {
+	return nativeLiveStream(r) || l.standalone && !implicitLiveStream(r)
+}
+
+func (l *liveRoutes) leasePath(path string) bool {
+	if !l.standalone {
+		return nativeLiveLeasePath(path)
+	}
+	parts := strings.SplitN(path, "/", 5)
+	if len(parts) < 3 || parts[0] != "tv" {
+		return false
+	}
+	switch parts[1] {
+	case "session", "timeshift":
+		return true
+	case "catchup":
+		return len(parts) == 4 && (parts[2] == "session" || parts[2] == "stream") && vodSessionPath.MatchString("playback/"+parts[3])
+	default:
+		return false
+	}
 }
 
 func implicitLiveStream(request *http.Request) bool {
@@ -142,7 +165,8 @@ func unknownLiveEndpoint(_ *api.Request) (api.Response, error) {
 
 func (l *liveRoutes) inspectStream(r *api.Request) (bool, error) {
 	id := r.Param("channel")
-	return l.env.tv.Playlist == "" && (id == "demo-family" || id == "demo-cinema"), nil
+	return r.HandBack(l.env.tv.Playlist == "" && (id == "demo-family" || id == "demo-cinema"),
+		api.Fail(501, "Demo-channel streaming requires Lantern with Node."))
 }
 
 type liveSource struct {

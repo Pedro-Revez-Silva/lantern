@@ -365,6 +365,12 @@ type jellyfinCall struct {
 }
 
 func (h jellyfinRoutes) claim(r *api.Request) (http.Handler, bool) {
+	result := func(answer jellyfinResponse, err error) (http.Handler, bool) {
+		if r.Standalone() && errors.Is(err, api.ErrUnproven) {
+			err = api.UnprovenData()
+		}
+		return jellyfinClaimResult(answer, err)
+	}
 	parsed := *r
 	parsed.HTTP = jellyfinRequestURL(r.HTTP)
 	call := jellyfinCall{request: r, method: r.HTTP.Method, query: newJellyfinQuery(parsed.SearchPairs()), mediaOptions: h.options.Media, vod: h.vod}
@@ -382,7 +388,7 @@ func (h jellyfinRoutes) claim(r *api.Request) (http.Handler, bool) {
 		call.config, err = h.config(s)
 		return err
 	}); err != nil {
-		return jellyfinClaimResult(jellyfinResponse{}, err)
+		return result(jellyfinResponse{}, err)
 	}
 	if call.method == http.MethodOptions {
 		return jellyfinClaimResult(jellyfinEmpty(), nil)
@@ -394,11 +400,11 @@ func (h jellyfinRoutes) claim(r *api.Request) (http.Handler, bool) {
 		return jellyfinClaimResult(answer, nil)
 	}
 	if call.method == http.MethodPost && call.path == "users/authenticatebyname" {
-		if h.options.JellyfinMigration {
+		if h.options.JellyfinMigration && !r.Standalone() {
 			return nil, false
 		}
 		answer, err := h.login(&call)
-		return jellyfinClaimResult(answer, err)
+		return result(answer, err)
 	}
 	if call.quickConnectRoute() {
 		answer, err := h.quickConnect(&call)
@@ -406,42 +412,48 @@ func (h jellyfinRoutes) claim(r *api.Request) (http.Handler, bool) {
 	}
 	logout := call.method == http.MethodPost && call.path == "sessions/logout"
 	if logout && h.vod != nil && h.vod.runner == nil {
-		return nil, false
+		if !r.Standalone() {
+			return nil, false
+		}
+		return result(jellyfinResponse{}, api.Fail(503, "Jellyfin session logout is unavailable because the native playback service did not start."))
 	}
 	if call.keyRoute() || logout {
 		answer, err := h.accountAction(&call)
-		return jellyfinClaimResult(answer, err)
+		return result(answer, err)
 	}
 	if call.method == http.MethodGet {
 		if match := jellyfinImagePath.FindStringSubmatch(call.path); match != nil {
 			answer, err := call.image(match)
-			return jellyfinClaimResult(answer, err)
+			return result(answer, err)
 		}
 	}
 	if call.playbackRoute() {
 		if h.vod == nil || h.vod.runner == nil {
+			if r.Standalone() {
+				return result(jellyfinResponse{}, api.Fail(503, "Jellyfin playback is unavailable because the native playback service did not start."))
+			}
 			return nil, false
 		}
 		answer, err := h.playback(&call)
-		return jellyfinClaimResult(answer, err)
+		return result(answer, err)
 	}
 	if jellyfinUnsupported.MatchString(call.path) {
 		return jellyfinClaimResult(jellyfinResponse{}, api.Fail(501, "Lantern’s Jellyfin-compatible API does not provide this feature."))
 	}
 	if call.method == http.MethodPost && call.hasDeviceWrite() {
 		answer, err := call.writeDevice()
-		return jellyfinClaimResult(answer, err)
+		return result(answer, err)
 	}
 	if match := jellyfinPlayedPath.FindStringSubmatch(call.path); match != nil && (call.method == http.MethodPost || call.method == http.MethodDelete) {
 		answer, err := h.writePlayed(&call, match[1])
-		return jellyfinClaimResult(answer, err)
+		return result(answer, err)
 	}
 	if itemID := call.favoriteMutation(); itemID != "" {
 		answer, err := h.writeFavorite(&call, itemID)
-		return jellyfinClaimResult(answer, err)
+		return result(answer, err)
 	}
 	answer, err := h.authenticated(&call)
-	return jellyfinClaimResult(answer, err)
+	return result(answer, err)
 }
 
 func jellyfinClaimResult(answer jellyfinResponse, err error) (http.Handler, bool) {

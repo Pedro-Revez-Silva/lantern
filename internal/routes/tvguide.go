@@ -67,7 +67,7 @@ func (g tvGuideRoutes) prepareGuide(r *api.Request) (bool, error) {
 func (g tvGuideRoutes) prepare(r *api.Request, search *tvProgrammeRequest) (bool, error) {
 	snapshot, err := g.snapshot(r, search)
 	if errors.Is(err, api.ErrUnproven) {
-		return true, nil
+		return r.HandBack(true, api.Fail(409, "This standalone Lantern server cannot read the stored TV guide data."))
 	}
 	if err != nil {
 		return false, err
@@ -89,7 +89,7 @@ func (g tvGuideRoutes) prepare(r *api.Request, search *tvProgrammeRequest) (bool
 		return e
 	})
 	if errors.Is(err, api.ErrUnproven) {
-		return true, nil
+		return r.HandBack(true, api.Fail(409, "This standalone Lantern server cannot read the stored TV guide data."))
 	}
 	var refusal *api.Error
 	if search == nil && errors.As(err, &refusal) && refusal.Status == http.StatusConflict && refusal.Message == api.MessageProfileSwitched {
