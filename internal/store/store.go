@@ -34,6 +34,7 @@ type Limits struct {
 var DefaultLimits = Limits{WriteWait: BusyTimeoutMillis * time.Millisecond, WriteQueue: 64, Fairness: DefaultFairness}
 
 var (
+	ErrClosed     = errors.New("store: the database is closing or closed")
 	ErrBusy       = errors.New("store: the database is locked by another writer")
 	ErrOverloaded = errors.New("store: too many native writes are waiting for the database")
 	ErrLocked     = errors.New("store: another process held the database's write lock for the whole busy timeout")
@@ -52,6 +53,11 @@ type Store struct {
 	budget      budget
 	class       atomic.Int32
 	writes      atomic.Pointer[WriteWatch]
+	admission   sync.Mutex
+	closing     chan struct{}
+	pending     sync.WaitGroup
+	closeOnce   sync.Once
+	closeErr    error
 }
 
 func Open(path string) (*Store, error) {
@@ -70,7 +76,7 @@ func OpenWith(path string, limits Limits) (*Store, error) {
 		return nil, err
 	}
 	dsn := (&url.URL{Scheme: "file", Path: absolute, RawQuery: "mode=rw"}).String()
-	s := &Store{path: absolute, limits: limits, slot: make(chan struct{}, 1), budget: budget{fairness: limits.Fairness}}
+	s := &Store{path: absolute, limits: limits, slot: make(chan struct{}, 1), closing: make(chan struct{}), budget: budget{fairness: limits.Fairness}}
 	s.read = sql.OpenDB(connector{store: s, driver: readDriver, dsn: dsn})
 	s.read.SetMaxOpenConns(readConnections)
 	s.read.SetMaxIdleConns(readConnections)
@@ -102,7 +108,33 @@ func (s *Store) Path() string {
 }
 
 func (s *Store) Close() error {
-	return errors.Join(s.read.Close(), s.write.Close())
+	s.closeOnce.Do(func() {
+		s.admission.Lock()
+		close(s.closing)
+		s.admission.Unlock()
+		s.pending.Wait()
+		s.closeErr = errors.Join(s.read.Close(), s.write.Close())
+	})
+	return s.closeErr
+}
+
+func (s *Store) admit() error {
+	s.admission.Lock()
+	defer s.admission.Unlock()
+	if err := s.checkOpen(); err != nil {
+		return err
+	}
+	s.pending.Add(1)
+	return nil
+}
+
+func (s *Store) checkOpen() error {
+	select {
+	case <-s.closing:
+		return ErrClosed
+	default:
+		return nil
+	}
 }
 
 type connector struct {
@@ -303,6 +335,9 @@ func (r Row) Scan(dest ...any) error {
 }
 
 func (s *Store) QueryRow(ctx context.Context, query string, args ...any) Row {
+	if err := s.checkOpen(); err != nil {
+		return Row{err: err}
+	}
 	if err := checkStatement(query); err != nil {
 		return Row{err: err}
 	}
@@ -310,6 +345,9 @@ func (s *Store) QueryRow(ctx context.Context, query string, args ...any) Row {
 }
 
 func (s *Store) Query(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	if err := s.checkOpen(); err != nil {
+		return nil, err
+	}
 	if err := checkStatement(query); err != nil {
 		return nil, err
 	}
@@ -357,6 +395,10 @@ func (t *Tx) Exec(ctx context.Context, query string, args ...any) (sql.Result, e
 }
 
 func (s *Store) Read(ctx context.Context, work func(*ReadTx) error) error {
+	if err := s.admit(); err != nil {
+		return err
+	}
+	defer s.pending.Done()
 	conn, err := s.read.Conn(ctx)
 	if err != nil {
 		return err
@@ -372,6 +414,9 @@ func (s *Store) Read(ctx context.Context, work func(*ReadTx) error) error {
 		tx.closeCursors()
 		s.end(conn)
 	}()
+	if err := s.checkOpen(); err != nil {
+		return err
+	}
 	err = work(tx)
 	tx.closeCursors()
 	if err == nil && state.rolledBack.Load() {
@@ -389,6 +434,10 @@ func (s *Store) WriteEphemeral(ctx context.Context, work func(*Tx) error) error 
 }
 
 func (s *Store) writeAs(ctx context.Context, class Durability, work func(*Tx) error) error {
+	if err := s.admit(); err != nil {
+		return err
+	}
+	defer s.pending.Done()
 	if err := s.acquire(ctx); err != nil {
 		return err
 	}
@@ -427,12 +476,18 @@ func (s *Store) writeAs(ctx context.Context, class Durability, work func(*Tx) er
 			s.end(conn)
 		}
 	}()
+	if err := s.checkOpen(); err != nil {
+		return err
+	}
 	if err := work(tx); err != nil {
 		return err
 	}
 	tx.closeCursors()
 	if state.rolledBack.Load() {
 		return errRolledBack
+	}
+	if err := s.checkOpen(); err != nil {
+		return err
 	}
 	if err := s.control(context.Background(), conn, "COMMIT"); err != nil {
 		return err
@@ -473,7 +528,7 @@ func transactionStateError(err error, message string) bool {
 func (s *Store) acquire(ctx context.Context) error {
 	select {
 	case s.slot <- struct{}{}:
-		return nil
+		return s.acquired()
 	default:
 	}
 	if s.waiting.Add(1) > int64(s.limits.WriteQueue) {
@@ -485,12 +540,22 @@ func (s *Store) acquire(ctx context.Context) error {
 	defer timer.Stop()
 	select {
 	case s.slot <- struct{}{}:
-		return nil
+		return s.acquired()
+	case <-s.closing:
+		return ErrClosed
 	case <-timer.C:
 		return ErrOverloaded
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+func (s *Store) acquired() error {
+	if err := s.checkOpen(); err != nil {
+		s.release()
+		return err
+	}
+	return nil
 }
 
 func (s *Store) release() {
@@ -509,11 +574,18 @@ func (s *Store) letOthersIn(ctx context.Context) error {
 		case <-ctx.Done():
 			timer.Stop()
 			return ctx.Err()
+		case <-s.closing:
+			timer.Stop()
+			return ErrClosed
 		}
 	}
 }
 
 func (s *Store) ExecEphemeralWithoutWaiting(ctx context.Context, query string, args ...any) error {
+	if err := s.admit(); err != nil {
+		return err
+	}
+	defer s.pending.Done()
 	if err := checkStatement(query); err != nil {
 		return err
 	}
@@ -584,6 +656,10 @@ func IsBusy(err error) bool {
 }
 
 func (s *Store) inspect(ctx context.Context, statement string) ([][]driver.Value, error) {
+	if err := s.admit(); err != nil {
+		return nil, err
+	}
+	defer s.pending.Done()
 	conn, err := s.read.Conn(ctx)
 	if err != nil {
 		return nil, err
