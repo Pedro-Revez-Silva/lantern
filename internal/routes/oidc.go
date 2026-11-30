@@ -301,7 +301,7 @@ func (h *oidcRoutes) start(r *api.Request) (api.Response, error) {
 	}
 	target, err := h.provider.AuthorizationURL(r.Context(), attempt)
 	if err != nil {
-		cleanupErr := r.WriteOpen(func(s *api.Session) error {
+		cleanupErr := r.WriteOpenCleanup(5*time.Second, func(s *api.Session) error {
 			_, cleanupErr := s.Exec("DELETE FROM identity_provider_attempts WHERE state_hash=?", stateHash)
 			return cleanupErr
 		})

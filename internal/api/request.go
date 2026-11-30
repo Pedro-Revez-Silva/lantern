@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"lantern/internal/frontdoor"
 	"lantern/internal/jsjson"
@@ -304,7 +305,20 @@ func (r *Request) ReadOpen(work func(*Session) error) error {
 }
 
 func (r *Request) WriteOpen(work func(*Session) error) error {
-	ctx := r.Context()
+	return r.writeOpen(r.Context(), work)
+}
+
+func (r *Request) WriteOpenCleanup(timeout time.Duration, work func(*Session) error) error {
+	if !r.kernel.startTask() {
+		return context.Canceled
+	}
+	defer r.kernel.pending.Done()
+	ctx, cancel := context.WithTimeout(r.kernel.Context(), timeout)
+	defer cancel()
+	return r.writeOpen(ctx, work)
+}
+
+func (r *Request) writeOpen(ctx context.Context, work func(*Session) error) error {
 	err := r.kernel.store.Write(ctx, func(tx *store.Tx) error {
 		return work(&Session{ctx: ctx, q: tx, tx: tx, kernel: r.kernel})
 	})
