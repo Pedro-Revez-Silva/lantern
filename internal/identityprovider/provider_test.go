@@ -2,8 +2,10 @@ package identityprovider
 
 import (
 	"compress/gzip"
+	"compress/zlib"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -76,6 +78,46 @@ func TestOutboundProviderRequestsAreBoundedAndNeverFollowRedirects(t *testing.T)
 	}
 	if called.Load() {
 		t.Fatal("provider redirect was followed")
+	}
+}
+
+func TestProviderDecodesRepeatedContentEncodingFields(t *testing.T) {
+	const document = `{"issuer":"loopback-fixture"}`
+	for _, c := range []struct {
+		headers    []string
+		gzipLayers int
+	}{
+		{[]string{"gzip, deflate"}, 1},
+		{[]string{"gzip", "deflate"}, 1},
+		{[]string{"GZIP, gzip", "deflate"}, 2},
+	} {
+		t.Run(strings.Join(c.headers, "/"), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				for _, encoding := range c.headers {
+					w.Header().Add("Content-Encoding", encoding)
+				}
+				deflated := zlib.NewWriter(w)
+				defer deflated.Close()
+				var destination io.Writer = deflated
+				for range c.gzipLayers {
+					gzipped := gzip.NewWriter(destination)
+					defer gzipped.Close()
+					destination = gzipped
+				}
+				_, _ = destination.Write([]byte(document))
+			}))
+			defer server.Close()
+			provider := NewProvider(fixtureSettings(server.URL, "none", "").Config, nil)
+			defer provider.Close()
+			endpoint, err := url.Parse(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := provider.fetch(t.Context(), endpoint, "", false, false)
+			if err != nil || string(body) != document {
+				t.Fatalf("provider fetch decoded %d bytes with error %v, want the discovery document", len(body), err)
+			}
+		})
 	}
 }
 

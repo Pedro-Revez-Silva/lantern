@@ -137,7 +137,7 @@ func (p *Provider) fetch(ctx context.Context, endpoint *url.URL, form string, ba
 
 func boundedBody(response *http.Response) ([]byte, error) {
 	var reader io.Reader = response.Body
-	encodings := strings.Split(response.Header.Get("Content-Encoding"), ",")
+	encodings := strings.Split(strings.Join(response.Header.Values("Content-Encoding"), ","), ",")
 	for i := len(encodings) - 1; i >= 0; i-- {
 		var decoder io.ReadCloser
 		var err error
