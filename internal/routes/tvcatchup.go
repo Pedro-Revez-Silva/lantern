@@ -245,7 +245,7 @@ func (l *liveRoutes) evaluateCatchup(s *api.Scope, channel media.Row, catalog ca
 		return catchupState{}, err
 	}
 	source := l.catchupSource(catalog.item)
-	binding := hashCatchup([]any{"tv-catchup-v1", id, source, template.Binding(), l.env.guideKey, guide.mode, guide.id})
+	binding := l.catchupChannelBinding(id, catalog.item, template, guide)
 	if decision["binding"].JS() != binding {
 		return status("stale"), nil
 	}
@@ -268,23 +268,24 @@ func pauseCatchup(r *api.Request, channel, id string) error {
 		return nil
 	}
 	return r.Write(func(w *api.Writing) error {
-		decision, err := catchupDecision(w, channel)
-		if err != nil || decision["id"].JS() != id || decision["state"].JS() != "active" {
-			return err
-		}
-		eligible, err := catchupActor(w, decision)
-		if err != nil || eligible {
-			return err
-		}
-		now := w.Now()
-		_, err = w.Exec("UPDATE tv_catchup_decisions SET state='paused',reason='actor',updated_at=? WHERE id=?", now, id)
-		if err != nil {
-			return err
-		}
-		_, err = w.Exec("INSERT INTO tv_catchup_events VALUES (?,?,?,NULL,'paused',NULL,?,?)",
-			newID(), channel, id, `{"reason":"actor"}`, now)
-		return err
+		return pauseCatchupDecision(w, channel, id)
 	})
+}
+
+func pauseCatchupDecision(w *api.Writing, channel, id string) error {
+	decision, err := catchupDecision(w, channel)
+	if err != nil || decision["id"].JS() != id || decision["state"].JS() != "active" {
+		return err
+	}
+	eligible, err := catchupActor(w, decision)
+	if err != nil || eligible {
+		return err
+	}
+	_, err = w.Exec("UPDATE tv_catchup_decisions SET state='paused',reason='actor',updated_at=? WHERE id=?", w.Now(), id)
+	if err != nil {
+		return err
+	}
+	return recordCatchupEvent(w, "paused", channel, id, nil, nil, catchupEventReason{"actor"})
 }
 
 const catchupProgrammesSQL = `SELECT p.*,r.ratings,e.evidence episode_evidence,d.declared_end FROM tv_programmes p

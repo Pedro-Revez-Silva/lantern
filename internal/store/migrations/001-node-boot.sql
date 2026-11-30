@@ -666,6 +666,22 @@ CREATE TABLE IF NOT EXISTS media_default_promotions (
   CREATE TRIGGER IF NOT EXISTS media_default_resume_associations_no_delete BEFORE DELETE ON media_default_resume_associations
     BEGIN SELECT RAISE(ABORT,'Resume associations are immutable.'); END;
 
+CREATE TABLE IF NOT EXISTS tv_catchup_reviews (
+    id TEXT PRIMARY KEY, channel_id TEXT NOT NULL, binding TEXT NOT NULL,
+    window_hours INTEGER NOT NULL, actor_id TEXT NOT NULL, actor_account_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, confirmed_at INTEGER,
+    cancelled_at INTEGER, decision_id TEXT);
+  CREATE TABLE IF NOT EXISTS tv_catchup_decisions (
+    id TEXT PRIMARY KEY, channel_id TEXT NOT NULL, binding TEXT NOT NULL,
+    window_hours INTEGER NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('active','paused','disabled')), reason TEXT,
+    actor_id TEXT NOT NULL, actor_account_id TEXT NOT NULL, review_id TEXT NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS tv_catchup_decisions_channel ON tv_catchup_decisions(channel_id,state);
+  CREATE TABLE IF NOT EXISTS tv_catchup_events (
+    id TEXT PRIMARY KEY, channel_id TEXT, decision_id TEXT, review_id TEXT, kind TEXT NOT NULL,
+    actor_id TEXT, detail TEXT NOT NULL, at INTEGER NOT NULL);
+
 CREATE TABLE IF NOT EXISTS dvr_tuner_policy (
     id INTEGER PRIMARY KEY CHECK (id=1),
     state TEXT NOT NULL DEFAULT 'off' CHECK (state IN ('off','on','paused')),

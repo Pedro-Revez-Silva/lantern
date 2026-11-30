@@ -113,3 +113,7 @@ export function checkNodeDVRCaptureRoute(store: Store, path: string, method: str
   )
     fail(503, 'DVR capture and scheduling are owned by lanternd.')
 }
+
+export function checkNodeTVCatchupRoute(store: Store) {
+  if (store.options.nativeTVCatchup) fail(503, 'Live TV catch-up is owned by lanternd.')
+}

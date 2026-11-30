@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -99,33 +100,61 @@ func catchupTokens(text string) ([]catchupToken, bool) {
 	return tokens, !strings.ContainsAny(catchupReplacement.ReplaceAllString(text, ""), "{}")
 }
 
+func (t CatchupTemplate) Mode() string { return t.mode }
+func (t CatchupTemplate) Days() int    { return t.days }
+
+func (t CatchupTemplate) Substitutions() []string {
+	values := catchupReplacement.FindAllString(t.source, -1)
+	slices.Sort(values)
+	return slices.Compact(values)
+}
+
 func ParseCatchup(hint CatchupHint, liveAddress string) (CatchupTemplate, bool) {
+	template, reason := ReviewCatchupTemplate(hint, liveAddress)
+	return template, reason == ""
+}
+
+func ReviewCatchupTemplate(hint CatchupHint, liveAddress string) (CatchupTemplate, string) {
+	if hint.Mode == "\x00" || hint.Source == "\x00" || hint.Days == "\x00" {
+		return CatchupTemplate{}, "This channel’s catch-up declaration is too long."
+	}
 	mode := strings.ToLower(hint.Mode)
-	if mode != "default" && mode != "append" || mode == "append" && liveAddress == "" {
-		return CatchupTemplate{}, false
+	switch mode {
+	case "":
+		return CatchupTemplate{}, "This channel’s playlist declares catch-up details without a catch-up mode."
+	case "default", "append":
+	default:
+		return CatchupTemplate{}, "This channel declares a catch-up mode Lantern does not support yet. Only default and append templates are supported."
 	}
 	days, _ := strconv.Atoi(hint.Days)
 	if !catchupDays.MatchString(hint.Days) || days > 30 {
-		return CatchupTemplate{}, false
+		return CatchupTemplate{}, "This channel does not declare a catch-up window of 1 to 30 whole days."
+	}
+	if hint.Source == "" {
+		return CatchupTemplate{}, "This channel declares catch-up without an archive template."
 	}
 	tokens, ok := catchupTokens(hint.Source)
 	if !ok {
-		return CatchupTemplate{}, false
+		return CatchupTemplate{}, "This channel’s archive template uses a substitution Lantern does not support. Nothing was expanded."
 	}
 	var starts bool
 	for _, token := range tokens {
 		starts = starts || token.kind == "start" || token.kind == "offset" || token.kind == "part"
 	}
 	if !starts {
-		return CatchupTemplate{}, false
+		return CatchupTemplate{}, "This channel’s archive template does not include the programme start time."
+	}
+	if mode == "append" && liveAddress == "" {
+		return CatchupTemplate{}, "This channel has no current address to append to."
 	}
 	template := CatchupTemplate{mode: mode, source: hint.Source, days: days}
 	sample, err := template.Expand(liveAddress, 1700000000000, 1700003600000, 1700007200000, false)
-	if err != nil {
-		return CatchupTemplate{}, false
+	if err == nil {
+		if u, err := address(sample, nil); err == nil && u != nil {
+			return template, ""
+		}
 	}
-	u, err := address(sample, nil)
-	return template, err == nil && u != nil
+	return CatchupTemplate{}, "This channel’s archive template does not form an HTTP or HTTPS address."
 }
 
 func catchupResolution(format string) int {

@@ -204,3 +204,17 @@ test('an HLS capture follower does not accept DVR mutations or compete for captu
     store.close()
   }
 })
+
+test('native playback leaves catch-up review rows and viewer state to lanternd', () => {
+  const store = new Store(':memory:', {
+    nativeTVCatchup: true,
+    tvTunerOwner: 'lanternd',
+  })
+  try {
+    assert.throws(() => checkNodeTVCatchupRoute(store), /Live TV catch-up is owned by lanternd/)
+    store.options.nativeTVCatchup = false
+    checkNodeTVCatchupRoute(store)
+  } finally {
+    store.close()
+  }
+})

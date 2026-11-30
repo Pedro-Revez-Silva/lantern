@@ -75,6 +75,8 @@ func (live *liveRoutes) routes() []api.Route {
 	}
 	routes := []api.Route{
 		{Method: http.MethodPost, Path: "tv/playback/:channel/*", Handle: live.open, Tables: tvGuideTables},
+		{Method: "*", Path: "manage/tv-catchup", Handle: live.manageCatchup, Tables: catchupManagementTables},
+		{Method: "*", Path: "manage/tv-catchup/...catchupAdminPath", Handle: live.manageCatchup, Tables: catchupManagementTables},
 		{Method: http.MethodPost, Path: "tv/catchup/playback", Handle: live.openCatchup, Tables: catchupSchema},
 		{Method: http.MethodGet, Path: "tv/catchup/:channel", Handle: live.listCatchup, Tables: catchupSchema},
 		{Method: http.MethodGet, Path: "tv/stream/:channel/*", MatchPath: implicitLiveStream, Inspect: live.inspectStream, Handle: live.stream},

@@ -257,6 +257,7 @@ import { ensureCatchupSchema } from './tv-catchup.ts'
 import {
   checkNodeDVRCaptureRoute,
   checkNodeTVGuideRoute,
+  checkNodeTVCatchupRoute,
   configureTVTunerOwner,
   tvOwnership,
 } from './tv-tuner-owner.ts'
@@ -2000,6 +2001,7 @@ async function handleApiRequest(
     }
     // Reviewed provider catch-up (src/server/tv-catchup-http.ts). Off by default.
     if (isCatchupPath(path)) {
+      checkNodeTVCatchupRoute(store)
       if (path === 'tv/catchup/playback' || (path.startsWith('manage/') && method !== 'GET'))
         rateLimit(`tv-catchup:${path.startsWith('manage/') ? 'manage' : 'start'}:${device}`, 30)
       const result = await routeCatchup({
@@ -2405,6 +2407,11 @@ export function getStore() {
         demo,
         fileRecordOwner: fileOwner,
         tvTunerOwner: tunerOwner.tuner,
+        nativeTVCatchup:
+          tunerOwner.tuner === 'lanternd' &&
+          process.env.LANTERN_NATIVE_ROUTES?.split(',').some(
+            (name) => name.trim() === 'tv-playback',
+          ),
         nativeTVGuide: tunerOwner.guide,
         nativeDVRCapture: tunerOwner.capture,
         subtitleRequestOwner: subtitleOwner,
@@ -2538,7 +2545,7 @@ export function getStore() {
         identityProviderState(store).state === 'ready'
       )
         ensureIdentityProviderSchema(store)
-      if (tunerOwner.tuner === 'lanternd') ensureCatchupSchema(store)
+      ensureCatchupSchema(store)
       ensureTunerPolicySchema(store)
       ensureProgrammeReviewReceipts(store)
       if (tunerOwner.capture) {

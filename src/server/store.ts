@@ -85,6 +85,7 @@ export type StoreOptions = {
   iptvGuide?: string
   iptvAllowedOrigins?: string[]
   tvTunerOwner?: 'node' | 'lanternd'
+  nativeTVCatchup?: boolean
   tvTunerLock?: { assertHeld: () => void }
   tvGuideLock?: { assertHeld: () => void }
   nativeTVGuide?: boolean

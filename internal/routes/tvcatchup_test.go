@@ -84,9 +84,6 @@ func TestReviewedCatchupUsesBoundGuideEvidenceAndOneTuner(t *testing.T) {
 		"INSERT INTO settings VALUES ('tv_guide_source','"+refresh.keys.guideKey+"')",
 		"INSERT INTO settings VALUES ('tv_playback_catalog_revision','"+catalog.revision+"')",
 		"INSERT INTO settings VALUES ('tv_catchup_catalog_revision','"+catalog.catchupRevision+"')",
-		"CREATE TABLE tv_catchup_decisions (id TEXT PRIMARY KEY,channel_id TEXT,binding TEXT,window_hours INTEGER,state TEXT,reason TEXT,actor_id TEXT,actor_account_id TEXT,review_id TEXT,created_at INTEGER,updated_at INTEGER)",
-		"CREATE TABLE tv_catchup_events (id TEXT PRIMARY KEY,channel_id TEXT,decision_id TEXT,review_id TEXT,kind TEXT,actor_id TEXT,detail TEXT,at INTEGER)",
-		"INSERT INTO tv_catchup_decisions VALUES ('reviewed','"+channel+"','"+binding+"',24,'active',NULL,'owner','home','review',0,0)",
 	)
 	insert := func(statement string, args ...any) {
 		t.Helper()
@@ -108,6 +105,36 @@ func TestReviewedCatchupUsesBoundGuideEvidenceAndOneTuner(t *testing.T) {
 			t.Fatalf("%s %s: %d %s, want %d", method, path, got, raw, want)
 		}
 		return raw
+	}
+	manage := "/api/manage/tv-catchup"
+	call("GET", manage, memberToken, "", 403)
+	management := call("GET", manage, ownerToken, "", 200)
+	if !strings.Contains(management, binding[:32]) || strings.Contains(management, providerURL) || archiveReads.Load() != 0 {
+		t.Fatal(management)
+	}
+	call("POST", manage+"/reviews", ownerToken, fmt.Sprintf(`{"channelId":%q,"revision":%q,"windowHours":25}`, channel, binding[:32]), 409)
+	previewBody := fmt.Sprintf(`{"channelId":%q,"revision":%q,"windowHours":24}`, channel, binding[:32])
+	var preview catchupReviewDTO
+	create := func() string {
+		data := call("POST", manage+"/reviews", ownerToken, previewBody, 201)
+		if err := json.Unmarshal([]byte(data), &preview); err != nil || preview.State != "pending" || len(preview.Facts) != 8 {
+			t.Fatal(err, data)
+		}
+		return manage + "/reviews/" + preview.ID.(string)
+	}
+	cancelling := create()
+	call("POST", cancelling+"/cancel", ownerToken, "{}", 200)
+	call("POST", cancelling+"/cancel", ownerToken, "{}", 200)
+	call("POST", cancelling+"/confirm", ownerToken, "{}", 409)
+	review := create()
+	pending := call("GET", review, ownerToken, "", 200)
+	if !strings.Contains(pending, `"facts":[]`) {
+		t.Fatal(pending)
+	}
+	approved := call("POST", review+"/confirm", ownerToken, "{}", 200)
+	replayed := call("POST", review+"/confirm", ownerToken, "{}", 200)
+	if replayed != approved || archiveReads.Load() != 0 {
+		t.Fatal(approved, replayed)
 	}
 	for _, device := range []string{ownerToken, memberToken} {
 		got := call("GET", "/api/tv/catchup/"+channel, device, "", 200)
