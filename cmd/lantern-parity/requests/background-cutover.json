@@ -1,0 +1,20 @@
+{
+  "headers": [
+    {"name": "Content-Type"},
+    {"name": "Cache-Control"}
+  ],
+  "requests": [
+    {
+      "name": "read automation on an idle queue",
+      "path": "/api/manage/automation",
+      "status": 200,
+      "headers": {"Cookie": "lantern_device={{owner}}"}
+    },
+    {
+      "name": "invalid job filter",
+      "path": "/api/manage/automation?kind=other",
+      "status": 400,
+      "headers": {"Cookie": "lantern_device={{owner}}"}
+    }
+  ]
+}

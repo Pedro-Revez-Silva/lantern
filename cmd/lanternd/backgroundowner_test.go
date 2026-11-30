@@ -3,6 +3,7 @@ package main
 import (
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"lantern/internal/api"
@@ -30,20 +31,39 @@ func TestBackgroundSelectionMustMatchExplicitOwnership(t *testing.T) {
 	}
 }
 
-func TestNativeBackgroundRefusesMissingHandlersBeforeServing(t *testing.T) {
+func TestNativeBackgroundRunsWithUnconfiguredAcquisitionAndChecksPendingWork(t *testing.T) {
 	t.Setenv("LANTERN_BACKGROUND_WORK_OWNER", "lanternd")
 	t.Setenv("LANTERN_DEMO", "false")
 	path := storetest.NewDatabase(t)
+	raw := storetest.Raw(t, path)
+	storetest.Exec(t, raw, "INSERT INTO background_jobs (id,kind,target,state) VALUES ('closed','acquire','one','completed'),('failed','upgrade','two','failed'),('cancelled','upgrade','three','cancelled')")
 	cfg := config.Config{
 		NativeRoutes: config.NativeRoutes{Groups: []string{routes.BackgroundWorkGroup}},
 		Database:     path, WriteWait: store.DefaultLimits.WriteWait, WriteQueue: store.DefaultLimits.WriteQueue,
 		WriteWindow: store.DefaultFairness.Window, WriteBurst: store.DefaultFairness.BurstWrites, WriteBurstHeld: store.DefaultFairness.BurstHeld,
 	}
 	native, closeNative, err := nativeRoutes(t.Context(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if closeNative != nil {
-		closeNative()
+	if native == nil || closeNative == nil || err != nil {
+		t.Fatal(native, err)
 	}
-	if native != nil || err == nil || err.Error() != "native background work is incomplete: missing acquire, upgrade" {
+	if release, err := store.LockBackgroundWork(t.Context(), path); err == nil {
+		release()
+		t.Fatal("a second background owner took the same database")
+	}
+	closeNative()
+	for _, kind := range []string{"acquire", "upgrade"} {
+		for _, state := range []string{"queued", "waiting", "retry", "running", "review"} {
+			storetest.Exec(t, raw, "INSERT INTO background_jobs (id,kind,target,state) VALUES ('pending',?,'new',?)", kind, state)
+			native, closeNative, err = nativeRoutes(t.Context(), cfg, slog.New(slog.DiscardHandler))
+			if native != nil || closeNative != nil || err == nil || !strings.Contains(err.Error(), "1 \""+kind+"\" (\""+state+"\")") {
+				t.Fatalf("%s %s: %v", kind, state, err)
+			}
+			storetest.Exec(t, raw, "DELETE FROM background_jobs WHERE id='pending'")
+		}
+	}
+	storetest.Exec(t, raw, `INSERT INTO settings VALUES ('automation','{"acquisition":true}')`)
+	native, closeNative, err = nativeRoutes(t.Context(), cfg, slog.New(slog.DiscardHandler))
+	if native != nil || closeNative != nil || err == nil || !strings.Contains(err.Error(), "settings.automation.acquisition") {
 		t.Fatal(native, err)
 	}
 	release, err := store.LockBackgroundWork(t.Context(), path)
@@ -51,6 +71,22 @@ func TestNativeBackgroundRefusesMissingHandlersBeforeServing(t *testing.T) {
 		t.Fatal("failed startup leaked its owner lock:", err)
 	}
 	release()
+}
+
+func TestBackgroundSelectionRefusesConfiguredDownloaders(t *testing.T) {
+	chosen := api.Selection{Groups: []string{routes.BackgroundWorkGroup}}
+	for _, tc := range []struct {
+		env  nodeenv.Options
+		want string
+	}{
+		{nodeenv.Options{BackgroundWorkOwner: "lanternd", AcquisitionReady: true}, "LANTERN_PROWLARR_URL"},
+		{nodeenv.Options{BackgroundWorkOwner: "lanternd", ArrConfigured: true}, "LANTERN_ARR_TARGETS"},
+	} {
+		here, err := backgroundSelection(tc.env, chosen)
+		if here || err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatal(here, err)
+		}
+	}
 }
 
 func TestManualCutoversRefusePendingJobsThatWouldHaveNoWorker(t *testing.T) {

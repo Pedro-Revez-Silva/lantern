@@ -292,6 +292,13 @@ func (c *backgroundControl) configure(r *api.Request) (api.Response, error) {
 		if err := w.RequireAcquisitionAdministrator(); err != nil {
 			return err
 		}
+		for _, pair := range []struct{ field, kind string }{
+			{"acquisition", "acquire"}, {"acquisition", "upgrade"}, {"library", "library"}, {"iptv", "iptv"},
+		} {
+			if enabled, _ := input.Get(pair.field); enabled == true && !c.worker.CanRun(pair.kind) {
+				return api.Fail(503, "settings.automation."+pair.field+" requires a native "+pair.kind+" job owner.")
+			}
+		}
 		input.Set("actorId", w.Profile.ID)
 		input.Set("revision", randomID())
 		data, err := jsjson.Marshal(input.Object)
@@ -322,7 +329,7 @@ func (c *backgroundControl) retry(r *api.Request) (api.Response, error) {
 			return err
 		}
 		id := r.Param("job")
-		row, err := firstRow(w, `SELECT j.title_id,j.state,j.lease_until,j.data FROM background_jobs j WHERE j.id=?`, id)
+		row, err := firstRow(w, `SELECT j.title_id,j.kind,j.state,j.lease_until,j.data FROM background_jobs j WHERE j.id=?`, id)
 		if err != nil {
 			return err
 		}
@@ -333,6 +340,9 @@ func (c *backgroundControl) retry(r *api.Request) (api.Response, error) {
 			if _, err := w.TitleRow(scanText(row, "title_id")); err != nil {
 				return err
 			}
+		}
+		if kind := scanText(row, "kind"); !c.worker.CanRun(kind) {
+			return api.Fail(503, "This "+kind+" job has no native owner.")
 		}
 		now := w.Now()
 		if scanText(row, "state") == "running" && api.Number(row["lease_until"].JS()) > float64(now) {

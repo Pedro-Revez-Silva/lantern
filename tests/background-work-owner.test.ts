@@ -4,14 +4,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import {
+  checkLanterndBackgroundStartup,
   checkNodeFileBackgroundStartup,
   lockNodeBackgroundWork,
   requireNodeBackgroundWork,
   requireNodeFileBackgroundWork,
 } from '../src/server/background-work-owner.ts'
+import { BackgroundWorker, startBackgroundJobs } from '../src/server/jobs.ts'
 import { Store } from '../src/server/store.ts'
 
-test('the production Node worker refuses native and mixed ownership selections', () => {
+test('the production Node worker accepts an explicit follower selection outside demo', () => {
   assert.doesNotThrow(() => requireNodeBackgroundWork({}))
   assert.doesNotThrow(() =>
     requireNodeBackgroundWork({
@@ -37,7 +39,66 @@ test('the production Node worker refuses native and mixed ownership selections',
         LANTERN_BACKGROUND_WORK_OWNER: 'lanternd',
         LANTERN_NATIVE_ROUTES: 'all, background-work',
       }),
-    /cannot start with lanternd ownership/,
+    /requires LANTERN_DEMO=false/,
+  )
+  assert.equal(
+    requireNodeBackgroundWork({
+      LANTERN_BACKGROUND_WORK_OWNER: 'lanternd',
+      LANTERN_NATIVE_ROUTES: 'all, background-work',
+      LANTERN_DEMO: 'false',
+    }),
+    'lanternd',
+  )
+})
+
+test('the Node follower checks acquisition configuration and stops before enqueueing or claiming', async (t) => {
+  const store = new Store(':memory:', { demo: false, backgroundWorkOwner: 'lanternd' })
+  t.after(() => store.close())
+  const config = { acquisition: false, library: false, iptv: false }
+  checkLanterndBackgroundStartup(store, config)
+  assert.throws(
+    () => checkLanterndBackgroundStartup(store, { ...config, acquisition: true }),
+    /settings.automation.acquisition/,
+  )
+  Object.assign(store.options, {
+    prowlarrUrl: 'http://127.0.0.1',
+    prowlarrKey: 'fixture',
+    downloader: 'transmission',
+    transmissionUrl: 'http://127.0.0.1',
+    downloadRoot: '/unused',
+  })
+  assert.throws(() => checkLanterndBackgroundStartup(store, config), /LANTERN_PROWLARR_URL/)
+  delete store.options.prowlarrKey
+  store.options.arr = { targets: '[]' }
+  checkLanterndBackgroundStartup(store, config)
+  store.options.arr = { targets: '[{}]' }
+  assert.throws(() => checkLanterndBackgroundStartup(store, config), /LANTERN_ARR_TARGETS/)
+  delete store.options.arr
+  for (const kind of ['acquire', 'upgrade']) {
+    store.run(
+      "INSERT INTO background_jobs (id,kind,target,state) VALUES (?,?,'title','completed')",
+      kind,
+      kind,
+    )
+    checkLanterndBackgroundStartup(store, config)
+    for (const state of ['queued', 'running', 'waiting', 'retry', 'review']) {
+      store.run('UPDATE background_jobs SET state=? WHERE id=?', state, kind)
+      assert.throws(
+        () => checkLanterndBackgroundStartup(store, config),
+        new RegExp(`${kind}.*${state}`),
+      )
+    }
+    store.run("UPDATE background_jobs SET state='queued' WHERE id=?", kind)
+    assert.equal(await new BackgroundWorker(store).runOnce(), false)
+    assert.throws(() => checkLanterndBackgroundStartup(store, config), new RegExp(kind))
+    store.run("UPDATE background_jobs SET state='completed' WHERE id=?", kind)
+  }
+  store.run('INSERT INTO settings VALUES (\'automation\',\'{"library":true,"iptv":true}\')')
+  assert.equal(startBackgroundJobs(store), undefined)
+  assert.equal(await new BackgroundWorker(store).runOnce(), false)
+  assert.equal(
+    store.one("SELECT COUNT(*) n FROM background_jobs WHERE kind IN ('library','iptv')")?.n,
+    0,
   )
 })
 

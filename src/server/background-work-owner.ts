@@ -1,6 +1,7 @@
 import type { AutomationSettings } from '../lib/types.ts'
 import { fail, type Store } from './store.ts'
 import { lockNodeDatabaseOwner } from './file-record-owner.ts'
+import { acquisitionMissing } from './acquisition-config.ts'
 
 const setting = 'LANTERN_BACKGROUND_WORK_OWNER'
 const group = 'background-work'
@@ -14,8 +15,9 @@ export function requireNodeBackgroundWork(env: NodeJS.ProcessEnv) {
     .some((name) => name.trim() === group)
   if (selected !== (owner === 'lanternd'))
     throw new Error(`${group} and ${setting}=lanternd must be selected together.`)
-  if (owner === 'lanternd')
-    throw new Error('Node cannot start with lanternd ownership until background work is ported.')
+  if (owner === 'lanternd' && env.LANTERN_DEMO !== 'false')
+    throw new Error(`${setting}=lanternd requires LANTERN_DEMO=false.`)
+  return owner
 }
 
 export function lockNodeBackgroundWork(database: string) {
@@ -23,6 +25,72 @@ export function lockNodeBackgroundWork(database: string) {
 }
 
 const fileBackgroundKinds = ['library', 'acquire', 'upgrade'] as const
+
+export function requireNodeBackgroundWriter(store: Store) {
+  if (store.options.backgroundWorkOwner === 'lanternd')
+    fail(503, 'Background work is owned by lanternd.')
+}
+
+function arrConfigured(raw: string | undefined) {
+  if (!raw?.trim()) return false
+  try {
+    const list = JSON.parse(raw)
+    return !Array.isArray(list) || list.length !== 0
+  } catch {
+    return true
+  }
+}
+
+export function checkLanterndBackgroundStartup(
+  store: Store,
+  config: Pick<AutomationSettings, 'library' | 'iptv' | 'acquisition'>,
+) {
+  if (!acquisitionMissing(store.options).length)
+    throw new Error(
+      'Downloading is configured through LANTERN_PROWLARR_URL, LANTERN_PROWLARR_KEY and the selected downloader.',
+    )
+  if (arrConfigured(store.options.arr?.targets))
+    throw new Error('Downloading is configured through LANTERN_ARR_TARGETS.')
+  for (const [table, filter] of [
+    ['arr_routes', "kind='movie' AND tier='standard'"],
+    ['arr_series_routes', "kind='series' AND tier='standard'"],
+    ['arr_submissions', "tier='standard' AND resolved_at IS NULL"],
+    ['arr_series_submissions', "tier='standard' AND resolved_at IS NULL"],
+  ]) {
+    if (
+      store.one("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", table) &&
+      store.one(`SELECT 1 FROM ${table} WHERE ${filter} LIMIT 1`)
+    )
+      throw new Error(`Downloading is configured in ${table}.`)
+  }
+  const unsupported = ['acquire', 'upgrade']
+  if (config.acquisition) throw new Error('settings.automation.acquisition is enabled.')
+  if (store.options.fileRecordOwner !== 'lanternd') {
+    if (config.library) throw new Error('settings.automation.library has no native owner.')
+    unsupported.push('library')
+  }
+  if (!store.options.nativeTVGuide) {
+    if (config.iptv) throw new Error('settings.automation.iptv has no native owner.')
+    unsupported.push('iptv')
+  }
+  const pending = store.all<{ kind: string; state: string; count: number }>(
+    `SELECT kind,state,COUNT(*) count FROM background_jobs
+     WHERE state NOT IN ('completed','failed','cancelled') GROUP BY kind,state ORDER BY kind,state`,
+  )
+  const blocked = pending.filter(
+    ({ kind }) => unsupported.includes(kind) || (kind !== 'library' && kind !== 'iptv'),
+  )
+  if (blocked.length)
+    throw new Error(
+      'Outstanding background_jobs rows have no native owner: ' +
+        blocked
+          .map(
+            ({ count, kind, state }) =>
+              `${count} ${JSON.stringify(kind)} (${JSON.stringify(state)})`,
+          )
+          .join(', '),
+    )
+}
 
 export function requireNodeFileBackgroundWork(
   store: Store,

@@ -1,4 +1,5 @@
 import {
+  requireNodeBackgroundWriter,
   requireNodeFileBackgroundWork,
   requireNodeTVBackgroundWork,
 } from './background-work-owner.ts'
@@ -19,7 +20,7 @@ import { startDvrEdits } from './dvr-edits.ts'
 import { startDvrRules, wakeDvrRules } from './dvr-rules.ts'
 import { startDvrEpisodeRules, wakeDvrEpisodeRules } from './dvr-episode-rules.ts'
 import { startNotificationDelivery } from './notification-delivery.ts'
-import { startJobEventRetention } from './job-retention.ts'
+import { ensureJobEventRetentionSchema, startJobEventRetention } from './job-retention.ts'
 import { startRecordingRetention } from './recording-retention.ts'
 // library-retention island import (docs/library-retention.md)
 import { startLibraryRetention } from './library-retention.ts'
@@ -65,6 +66,7 @@ function event(store: Store, jobId: string, kind: string, message: string, at: n
 }
 export function configureAutomation(store: Store, actor: Profile, input: AutomationSettings) {
   requireAcquisitionAdmin(store, actor)
+  requireNodeBackgroundWriter(store)
   requireNodeFileBackgroundWork(store, input)
   requireNodeTVBackgroundWork(store, input)
   const config = { ...input, actorId: actor.id, revision: id() }
@@ -187,6 +189,7 @@ export function retryBackgroundJob(store: Store, actor: Profile, jobId: string) 
     store.one('SELECT * FROM background_jobs WHERE id=?', jobId) ??
     fail(404, 'Background job unavailable.')
   if (row.title_id) titleRow(store, actor, row.title_id)
+  requireNodeBackgroundWriter(store)
   requireNodeFileBackgroundWork(store, defaults, row.kind)
   requireNodeTVBackgroundWork(store, defaults, row.kind)
   if (row.state === 'running' && row.lease_until > Date.now())
@@ -222,13 +225,15 @@ export function startBackgroundJobs(store: Store) {
   }
   if (!store.options.nativeDVRCapture) startDvrEdits(store)
   startNotificationDelivery(store)
-  startJobEventRetention(store)
+  if (store.options.backgroundWorkOwner === 'lanternd') ensureJobEventRetentionSchema(store)
+  else startJobEventRetention(store)
   // Reviewed recording retention: reads only until an administrator confirms a policy.
   startRecordingRetention(store)
   // BEGIN library-retention island: reads only until an administrator confirms a policy.
   if (store.options.fileRecordOwner !== 'lanternd') startLibraryRetention(store)
   // END library-retention island
   startOperationalMetrics(store)
+  if (store.options.backgroundWorkOwner === 'lanternd') return
   let worker = workers.get(store)
   if (!worker) {
     worker = new BackgroundWorker(store)
@@ -402,7 +407,8 @@ export class BackgroundWorker {
   }
   private async execute() {
     const store = this.store
-    if (this.stopped || store.closed) return false
+    if (this.stopped || store.closed || store.options.backgroundWorkOwner === 'lanternd')
+      return false
     const config = automationSettings(store)
     this.synchronize(config)
     const ownerIsGo = store.options.fileRecordOwner === 'lanternd'

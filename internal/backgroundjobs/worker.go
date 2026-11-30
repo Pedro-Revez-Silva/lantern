@@ -84,6 +84,7 @@ type Worker struct {
 	Handlers   map[string]Handler
 	Timers     map[string]Timer
 	DVREnabled bool
+	Parked     map[string]bool
 	Observe    func(kind string, recovered bool) func(outcome string)
 
 	serial    sync.Mutex
@@ -100,6 +101,9 @@ func (w *Worker) Validate(ctx context.Context) error {
 	var missing []string
 	for _, kind := range kinds {
 		h := w.Handlers[kind]
+		if (kind == "acquire" || kind == "upgrade") && h.Run == nil {
+			continue
+		}
 		if h.Run == nil || ((kind == "acquire" || kind == "upgrade") && (h.Targets == nil || kind == "acquire" && h.Check == nil || kind == "upgrade" && h.CheckBeforeActor == nil)) {
 			missing = append(missing, kind)
 		}
@@ -117,23 +121,75 @@ func (w *Worker) Validate(ctx context.Context) error {
 	if len(missing) != 0 {
 		return fmt.Errorf("native background work is incomplete: missing %s", strings.Join(missing, ", "))
 	}
-	return w.Kernel.BackgroundRead(ctx, func(b *api.Background) error {
-		rows, err := b.Query("SELECT DISTINCT kind FROM background_jobs ORDER BY kind")
+	return w.Kernel.BackgroundRead(ctx, w.checkQueue)
+}
+
+func (w *Worker) CanRun(kind string) bool {
+	return w != nil && w.Handlers[kind].Run != nil && !w.Parked[kind]
+}
+
+func (w *Worker) checkQueue(b *api.Background) error {
+	config, err := ReadConfig(b)
+	if err != nil {
+		return fmt.Errorf("cannot read settings.automation: %w", err)
+	}
+	for _, kind := range kinds {
+		if config.Enabled(kind) && !w.CanRun(kind) {
+			field := kind
+			if kind == "acquire" || kind == "upgrade" {
+				field = "acquisition"
+			}
+			return fmt.Errorf("settings.automation.%s is enabled but %s has no native owner", field, kind)
+		}
+	}
+	rows, err := b.Query(`SELECT kind,state,COUNT(*) FROM background_jobs
+		WHERE state NOT IN ('completed','failed','cancelled') GROUP BY kind,state ORDER BY kind,state`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var blocked []string
+	for rows.Next() {
+		var kind, state string
+		var count int
+		if err := rows.Scan(&kind, &state, &count); err != nil {
+			return err
+		}
+		if !w.CanRun(kind) {
+			blocked = append(blocked, fmt.Sprintf("%d %q (%q)", count, kind, state))
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(blocked) > 0 {
+		return fmt.Errorf("outstanding background_jobs rows have no native owner: %s", strings.Join(blocked, ", "))
+	}
+	return nil
+}
+
+func CheckAcquisitionState(b *api.Background) error {
+	for _, source := range []struct{ table, filter string }{
+		{"arr_routes", "kind='movie' AND tier='standard'"},
+		{"arr_series_routes", "kind='series' AND tier='standard'"},
+		{"arr_submissions", "tier='standard' AND resolved_at IS NULL"},
+		{"arr_series_submissions", "tier='standard' AND resolved_at IS NULL"},
+	} {
+		var exists bool
+		err := b.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)", source.table).Scan(&exists)
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var kind string
-			if err := rows.Scan(&kind); err != nil {
+		if exists {
+			if err := b.QueryRow("SELECT EXISTS(SELECT 1 FROM " + source.table + " WHERE " + source.filter + ")").Scan(&exists); err != nil {
 				return err
 			}
-			if w.Handlers[kind].Run == nil {
-				return fmt.Errorf("native background work encountered an unsupported stored job kind")
+			if exists {
+				return fmt.Errorf("downloading is configured in %s", source.table)
 			}
 		}
-		return rows.Err()
-	})
+	}
+	return nil
 }
 
 func (w *Worker) Start(ctx context.Context) error {
@@ -270,7 +326,7 @@ func addEvent(b *api.Background, jobID, kind, message string, at int64, config C
 func (w *Worker) synchronize(ctx context.Context, config Config) error {
 	for _, kind := range kinds {
 		h := w.Handlers[kind]
-		if h.Targets == nil {
+		if h.Targets == nil || !w.CanRun(kind) {
 			continue
 		}
 		var targets []Target
@@ -346,7 +402,7 @@ func (w *Worker) claim(ctx context.Context) (*Job, error) {
 			return err
 		}
 		for _, kind := range []string{"library", "iptv"} {
-			if w.Handlers[kind].Run != nil {
+			if w.CanRun(kind) {
 				target := Target{Name: "default", Signature: current.Revision, Enabled: current.Enabled(kind)}
 				if err := syncTarget(b, kind, target, current); err != nil {
 					return err
@@ -366,8 +422,8 @@ func (w *Worker) claim(ctx context.Context) (*Job, error) {
 		if err != nil {
 			return err
 		}
-		if w.Handlers[candidate.Kind].Run == nil {
-			return errors.New("due job has no registered handler")
+		if !w.CanRun(candidate.Kind) {
+			return fmt.Errorf("due %q job has no native owner", candidate.Kind)
 		}
 		raw, err := jsjson.Parse(data)
 		if err != nil {

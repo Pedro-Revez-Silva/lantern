@@ -7,6 +7,7 @@ import (
 	"lantern/internal/backgroundjobs"
 	"lantern/internal/delivery"
 	"lantern/internal/identityprovider"
+	"lantern/internal/jsjson"
 	"lantern/internal/jsstring"
 	"lantern/internal/media"
 )
@@ -25,6 +26,7 @@ type Options struct {
 	JellyfinMigration    bool
 	RecordingsConfigured bool
 	AcquisitionReady     bool
+	ArrConfigured        bool
 	SecureCookies        bool
 	SingleSignOnDefined  bool
 	NativeSingleSignOn   bool
@@ -125,6 +127,7 @@ func Load(lookup func(string) (string, bool)) Options {
 		JellyfinMigration:    set("JELLYFIN_URL"),
 		RecordingsConfigured: set("LANTERN_RECORDINGS_ROOT"),
 		AcquisitionReady:     len(acquisitionMissing(text)) == 0,
+		ArrConfigured:        arrConfigured(text("LANTERN_ARR_TARGETS")),
 		SecureCookies:        text("LANTERN_SECURE_COOKIES") == "true",
 		SingleSignOnDefined:  singleSignOn,
 		SingleSignOn:         identityprovider.Load(lookup),
@@ -142,6 +145,15 @@ func Load(lookup func(string) (string, bool)) Options {
 			QuickDefined:   quickDefined,
 		},
 	}
+}
+
+func arrConfigured(value string) bool {
+	if jsstring.Trim(value) == "" {
+		return false
+	}
+	parsed, err := jsjson.Parse(value)
+	list, empty := parsed.([]any)
+	return err != nil || !empty || len(list) != 0
 }
 
 func loadTV(lookup func(string) (string, bool)) TV {

@@ -22,6 +22,7 @@ import {
 } from '../lib/job-retention.ts'
 import { Store, digest, fail, id, type Row } from './store.ts'
 import { requireManager } from './domain.ts'
+import { requireNodeBackgroundWriter } from './background-work-owner.ts'
 
 const DAY = 86400000
 const TERMINAL = `(${JOB_EVENT_RETENTION_TERMINAL_STATES.map((s) => `'${s}'`).join(',')})`
@@ -262,6 +263,7 @@ export function previewJobEventRetention(
   ensureJobEventRetentionSchema(store)
   const proposal = valid(proposalSchema, input, proposalMessage)
   requireAdmin(store, profile)
+  requireNodeBackgroundWriter(store)
   const current = policy(store)
   if (proposal.expectedRevision !== current.revision)
     fail(409, 'Job event retention settings changed. Review the current settings again.')
@@ -346,6 +348,7 @@ export function confirmJobEventRetention(
   const outcome = store.transaction(() => {
     const profile = fresh()
     requireAdmin(store, profile)
+    requireNodeBackgroundWriter(store)
     const row =
       store.one(
         'SELECT * FROM job_event_retention_previews WHERE id=? AND profile_id=? AND account_id=?',
@@ -397,6 +400,7 @@ export function disableJobEventRetention(
   const profile = store.transaction(() => {
     const profile = fresh()
     requireAdmin(store, profile)
+    requireNodeBackgroundWriter(store)
     const current = policy(store)
     if (current.state !== 'off' || current.enabled)
       store.run(

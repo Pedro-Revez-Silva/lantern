@@ -61,7 +61,7 @@ func TestStandaloneFallbackRequiresACompleteNativeReplacementForTheBridgedGuide(
 		refuse string
 	}{
 		{name: "both guide implementations selected", owner: config.SchemaOwnerGo, refuse: "tv-dvr and the Node-backed tv-guide cannot be selected together"},
-		{name: "Go guide and programme routes replace the bridge", owner: config.SchemaOwnerGo, omit: []string{"tv-guide"}, refuse: "native background work is incomplete: missing acquire, upgrade"},
+		{name: "Go guide and programme routes replace the bridge", owner: config.SchemaOwnerGo, omit: []string{"tv-guide"}, refuse: "metadata is unavailable"},
 		{name: "Node schema ownership keeps the bridge requirement", owner: config.SchemaOwnerNode, omit: []string{"tv-guide"}, refuse: "api-fallback requires every other route group; enable tv-guide"},
 		{name: "programme routes remain required", owner: config.SchemaOwnerGo, omit: []string{"tv-guide", routes.DVRCaptureGroup}, refuse: "api-fallback requires every other route group; enable tv-guide, dvr-hls-capture"},
 	} {

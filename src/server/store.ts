@@ -45,6 +45,7 @@ export async function checkPassword(password: string, encoded: string) {
 
 export type Row = Record<string, any>
 export type StoreOptions = {
+  backgroundWorkOwner?: 'node' | 'lanternd'
   fileRecordOwner?: 'node' | 'lanternd'
   subtitleRequestOwner?: 'node' | 'lanternd'
   /** Operator webhook or ntfy destination. Runtime only; profiles must also opt in. */

@@ -1,4 +1,5 @@
 import {
+  checkLanterndBackgroundStartup,
   checkNodeFileBackgroundStartup,
   lockNodeBackgroundWork,
   requireNodeBackgroundWork,
@@ -2396,7 +2397,7 @@ const globalStore = globalThis as typeof globalThis & { __lanternStore?: Promise
 export function getStore() {
   if (!globalStore.__lanternStore)
     globalStore.__lanternStore = (async () => {
-      requireNodeBackgroundWork(process.env)
+      const backgroundWorkOwner = requireNodeBackgroundWork(process.env)
       const demo = process.env.LANTERN_DEMO !== 'false'
       const fileOwner = fileRecordOwner(process.env)
       const tunerOwner = tvOwnership(process.env)
@@ -2405,6 +2406,7 @@ export function getStore() {
       const nativeMetadata = metadataOwnedByGo(process.env.LANTERN_NATIVE_ROUTES)
       const options: StoreOptions = {
         demo,
+        backgroundWorkOwner,
         fileRecordOwner: fileOwner,
         tvTunerOwner: tunerOwner.tuner,
         nativeTVCatchup:
@@ -2495,7 +2497,7 @@ export function getStore() {
         tvLocks = configureTVTunerOwner(database, tunerOwner)
         if (fileOwner === 'node') unlock = lockNodeFileRecords(database)
         if (subtitleOwner === 'node') unlockSubtitle = lockNodeSubtitleOwner(database)
-        unlockJobs = lockNodeBackgroundWork(database)
+        if (backgroundWorkOwner === 'node') unlockJobs = lockNodeBackgroundWork(database)
         store = new Store(database, {
           ...options,
           tvTunerLock: tvLocks.tuner,
@@ -2509,7 +2511,9 @@ export function getStore() {
           throw new Error(
             'TV ownership conflict: native TV ownership with pending recordings requires explicit dvr-hls-capture selection.',
           )
-        if (fileOwner === 'lanternd')
+        if (backgroundWorkOwner === 'lanternd')
+          checkLanterndBackgroundStartup(store, automationSettings(store))
+        else if (fileOwner === 'lanternd')
           checkNodeFileBackgroundStartup(store, automationSettings(store))
         await ownNodeMetadata(store, database)
         if (nativeMetadata) {

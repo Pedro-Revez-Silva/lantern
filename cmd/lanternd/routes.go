@@ -223,11 +223,12 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 			return nil, nil, err
 		}
 		worker = prepareBackground(services, kernel, logger)
-		if err := worker.Validate(ctx); err != nil {
+		worker.Parked = map[string]bool{"library": !env.LanterndOwnsFileRecords(), "iptv": !tv.guide}
+		if err := kernel.BackgroundRead(ctx, backgroundjobs.CheckAcquisitionState); err != nil {
 			return nil, nil, err
 		}
-		if !env.LanterndOwnsFileRecords() || !tv.guide {
-			return nil, nil, errors.New("native background work requires native library scanning and TV guide ownership")
+		if err := worker.Validate(ctx); err != nil {
+			return nil, nil, err
 		}
 	}
 	router, disabled, err := api.NewRouter(ctx, kernel, all, chosen)
