@@ -84,6 +84,9 @@ func (w *captureWorker) Recover(ctx context.Context) error {
 		return errors.New("cannot recover DVR leases while capture is active")
 	}
 	return w.kernel.BackgroundWrite(ctx, func(b *api.Background) error {
+		if err := w.live.checkOwner(); err != nil {
+			return err
+		}
 		_, err := b.Exec("UPDATE dvr_recordings SET lease_until=0 WHERE state='recording' AND lease_until<>0")
 		return err
 	})
@@ -156,6 +159,9 @@ func (w *captureWorker) Dispatch(ctx context.Context, recording string) (bool, e
 
 func (w *captureWorker) deferForMaintenance(ctx context.Context, recording string) error {
 	return w.kernel.BackgroundWrite(ctx, func(b *api.Background) error {
+		if err := w.live.checkOwner(); err != nil {
+			return err
+		}
 		now := b.Now()
 		_, err := b.Exec(`UPDATE dvr_recordings SET retry_at=?,message='Media maintenance is using this recording. Capture will retry.'
 			WHERE id=? AND `+captureDue, now+captureRetryMillis, recording, now, now, now, now)
@@ -230,6 +236,9 @@ func (w *captureWorker) expireWindows(ctx context.Context) error {
 			return api.ErrUnproven
 		}
 		err := w.kernel.BackgroundWrite(ctx, func(b *api.Background) error {
+			if err := w.live.checkOwner(); err != nil {
+				return err
+			}
 			now := b.Now()
 			result, err := b.Exec(`UPDATE dvr_recordings SET state=CASE WHEN EXISTS(
 				SELECT 1 FROM dvr_fragments f JOIN dvr_tracks t ON t.id=f.track_id WHERE t.recording_id=?
@@ -289,7 +298,13 @@ func (w *captureWorker) capture(ctx context.Context, cancel context.CancelFunc, 
 			}
 		}
 	}()
-	err := run.capture(ctx)
+	window := time.Duration(max(0, run.ends+8000-w.kernel.Now())) * time.Millisecond
+	capture, stopCapture := context.WithTimeout(ctx, window)
+	err := run.capture(capture)
+	if capture.Err() == context.DeadlineExceeded && ctx.Err() == nil && captureCancelled(err) {
+		err = nil
+	}
+	stopCapture()
 	stopHeartbeat()
 	<-done
 	if heartbeatErr != nil {
@@ -302,6 +317,12 @@ func (w *captureWorker) capture(ctx context.Context, cancel context.CancelFunc, 
 		return
 	}
 	_ = run.finish(final, err, ctx.Err() != nil)
+}
+
+func captureCancelled(err error) bool {
+	var refusal *api.Error
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.As(err, &refusal) && refusal.Status == 499
 }
 
 func (r *captureRun) renew(ctx context.Context) error {
@@ -320,6 +341,9 @@ func (r *captureRun) renew(ctx context.Context) error {
 
 func (r *captureRun) relinquish(ctx context.Context) error {
 	return r.kernel.BackgroundWrite(ctx, func(b *api.Background) error {
+		if err := r.live.checkOwner(); err != nil {
+			return err
+		}
 		_, err := b.Exec("UPDATE dvr_recordings SET lease_until=0 WHERE id=? AND lease_owner=? AND state='recording'",
 			r.recording, r.token)
 		return err
