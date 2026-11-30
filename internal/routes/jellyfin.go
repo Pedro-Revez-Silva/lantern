@@ -394,7 +394,7 @@ func (h jellyfinRoutes) claim(r *api.Request) (http.Handler, bool) {
 		return jellyfinClaimResult(answer, nil)
 	}
 	if call.method == http.MethodPost && call.path == "users/authenticatebyname" {
-		if h.options.JellyfinMigration || h.options.JellyfinImport {
+		if h.options.JellyfinMigration {
 			return nil, false
 		}
 		answer, err := h.login(&call)

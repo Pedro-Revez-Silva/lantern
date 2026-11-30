@@ -292,6 +292,65 @@ func TestJellyfinScopeFiltersCountDetailsAndImages(t *testing.T) {
 	}
 }
 
+func TestJellyfinLoginUsesLocalCredentialsWithMetadataImportConfigured(t *testing.T) {
+	f := newCompatFixture(t)
+	env := nodeenv.Load(func(name string) (string, bool) {
+		switch name {
+		case "LANTERN_JELLYFIN_IMPORT_URL":
+			return "http://127.0.0.1:47929", true
+		case "LANTERN_JELLYFIN_COMPAT":
+			return "true", true
+		case "LANTERN_JELLYFIN_COMPAT_SERVER_ID":
+			return jellyfinTestServer, true
+		default:
+			return "", false
+		}
+	})
+	router, disabled, err := api.NewRouter(t.Context(), f.kernel, []api.Route{jellyfinRoute(env)}, api.Selection{Groups: []string{"jellyfin"}})
+	if err != nil || len(disabled) != 0 {
+		t.Fatalf("ready route: %v %v", err, disabled)
+	}
+	f.router = router
+	storetest.Exec(t, f.db, "CREATE TABLE jellyfin_migration_activations (account_id TEXT PRIMARY KEY, state TEXT NOT NULL)")
+	storetest.Exec(t, f.db, "INSERT INTO jellyfin_migration_activations VALUES ('other','pending')")
+	password, salt := newID(), newID()
+	derived, err := scrypt.Key([]byte(password), []byte(salt), 16384, 8, 1, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storetest.Exec(t, f.db, "UPDATE accounts SET password=? WHERE id='home'", "scrypt:"+salt+":"+hex.EncodeToString(derived))
+	body, err := json.Marshal(map[string]string{"Username": "home", "Pw": password})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const path = "/Users/AuthenticateByName"
+	if rec := f.send(http.MethodPost, path, "", string(body)); rec.Code != http.StatusOK {
+		t.Fatalf("local sign-in returned %d", rec.Code)
+	}
+	var before, after int
+	if err := f.db.QueryRow("SELECT COUNT(*) FROM jellyfin_compat_devices").Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	const activation = "INSERT INTO jellyfin_migration_activations VALUES ('home','pending')"
+	rec := compatWriteRace(t, f, activation, func() *httptest.ResponseRecorder {
+		return f.send(http.MethodPost, path, "", string(body))
+	})
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "1" {
+		t.Fatalf("activation during sign-in returned %d", rec.Code)
+	}
+	request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(string(body)))
+	if _, claimed := f.router.Claim(request); claimed {
+		t.Fatal("login for a pending activation was not handed back")
+	}
+	remaining, err := io.ReadAll(request.Body)
+	if err != nil || string(remaining) != string(body) {
+		t.Fatal("login body was not preserved for hand-back")
+	}
+	if err := f.db.QueryRow("SELECT COUNT(*) FROM jellyfin_compat_devices").Scan(&after); err != nil || after != before {
+		t.Fatalf("activation changed the number of issued devices from %d to %d: %v", before, after, err)
+	}
+}
+
 func TestJellyfinLoginRechecksNewPINInsideItsTransaction(t *testing.T) {
 	f := newCompatFixture(t)
 	change := "UPDATE profiles SET pin='new-pin' WHERE id='viewer'"

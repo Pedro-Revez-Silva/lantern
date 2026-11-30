@@ -101,12 +101,16 @@ func (h jellyfinRoutes) login(c *jellyfinCall) (jellyfinResponse, error) {
 		return jellyfinResponse{}, api.ErrUnproven
 	}
 	key := jsstring.WellFormed(jsunicode.UsernameKey(handle))
-	if err := r.RateLimit("jellyfin-login:"+key, 10); err != nil {
+	profileName = jsunicode.ToLower(jsstring.Trim(profileName))
+	account, pending, err := jellyfinLookupAccount(r, handle, key)
+	if err != nil {
 		return jellyfinResponse{}, err
 	}
-	profileName = jsunicode.ToLower(jsstring.Trim(profileName))
-	account, err := jellyfinLookupAccount(r, handle, key)
-	if err != nil {
+	if pending {
+		r.HTTP.Body = io.NopCloser(bytes.NewReader(raw))
+		return jellyfinResponse{}, api.ErrUnproven
+	}
+	if err := r.RateLimit("jellyfin-login:"+key, 10); err != nil {
 		return jellyfinResponse{}, err
 	}
 	matched, err := r.VerifySecretInConstantTime(password, account.password)
@@ -124,6 +128,13 @@ func (h jellyfinRoutes) login(c *jellyfinCall) (jellyfinResponse, error) {
 	err = r.WriteOpen(func(s *api.Session) error {
 		if err := jellyfinCheckCredential(s, account); err != nil {
 			return err
+		}
+		pending, err := activationPending(r.Context(), sessionQuerier{s}, account.id)
+		if err != nil {
+			return err
+		}
+		if pending {
+			return api.Busy()
 		}
 		profile, err := jellyfinChooseProfile(s, account.id, profileName)
 		if err != nil {
@@ -177,8 +188,9 @@ func (c *jellyfinCall) issuedSession(token, device string) (jellyfinResponse, er
 	})
 }
 
-func jellyfinLookupAccount(r *api.Request, handle, key string) (storedAccount, error) {
+func jellyfinLookupAccount(r *api.Request, handle, key string) (storedAccount, bool, error) {
 	var account storedAccount
+	var pending bool
 	err := r.ReadOpen(func(s *api.Session) error {
 		var outerID string
 		err := s.QueryRow("SELECT id FROM accounts WHERE username=?", handle).Scan(&outerID)
@@ -200,10 +212,12 @@ func jellyfinLookupAccount(r *api.Request, handle, key string) (storedAccount, e
 		if !disabled.Truthy() && (id != api.DemoHousehold || s.Demo()) {
 			account.id = id
 			account.password, _ = password.Text()
+			pending, err = activationPending(r.Context(), sessionQuerier{s}, id)
+			return err
 		}
 		return nil
 	})
-	return account, err
+	return account, pending, err
 }
 
 func jellyfinCheckCredential(s *api.Session, account storedAccount) error {
