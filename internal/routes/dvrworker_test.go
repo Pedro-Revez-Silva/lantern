@@ -195,3 +195,50 @@ func TestCaptureExpiredWindowRetainsPartialMediaAndDoesNotOpenProvider(t *testin
 		t.Fatal(state, lease, f.fragmentCount())
 	}
 }
+
+func TestCaptureWindowCancelsAStalledProviderAndReleasesItsSlot(t *testing.T) {
+	stalling := make(chan struct{})
+	f := newCaptureFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/master.m3u8":
+			w.Header().Set("Content-Type", playlistType)
+			io.WriteString(w, "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=32000\nstalled.m3u8\n")
+		case "/stalled.m3u8":
+			w.Header().Set("Content-Type", playlistType)
+			w.WriteHeader(http.StatusOK)
+			w.(http.Flusher).Flush()
+			close(stalling)
+			<-r.Context().Done()
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	f.seedRecording(dvrTestRecording, "scheduled", now-1000, now+500, 0, "")
+	worker := newCaptureWorker(f.kernel, f.live)
+	if ok, err := worker.Dispatch(t.Context(), dvrTestRecording); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	select {
+	case <-stalling:
+	case <-time.After(10 * time.Second):
+		t.Fatal("capture did not open the stalling resource")
+	}
+	f.clock.Store(now + 8500)
+	waitDVR(t, func() bool {
+		state, _, _ := f.recordingState()
+		return state == "failed"
+	})
+	var message string
+	if err := f.raw.QueryRow("SELECT message FROM dvr_recordings WHERE id=?", dvrTestRecording).Scan(&message); err != nil {
+		t.Fatal(err)
+	}
+	if message != "No usable media was captured." {
+		t.Fatal(message)
+	}
+	f.live.viewers.mu.Lock()
+	slots := len(f.live.viewers.slots)
+	f.live.viewers.mu.Unlock()
+	if slots != 0 {
+		t.Fatal("the timed-out provider still holds a tuner")
+	}
+}
