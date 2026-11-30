@@ -84,3 +84,28 @@ func TestJellyfinCatalogueRenewalRechecksTheLiveKeyInsideTheWrite(t *testing.T) 
 		t.Errorf("device expiry = %d (%v)", expires, err)
 	}
 }
+
+func TestJellyfinQuickConnectApprovalRenewsLiveAPIKey(t *testing.T) {
+	f := newCompatFixture(t)
+	expireCompatAPIKeySoon(t, f)
+	started := f.send("POST", "/QuickConnect/Initiate", "", "")
+	var pending struct{ Code string }
+	if err := json.Unmarshal(started.Body.Bytes(), &pending); started.Code != 200 || err != nil || len(pending.Code) != 6 {
+		t.Fatalf("initiate: %d (%v)", started.Code, err)
+	}
+	path := "/QuickConnect/Authorize?Code=" + pending.Code
+	rejected := httptest.NewRequest("POST", path, nil)
+	rejected.Header.Set("X-Emby-Token", jellyfinTestToken)
+	rejected.Header.Set("X-Lantern-Quick-Connect", "different-app")
+	rec := httptest.NewRecorder()
+	routeForTest(f.router).ServeHTTP(rec, rejected)
+	if rec.Code != 409 || compatKeyRenewed(t, f) {
+		t.Fatalf("mismatched approval: %d %s", rec.Code, rec.Body.String())
+	}
+	if got := f.send("POST", path, jellyfinTestToken, ""); got.Code != 200 || got.Body.String() != "true" {
+		t.Fatalf("approval: %d %s", got.Code, got.Body.String())
+	}
+	if !compatKeyRenewed(t, f) {
+		t.Fatal("approval did not renew the API key's device and account grant and refresh their activity")
+	}
+}

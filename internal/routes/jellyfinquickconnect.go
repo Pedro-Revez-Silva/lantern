@@ -169,12 +169,12 @@ func (c *jellyfinCall) cookieActor(s *api.Session) (*api.Scope, error) {
 	return scope, nil
 }
 
-func (c *jellyfinCall) quickActor(s *api.Session, token string) (*api.Scope, error) {
+func (c *jellyfinCall) quickActor(s *api.Session, token string) (jellyfinIdentity, error) {
 	if token == "" {
-		return c.cookieActor(s)
+		scope, err := c.cookieActor(s)
+		return jellyfinIdentity{scope: scope}, err
 	}
-	identity, err := jellyfinAuthenticate(s, token)
-	return identity.scope, err
+	return jellyfinAuthenticate(s, token)
 }
 
 func (c *jellyfinCall) authorizeQuickConnect() (jellyfinResponse, error) {
@@ -188,36 +188,37 @@ func (c *jellyfinCall) authorizeQuickConnect() (jellyfinResponse, error) {
 	}
 	binding, hasBinding := c.request.Header("X-Lantern-Quick-Connect")
 	code := c.query.text("code")
-	lookup := func(s *api.Session) (jellyfinPending, *api.Scope, error) {
+	lookup := func(s *api.Session) (jellyfinPending, jellyfinIdentity, error) {
 		actor, err := c.quickActor(s, token)
 		if err != nil {
-			return jellyfinPending{}, nil, err
+			return jellyfinPending{}, jellyfinIdentity{}, err
 		}
+		profile := actor.scope.Profile
 		if approve && c.query.text("userId") != "" {
 			c.aliases = newJellyfinAliases(c.config)
-			id, err := c.aliases.id(actor, "user", actor.Profile.ID)
+			id, err := c.aliases.id(actor.scope, "user", profile.ID)
 			if err != nil {
-				return jellyfinPending{}, nil, err
+				return jellyfinPending{}, jellyfinIdentity{}, err
 			}
 			if jellyfinID(c.query.text("userId")) != id {
-				return jellyfinPending{}, nil, api.Fail(403, "This sign-in cannot authorize another user.")
+				return jellyfinPending{}, jellyfinIdentity{}, api.Fail(403, "This sign-in cannot authorize another user.")
 			}
 		}
 		if approve && token == "" && binding == "" {
-			return jellyfinPending{}, nil, api.Fail(409, "Look up this code again before approving it.")
+			return jellyfinPending{}, jellyfinIdentity{}, api.Fail(409, "Look up this code again before approving it.")
 		}
-		if err := c.request.RateLimit("jellyfin-quick-connect-authorize:"+actor.Profile.ID, 10); err != nil {
-			return jellyfinPending{}, nil, err
+		if err := c.request.RateLimit("jellyfin-quick-connect-authorize:"+profile.ID, 10); err != nil {
+			return jellyfinPending{}, jellyfinIdentity{}, err
 		}
 		if !jellyfinQuickCode.MatchString(code) {
-			return jellyfinPending{}, nil, api.Fail(404, "Unknown Quick Connect code.")
+			return jellyfinPending{}, jellyfinIdentity{}, api.Fail(404, "Unknown Quick Connect code.")
 		}
 		p, err := jellyfinPendingRow(s, "code=? AND approved_at IS NULL", code)
 		return p, actor, err
 	}
 	if !approve {
 		var p jellyfinPending
-		var actor *api.Scope
+		var actor jellyfinIdentity
 		err := c.request.ReadOpen(func(s *api.Session) (err error) {
 			p, actor, err = lookup(s)
 			return err
@@ -226,7 +227,7 @@ func (c *jellyfinCall) authorizeQuickConnect() (jellyfinResponse, error) {
 			return jellyfinResponse{}, err
 		}
 		return jellyfinJSON(jellyfinRow{"Code": p.code, "AppName": p.client.name, "AppVersion": p.client.version, "DeviceName": p.client.device,
-			"DateAdded": jellyfinTime(p.created), "ExpiresAt": jellyfinTime(p.expires), "Binding": p.binding(), "ProfileId": actor.Profile.ID, "ProfileName": actor.Profile.Name}), nil
+			"DateAdded": jellyfinTime(p.created), "ExpiresAt": jellyfinTime(p.expires), "Binding": p.binding(), "ProfileId": actor.scope.Profile.ID, "ProfileName": actor.scope.Profile.Name}), nil
 	}
 	err := c.request.WriteOpen(func(s *api.Session) error {
 		p, actor, err := lookup(s)
@@ -236,13 +237,21 @@ func (c *jellyfinCall) authorizeQuickConnect() (jellyfinResponse, error) {
 		if hasBinding && binding != p.binding() {
 			return api.Fail(409, "This code now belongs to a different app. Look it up again.")
 		}
-		profile := actor.Profile
+		profile := actor.scope.Profile
 		if _, err := s.Exec("UPDATE jellyfin_compat_quick_connect SET profile_id=?,account_id=?,approved_at=? WHERE secret_hash=?",
 			profile.ID, profile.AccountID, s.Now(), p.hash); err != nil {
 			return err
 		}
 		if c.aliases != nil {
 			if err := c.aliases.insertPending(s); err != nil {
+				return err
+			}
+		}
+		if token != "" {
+			if err := renewJellyfinKey(s, actor); err != nil {
+				return err
+			}
+			if err := touchJellyfinActivity(s, actor); err != nil {
 				return err
 			}
 		}
