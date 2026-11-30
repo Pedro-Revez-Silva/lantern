@@ -43,6 +43,11 @@ func doubleDot(segment string) bool {
 	return false
 }
 
+func JellyfinLibraryMounted(pathname string) bool {
+	rest, ok := strings.CutPrefix(pathname, "/Library/")
+	return ok && rest != "" && rest[0] != '/'
+}
+
 func APIPath(pathname string) (string, bool) {
 	rest, ok := strings.CutPrefix(pathname, "/api/")
 	if !ok {

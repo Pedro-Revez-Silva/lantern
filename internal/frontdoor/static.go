@@ -255,6 +255,12 @@ func matchesRoute(path string, patterns []string) bool {
 		parts[index] = jsunicode.ToLower(decoded)
 	}
 	for _, pattern := range patterns {
+		if pattern == "/Library/$" {
+			if nodepath.JellyfinLibraryMounted(path) {
+				return true
+			}
+			continue
+		}
 		if matchRoute(parts, strings.Split(strings.Trim(pattern, "/"), "/")) {
 			return true
 		}

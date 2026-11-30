@@ -15,7 +15,7 @@ func TestStaticClientServesDocumentsAndLeavesServerRoutesAlone(t *testing.T) {
 	for name, content := range map[string]string{
 		shellFile:     "<html>shell</html>",
 		notFoundFile:  "<html>not found</html>",
-		routeManifest: `{"documents":["/","/browse","/title/$id"],"server":["/api/$","/System/$"]}`,
+		routeManifest: `{"documents":["/","/browse","/library","/title/$id"],"server":["/api/$","/System/$","/Library/$"]}`,
 		"favicon.svg": "<svg />",
 		"assets/x.js": "void 0;",
 	} {
@@ -56,6 +56,9 @@ func TestStaticClientServesDocumentsAndLeavesServerRoutesAlone(t *testing.T) {
 	}{
 		{"GET", "/", "", 200, html, "", "", shell, ""},
 		{"GET", "/%62rowse", "", 200, html, "", "", shell, ""},
+		{"GET", "/library", "", 200, html, "", "", shell, ""},
+		{"GET", "/library/Refresh", "", 404, html, "", "", missing, ""},
+		{"GET", "/%4cibrary/Refresh", "", 404, html, "", "", missing, ""},
 		{"GET", "/title/some%2Ftitle", "", 200, html, "", "", shell, ""},
 		{"HEAD", "/title/test", "", 200, html, "", "", "", ""},
 		{"GET", "/some/unknown", "", 404, html, "", "", missing, ""},
@@ -102,7 +105,7 @@ func TestStaticClientServesDocumentsAndLeavesServerRoutesAlone(t *testing.T) {
 			}
 		})
 	}
-	for _, path := range []string{"/api/health", "/api/unported", "/System/Info/Public"} {
+	for _, path := range []string{"/api/health", "/api/unported", "/System/Info/Public", "/Library/Refresh"} {
 		request := httptest.NewRequest(http.MethodGet, "http://lantern.test"+path, nil)
 		if _, claimed := static.claim(request); claimed {
 			t.Fatalf("static client claimed %s", path)

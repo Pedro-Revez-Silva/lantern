@@ -173,7 +173,7 @@ func jellyfinMounted(path string) bool {
 	case "jellyfin":
 		return strings.EqualFold(first, "jellyfin")
 	case "library":
-		return first == "Library" && rest != "" && rest[0] != '/'
+		return nodepath.JellyfinLibraryMounted(path)
 	case "userviews":
 		return strings.Trim(rest, "/") == ""
 	case "playback":
