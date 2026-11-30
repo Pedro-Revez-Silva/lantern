@@ -8,7 +8,11 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { Store } from '../src/server/store.ts'
 import { startBackgroundJobs } from '../src/server/jobs.ts'
-import { checkNodeDVRCaptureRoute, tvOwnership } from '../src/server/tv-tuner-owner.ts'
+import {
+  checkNodeDVRCaptureRoute,
+  checkNodeTVCatchupRoute,
+  tvOwnership,
+} from '../src/server/tv-tuner-owner.ts'
 
 const entrypoint = fileURLToPath(new URL('../scripts/serve.mjs', import.meta.url))
 const storeModule = new URL('../src/server/http.ts', import.meta.url).href
