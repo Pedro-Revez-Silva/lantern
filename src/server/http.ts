@@ -2367,16 +2367,12 @@ export function getStore() {
       const fileOwner = fileRecordOwner(process.env)
       const tunerOwner = tvOwnership(process.env)
       const database = process.env.LANTERN_DB || resolve('.data/lantern.sqlite')
-      const tvLocks = configureTVTunerOwner(database, tunerOwner)
-      const unlock = fileOwner === 'node' ? lockNodeFileRecords(database) : undefined
       const options: StoreOptions = {
         demo,
         fileRecordOwner: fileOwner,
         tvTunerOwner: tunerOwner.tuner,
         nativeTVGuide: tunerOwner.guide,
         nativeDVRCapture: tunerOwner.capture,
-        tvTunerLock: tvLocks.tuner,
-        tvGuideLock: tvLocks.guide,
         mediaRoot: process.env.LANTERN_MEDIA_ROOT,
         libraries: process.env.LANTERN_LIBRARIES,
         libraryScanMaxFiles: process.env.LANTERN_SCAN_MAX_FILES,
@@ -2447,28 +2443,39 @@ export function getStore() {
           .map((s) => s.trim())
           .filter(Boolean),
       }
-      let store: Store
+      let store: Store | undefined
+      let tvLocks: ReturnType<typeof configureTVTunerOwner> = {}
+      let unlock: (() => void) | undefined
       let unlockJobs: (() => void) | undefined
       try {
+        tvLocks = configureTVTunerOwner(database, tunerOwner)
+        if (fileOwner === 'node') unlock = lockNodeFileRecords(database)
         unlockJobs = lockNodeBackgroundWork(database)
-        store = new Store(database, options)
+        store = new Store(database, {
+          ...options,
+          tvTunerLock: tvLocks.tuner,
+          tvGuideLock: tvLocks.guide,
+        })
+        if (
+          tunerOwner.tuner === 'lanternd' &&
+          !tunerOwner.capture &&
+          store.one("SELECT 1 FROM dvr_recordings WHERE state IN ('scheduled','recording') LIMIT 1")
+        )
+          throw new Error(
+            'TV ownership conflict: native TV ownership requires no pending recordings until DVR capture is ported.',
+          )
+        if (fileOwner === 'lanternd')
+          checkNodeFileBackgroundStartup(store, automationSettings(store))
       } catch (error) {
+        store?.close()
         unlockJobs?.()
         unlock?.()
+        tvLocks.guide?.close()
+        tvLocks.tuner?.close()
         throw error
       }
       if (unlockJobs) process.once('exit', unlockJobs)
       if (unlock) store.disposers.add(unlock)
-      if (
-        tunerOwner.tuner === 'lanternd' &&
-        !tunerOwner.capture &&
-        store.one("SELECT 1 FROM dvr_recordings WHERE state IN ('scheduled','recording') LIMIT 1")
-      ) {
-        store.close()
-        throw new Error(
-          'TV ownership conflict: native TV ownership requires no pending recordings until DVR capture is ported.',
-        )
-      }
       if (demo) {
         await seedDemo(store)
         registerDemoFiles(store)
@@ -2492,7 +2499,6 @@ export function getStore() {
         ensureCoordinateSchema(store)
         ensureTitleConsolidationSchema(store)
         ensureMediaClaimSchema(store)
-        checkNodeFileBackgroundStartup(store, automationSettings(store))
         protectFileRecords(store)
       } else {
         applyLifecyclePolicyAtStartup(store)

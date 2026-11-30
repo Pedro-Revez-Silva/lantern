@@ -52,3 +52,12 @@ export function checkNodeFileBackgroundStartup(
   )
   if (pending) requireNodeFileBackgroundWork(store, config, pending.kind)
 }
+
+export function requireNodeTVBackgroundWork(
+  store: Store,
+  config: Pick<AutomationSettings, 'iptv'>,
+  kind?: string,
+) {
+  if (store.options.nativeTVGuide && (kind === undefined ? config.iptv : kind === 'iptv'))
+    fail(503, 'Scheduled IPTV refresh requires the TV guide owner to run background work.')
+}

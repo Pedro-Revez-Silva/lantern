@@ -27,8 +27,8 @@ func backgroundSelection(env nodeenv.Options, chosen api.Selection) (bool, error
 	return here, nil
 }
 
-func rejectUnownedBackgroundJobs(ctx context.Context, kernel *api.Kernel, files, tv bool) error {
-	if !files && !tv {
+func rejectUnownedBackgroundJobs(ctx context.Context, kernel *api.Kernel, files, guide bool) error {
+	if !files && !guide {
 		return nil
 	}
 	return kernel.BackgroundRead(ctx, func(b *api.Background) error {
@@ -38,11 +38,11 @@ func rejectUnownedBackgroundJobs(ctx context.Context, kernel *api.Kernel, files,
 		}
 		var pending bool
 		err = b.QueryRow(`SELECT EXISTS(SELECT 1 FROM background_jobs WHERE state IN ('queued','waiting','retry','running','review')
-			AND ((? AND kind IN ('library','acquire','upgrade')) OR (? AND kind='iptv')))`, files, tv).Scan(&pending)
+			AND ((? AND kind IN ('library','acquire','upgrade')) OR (? AND kind='iptv')))`, files, guide).Scan(&pending)
 		if err != nil {
 			return err
 		}
-		if pending || files && (cfg.Library || cfg.Acquisition) || tv && cfg.IPTV {
+		if pending || files && (cfg.Library || cfg.Acquisition) || guide && cfg.IPTV {
 			return errors.New("scheduled or pending jobs require the file and TV owners to run background work")
 		}
 		return nil

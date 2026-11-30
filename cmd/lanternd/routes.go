@@ -156,8 +156,7 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 		}
 	}
 	if !backgroundHere {
-		if err := rejectUnownedBackgroundJobs(ctx, kernel, env.LanterndOwnsFileRecords(), tvHere); err != nil {
-			closeRoutes()
+		if err := rejectUnownedBackgroundJobs(ctx, kernel, env.LanterndOwnsFileRecords(), tv.guide); err != nil {
 			return nil, nil, err
 		}
 	}

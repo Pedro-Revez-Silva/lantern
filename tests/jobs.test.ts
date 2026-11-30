@@ -40,6 +40,26 @@ function due(store: Store) {
 function job(store: Store) {
   return store.one("SELECT * FROM background_jobs WHERE kind='acquire' AND target='sintel'")!
 }
+
+test('the Node worker can schedule IPTV under native playback only while Node owns the guide', async (t) => {
+  const { store, pedro } = await setup(t)
+  store.options.tvTunerOwner = 'lanternd'
+  const config = { ...enabled, acquisition: false, iptv: true }
+  configureAutomation(store, pedro, config)
+  store.run(
+    "INSERT INTO background_jobs (id,kind,target,state) VALUES ('guide','iptv','default','failed')",
+  )
+  retryBackgroundJob(store, pedro, 'guide')
+
+  store.options.nativeTVGuide = true
+  configureAutomation(store, pedro, { ...config, iptv: false })
+  store.run("UPDATE background_jobs SET state='failed' WHERE id='guide'")
+  assert.throws(() => configureAutomation(store, pedro, config), /require.*TV guide owner/)
+  assert.throws(() => retryBackgroundJob(store, pedro, 'guide'), /require.*TV guide owner/)
+  assert.equal(automationStatus(store, pedro).settings.iptv, false)
+  assert.equal(store.one("SELECT state FROM background_jobs WHERE id='guide'")?.state, 'failed')
+})
+
 test('job history pages by stable identity with scoped filters, bounded responses and manager checks', async (t) => {
   const f = await setup(t)
   for (let i = 1; i <= 205; i++)
