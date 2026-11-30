@@ -212,7 +212,7 @@ export function startBackgroundJobs(store: Store) {
     startDvrRules(store)
     startDvrEpisodeRules(store)
   }
-  startDvrEdits(store)
+  if (!store.options.nativeDVRCapture) startDvrEdits(store)
   startNotificationDelivery(store)
   startJobEventRetention(store)
   // Reviewed recording retention: reads only until an administrator confirms a policy.

@@ -36,6 +36,10 @@ func All(env nodeenv.Options) []api.Route {
 }
 
 func AllWithTVTuner(env nodeenv.Options, owner *livetv.OwnerLock) []api.Route {
+	return AllWithDVRCapture(env, owner, &DVRCapture{})
+}
+
+func AllWithDVRCapture(env nodeenv.Options, owner *livetv.OwnerLock, capture *DVRCapture) []api.Route {
 	h := sessions{env: env}
 	ready := bootstrapReady(env)
 	withheld := ""
@@ -63,7 +67,9 @@ func AllWithTVTuner(env nodeenv.Options, owner *livetv.OwnerLock) []api.Route {
 	playbackRoutes = append(playbackRoutes, newTVGuideRoutes(env)...)
 	tv := newTVRefresh(env)
 	playbackRoutes = append(playbackRoutes, tv.routes()...)
-	playbackRoutes = append(playbackRoutes, tv.playbackRoutes(owner)...)
+	live := tv.liveRoutes(owner)
+	playbackRoutes = append(playbackRoutes, live.routes()...)
+	playbackRoutes = append(playbackRoutes, capture.routes(live)...)
 	return handBackUnprovenDates(append([]api.Route{
 		versionLabelsRoute(env, withheld),
 		APIFallbackRoute(),

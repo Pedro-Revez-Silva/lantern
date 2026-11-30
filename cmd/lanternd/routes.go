@@ -62,7 +62,7 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 	if err != nil {
 		return nil, nil, err
 	}
-	if tvHere && env.RecordingsConfigured {
+	if tvHere && env.RecordingsConfigured && !tv.capture {
 		return nil, nil, errors.New("TV ownership conflict: native TV ownership requires recordings to be unconfigured until DVR capture is ported")
 	}
 	deliveryHere := logDeliveryOwner(logger, env, chosen)
@@ -123,8 +123,9 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 			return nil, nil, err
 		}
 	}
+	capture := &routes.DVRCapture{}
 	if tvHere {
-		all = routes.AllWithTVTuner(env, owner)
+		all = routes.AllWithDVRCapture(env, owner, capture)
 	}
 	kernel := api.NewKernel(api.Options{
 		Store:         db,
@@ -184,7 +185,16 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 		closeRoutes()
 		return nil, nil, errors.New("tv-playback schema is unavailable")
 	}
-	if tvHere {
+	if tv.capture {
+		if !slices.Contains(router.Enabled(), routes.DVRCaptureGroup) {
+			closeRoutes()
+			return nil, nil, errors.New("dvr-hls-capture schema or configuration is unavailable")
+		}
+		if err := capture.Start(ctx, kernel); err != nil {
+			closeRoutes()
+			return nil, nil, err
+		}
+	} else if tvHere {
 		if err := refusePendingCaptures(ctx, kernel); err != nil {
 			closeRoutes()
 			return nil, nil, err

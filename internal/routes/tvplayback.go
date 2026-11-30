@@ -49,6 +49,10 @@ type liveRoutes struct {
 }
 
 func (g *tvRefresh) playbackRoutes(owner *livetv.OwnerLock) []api.Route {
+	return g.liveRoutes(owner).routes()
+}
+
+func (g *tvRefresh) liveRoutes(owner *livetv.OwnerLock) *liveRoutes {
 	live := &liveRoutes{
 		env: g.keys, owner: owner, catalog: g, provider: livetv.NewProvider(g.source),
 		tokens: livetv.NewTokens(), viewers: g.tuners,
@@ -57,18 +61,20 @@ func (g *tvRefresh) playbackRoutes(owner *livetv.OwnerLock) []api.Route {
 	resourceKey := sha256.Sum256(append([]byte("lanternd catch-up resources"), live.catchupKey[:]...))
 	block, _ := aes.NewCipher(resourceKey[:])
 	live.catchupCipher, _ = cipher.NewGCMWithRandomNonce(block)
+	return live
+}
+
+func (live *liveRoutes) routes() []api.Route {
 	withheld := ""
-	if g.keys.tv.TunerOwner != "lanternd" {
+	if live.env.tv.TunerOwner != "lanternd" {
 		withheld = "LANTERN_TV_TUNER_OWNER must be lanternd"
 	}
 	start := func(kernel *api.Kernel) string {
-		live.viewers.start(kernel, live.check)
-		kernel.OnClose(live.provider.Close)
-		live.setupArchive(kernel)
+		live.start(kernel)
 		return ""
 	}
 	catchupSchema := tvGuideTables
-	if jsstring.Trim(g.keys.tv.Catchup) == "reviewed" {
+	if jsstring.Trim(live.env.tv.Catchup) == "reviewed" {
 		catchupSchema = catchupTables
 	}
 	routes := []api.Route{

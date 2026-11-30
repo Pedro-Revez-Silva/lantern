@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { tvOwnership } from '../src/server/tv-tuner-owner.ts'
+import { Store } from '../src/server/store.ts'
+import { checkNodeDVRCaptureRoute, tvOwnership } from '../src/server/tv-tuner-owner.ts'
 
 const entrypoint = fileURLToPath(new URL('../scripts/serve.mjs', import.meta.url))
 const storeModule = new URL('../src/server/http.ts', import.meta.url).href
@@ -22,11 +23,15 @@ test('TV route groups agree with the tuner owner', () => {
         LANTERN_NATIVE_ROUTES: selection,
         LANTERN_TV_TUNER_OWNER: 'lanternd',
       }),
-      { tuner: 'lanternd', guide: nativeGuide },
+      { tuner: 'lanternd', guide: nativeGuide, capture: false },
     )
     assert.throws(() => tvOwnership({ LANTERN_NATIVE_ROUTES: selection }), /TV ownership conflict/)
   }
-  assert.deepEqual(tvOwnership({ LANTERN_NATIVE_ROUTES: 'all' }), { tuner: 'node', guide: false })
+  assert.deepEqual(tvOwnership({ LANTERN_NATIVE_ROUTES: 'all' }), {
+    tuner: 'node',
+    guide: false,
+    capture: false,
+  })
   for (const selection of ['all', 'tv-dvr,tv-guide']) {
     assert.throws(
       () =>
@@ -132,3 +137,42 @@ export default { fetch: async () => {
     await follower.ready()
   },
 )
+
+test('an HLS capture follower does not accept DVR mutations or compete for capture ownership', () => {
+  const env = {
+    LANTERN_NATIVE_ROUTES: 'tv-dvr,dvr-hls-capture',
+    LANTERN_TV_TUNER_OWNER: 'lanternd',
+    LANTERN_RECORDINGS_ROOT: 'fixture-recordings',
+  }
+  assert.deepEqual(tvOwnership(env), { tuner: 'lanternd', guide: true, capture: true })
+  assert.throws(
+    () => tvOwnership({ ...env, LANTERN_TV_TUNER_OWNER: 'node' }),
+    /TV ownership conflict/,
+  )
+  assert.throws(
+    () => tvOwnership({ ...env, LANTERN_NATIVE_ROUTES: 'tv-playback,dvr-hls-capture' }),
+    /requires explicit tv-dvr/,
+  )
+  assert.throws(
+    () => tvOwnership({ ...env, LANTERN_RECORDINGS_ROOT: undefined }),
+    /configured recordings root/,
+  )
+  const store = new Store(':memory:', { nativeDVRCapture: true, tvTunerOwner: 'lanternd' })
+  try {
+    for (const path of [
+      'recordings/channel/schedule',
+      'recordings/recording/control',
+      'recordings/recording/priority',
+      'recordings/recording/metadata',
+      'recording-edits/preview',
+      'dvr-rules/rule/evaluate',
+      'dvr-episodes/rules/previews',
+      'manage/tuner-policy/previews',
+    ])
+      assert.throws(() => checkNodeDVRCaptureRoute(store, path, 'POST'), /owned by lanternd/)
+    checkNodeDVRCaptureRoute(store, 'recordings/recording/master.m3u8', 'GET')
+    checkNodeDVRCaptureRoute(store, 'dvr-rules', 'GET')
+  } finally {
+    store.close()
+  }
+})

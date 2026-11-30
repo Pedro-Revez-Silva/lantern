@@ -93,7 +93,9 @@ func (g *tvRefresh) tunerStatus(q recordingQueries) (tvTunerStats, error) {
 		viewers[session.slot]++
 	}
 	for _, slot := range g.tuners.slots {
-		channel := tvTunerChannel{ID: slot.source.channel, Viewers: viewers[slot], Mode: "provider", State: "connected"}
+		captures := len(slot.captures)
+		stats.Viewers += captures
+		channel := tvTunerChannel{ID: slot.source.channel, Viewers: viewers[slot] + captures, Mode: "provider", State: "connected"}
 		if slot.transport != nil && slot.source.programme != 0 {
 			channel.Programme = slot.source.programme
 		}
@@ -114,7 +116,8 @@ func (g *tvRefresh) tunerStatus(q recordingQueries) (tvTunerStats, error) {
 		archives = append(archives, slot.shift)
 		transports = append(transports, slot.transport)
 	}
-	stats.Used, stats.Viewers = len(g.tuners.slots), len(g.tuners.sessions)
+	stats.Used = len(g.tuners.slots)
+	stats.Viewers += len(g.tuners.sessions)
 	g.tuners.mu.Unlock()
 	for i, archive := range archives {
 		if transport := transports[i]; transport != nil {

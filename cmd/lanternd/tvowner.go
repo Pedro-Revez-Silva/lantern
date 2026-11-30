@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 
 	"lantern/internal/api"
 	"lantern/internal/nodeenv"
@@ -13,12 +14,14 @@ import (
 type tvSelection struct {
 	playback bool
 	guide    bool
+	capture  bool
 }
 
 func tvOwnership(env nodeenv.Options, selection api.Selection) (tvSelection, error) {
 	tv := tvSelection{
 		playback: slices.Contains(selection.Groups, routes.TVPlaybackGroup),
 		guide:    slices.Contains(selection.Groups, routes.TVRefreshGroup),
+		capture:  slices.Contains(selection.Groups, routes.DVRCaptureGroup),
 	}
 	switch env.TV.TunerOwner {
 	case "", "node", "lanternd":
@@ -30,6 +33,12 @@ func tvOwnership(env nodeenv.Options, selection api.Selection) (tvSelection, err
 	}
 	if tv.guide && slices.Contains(selection.Groups, "tv-guide") {
 		return tv, errors.New("TV ownership conflict: tv-dvr and the Node-backed tv-guide cannot be selected together")
+	}
+	if tv.capture && !tv.guide {
+		return tv, errors.New("TV ownership conflict: dvr-hls-capture requires explicit tv-dvr selection")
+	}
+	if tv.capture && strings.TrimSpace(env.TV.ProgramSelections) != "" {
+		return tv, errors.New("TV ownership conflict: dvr-hls-capture requires an empty LANTERN_IPTV_PROGRAM_SELECTIONS")
 	}
 	return tv, nil
 }

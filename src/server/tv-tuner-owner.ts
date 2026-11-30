@@ -18,17 +18,26 @@ export function tvOwnership(env: NodeJS.ProcessEnv) {
   const groups = (env.LANTERN_NATIVE_ROUTES ?? '').split(',').map((name) => name.trim())
   const playback = groups.includes('tv-playback')
   const guide = groups.includes('tv-dvr')
+  const capture = groups.includes('dvr-hls-capture')
   if ((playback || guide) !== (tuner === 'lanternd'))
     throw new Error(
       `${conflict} LANTERN_TV_TUNER_OWNER=lanternd requires explicit tv-playback or tv-dvr selection, and vice versa.`,
     )
   if (guide && groups.includes('tv-guide'))
     throw new Error(`${conflict} tv-dvr and the Node-backed tv-guide cannot be selected together.`)
-  if (tuner === 'lanternd' && env.LANTERN_RECORDINGS_ROOT)
+  if (capture && !guide)
+    throw new Error(`${conflict} dvr-hls-capture requires explicit tv-dvr selection.`)
+  if (capture && !env.LANTERN_RECORDINGS_ROOT)
+    throw new Error(`${conflict} dvr-hls-capture requires a configured recordings root.`)
+  if (tuner === 'lanternd' && env.LANTERN_RECORDINGS_ROOT && !capture)
     throw new Error(
       `${conflict} native TV ownership requires recordings to be unconfigured until DVR capture is ported.`,
     )
-  return { tuner, guide }
+  if (capture && env.LANTERN_IPTV_PROGRAM_SELECTIONS?.trim())
+    throw new Error(
+      `${conflict} dvr-hls-capture requires an empty LANTERN_IPTV_PROGRAM_SELECTIONS.`,
+    )
+  return { tuner, guide, capture }
 }
 
 function takeLease(path: string, resource: string) {
@@ -58,7 +67,7 @@ export function configureTVTunerOwner(database: string, ownership: ReturnType<ty
     ownership.tuner === 'node' ? takeLease(physical + '.tv-tuners', 'live TV tuner') : undefined
   try {
     const guide = takeLease(physical + '.tv-guide-writer', 'TV guide writer')
-    return { tuner, guide }
+    return { tuner, guide, capture }
   } catch (error) {
     tuner?.close()
     throw error
@@ -88,4 +97,22 @@ export function checkNodeTVGuideRoute(store: Store, path: string, method: string
     (method === 'PATCH' && section === 'channel' && key)
   )
     fail(503, guideUnavailable)
+}
+
+export function checkNodeDVRCaptureRoute(store: Store, path: string, method: string) {
+  if (!store.options.nativeDVRCapture) return
+  const [root, , section] = path.split('/')
+  if (
+    (root === 'recordings' &&
+      ((method === 'GET' && path === 'recordings/plan') ||
+        (method === 'POST' &&
+          ['schedule', 'control', 'priority', 'metadata'].includes(section)))) ||
+    (method !== 'GET' &&
+      (root === 'recording-edits' ||
+        root === 'dvr-rules' ||
+        root === 'dvr-episodes' ||
+        path === 'manage/tuner-policy' ||
+        path.startsWith('manage/tuner-policy/')))
+  )
+    fail(503, 'DVR capture and scheduling are owned by lanternd.')
 }

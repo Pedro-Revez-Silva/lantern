@@ -224,7 +224,12 @@ import { setGuideMapping, setRatingRule } from './tv-guide.ts'
 import { routeProgrammeSearch, reviewedAiring, reviewPattern } from './programme-search.ts'
 import { isCatchupPath, routeCatchup } from './tv-catchup-http.ts'
 import { ensureCatchupSchema } from './tv-catchup.ts'
-import { checkNodeTVGuideRoute, configureTVTunerOwner, tvOwnership } from './tv-tuner-owner.ts'
+import {
+  checkNodeDVRCaptureRoute,
+  checkNodeTVGuideRoute,
+  configureTVTunerOwner,
+  tvOwnership,
+} from './tv-tuner-owner.ts'
 import {
   attachedAccount,
   detachGrant,
@@ -622,6 +627,7 @@ async function handleApiRequest(
       return json(bootstrap(store, device))
     }
     const current = active(store, device)
+    checkNodeDVRCaptureRoute(store, path, method)
     touchGrant(store, device, current.accountId)
     const expectedProfile =
       request.headers.get('X-Lantern-Profile') || url.searchParams.get('profile')
@@ -2361,6 +2367,7 @@ export function getStore() {
         fileRecordOwner: fileOwner,
         tvTunerOwner: tunerOwner.tuner,
         nativeTVGuide: tunerOwner.guide,
+        nativeDVRCapture: tunerOwner.capture,
         tvTunerLock: tvLocks.tuner,
         tvGuideLock: tvLocks.guide,
         mediaRoot: process.env.LANTERN_MEDIA_ROOT,
@@ -2443,6 +2450,7 @@ export function getStore() {
       if (unlock) store.disposers.add(unlock)
       if (
         tunerOwner.tuner === 'lanternd' &&
+        !tunerOwner.capture &&
         store.one("SELECT 1 FROM dvr_recordings WHERE state IN ('scheduled','recording') LIMIT 1")
       ) {
         store.close()
