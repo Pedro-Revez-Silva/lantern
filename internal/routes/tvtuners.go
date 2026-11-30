@@ -54,7 +54,7 @@ type tvTunerChannel struct {
 	Timeshift  any     `json:"timeshift"`
 }
 
-func (g *tvRefresh) tunerStatus(q recordingQueries) (tvTunerStats, error) {
+func (g *tvRefresh) tunerStatus() tvTunerStats {
 	opt := g.keys.tv
 	policy := g.tuners.policy
 	stats := tvTunerStats{
@@ -141,11 +141,15 @@ func (g *tvRefresh) tunerStatus(q recordingQueries) (tvTunerStats, error) {
 		}
 	}
 	slices.SortFunc(stats.Channels, func(a, b tvTunerChannel) int { return strings.Compare(a.ID, b.ID) })
+	return stats
+}
+
+func (stats *tvTunerStats) resolveChannelNames(q recordingQueries) error {
 	for i := range stats.Channels {
 		channel := &stats.Channels[i]
 		row, err := firstRow(q, "SELECT name FROM tv_channels WHERE id=?", channel.ID)
 		if err != nil {
-			return stats, err
+			return err
 		}
 		if name, ok := row["name"].Text(); ok {
 			channel.Name = name
@@ -153,5 +157,5 @@ func (g *tvRefresh) tunerStatus(q recordingQueries) (tvTunerStats, error) {
 			channel.Name = "Unavailable channel"
 		}
 	}
-	return stats, nil
+	return nil
 }

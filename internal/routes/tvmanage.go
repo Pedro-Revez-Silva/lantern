@@ -87,12 +87,13 @@ func (g *tvRefresh) manage(r *api.Request) (api.Response, error) {
 	}
 	var dto tvManagementDTO
 	for range 3 {
+		tuners := g.tunerStatus()
 		err := r.Read(func(s *api.Scope) error {
 			if err := requireTVAdministrator(s); err != nil {
 				return err
 			}
 			var err error
-			dto, err = g.management(s, r.SearchEntries())
+			dto, err = g.management(s, r.SearchEntries(), tuners)
 			return err
 		})
 		switch {
@@ -111,9 +112,8 @@ func (g *tvRefresh) manage(r *api.Request) (api.Response, error) {
 	return api.Response{}, api.Busy()
 }
 
-func (g *tvRefresh) management(s *api.Scope, filters map[string]string) (tvManagementDTO, error) {
-	tuners, err := g.tunerStatus(s)
-	if err != nil {
+func (g *tvRefresh) management(s *api.Scope, filters map[string]string, tuners tvTunerStats) (tvManagementDTO, error) {
+	if err := tuners.resolveChannelNames(s); err != nil {
 		return tvManagementDTO{}, err
 	}
 	dto := tvManagementDTO{
