@@ -12,7 +12,6 @@ import (
 	"lantern/internal/api"
 	"lantern/internal/jsdate"
 	"lantern/internal/jsjson"
-	"lantern/internal/jsstring"
 	"lantern/internal/jsunicode"
 	"lantern/internal/media"
 	"lantern/internal/nodeenv"
@@ -62,6 +61,7 @@ type recordingEnv struct {
 	guideKey      string
 	maximumBytes  any
 	recordsConfig bool
+	selection     tvSelection
 }
 
 func digestText(text string) string {
@@ -81,15 +81,12 @@ func newRecordingEnv(env nodeenv.Options) recordingEnv {
 	if megabytes := api.Number(env.TV.RecordingsMB); megabytes > 0 {
 		maximum = megabytes * 1048576
 	}
-	return recordingEnv{media: env.Media, tv: env.TV, playlistKey: digestText(playlist), guideKey: digestText(guide), maximumBytes: maximum, recordsConfig: env.Media.RecordingsRoot != ""}
+	return recordingEnv{media: env.Media, tv: env.TV, selection: parseTVSelection(env.TV.ProgramSelections), playlistKey: digestText(playlist), guideKey: digestText(guide), maximumBytes: maximum, recordsConfig: env.Media.RecordingsRoot != ""}
 }
 
 func (e recordingEnv) withheld() string {
 	if reason := e.media.NodeRelative(); reason != "" {
 		return reason
-	}
-	if jsstring.Trim(e.tv.ProgramSelections) != "" {
-		return "LANTERN_IPTV_PROGRAM_SELECTIONS is set and programme selections change recording classification keys"
 	}
 	return ""
 }
@@ -147,7 +144,11 @@ func jsEqual(value store.Value, text string) bool {
 }
 
 func (e recordingEnv) classificationAge(channel media.Row) (any, error) {
-	return tvClassificationAge(channel, e.playlistKey)
+	key := e.playlistKey
+	if binding := e.selection.binding(tunerRowText(channel, "id")); binding != "" {
+		key = digestText(key + binding)
+	}
+	return tvClassificationAge(channel, key)
 }
 
 func tvClassificationAge(channel media.Row, key string) (any, error) {
@@ -326,7 +327,7 @@ func (e recordingEnv) tvProgrammeAge(q recordingQueries, floor any, ratings []an
 }
 
 func (e recordingEnv) classification(q recordingQueries, recording media.Row) (any, error) {
-	return e.boundClassification(q, recording, func(string) string { return "" })
+	return e.boundClassification(q, recording, e.selection.binding)
 }
 
 func (e recordingEnv) boundClassification(q recordingQueries, recording media.Row, bindingFor func(string) string) (any, error) {
