@@ -79,11 +79,12 @@ type Timer struct {
 }
 
 type Worker struct {
-	Kernel   *api.Kernel
-	Logger   *slog.Logger
-	Handlers map[string]Handler
-	Timers   map[string]Timer
-	Observe  func(kind string, recovered bool) func(outcome string)
+	Kernel     *api.Kernel
+	Logger     *slog.Logger
+	Handlers   map[string]Handler
+	Timers     map[string]Timer
+	DVREnabled bool
+	Observe    func(kind string, recovered bool) func(outcome string)
 
 	serial    sync.Mutex
 	active    sync.Mutex
@@ -103,7 +104,11 @@ func (w *Worker) Validate(ctx context.Context) error {
 			missing = append(missing, kind)
 		}
 	}
-	for _, timer := range []string{"dvr-capture", "dvr-edits", "dvr-rules", "dvr-episode-rules", "job-event-retention"} {
+	requiredTimers := []string{"job-event-retention"}
+	if w.DVREnabled {
+		requiredTimers = append(requiredTimers, "dvr-capture", "dvr-edits", "dvr-rules", "dvr-episode-rules")
+	}
+	for _, timer := range requiredTimers {
 		h := w.Timers[timer]
 		if h.Run == nil || ((timer == "dvr-rules" || timer == "dvr-episode-rules") && h.Wake == nil) {
 			missing = append(missing, timer)

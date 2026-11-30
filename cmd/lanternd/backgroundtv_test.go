@@ -62,9 +62,6 @@ func completeTestBackground(s *routes.Services, k *api.Kernel, logger *slog.Logg
 		CheckBeforeActor: func(*api.Background, backgroundjobs.Job) error { return nil },
 	}
 	worker.Handlers["acquire"], worker.Handlers["upgrade"] = handler, handler
-	for _, name := range []string{"dvr-capture", "dvr-edits", "dvr-rules", "dvr-episode-rules"} {
-		worker.Timers[name] = backgroundjobs.Timer{Run: func(ctx context.Context) { <-ctx.Done() }, Wake: func() {}}
-	}
 	return worker
 }
 
@@ -297,6 +294,77 @@ func TestBackgroundTVRefusesMixedOwners(t *testing.T) {
 			}
 			if native != nil || closeRoutes != nil || err == nil || !strings.Contains(err.Error(), tc.refusal) {
 				t.Fatalf("wanted startup refusal %q, got %v", tc.refusal, err)
+			}
+		})
+	}
+}
+
+func TestDVRStartupRecoversPendingCaptureWithEitherBackgroundOwner(t *testing.T) {
+	for _, background := range []bool{false, true} {
+		name := "independent DVR owner"
+		if background {
+			name = "native background worker"
+		}
+		t.Run(name, func(t *testing.T) {
+			groups := []string{routes.TVRefreshGroup}
+			if background {
+				groups = append(groups, routes.BackgroundWorkGroup, routes.LibraryScanGroup)
+			}
+			cfg := backgroundTVConfig(t, groups...)
+			t.Setenv("LANTERN_TV_TUNER_OWNER", "lanternd")
+			t.Setenv("LANTERN_RECORDINGS_ROOT", t.TempDir())
+			if background {
+				t.Setenv("LANTERN_BACKGROUND_WORK_OWNER", "lanternd")
+				t.Setenv("LANTERN_FILE_RECORD_OWNER", "lanternd")
+			}
+			raw := storetest.Raw(t, cfg.Database)
+			storetest.Exec(t, raw, "INSERT INTO accounts (id,username,name,password) VALUES ('home','owner','Home','fixture')")
+			storetest.Exec(t, raw, "INSERT INTO profiles (id,account_id,name,avatar) VALUES ('owner','home','Owner','amber')")
+			storetest.Exec(t, raw, "INSERT INTO tv_channels (id,guide_id,name,number) VALUES ('channel','guide','Fixture',1)")
+			storetest.Exec(t, raw, `INSERT INTO dvr_recordings (id,profile_id,channel_id,title,source_key,starts_at,ends_at,
+				created_at,updated_at,state,lease_owner,lease_until) VALUES ('capture','owner','channel','Fixture','fixture',1,2,1,1,'recording','old-owner',?)`,
+				time.Now().Add(time.Minute).UnixMilli())
+
+			logger := slog.New(slog.DiscardHandler)
+			assertRefused := func(message string) {
+				t.Helper()
+				native, closeRoutes, err := startNativeRoutes(t.Context(), cfg, logger, completeTestBackground)
+				if closeRoutes != nil {
+					closeRoutes()
+				}
+				if native != nil || err == nil || !strings.Contains(err.Error(), message) {
+					t.Fatalf("wanted startup refusal %q, got %v", message, err)
+				}
+			}
+			assertRefused("recording storage requires explicit dvr-hls-capture")
+			t.Setenv("LANTERN_RECORDINGS_ROOT", "")
+			assertRefused("pending recordings requires explicit dvr-hls-capture")
+			t.Setenv("LANTERN_RECORDINGS_ROOT", t.TempDir())
+			cfg.NativeRoutes.Groups = append(cfg.NativeRoutes.Groups, routes.DVRCaptureGroup)
+			native, closeRoutes, err := startNativeRoutes(t.Context(), cfg, logger, completeTestBackground)
+			if err != nil || native == nil {
+				t.Fatal(native, err)
+			}
+			defer closeRoutes()
+
+			deadline := time.NewTimer(5 * time.Second)
+			defer deadline.Stop()
+			poll := time.NewTicker(10 * time.Millisecond)
+			defer poll.Stop()
+			for {
+				var state string
+				var lease *string
+				if err := raw.QueryRow("SELECT state,lease_owner FROM dvr_recordings WHERE id='capture'").Scan(&state, &lease); err != nil {
+					t.Fatal(err)
+				}
+				if state == "failed" && lease == nil {
+					break
+				}
+				select {
+				case <-poll.C:
+				case <-deadline.C:
+					t.Fatal("capture timer did not settle the expired recording", state, lease)
+				}
 			}
 		})
 	}

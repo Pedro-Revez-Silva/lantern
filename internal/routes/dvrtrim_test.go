@@ -40,7 +40,7 @@ func TestDVRTrimStartsWithNodeJobAndRecoversExpiredFinalAttempt(t *testing.T) {
 		attempts,lease_owner,lease_until,created_at,updated_at)
 		VALUES (?,?,'owner',1,3,1,3,?,?,'Trim fixture','running','encoding',3,?,?,?,?)`,
 		job, dvrTestRecording, strings.Repeat("a", 64), strings.Repeat("b", 64), newID(), now-1, now-10000, now-10000)
-	if err := d.Start(t.Context(), f.kernel); err != nil {
+	if err := d.Start(t.Context(), f.kernel, true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(root, orphan)); !os.IsNotExist(err) {

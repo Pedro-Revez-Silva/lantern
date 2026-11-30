@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"log/slog"
+	"maps"
 	"math"
 	"net/http"
 	"regexp"
@@ -74,7 +75,7 @@ func (s *Services) SetTVTunerOwner(owner *livetv.OwnerLock) {
 }
 
 func (s *Services) StartDVRCapture(ctx context.Context, k *api.Kernel) error {
-	return s.capture.Start(ctx, k)
+	return s.capture.Start(ctx, k, s.jobs.worker == nil)
 }
 
 func (s *Services) StartMetrics(k *api.Kernel) {
@@ -95,6 +96,11 @@ func (s *Services) PrepareBackground(k *api.Kernel, logger *slog.Logger) *backgr
 		}},
 	})
 	w.Timers = map[string]backgroundjobs.Timer{"job-event-retention": backgroundjobs.RetentionTimer(k, logger)}
+	w.DVREnabled = s.live.env.recordsConfig && s.live.env.tv.TunerOwner == "lanternd"
+	if w.DVREnabled {
+		s.capture.prepare(k)
+		maps.Copy(w.Timers, s.capture.timers())
+	}
 	w.Observe = s.metrics.Begin
 	s.jobs.worker = w
 	return w

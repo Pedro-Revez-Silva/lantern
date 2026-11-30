@@ -3,7 +3,6 @@ package main
 import (
 	"io"
 	"log/slog"
-	"strings"
 	"testing"
 
 	"lantern/internal/api"
@@ -44,7 +43,7 @@ func TestNativeBackgroundRefusesMissingHandlersBeforeServing(t *testing.T) {
 	if closeNative != nil {
 		closeNative()
 	}
-	if native != nil || err == nil || !strings.Contains(err.Error(), "acquire, upgrade, dvr-capture, dvr-edits, dvr-rules, dvr-episode-rules") {
+	if native != nil || err == nil || err.Error() != "native background work is incomplete: missing acquire, upgrade" {
 		t.Fatal(native, err)
 	}
 	release, err := store.LockBackgroundWork(t.Context(), path)

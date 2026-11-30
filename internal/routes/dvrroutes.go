@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"lantern/internal/api"
+	"lantern/internal/backgroundjobs"
 	"lantern/internal/jsjson"
 	"lantern/internal/jsstring"
 	"lantern/internal/media"
@@ -102,7 +103,27 @@ func (d *DVRCapture) routes(live *liveRoutes) []api.Route {
 	return group
 }
 
-func (d *DVRCapture) Start(ctx context.Context, k *api.Kernel) error {
+func (d *DVRCapture) prepare(k *api.Kernel) {
+	if d.worker != nil {
+		return
+	}
+	d.worker = newCaptureWorker(k, d.live)
+	d.rules = newDVRRuleWorker(d, k)
+	d.episodeRules = newDVRRuleWorker(d, k)
+	d.episodeRules.episode = true
+	d.trim = newDVRTrim(d, k)
+}
+
+func (d *DVRCapture) timers() map[string]backgroundjobs.Timer {
+	return map[string]backgroundjobs.Timer{
+		"dvr-capture":       {Run: d.worker.Run, Wake: d.worker.Wake},
+		"dvr-edits":         {Run: d.trim.run, Wake: d.trim.signal},
+		"dvr-rules":         {Run: d.rules.Run, Wake: d.rules.Wake},
+		"dvr-episode-rules": {Run: d.episodeRules.Run, Wake: d.episodeRules.Wake},
+	}
+}
+
+func (d *DVRCapture) Start(ctx context.Context, k *api.Kernel, startTimers bool) error {
 	l := d.live
 	if err := l.checkOwner(); err != nil {
 		return err
@@ -113,21 +134,18 @@ func (d *DVRCapture) Start(ctx context.Context, k *api.Kernel) error {
 	if l.viewers.policyErr != nil {
 		return errors.New(tvInvalidGroups)
 	}
-	d.worker = newCaptureWorker(k, l)
+	d.prepare(k)
 	if err := d.worker.Recover(ctx); err != nil {
 		return err
 	}
 	l.start(k)
-	d.rules = newDVRRuleWorker(d, k)
-	d.episodeRules = newDVRRuleWorker(d, k)
-	d.episodeRules.episode = true
 	l.catalog.rulesWake = d.wakeRules
-	k.Go(d.worker.Run)
-	k.Go(d.rules.Run)
-	k.Go(d.episodeRules.Run)
-	d.trim = newDVRTrim(d, k)
 	d.trim.sweep(ctx)
-	k.Go(d.trim.run)
+	if startTimers {
+		for _, timer := range d.timers() {
+			k.Go(timer.Run)
+		}
+	}
 	return nil
 }
 

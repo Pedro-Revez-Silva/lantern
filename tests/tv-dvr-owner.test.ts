@@ -3,6 +3,7 @@ import { once } from 'node:events'
 import { link, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -75,7 +76,7 @@ export default { fetch: async () => {
       }
       await rm(root, { recursive: true, force: true })
     })
-    const start = (owner: string, routes: string, database = 'db.sqlite') => {
+    const start = (owner: string, routes: string, database = 'db.sqlite', recordings?: string) => {
       const child = spawn(process.execPath, [entrypoint], {
         cwd: root,
         env: {
@@ -88,6 +89,7 @@ export default { fetch: async () => {
           LANTERN_DB: join(root, database),
           LANTERN_TV_TUNER_OWNER: owner,
           LANTERN_NATIVE_ROUTES: routes,
+          ...(recordings ? { LANTERN_RECORDINGS_ROOT: recordings } : {}),
         },
         stdio: ['ignore', 'pipe', 'pipe'],
       })
@@ -139,6 +141,43 @@ export default { fetch: async () => {
     await replacement.stopped
     const follower = start('lanternd', 'tv-playback,tv-dvr')
     await follower.ready()
+    follower.child.kill()
+    await follower.stopped
+
+    const recordings = join(root, 'archive')
+    const missingCaptureOwner = start('lanternd', 'tv-playback,tv-dvr', 'db.sqlite', recordings)
+    assert.deepEqual(await missingCaptureOwner.stopped, [1, null])
+    assert.match(
+      missingCaptureOwner.errors(),
+      /recording storage requires explicit dvr-hls-capture/,
+    )
+
+    const db = new DatabaseSync(join(root, 'db.sqlite'))
+    try {
+      db.exec(`
+        INSERT INTO accounts (id,username,name,password) VALUES ('home','owner','Home','fixture');
+        INSERT INTO profiles (id,account_id,name,avatar) VALUES ('owner','home','Owner','amber');
+        INSERT INTO tv_channels (id,guide_id,name,number) VALUES ('channel','guide','Fixture',1);
+        INSERT INTO dvr_recordings (id,profile_id,channel_id,title,source_key,starts_at,ends_at,created_at,updated_at)
+          VALUES ('capture','owner','channel','Fixture','fixture',1,2,1,1);
+      `)
+      const unownedCapture = start('lanternd', 'tv-playback,tv-dvr')
+      assert.deepEqual(await unownedCapture.stopped, [1, null])
+      assert.match(unownedCapture.errors(), /pending recordings requires explicit dvr-hls-capture/)
+      const captureFollower = start(
+        'lanternd',
+        'tv-playback,tv-dvr,dvr-hls-capture',
+        'db.sqlite',
+        recordings,
+      )
+      await captureFollower.ready()
+      assert.equal(
+        db.prepare("SELECT state FROM dvr_recordings WHERE id='capture'").get()?.state,
+        'scheduled',
+      )
+    } finally {
+      db.close()
+    }
   },
 )
 

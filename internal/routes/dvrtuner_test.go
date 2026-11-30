@@ -17,11 +17,8 @@ import (
 func (f *captureFixture) mountTunerRoutes() *DVRCapture {
 	f.t.Helper()
 	dvr := &DVRCapture{}
-	dvr.worker = newCaptureWorker(f.kernel, f.live)
-	dvr.rules = newDVRRuleWorker(dvr, f.kernel)
-	dvr.episodeRules = newDVRRuleWorker(dvr, f.kernel)
-	dvr.episodeRules.episode = true
 	routes := append(f.live.routes(), dvr.routes(f.live)...)
+	dvr.prepare(f.kernel)
 	router, disabled, err := api.NewRouter(f.t.Context(), f.kernel, routes, api.Selection{Groups: []string{TVPlaybackGroup, DVRCaptureGroup}})
 	if err != nil || len(disabled) != 0 {
 		f.t.Fatal(err, disabled)
