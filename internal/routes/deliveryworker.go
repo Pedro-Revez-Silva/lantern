@@ -600,7 +600,7 @@ func (d *DeliveryWorker) send(ctx context.Context, claimed *claimedDelivery) err
 	if err != nil {
 		return err
 	}
-	if result == nil || ctx.Err() != nil {
+	if result == nil {
 		return nil
 	}
 	state, outcome, next := "", "", float64(0)
@@ -626,11 +626,23 @@ func (d *DeliveryWorker) send(ctx context.Context, claimed *claimedDelivery) err
 	if units := jsstring.Units(outcome); len(units) > 300 {
 		outcome = jsstring.FromUnits(units[:300])
 	}
-	return d.kernel.BackgroundWrite(context.WithoutCancel(ctx), func(b *api.Background) error {
+	persist := func(b *api.Background) error {
 		_, err := b.Exec("UPDATE notification_deliveries SET state=?,outcome=?,next_at=?,lease_owner=NULL,lease_until=0,updated_at=? WHERE id=? AND state='sending' AND lease_owner=?",
 			state, outcome, next, now, claimed.id, d.owner)
 		return err
-	})
+	}
+	for {
+		stopping := ctx.Err() != nil
+		err := d.kernel.BackgroundWrite(context.WithoutCancel(ctx), persist)
+		if err == nil || stopping || errors.Is(err, store.ErrClosed) {
+			return err
+		}
+		d.logger.Warn("notification delivery could not save the attempt outcome; will retry", "error", err)
+		select {
+		case <-ctx.Done():
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 func (r attemptResult) class() string {
@@ -717,11 +729,11 @@ func (d *DeliveryWorker) attempt(ctx context.Context, c *claimedDelivery) (*atte
 		if errors.Is(err, errTopic) {
 			return &attemptResult{kind: "dead", outcome: "The recipient acknowledged another ntfy topic. Correct the server base address and topic before sending again."}, nil
 		}
-		if ctx.Err() != nil {
-			return nil, nil
-		}
 		if confirmed {
 			return &attemptResult{kind: "delivered", status: status}, nil
+		}
+		if ctx.Err() != nil {
+			return nil, nil
 		}
 		return &attemptResult{kind: "retry", outcome: outcomeUnconfirmed}, nil
 	}
