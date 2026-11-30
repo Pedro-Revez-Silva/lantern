@@ -322,6 +322,14 @@ func (d *DVRCapture) episodeRuleHTTP(r *api.Request) (api.Response, error) {
 			return d.episodeRuleDetails(r, path[0])
 		}
 	}
+	if method == http.MethodPost && path[0] == "previews" {
+		if len(path) == 1 {
+			return d.previewEpisodeRule(r)
+		}
+		if len(path) == 3 && path[2] == "confirm" {
+			return d.confirmEpisodeRule(r, path[1])
+		}
+	}
 	if method == http.MethodPost && len(path) == 2 && tunerPreviewID.MatchString(path[0]) {
 		switch path[1] {
 		case "disable", "delete":

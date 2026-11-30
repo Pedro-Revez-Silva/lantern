@@ -103,6 +103,8 @@ export function checkNodeDVRCaptureRoute(store: Store, path: string, method: str
   if (!store.options.nativeDVRCapture) return
   const [root, , section] = path.split('/')
   if (
+    path === 'tv/programmes' ||
+    path.startsWith('tv/programmes/') ||
     (root === 'recordings' &&
       ((method === 'GET' && path === 'recordings/plan') ||
         (method === 'POST' &&
@@ -110,9 +112,8 @@ export function checkNodeDVRCaptureRoute(store: Store, path: string, method: str
     path === 'manage/tuner-policy' ||
     path.startsWith('manage/tuner-policy/') ||
     root === 'dvr-rules' ||
-    path === 'dvr-episodes/rules' ||
-    path.startsWith('dvr-episodes/rules/') ||
-    (method !== 'GET' && (root === 'recording-edits' || root === 'dvr-episodes'))
+    root === 'dvr-episodes' ||
+    (method !== 'GET' && root === 'recording-edits')
   )
     fail(503, 'DVR capture and scheduling are owned by lanternd.')
 }

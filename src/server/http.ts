@@ -246,7 +246,12 @@ import { inbox, readNotifications, mediaIssues, reportIssue, commentIssue } from
 import { routeActivityPages } from './activity-pages.ts'
 import { discover, importMetadata, loadSeason } from './metadata.ts'
 import { setGuideMapping, setRatingRule } from './tv-guide.ts'
-import { routeProgrammeSearch, reviewedAiring, reviewPattern } from './programme-search.ts'
+import {
+  ensureProgrammeReviewReceipts,
+  routeProgrammeSearch,
+  reviewedAiring,
+  reviewPattern,
+} from './programme-search.ts'
 import { isCatchupPath, routeCatchup } from './tv-catchup-http.ts'
 import { ensureCatchupSchema } from './tv-catchup.ts'
 import {
@@ -2534,8 +2539,9 @@ export function getStore() {
       )
         ensureIdentityProviderSchema(store)
       if (tunerOwner.tuner === 'lanternd') ensureCatchupSchema(store)
+      ensureTunerPolicySchema(store)
+      ensureProgrammeReviewReceipts(store)
       if (tunerOwner.capture) {
-        ensureTunerPolicySchema(store)
         ensureDvrRuleSchema(store)
         ensureEpisodeIdentitySchema(store)
       }

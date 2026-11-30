@@ -491,35 +491,45 @@ type tvProgrammeRecord struct {
 }
 
 func (m tvGuideModel) programmeReview(input tvProgrammeRequest) (tvProgrammeReview, error) {
+	reply, facts, err := m.programmeReviewFacts(input)
+	if err != nil {
+		return reply, err
+	}
+	nonce := newID()
+	reply.Review = nonce + "." + digestText(nonce+":"+facts)
+	return reply, nil
+}
+
+func (m tvGuideModel) programmeReviewFacts(input tvProgrammeRequest) (tvProgrammeReview, string, error) {
 	reply := tvProgrammeReview{}
 	row, err := firstRow(m.scope, "SELECT * FROM tv_channels WHERE id=?", input.channel)
 	if err != nil {
-		return reply, err
+		return reply, "", err
 	}
 	channel, err := m.searchChannel(row)
 	if err != nil {
-		return reply, err
+		return reply, "", err
 	}
 	if channel == nil {
-		return reply, api.Fail(404, tvProgrammeNotAvailable)
+		return reply, "", api.Fail(404, tvProgrammeNotAvailable)
 	}
 	row, err = m.fullProgramme(input.programme, input.channel)
 	if err != nil {
-		return reply, err
+		return reply, "", err
 	}
 	if row == nil {
-		return reply, api.Fail(404, tvProgrammeNotAvailable)
+		return reply, "", api.Fail(404, tvProgrammeNotAvailable)
 	}
 	programme, err := m.storedProgramme(row, channel.channel.AgeRating)
 	if err != nil {
-		return reply, err
+		return reply, "", err
 	}
 	inScope, err := programmeInScope(row, m.now, m.now+tvProgrammeHorizon)
 	if err != nil {
-		return reply, err
+		return reply, "", err
 	}
 	if programme.Restricted || !inScope {
-		return reply, api.Fail(404, tvProgrammeNotAvailable)
+		return reply, "", api.Fail(404, tvProgrammeNotAvailable)
 	}
 	ratings := row["ratings"].JS()
 	if ratings == nil {
@@ -534,12 +544,10 @@ func (m tvGuideModel) programmeReview(input tvProgrammeRequest) (tvProgrammeRevi
 		ratings, row["episode_evidence"].JS(), programme.AgeRating,
 	})
 	if err != nil {
-		return reply, err
+		return reply, "", err
 	}
-	nonce := newID()
 	reply = tvProgrammeReview{
 		Channel: c, Programme: programme, ServerTime: m.nowText, UpdatedAt: m.updatedAt, Warning: m.Warning,
-		Review: nonce + "." + digestText(nonce+":"+string(facts)),
 	}
 	switch {
 	case !m.queries.recordsConfig:
@@ -549,5 +557,5 @@ func (m tvGuideModel) programmeReview(input tvProgrammeRequest) (tvProgrammeRevi
 	default:
 		reply.Recording.Allowed = true
 	}
-	return reply, nil
+	return reply, string(facts), nil
 }

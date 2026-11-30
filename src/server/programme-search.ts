@@ -434,7 +434,7 @@ export async function reviewProgramme(
 }
 
 const ready = new WeakSet<Store>()
-function ensureReceipts(store: Store) {
+export function ensureProgrammeReviewReceipts(store: Store) {
   if (ready.has(store)) return
   store.db.exec(`CREATE TABLE IF NOT EXISTS tv_programme_review_receipts (
     review TEXT NOT NULL,profile_id TEXT NOT NULL,options TEXT NOT NULL,
@@ -460,7 +460,7 @@ export function reviewedAiring(
 ) {
   const match = REVIEW.exec(review) ?? fail(400, 'Review this programme again before recording.')
   const [, nonce, seal] = match
-  ensureReceipts(store)
+  ensureProgrammeReviewReceipts(store)
   const key = digest(review),
     bound = JSON.stringify([
       channelId,

@@ -79,9 +79,20 @@ func (d *DVRCapture) routes(live *liveRoutes) []api.Route {
 			NotReady: "native HLS capture review pending", Withheld: withheld, StartupOnly: true,
 			Tables: []store.Table{{Name: "dvr_episode_rules"}, {Name: "dvr_episode_links"},
 				{Name: "dvr_recording_episode_identity"}, {Name: "dvr_episode_rule_channels"},
-				{Name: "dvr_episode_rule_episodes"}, {Name: "dvr_episode_rule_matches"}, {Name: "dvr_episode_rule_events"}},
+				{Name: "dvr_episode_rule_episodes"}, {Name: "dvr_episode_rule_matches"}, {Name: "dvr_episode_rule_events"},
+				{Name: "dvr_episode_rule_previews"}},
 		})
 	}
+	group = append(group, api.Route{
+		Method: "*", Path: "tv/programmes/*", Handle: d.programmeSearchHTTP,
+		Group: DVRCaptureGroup, NotReady: "native HLS capture review pending",
+		Withheld: withheld, StartupOnly: true, Tables: []store.Table{{Name: "tv_programme_review_receipts"}},
+	})
+	group = append(group, api.Route{
+		Method: "*", Path: "dvr-episodes/*", Handle: d.episodeBrowseHTTP,
+		Group: DVRCaptureGroup, NotReady: "native HLS capture review pending",
+		Withheld: withheld, StartupOnly: true, Tables: []store.Table{{Name: "dvr_episode_link_previews"}, {Name: "dvr_episode_link_changes"}},
+	})
 	return group
 }
 
@@ -152,6 +163,10 @@ func (d *DVRCapture) validateExisting(ctx context.Context, k *api.Kernel) error 
 }
 
 func (d *DVRCapture) response(r *api.Request, id string, status int) (api.Response, error) {
+	return d.scheduleResponse(r, id, status, "")
+}
+
+func (d *DVRCapture) scheduleResponse(r *api.Request, id string, status int, review string) (api.Response, error) {
 	var dto recordingDTO
 	err := r.Read(func(s *api.Scope) error {
 		if s.Profile.ID != r.Profile.ID {
@@ -166,6 +181,12 @@ func (d *DVRCapture) response(r *api.Request, id string, status int) (api.Respon
 	})
 	if err != nil {
 		return api.Response{}, err
+	}
+	if review != "" {
+		return api.Response{Status: status, Body: struct {
+			recordingDTO
+			ReviewOutcome string `json:"reviewOutcome"`
+		}{dto, review}}, nil
 	}
 	return api.Response{Status: status, Body: dto}, nil
 }

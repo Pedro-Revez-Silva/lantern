@@ -27,7 +27,6 @@ func (d *DVRCapture) schedule(r *api.Request) (api.Response, error) {
 			!input.present("paddingAfterSeconds") || !input.present("priority") {
 			return api.Response{}, api.Fail(400, api.MessageInvalidFields)
 		}
-		return api.Response{}, api.Fail(503, "Reviewed-airing confirmations are unavailable in this DVR capture group.")
 	}
 	if !d.live.env.recordsConfig {
 		return api.Response{}, api.Fail(409, media.MessageArchiveUnconfigured)
@@ -55,6 +54,13 @@ func (d *DVRCapture) schedule(r *api.Request) (api.Response, error) {
 		return api.Response{}, err
 	}
 	channel, id := r.Param("recording"), newID()
+	var receipt *programmeReviewReceipt
+	if input.present("review") {
+		receipt, err = newProgrammeReviewReceipt(channel, input)
+		if err != nil {
+			return api.Response{}, err
+		}
+	}
 	item := d.live.catalog.playbackChannel(r.Context(), channel, revision)
 	if item.URL == nil {
 		return api.Response{}, api.Fail(409, "Refresh the IPTV source before scheduling this channel.")
@@ -62,6 +68,7 @@ func (d *DVRCapture) schedule(r *api.Request) (api.Response, error) {
 	binding := d.live.recordingBinding(item, d.live.providerSource(item, revision))
 	d.worker.serial.Lock()
 	defer d.worker.serial.Unlock()
+	outcome, status := "", http.StatusCreated
 	err = r.Write(func(w *api.Writing) error {
 		if err := captureWriteActor(r, w); err != nil {
 			return err
@@ -80,12 +87,32 @@ func (d *DVRCapture) schedule(r *api.Request) (api.Response, error) {
 		if current != revision {
 			return api.Fail(409, captureSourceChanged)
 		}
-		return d.insertSchedule(w, id, binding, input, row, floor)
+		if receipt != nil {
+			existing, err := receipt.replay(w)
+			if err != nil {
+				return err
+			}
+			if existing != "" {
+				id, outcome, status = existing, "existing", http.StatusOK
+				return nil
+			}
+			if err := d.verifyReviewedProgramme(w, receipt); err != nil {
+				return err
+			}
+		}
+		if err := d.insertSchedule(w, id, binding, input, row, floor); err != nil {
+			return err
+		}
+		if receipt != nil {
+			outcome = "created"
+			return receipt.remember(w, id)
+		}
+		return nil
 	})
 	if err != nil {
 		return api.Response{}, err
 	}
-	response, err := d.response(r, id, http.StatusCreated)
+	response, err := d.scheduleResponse(r, id, status, outcome)
 	d.worker.Wake()
 	return response, err
 }

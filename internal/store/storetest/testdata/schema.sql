@@ -916,3 +916,8 @@ CREATE TABLE subtitle_owner_policy (
     );
     CREATE TRIGGER subtitle_owner_events_immutable BEFORE UPDATE ON subtitle_owner_events
       BEGIN SELECT RAISE(ABORT, 'subtitle owner events are immutable'); END;
+CREATE TABLE tv_programme_review_receipts (
+    review TEXT NOT NULL,profile_id TEXT NOT NULL,options TEXT NOT NULL,
+    recording_id TEXT NOT NULL,created_at INTEGER NOT NULL,
+    PRIMARY KEY(review,profile_id,options)
+  );

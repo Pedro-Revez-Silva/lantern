@@ -1,0 +1,33 @@
+{
+  "requests": [
+    {
+      "name": "programme search",
+      "path": "/api/tv/programmes?q=Family",
+      "status": 200,
+      "headers": { "Cookie": "lantern_device={{owner}}" },
+      "fields": [{ "path": "serverTime" }, { "path": "horizonEnd" }, { "path": "updatedAt" }]
+    },
+    {
+      "name": "episode candidate list",
+      "path": "/api/dvr-episodes/links/candidates?q=Episode",
+      "status": 200,
+      "headers": { "Cookie": "lantern_device={{owner}}" },
+      "fields": [{ "path": "serverTime" }]
+    },
+    {
+      "name": "native series choices",
+      "path": "/api/dvr-episodes/series/rule-series?season=1",
+      "status": 200,
+      "headers": { "Cookie": "lantern_device={{owner}}" }
+    },
+    {
+      "name": "native series search",
+      "path": "/api/dvr-episodes/series?q=fixture",
+      "status": 200,
+      "headers": { "Cookie": "lantern_device={{owner}}" }
+    }
+  ],
+  "rows": [
+    { "table": "tv_programme_review_receipts", "orderBy": ["review", "profile_id", "options"] }
+  ]
+}
