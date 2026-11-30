@@ -21,7 +21,6 @@ import (
 )
 
 var (
-	jellyfinLiveTV       = regexp.MustCompile(`^(?:livetv|channels|livestreams)(?:/|$)|^videos/[^/]+/live\.m3u8$`)
 	jellyfinPlaybackInfo = regexp.MustCompile(`^items/([^/]+)/playbackinfo$`)
 	jellyfinDirect       = regexp.MustCompile(`^videos/([^/]+)/stream(?:\.[a-z0-9]+)?$`)
 	jellyfinHLS          = regexp.MustCompile(`^videos/([^/]+)/lantern/([a-f0-9]{32})/(master\.m3u8|level/[0-9]+\.m3u8|segment/[0-9]+/[0-9]+\.ts)$`)

@@ -547,7 +547,6 @@ func TestJellyfinOwnsLiveTVRefusals(t *testing.T) {
 		{"DELETE", "/jellyfin/LiveStreams/Close", 501},
 		{"GET", "/Videos/7/live.m3u8", 501},
 		{"HEAD", "/jellyfin/LiveTv/Channels/7", 501},
-		{"PUT", "/jellyfin/LiveTv/Timers", 501},
 		{"OPTIONS", "/jellyfin/LiveTv/Programs", 204},
 	} {
 		res := f.send(tc.method, tc.path, "", "")

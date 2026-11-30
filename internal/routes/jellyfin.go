@@ -368,18 +368,16 @@ func (h jellyfinRoutes) claim(r *api.Request) (http.Handler, bool) {
 	parsed := *r
 	parsed.HTTP = jellyfinRequestURL(r.HTTP)
 	call := jellyfinCall{request: r, method: r.HTTP.Method, query: newJellyfinQuery(parsed.SearchPairs()), mediaOptions: h.options.Media, vod: h.vod}
-	var pathErr error
-	call.base, call.parts, call.path, pathErr = jellyfinPath(nodepath.Pathname(parsed.HTTP))
 	switch call.method {
 	case http.MethodHead:
 		call.method = http.MethodGet
 	case http.MethodGet, http.MethodPost, http.MethodDelete, http.MethodOptions:
 	default:
-		if pathErr != nil || !jellyfinLiveTV.MatchString(call.path) {
-			return nil, false
-		}
+		return nil, false
 	}
 	var err error
+	call.base, call.parts, call.path, err = jellyfinPath(nodepath.Pathname(parsed.HTTP))
+	pathErr := err
 	if err := r.ReadOpen(func(s *api.Session) error {
 		call.config, err = h.config(s)
 		return err
