@@ -176,8 +176,8 @@ func TestCaptureRetriesWhileAnotherChannelHoldsTheOnlyTuner(t *testing.T) {
 		state, _, _ := f.recordingState()
 		return state == "failed"
 	})
-	if providerReads.Load() != 2 {
-		t.Fatal("root and track reads", providerReads.Load())
+	if providerReads.Load() != 1 {
+		t.Fatal("direct media playlist reads", providerReads.Load())
 	}
 }
 

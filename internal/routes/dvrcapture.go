@@ -335,7 +335,8 @@ func (r *captureRun) capture(ctx context.Context) error {
 	}
 	last := r.kernel.Now()
 	for r.kernel.Now() < r.ends+8000 {
-		added, ended, err := r.captureTracks(ctx, source, root, tracks)
+		added, ended, err := r.captureTracks(ctx, source, root, tracks, text)
+		text = ""
 		if err != nil {
 			return err
 		}
@@ -581,16 +582,21 @@ func (r *captureRun) publishTracks(ctx context.Context, tracks []dvr.Track) erro
 	})
 }
 
-func (r *captureRun) captureTracks(ctx context.Context, source captureProvider, root *url.URL, tracks []dvr.Track) (added, ended bool, err error) {
+func (r *captureRun) captureTracks(ctx context.Context, source captureProvider, root *url.URL, tracks []dvr.Track, initial string) (added, ended bool, err error) {
 	ended = true
 	for i, track := range tracks {
 		target, err := source.resolve(track.URI, root)
 		if err != nil {
 			return false, false, err
 		}
-		_, text, err := source.read(ctx, target.String(), nil)
-		if err != nil {
-			return false, false, err
+		var text string
+		if initial != "" && target.String() == root.String() {
+			text, initial = initial, ""
+		} else {
+			_, text, err = source.read(ctx, target.String(), nil)
+			if err != nil {
+				return false, false, err
+			}
 		}
 		parts, done, err := dvr.Parts(text)
 		if err != nil {
