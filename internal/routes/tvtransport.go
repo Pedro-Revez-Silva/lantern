@@ -347,7 +347,7 @@ type liveTransportInput struct {
 	cancel  context.CancelFunc
 	chunks  chan transportChunk
 	errors  chan error
-	settled chan struct{}
+	worker  sync.WaitGroup
 	current []byte
 	final   error
 	filter  *livetv.ProgrammeFilter
@@ -356,9 +356,8 @@ type liveTransportInput struct {
 
 func newLiveTransportInput(ctx context.Context, body io.ReadCloser, filter *livetv.ProgrammeFilter, check func(context.Context) error) *liveTransportInput {
 	ctx, cancel := context.WithCancel(ctx)
-	input := &liveTransportInput{body: body, ctx: ctx, cancel: cancel, chunks: make(chan transportChunk, 1), errors: make(chan error, 1), filter: filter, settled: make(chan struct{})}
-	go func() {
-		defer close(input.settled)
+	input := &liveTransportInput{body: body, ctx: ctx, cancel: cancel, chunks: make(chan transportChunk, 1), errors: make(chan error, 1), filter: filter}
+	input.worker.Go(func() {
 		defer close(input.chunks)
 		for {
 			buffer := make([]byte, 65536)
@@ -371,7 +370,9 @@ func newLiveTransportInput(ctx context.Context, body io.ReadCloser, filter *live
 			}
 			timer := time.AfterFunc(12*time.Second, func() { _ = body.Close() })
 			n, err := body.Read(buffer)
-			timer.Stop()
+			if !timer.Stop() {
+				err = api.Fail(502, "The live channel stopped sending data.")
+			}
 			select {
 			case input.chunks <- transportChunk{data: buffer[:n], err: err}:
 			case <-ctx.Done():
@@ -381,7 +382,7 @@ func newLiveTransportInput(ctx context.Context, body io.ReadCloser, filter *live
 				return
 			}
 		}
-	}()
+	})
 	return input
 }
 
@@ -405,6 +406,9 @@ func (i *liveTransportInput) prefix() ([]byte, error) {
 		return nil, err
 	}
 	if len(first.data) == 0 {
+		if first.err != nil && !errors.Is(first.err, io.EOF) {
+			return nil, liveStreamError(first.err)
+		}
 		return nil, api.Fail(502, "The live channel is empty.")
 	}
 	bytesRead := len(first.data)
@@ -476,7 +480,7 @@ func (i *liveTransportInput) Close() error {
 	i.once.Do(func() {
 		i.cancel()
 		_ = i.body.Close()
-		<-i.settled
+		i.worker.Wait()
 	})
 	return nil
 }
@@ -657,9 +661,14 @@ func (l *liveRoutes) runTransport(slot *liveSlot, t *liveTransport, fetch liveTr
 		return
 	}
 	results := make(chan error, 1)
-	go func() {
+	var renderer sync.WaitGroup
+	renderer.Go(func() {
 		_, err := l.transportRunner.Run(ctx, proc, mediaproc.LiveTransport(input, dir.file, plan.BeforeProtocol, plan.InputOptions, plan.AfterInput))
 		results <- err
+	})
+	defer func() {
+		cancel()
+		renderer.Wait()
 	}()
 	t.observe(ctx, cancel, dir, plan, index, results, input.errors)
 	<-slot.ctx.Done()

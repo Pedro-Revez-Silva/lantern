@@ -271,9 +271,8 @@ func (l *liveRoutes) startArchive(session *liveSession, profile api.Profile, res
 
 func (l *liveRoutes) runProviderArchive(slot *liveSlot, archive livetv.ProviderRetention) {
 	ctx, cancel := context.WithCancel(slot.ctx)
-	settled := make(chan struct{})
-	go func() {
-		defer close(settled)
+	var checks sync.WaitGroup
+	checks.Go(func() {
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 		for {
@@ -287,8 +286,8 @@ func (l *liveRoutes) runProviderArchive(slot *liveSlot, archive livetv.ProviderR
 				}
 			}
 		}
-	}()
+	})
 	archive.Run(ctx)
 	cancel()
-	<-settled
+	checks.Wait()
 }
