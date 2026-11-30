@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+
+	"lantern/internal/dbowner"
 )
 
 func LockFileRecords(ctx context.Context, path string) (func(), error) {
@@ -29,7 +31,23 @@ func lockDatabaseOwner(ctx context.Context, path, suffix, work string) (func(), 
 	if err != nil {
 		return nil, err
 	}
-	dsn := (&url.URL{Scheme: "file", Path: resolved + suffix, RawQuery: "mode=rwc"}).String()
+	releaseDirectory, err := dbowner.Lock(resolved, suffix, false)
+	if err != nil {
+		return nil, fmt.Errorf("could not lock %s ownership for this database: %w", work, err)
+	}
+	releaseSidecar, err := lockDatabaseWriterSidecar(ctx, resolved+suffix)
+	if err != nil {
+		releaseDirectory()
+		return nil, fmt.Errorf("could not lock %s ownership for this database: %w", work, err)
+	}
+	return func() {
+		releaseSidecar()
+		releaseDirectory()
+	}, nil
+}
+
+func lockDatabaseWriterSidecar(ctx context.Context, path string) (func(), error) {
+	dsn := (&url.URL{Scheme: "file", Path: path, RawQuery: "mode=rwc"}).String()
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
@@ -45,7 +63,7 @@ func lockDatabaseOwner(ctx context.Context, path, suffix, work string) (func(), 
 	}
 	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
 		release()
-		return nil, fmt.Errorf("could not lock %s ownership for this database: %w", work, err)
+		return nil, err
 	}
 	return release, nil
 }

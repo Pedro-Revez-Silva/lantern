@@ -1,6 +1,7 @@
 import { lstatSync, mkdirSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { CacheLease } from './cache-lease.ts'
+import { lockDatabaseDirectory } from './database-owner.ts'
 import { fail, type Store } from './store.ts'
 
 const conflict = 'TV ownership conflict:'
@@ -36,11 +37,24 @@ export function tvOwnership(env: NodeJS.ProcessEnv) {
   return { tuner, guide, ...(capture ? { capture } : {}) }
 }
 
-function takeLease(path: string, resource: string) {
+function takeLease(database: string, suffix: string, resource: string) {
+  let release: (() => void) | undefined
   try {
-    return new CacheLease(path)
-  } catch {
-    throw new Error(`${conflict} cannot acquire the ${resource} lock for this database.`)
+    release = lockDatabaseDirectory(database, suffix)
+    const sidecar = new CacheLease(database + suffix)
+    return {
+      assertHeld: () => sidecar.assertHeld(),
+      close: () => {
+        try {
+          sidecar.close()
+        } finally {
+          release?.()
+        }
+      },
+    }
+  } catch (cause) {
+    release?.()
+    throw new Error(`${conflict} cannot acquire the ${resource} lock for this database.`, { cause })
   }
 }
 
@@ -60,9 +74,9 @@ export function configureTVTunerOwner(database: string, ownership: ReturnType<ty
   const info = statSync(physical, { throwIfNoEntry: false })
   if (info && (!info.isFile() || info.nlink !== 1)) throw new Error(invalidDatabase)
   const tuner =
-    ownership.tuner === 'node' ? takeLease(physical + '.tv-tuners', 'live TV tuner') : undefined
+    ownership.tuner === 'node' ? takeLease(physical, '.tv-tuners', 'live TV tuner') : undefined
   try {
-    const guide = takeLease(physical + '.tv-guide-writer', 'TV guide writer')
+    const guide = takeLease(physical, '.tv-guide-writer', 'TV guide writer')
     return { tuner, guide }
   } catch (error) {
     tuner?.close()

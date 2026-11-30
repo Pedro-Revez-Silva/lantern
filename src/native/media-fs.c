@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -367,7 +368,33 @@ static int purge_main(int argc, char **argv) {
     return purge_finish("purged", "complete", true);
 }
 
+static int database_owner_main(int argc, char **argv) {
+    uintmax_t start;
+    if (argc != 4 || !number(argv[2], &start) || start >= (UINT64_C(1) << 62) || (start & 1))
+        return 1;
+    bool shared = !strcmp(argv[3], "shared");
+    if (!shared && strcmp(argv[3], "exclusive")) return 1;
+    const int fd = 3;
+    struct stat status;
+    if (fstat(fd, &status) || !S_ISDIR(status.st_mode) || flock(fd, LOCK_EX)) return 1;
+    struct flock check = {
+        .l_type = F_WRLCK, .l_whence = SEEK_SET, .l_start = start, .l_len = shared ? 1 : 2,
+    };
+    int result = 1;
+    if (!fcntl(fd, F_OFD_GETLK, &check)) {
+        if (check.l_type != F_UNLCK) result = 73;
+        else {
+            struct flock hold = {
+                .l_type = F_RDLCK, .l_whence = SEEK_SET, .l_start = start + shared, .l_len = 1,
+            };
+            result = fcntl(fd, F_OFD_SETLK, &hold) != 0;
+        }
+    }
+    return flock(fd, LOCK_UN) ? 1 : result;
+}
+
 int main(int argc, char **argv) {
+    if (argc >= 2 && !strcmp(argv[1], "database-owner-v1")) return database_owner_main(argc, argv);
     if (argc == 2 && !strcmp(argv[1], "--version")) {
         puts(CONTRACT " 1");
         return 0;

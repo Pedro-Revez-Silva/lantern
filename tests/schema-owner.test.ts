@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
+import { lockDatabaseDirectory } from '../src/server/database-owner.ts'
 import { Store } from '../src/server/store.ts'
 
 test('Node cannot open the main database while Go owns its schema', (t) => {
@@ -44,4 +45,19 @@ test('Node cannot open the main database while Go owns its schema', (t) => {
   } finally {
     next.close()
   }
+})
+
+test('Node keeps a shared schema lease after removing the sidecar', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'lantern-schema-owner-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const path = join(root, 'lantern.sqlite')
+  const store = new Store(path)
+  try {
+    rmSync(`${path}.schema-lock`)
+    assert.throws(() => lockDatabaseDirectory(path, '.schema-lock')(), /holds the database lock/)
+    new Store(path).close()
+  } finally {
+    store.close()
+  }
+  lockDatabaseDirectory(path, '.schema-lock')()
 })

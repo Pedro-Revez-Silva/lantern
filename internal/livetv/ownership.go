@@ -2,10 +2,13 @@ package livetv
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 
 	"golang.org/x/sys/unix"
+
+	"lantern/internal/dbowner"
 )
 
 var (
@@ -14,8 +17,9 @@ var (
 )
 
 type OwnerLock struct {
-	file *os.File
-	path string
+	file             *os.File
+	path             string
+	releaseDirectory func()
 }
 
 func ClaimOwner(database string) (*OwnerLock, error) {
@@ -35,15 +39,21 @@ func claimLock(database, suffix, resource string) (*OwnerLock, error) {
 	if err := unix.Stat(physical, &file); err != nil || file.Mode&unix.S_IFMT != unix.S_IFREG || file.Nlink != 1 {
 		return nil, errDatabasePath
 	}
+	conflict := "TV ownership conflict: another server holds the " + resource + " lock"
+	releaseDirectory, err := dbowner.Lock(physical, suffix, false)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", conflict, err)
+	}
 	path := physical + suffix
 	fd, err := unix.Open(path, unix.O_RDWR|unix.O_CREAT|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0600)
 	if err != nil {
+		releaseDirectory()
 		return nil, errTunerLock
 	}
-	lock := &OwnerLock{file: os.NewFile(uintptr(fd), path), path: path}
+	lock := &OwnerLock{file: os.NewFile(uintptr(fd), path), path: path, releaseDirectory: releaseDirectory}
 	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		lock.Close()
-		return nil, errors.New("TV ownership conflict: another server holds the " + resource + " lock")
+		return nil, errors.New(conflict)
 	}
 	if err := lock.Check(); err != nil {
 		lock.Close()
@@ -69,4 +79,5 @@ func (l *OwnerLock) Check() error {
 
 func (l *OwnerLock) Close() {
 	_ = l.file.Close()
+	l.releaseDirectory()
 }

@@ -41,3 +41,38 @@ func TestTunerOwnerLocksThePhysicalDatabasePath(t *testing.T) {
 		t.Fatalf("hard link obtained an independent tuner lease: %v", err)
 	}
 }
+
+func TestTVOwnersSurviveSidecarRemoval(t *testing.T) {
+	for _, tc := range []struct {
+		suffix string
+		claim  func(string) (*OwnerLock, error)
+	}{
+		{".tv-tuners", ClaimOwner},
+		{".tv-guide-writer", ClaimGuideWriter},
+	} {
+		t.Run(tc.suffix, func(t *testing.T) {
+			database := filepath.Join(t.TempDir(), "lantern.sqlite")
+			if err := os.WriteFile(database, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			owner, err := tc.claim(database)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer owner.Close()
+			if err := os.Remove(database + tc.suffix); err != nil {
+				t.Fatal(err)
+			}
+			if second, err := tc.claim(database); err == nil {
+				second.Close()
+				t.Fatal("missing sidecar admitted a second TV owner")
+			}
+			owner.Close()
+			next, err := tc.claim(database)
+			if err != nil {
+				t.Fatal(err)
+			}
+			next.Close()
+		})
+	}
+}

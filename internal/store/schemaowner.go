@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+
+	"lantern/internal/dbowner"
 )
 
 func PrepareSchema(ctx context.Context, database string, owner bool) (string, func(), error) {
@@ -29,7 +31,27 @@ func PrepareSchema(ctx context.Context, database string, owner bool) (string, fu
 }
 
 func lockSchema(ctx context.Context, database string, exclusive bool) (func(), error) {
-	path := database + ".schema-lock"
+	const scope = ".schema-lock"
+	releaseDirectory, err := dbowner.Lock(database, scope, !exclusive)
+	if err != nil {
+		return nil, schemaLockError(err)
+	}
+	releaseSidecar, err := lockSchemaSidecar(ctx, database+scope, exclusive)
+	if err != nil {
+		releaseDirectory()
+		return nil, schemaLockError(err)
+	}
+	return func() {
+		releaseSidecar()
+		releaseDirectory()
+	}, nil
+}
+
+func schemaLockError(err error) error {
+	return fmt.Errorf("could not lock schema ownership; stop the conflicting process and use the same LANTERN_SCHEMA_OWNER setting: %w", err)
+}
+
+func lockSchemaSidecar(ctx context.Context, path string, exclusive bool) (func(), error) {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDONLY, 0o600)
 	if err != nil {
 		return nil, err
@@ -52,7 +74,7 @@ func lockSchema(ctx context.Context, database string, exclusive bool) (func(), e
 	}
 	if err := acquireSchemaLock(ctx, conn, exclusive); err != nil {
 		release()
-		return nil, fmt.Errorf("could not lock schema ownership; stop the conflicting process and use the same LANTERN_SCHEMA_OWNER setting: %w", err)
+		return nil, err
 	}
 	return release, nil
 }

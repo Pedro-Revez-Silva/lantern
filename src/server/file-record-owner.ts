@@ -1,6 +1,5 @@
-import { mkdirSync, realpathSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { canonicalDatabasePath, lockDatabaseDirectory } from './database-owner.ts'
 import { fail, type Store } from './store.ts'
 
 const setting = 'LANTERN_FILE_RECORD_OWNER'
@@ -49,23 +48,26 @@ export function lockNodeSubtitleOwner(database: string): () => void {
 
 export function lockNodeDatabaseOwner(database: string, suffix: string, work: string): () => void {
   if (database === ':memory:') return () => {}
-  const path = resolve(database)
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-  let resolved: string
+  const resolved = canonicalDatabasePath(database)
+  let release: (() => void) | undefined
+  let lock: DatabaseSync | undefined
   try {
-    resolved = realpathSync(path)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-    resolved = join(realpathSync(dirname(path)), basename(path))
-  }
-  const lock = new DatabaseSync(resolved + suffix)
-  try {
+    release = lockDatabaseDirectory(resolved, suffix)
+    lock = new DatabaseSync(resolved + suffix)
     lock.exec('BEGIN IMMEDIATE')
   } catch (error) {
-    lock.close()
+    lock?.close()
+    release?.()
     throw new Error(`Could not lock ${work} ownership for this database.`, { cause: error })
   }
-  return () => lock.close()
+  return () => {
+    try {
+      lock?.close()
+      lock = undefined
+    } finally {
+      release?.()
+    }
+  }
 }
 
 export function requireNodeFileRecords(store: Store) {

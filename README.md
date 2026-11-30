@@ -6,6 +6,12 @@ A web-first media home for watching and requesting, with household accounts and 
 
 Requires Node.js 24 or newer, Bun, and FFmpeg/ffprobe for sample setup and media probing. Native Linux live playback also uses util-linux's `flock` for [crash-safe cache ownership](docs/cache-recovery.md); the Docker image includes it.
 
+Persistent database ownership uses Linux file locks. The Docker image includes the Lantern media filesystem helper. For a source checkout, build the helper with a C compiler and make it available to Node:
+
+```sh
+export LANTERN_MEDIA_FILESYSTEM_HELPER="$(bun run --silent media-fs:build)"
+```
+
 Remaining movie/series/IPTV work is tracked in the [implementation goals](docs/implementation-goals.md).
 
 ```sh

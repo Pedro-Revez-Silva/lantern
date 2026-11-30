@@ -268,3 +268,27 @@ func TestBootMigrationsPinNodeSchemaSources(t *testing.T) {
 		t.Fatalf("Node schema source changed (%d files, digest %s); add a matching numbered Go migration and record the new source digest", files, got)
 	}
 }
+
+func TestSchemaOwnerSurvivesSidecarRemoval(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lantern.sqlite")
+	_, release, err := PrepareSchema(t.Context(), path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if err := os.Remove(path + ".schema-lock"); err != nil {
+		t.Fatal(err)
+	}
+	for _, owner := range []bool{true, false} {
+		if _, second, err := PrepareSchema(t.Context(), path, owner); err == nil {
+			second()
+			t.Errorf("schema contender with exclusive=%t acquired ownership", owner)
+		}
+	}
+	release()
+	_, next, err := PrepareSchema(t.Context(), path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next()
+}
