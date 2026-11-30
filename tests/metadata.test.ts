@@ -427,3 +427,12 @@ test('season load skips provider episode numbers outside the safe integer range'
     1,
   )
 })
+
+test('import stores trailers only when the provider key is a string', async (t) => {
+  const { store, pedro, movie } = await fixture(t)
+  Object.assign(movie.videos.results[0]!, { key: ['Abc12345xY_'] })
+  const title = await importMetadata(store, pedro, 'movie', 42)
+  assert.equal(title.metadata!.trailer, null)
+  const { details } = store.one('SELECT details FROM title_metadata WHERE title_id=?', title.id)!
+  assert.equal(JSON.parse(details).trailer, null)
+})

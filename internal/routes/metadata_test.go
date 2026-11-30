@@ -315,3 +315,17 @@ func TestMetadataSeasonSkipsEpisodesOutsideSafeIntegerRange(t *testing.T) {
 		t.Fatalf("season loaded=%d", got)
 	}
 }
+
+func TestMetadataImportIgnoresNonStringTrailerKeys(t *testing.T) {
+	client := metadataFake(t, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"id":85,"title":"Film","videos":{"results":[{"site":"YouTube","type":"Trailer","official":true,"key":["Abc12345xY_"]}]}}`)
+	})
+	f, _, router := newMetadataFixture(t, client)
+	title := metadataCall(t, router, "POST", "/api/metadata/import", ownerToken, `{"kind":"movie","providerId":85}`, 200)
+	if got := metadataField(metadataField(title, "metadata"), "trailer"); got != nil {
+		t.Fatalf("returned trailer %v", got)
+	}
+	if got := count(t, f, "SELECT COUNT(*) FROM title_metadata WHERE provider_id=85 AND json_type(details,'$.trailer')='null'"); got != 1 {
+		t.Fatal("the stored trailer was not null")
+	}
+}

@@ -301,6 +301,7 @@ export function providerDetails(data: Json, kind: Kind, country: string) {
       v.site === 'YouTube' &&
       v.type === 'Trailer' &&
       v.official === true &&
+      typeof v.key === 'string' &&
       /^[\w-]{11}$/.test(v.key),
   )
   if (trailer) details.trailer = `https://www.youtube.com/watch?v=${trailer.key}`
