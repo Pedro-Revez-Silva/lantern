@@ -25,16 +25,17 @@ type liveRegistry struct {
 }
 
 type liveSlot struct {
-	id        string
-	source    liveSource
-	ctx       context.Context
-	cancel    context.CancelFunc
-	settled   chan struct{}
-	users     int
-	reads     int
-	shift     *liveArchive
-	transport *liveTransport
-	discovery chan struct{}
+	id                 string
+	source             liveSource
+	ctx                context.Context
+	cancel             context.CancelFunc
+	settled            chan struct{}
+	users              int
+	reads              int
+	shift              *liveArchive
+	transport          *liveTransport
+	discovery          chan struct{}
+	unbufferedProvider bool
 }
 
 type liveSession struct {

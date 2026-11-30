@@ -217,3 +217,40 @@ func TestTVPlaybackSnapshotContinuationExpiryAndReturnToLive(t *testing.T) {
 	clock.Add(45_001)
 	check("GET", address, ownerToken, "", 410)
 }
+
+func TestLiveTimeshiftReportsDirectProviderMedia(t *testing.T) {
+	channel := liveChannel("one", "One")
+	var address string
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/channels" {
+			fmt.Fprintf(w, "#EXTM3U\n#EXTINF:-1 tvg-id='one',One\n%s/live.mp4\n", address)
+			return
+		}
+		w.Header().Set("Content-Type", "video/mp4")
+		io.WriteString(w, "live media")
+	}))
+	t.Cleanup(provider.Close)
+	address = provider.URL
+	env := nodeenv.Options{TV: nodeenv.TV{
+		Playlist: address + "/channels", PlaylistDefined: true, TunerOwner: "lanternd", TimeshiftMinutes: "1",
+	}}
+	f := newFixtureWith(t, env)
+	if _, err := f.raw.Exec("INSERT INTO tv_channels (id,guide_id,name,number,age_rating,source_key) VALUES (?,?,?,1,6,?)",
+		channel, "one", "One", newRecordingEnv(env).playlistKey); err != nil {
+		t.Fatal(err)
+	}
+	catalog, _ := jsjson.Marshal([][2]string{{channel, address + "/live.mp4"}})
+	seedTVGuide(t, f, "UPDATE accounts SET age_limit=NULL WHERE id='home'",
+		"INSERT INTO settings VALUES ('tv_playback_catalog_revision','"+digestText(string(catalog))+"')")
+	liveRouter(t, f, true, nil)
+	lease := startLive(t, f, channel, ownerToken)
+	if lease.Timeshift.Reason == nil || *lease.Timeshift.Reason != "starting" {
+		t.Fatal(lease.Timeshift)
+	}
+	status, body := f.send(http.MethodGet, lease.StreamURL, ownerToken, "")
+	expect(t, status, body, 200, "live media")
+	status, body = f.send(http.MethodGet, "/api/tv/timeshift/"+lease.ID, ownerToken, "")
+	if status != 200 || !strings.Contains(body, `"reason":"provider"`) {
+		t.Fatal(status, body)
+	}
+}

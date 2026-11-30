@@ -114,6 +114,22 @@ func testNativeTransport(t *testing.T, path, mode, minutes string) {
 	if status, body := f.send(http.MethodHead, segment, ownerToken, ""); status != 200 || body != "" {
 		t.Fatal(status, body)
 	}
+	if path == "/raw.ts" {
+		req, err := http.NewRequest(http.MethodGet, f.server.URL+segment, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Cookie", "lantern_device="+ownerToken)
+		req.Header.Set("Range", "bytes=1-2,4-5")
+		res, err := f.server.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != 200 {
+			t.Fatal(res.StatusCode)
+		}
+	}
 	if minutes != "" {
 		shiftURL := "/api/tv/timeshift/" + second.ID
 		until := time.Now().Add(5 * time.Second)

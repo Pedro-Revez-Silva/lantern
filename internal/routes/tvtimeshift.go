@@ -110,9 +110,13 @@ func (l *liveRoutes) currentShift(session *liveSession, profile api.Profile) (li
 	default:
 		l.viewers.mu.Lock()
 		owner = session.slot.shift
+		unbufferedProvider := session.slot.unbufferedProvider
 		l.viewers.mu.Unlock()
 		if owner == nil {
 			reason = "starting"
+			if unbufferedProvider {
+				reason = "provider"
+			}
 		} else {
 			state = owner.State()
 			reason, message = state.Reason, state.Message

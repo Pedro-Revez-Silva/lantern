@@ -88,10 +88,6 @@ func (l *liveRoutes) stream(r *api.Request) (api.Response, error) {
 			return api.Response{}, err
 		}
 	}
-	byteRange, _ := r.Header("Range")
-	if byteRange != "" && !livetv.Range.MatchString(byteRange) {
-		return api.Response{}, api.Fail(416, "Invalid byte range.")
-	}
 	if output := l.currentTransport(session.slot); output != nil {
 		return l.transportResource(r, session, output, native, cap, capped)
 	}
@@ -104,6 +100,10 @@ func (l *liveRoutes) stream(r *api.Request) (api.Response, error) {
 	}
 	if native != "" {
 		return api.Response{}, api.Fail(404, "Unknown live resource.")
+	}
+	byteRange, _ := r.Header("Range")
+	if byteRange != "" && !livetv.Range.MatchString(byteRange) {
+		return api.Response{}, api.Fail(416, "Invalid byte range.")
 	}
 	resource := livetv.Resource{Address: target, Range: byteRange, Root: token == ""}
 	parsed, _ := url.Parse(source.address)
@@ -196,6 +196,11 @@ func (l *liveRoutes) stream(r *api.Request) (api.Response, error) {
 	case !upstream.Media():
 		done()
 		return api.Response{}, api.Fail(502, "The channel returned an unsupported media response.")
+	}
+	if resource.Root {
+		l.viewers.mu.Lock()
+		session.slot.unbufferedProvider = true
+		l.viewers.mu.Unlock()
 	}
 	return l.liveMedia(ctx, r, session, upstream, done), nil
 }
