@@ -1,0 +1,22 @@
+{
+  "headers": [
+    { "name": "Content-Type" },
+    { "name": "Cache-Control" },
+    { "name": "Access-Control-Allow-Origin" },
+    { "name": "Access-Control-Allow-Methods" },
+    { "name": "X-Content-Type-Options" }
+  ],
+  "requests": [
+    { "name": "live TV channels", "path": "/jellyfin/LiveTv/Channels", "status": 501 },
+    { "name": "live TV channel", "path": "/jellyfin/LiveTv/Channels/7", "status": 501 },
+    { "name": "live programmes", "path": "/jellyfin/LiveTv/Programs?ChannelIds=7", "status": 501 },
+    { "name": "recommended programmes", "path": "/Jellyfin/LiveTv/Programs/Recommended", "status": 501 },
+    { "name": "channel items", "path": "/jellyfin/Channels/1/Items", "status": 501 },
+    { "name": "open live stream", "method": "POST", "path": "/jellyfin/LiveStreams/Open", "status": 501 },
+    { "name": "close live stream", "method": "DELETE", "path": "/jellyfin/LiveStreams/Close", "status": 501 },
+    { "name": "live video HLS", "path": "/Videos/7/live.m3u8", "status": 501 },
+    { "name": "live channel HEAD", "method": "HEAD", "path": "/jellyfin/LiveTv/Channels/7", "status": 501 },
+    { "name": "live timers PUT", "method": "PUT", "path": "/jellyfin/LiveTv/Timers", "status": 501 },
+    { "name": "live programmes CORS", "method": "OPTIONS", "path": "/jellyfin/LiveTv/Programs", "status": 204 }
+  ]
+}

@@ -532,3 +532,37 @@ func TestJellyfinNextUpRanksOnlyActivityFromAllowedEpisodes(t *testing.T) {
 		t.Errorf("got %v, want only the episode with visible activity", got)
 	}
 }
+
+func TestJellyfinOwnsLiveTVRefusals(t *testing.T) {
+	f := newCompatFixture(t)
+	for _, tc := range []struct {
+		method, path string
+		status       int
+	}{
+		{"GET", "/jellyfin/LiveTv/Channels", 501},
+		{"GET", "/jellyfin/LiveTv/Programs?ChannelIds=7", 501},
+		{"GET", "/jellyfin/LiveTv/Programs/Recommended", 501},
+		{"GET", "/jellyfin/Channels/1/Items", 501},
+		{"POST", "/jellyfin/LiveStreams/Open", 501},
+		{"DELETE", "/jellyfin/LiveStreams/Close", 501},
+		{"GET", "/Videos/7/live.m3u8", 501},
+		{"HEAD", "/jellyfin/LiveTv/Channels/7", 501},
+		{"PUT", "/jellyfin/LiveTv/Timers", 501},
+		{"OPTIONS", "/jellyfin/LiveTv/Programs", 204},
+	} {
+		res := f.send(tc.method, tc.path, "", "")
+		if res.Code != tc.status || res.Header().Get("Access-Control-Allow-Origin") != "*" || res.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s %s = %d, %v", tc.method, tc.path, res.Code, res.Header())
+		}
+		if tc.status == 204 || tc.method == "HEAD" {
+			if res.Body.Len() != 0 {
+				t.Fatalf("%s %s sent a body %s", tc.method, tc.path, res.Body.String())
+			}
+			continue
+		}
+		if res.Header().Get("Content-Type") != "application/problem+json; charset=utf-8" ||
+			!strings.Contains(res.Body.String(), "Lantern’s Jellyfin-compatible API does not provide this feature.") {
+			t.Fatalf("%s %s = %v %s", tc.method, tc.path, res.Header(), res.Body.String())
+		}
+	}
+}
