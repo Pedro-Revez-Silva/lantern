@@ -76,14 +76,7 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 	services := routes.NewServices(env)
 	metadataRoutes := routes.NewMetadataService(os.LookupEnv, env.Media).Routes()
 	all := slices.Concat(metadataRoutes, services.Routes(env))
-	if cfg.SchemaOwner == config.SchemaOwnerGo &&
-		slices.Contains(chosen.Groups, routes.APIFallbackGroup) &&
-		slices.Contains(chosen.Groups, routes.TVRefreshGroup) &&
-		slices.Contains(chosen.Groups, routes.DVRCaptureGroup) &&
-		!slices.Contains(chosen.Groups, "tv-guide") {
-		all = slices.DeleteFunc(all, func(route api.Route) bool { return route.Group == "tv-guide" })
-	}
-	if err := chosen.Validate(all); err != nil {
+	if err := chosen.Validate(all, env.Standalone); err != nil {
 		return nil, nil, err
 	}
 	if slices.Contains(chosen.Groups, routes.VersionLabelsGroup) && !chosen.All && !slices.Contains(chosen.Groups, "household-management") {

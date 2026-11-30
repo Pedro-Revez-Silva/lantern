@@ -42,7 +42,7 @@ var programmeSearchFamily = rateFamily{Bucket: "programme-search:", Limit: 120, 
 func (g tvGuideRoutes) programmeRoutes(withheld string) []api.Route {
 	const path = "tv/programmes/*"
 	return []api.Route{
-		{Group: "tv-guide", Method: http.MethodOptions, Path: path, Access: api.OpenAccess, Inspect: func(*api.Request) (bool, error) { return true, nil }},
+		operatorPreflight("tv-guide", "tv/programmes", true),
 		{
 			Group: "tv-guide", Method: "*", Path: path, Withheld: withheld,
 			Inspect: g.prepareProgrammeSearch, Handle: tvGuideReply,

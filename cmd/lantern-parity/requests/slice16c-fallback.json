@@ -1,0 +1,69 @@
+{
+  "headers": [
+    { "name": "Content-Type" },
+    { "name": "Content-Length" },
+    { "name": "Cache-Control" },
+    { "name": "X-Content-Type-Options" },
+    { "name": "Access-Control-Allow-Origin" }
+  ],
+  "requests": [
+    {
+      "name": "unknown Arr operation remains unknown",
+      "path": "/api/manage/arr/fake",
+      "status": 404,
+      "headers": { "Cookie": "lantern_device={{owner}}" },
+      "compare": "bytes"
+    },
+    {
+      "name": "unknown upgrade operation keeps the upgrade dispatch message",
+      "path": "/api/manage/acquisition-upgrades/fake",
+      "status": 404,
+      "headers": { "Cookie": "lantern_device={{owner}}" },
+      "compare": "bytes"
+    },
+    {
+      "name": "unknown recording retention operation keeps the retention dispatch message",
+      "path": "/api/manage/recording-retention/fake",
+      "status": 404,
+      "headers": { "Cookie": "lantern_device={{owner}}" },
+      "compare": "bytes"
+    },
+    {
+      "name": "Jellyfin migration status uses GET",
+      "method": "HEAD",
+      "path": "/api/manage/jellyfin-migration",
+      "status": 405,
+      "headers": { "Cookie": "lantern_device={{owner}}" },
+      "compare": "bytes"
+    },
+    {
+      "name": "unknown catch-up operation keeps the catch-up dispatch message",
+      "path": "/api/tv/catchup/fake/extra",
+      "status": 404,
+      "headers": { "Cookie": "lantern_device={{owner}}" },
+      "compare": "bytes"
+    },
+    {
+      "name": "preflight before feature support and authorization",
+      "method": "OPTIONS",
+      "path": "/api/manage/arr/setup",
+      "status": 204,
+      "compare": "bytes"
+    },
+    {
+      "name": "HTTP method rejected by the app router",
+      "method": "PUT",
+      "path": "/api/manage/arr/setup",
+      "status": 406,
+      "headers": { "Accept": "application/json" },
+      "compare": "bytes"
+    },
+    {
+      "name": "encoded invalid UTF-8 precedes method checks",
+      "method": "OPTIONS",
+      "path": "/api/%FF",
+      "status": 400,
+      "compare": "bytes"
+    }
+  ]
+}

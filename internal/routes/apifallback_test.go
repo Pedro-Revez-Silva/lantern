@@ -7,7 +7,47 @@ import (
 	"testing"
 
 	"lantern/internal/api"
+	"lantern/internal/nodeenv"
 )
+
+func TestStandaloneAPIFallbackAnswersWithoutACompleteSelection(t *testing.T) {
+	f := newFixtureWith(t, nodeenv.Options{Standalone: true})
+	respond := func(*api.Request) (api.Response, error) { return api.JSON("native"), nil }
+	routes := []api.Route{
+		APIFallbackRoute(),
+		{Group: "unavailable", Method: http.MethodGet, Path: "withheld", Withheld: "fixture unavailable", Handle: respond},
+		{Group: "unavailable", Method: http.MethodGet, Path: "overlap", Withheld: "fixture unavailable", Handle: respond},
+		{Group: "native", Method: "*", Path: "overlap", Handle: respond},
+		{Group: "omitted", Method: http.MethodGet, Path: "other", Handle: respond},
+	}
+	router, _, err := api.NewRouter(t.Context(), f.kernel, routes, api.Selection{Groups: []string{APIFallbackGroup, "unavailable", "native"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		method, path, cookie, body string
+		status                     int
+	}{
+		{"GET", "withheld", "", `{"error":"Sign in to continue."}`, 401},
+		{"GET", "withheld", ownerToken, `{"error":"This operation is unavailable in the server's current configuration.","code":"native-route-unavailable"}`, 503},
+		{"GET", "overlap", ownerToken, `"native"`, 200},
+		{"GET", "other", ownerToken, `{"error":"Unknown endpoint."}`, 404},
+		{"PUT", "overlap", ownerToken, `{"error":"Only HTML requests are supported here"}`, 406},
+		{"GET", "manage/arr/setup", ownerToken, `{"error":"Radarr and Sonarr setup requires Lantern with Node.","code":"standalone-feature-unavailable"}`, 501},
+		{"GET", "manage/arr/typo", ownerToken, `{"error":"Unknown endpoint."}`, 404},
+		{"HEAD", "manage/jellyfin-migration", ownerToken, "", 405},
+	} {
+		request := httptest.NewRequest(tc.method, "/api/"+tc.path, nil)
+		request.Header.Set("Cookie", "lantern_device="+tc.cookie)
+		handler, claimed := router.Claim(request)
+		if !claimed {
+			t.Fatalf("%s %s not claimed", tc.method, tc.path)
+		}
+		reply := httptest.NewRecorder()
+		handler.ServeHTTP(reply, request)
+		expect(t, reply.Code, reply.Body.String(), tc.status, tc.body)
+	}
+}
 
 func TestAPIFallbackRequiresEveryGroupAndOnlyAnswersAfterNativeClaims(t *testing.T) {
 	f := newFixture(t)

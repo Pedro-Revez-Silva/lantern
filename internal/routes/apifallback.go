@@ -23,6 +23,11 @@ func unclaimedAPI(r *api.Request) (api.Response, error) {
 	fail := func(message string) (api.Response, error) {
 		return api.Response{}, api.Fail(404, message)
 	}
+	if r.Standalone() {
+		if err := nodeOnlyAPI(r, path); err != nil {
+			return api.Response{}, err
+		}
+	}
 	switch {
 	case strings.HasPrefix(path, "media-versions/"):
 		return fail("Unknown version endpoint.")
@@ -69,6 +74,8 @@ func unclaimedAPI(r *api.Request) (api.Response, error) {
 			return fail("This programme is no longer available. Search again for current airings.")
 		}
 		return fail("Unknown programme search endpoint.")
+	case strings.HasPrefix(path, "tv/catchup/"):
+		return fail("Unknown catch-up endpoint.")
 	}
 	for _, prefix := range unknownEndpointPrefixes {
 		if path != prefix.path && !strings.HasPrefix(path, prefix.path+"/") {
@@ -96,12 +103,21 @@ var unknownEndpointPrefixes = []struct {
 	limit                 int
 	countGet              bool
 }{
-	{"notification-delivery", "Unknown notification delivery endpoint.", "", 0, false},
+	{"notification-delivery", "Unknown notification delivery endpoint.", "notification-delivery", 20, false},
 	{"history-import", "Unknown history import endpoint.", "history-import", 30, false},
 	{"recording-edits", "Unknown trim endpoint.", "recording-edits", 10, false},
 	{"dvr-episodes", "Unknown native-episode endpoint.", "dvr-episodes", 30, true},
-	{"manage/tuner-policy", "Unknown tuner policy endpoint.", "", 0, false},
-	{"manage/job-event-retention", "Unknown job event retention endpoint.", "", 0, false},
+	{"manage/tuner-policy", "Unknown tuner policy endpoint.", "tuner-policy", 20, false},
+	{"manage/job-event-retention", "Unknown job event retention endpoint.", "job-event-retention", 20, false},
+	{"manage/acquisition-upgrades", "Unknown upgrade endpoint.", "", 0, false},
+	{"manage/media-keep", "Unknown media protection endpoint.", "", 0, false},
+	{"manage/media-lifecycle", "Unknown library recovery endpoint.", "", 0, false},
+	{"manage/library-retention", "Unknown library retention endpoint.", "", 0, false},
+	{"manage/recording-lifecycle", "Unknown recording media endpoint.", "", 0, false},
+	{"manage/recording-purge", "Unknown recording removal endpoint.", "", 0, false},
+	{"manage/recording-orphans", "Unknown orphan media endpoint.", "", 0, false},
+	{"manage/recording-orphan-purge", "Unknown orphan media removal endpoint.", "", 0, false},
+	{"manage/recording-retention", "Unknown recording retention endpoint.", "", 0, false},
 }
 
 func fallbackCount(count *api.Count) *api.Count {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"log/slog"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -53,21 +54,25 @@ func TestTVGroupsUseOneTunerOwner(t *testing.T) {
 	}
 }
 
-func TestStandaloneFallbackRequiresACompleteNativeReplacementForTheBridgedGuide(t *testing.T) {
+func TestStandaloneFallbackLeavesTVWriterChecksInPlace(t *testing.T) {
 	for _, test := range []struct {
 		name   string
 		owner  string
+		mixed  bool
 		omit   []string
 		refuse string
 	}{
 		{name: "both guide implementations selected", owner: config.SchemaOwnerGo, refuse: "tv-dvr and the Node-backed tv-guide cannot be selected together"},
-		{name: "Go guide and programme routes replace the bridge", owner: config.SchemaOwnerGo, omit: []string{"tv-guide"}, refuse: "metadata is unavailable"},
-		{name: "Node schema ownership keeps the bridge requirement", owner: config.SchemaOwnerNode, omit: []string{"tv-guide"}, refuse: "api-fallback requires every other route group; enable tv-guide"},
-		{name: "programme routes remain required", owner: config.SchemaOwnerGo, omit: []string{"tv-guide", routes.DVRCaptureGroup}, refuse: "api-fallback requires every other route group; enable tv-guide, dvr-hls-capture"},
+		{name: "Go guide and programme routes replace the bridge", owner: config.SchemaOwnerGo, omit: []string{"tv-guide"}, refuse: "metadata cutover requires the initialized metadata schema"},
+		{name: "mixed runtime keeps the bridge requirement", owner: config.SchemaOwnerNode, mixed: true, omit: []string{"tv-guide"}, refuse: "api-fallback requires every other route group; enable tv-guide"},
+		{name: "reduced profile can omit the programme routes", owner: config.SchemaOwnerGo, omit: []string{"tv-guide", routes.DVRCaptureGroup}, refuse: "metadata cutover requires the initialized metadata schema"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			cfg := backgroundTVConfig(t)
 			cfg.SchemaOwner = test.owner
+			if test.mixed {
+				cfg.Upstream = &url.URL{Scheme: "http", Host: "127.0.0.1:47897"}
+			}
 			t.Setenv("LANTERN_TV_TUNER_OWNER", "lanternd")
 			t.Setenv("LANTERN_FILE_RECORD_OWNER", "lanternd")
 			t.Setenv("LANTERN_BACKGROUND_WORK_OWNER", "lanternd")

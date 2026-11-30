@@ -95,7 +95,7 @@ func run(logger *slog.Logger) error {
 		}
 		defer static.Close()
 	}
-	if slices.Contains(cfg.NativeRoutes.Groups, routes.APIFallbackGroup) && !static.HasUnsupportedAPI() {
+	if cfg.Upstream != nil && slices.Contains(cfg.NativeRoutes.Groups, routes.APIFallbackGroup) && !static.HasUnsupportedAPI() {
 		return errors.New("api-fallback requires the static client build with the unsupported API document")
 	}
 	database, releaseSchema, err := store.PrepareSchema(ctx, cfg.Database, cfg.SchemaOwner == config.SchemaOwnerGo)

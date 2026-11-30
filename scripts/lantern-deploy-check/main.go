@@ -48,7 +48,7 @@ func checkSettings(env nodeenv.Options) error {
 	}
 	selection := api.Selection{All: cfg.NativeRoutes.All, Groups: cfg.NativeRoutes.Groups}
 	available := append(routes.NewMetadataService(os.LookupEnv, env.Media).Routes(), routes.All(env)...)
-	if err := selection.Validate(available); err != nil {
+	if err := selection.Validate(available, cfg.Upstream == nil); err != nil {
 		return fmt.Errorf("LANTERN_NATIVE_ROUTES would prevent startup: %w", err)
 	}
 	if env.SingleSignOnDefined {

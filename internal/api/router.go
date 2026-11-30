@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"lantern/internal/frontdoor"
 	"lantern/internal/nodepath"
 	"lantern/internal/store"
 )
@@ -81,7 +82,7 @@ type Selection struct {
 	Groups []string
 }
 
-func (s Selection) Validate(routes []Route) error {
+func (s Selection) Validate(routes []Route, standalone bool) error {
 	known := Groups(routes)
 	var unknown []string
 	for _, group := range s.Groups {
@@ -91,6 +92,9 @@ func (s Selection) Validate(routes []Route) error {
 	}
 	if len(unknown) > 0 {
 		return fmt.Errorf("unknown route group %s; the groups are %s", strings.Join(unknown, ", "), strings.Join(known, ", "))
+	}
+	if standalone {
+		return nil
 	}
 	for _, route := range routes {
 		if !route.LastResort || !s.includes(route.Group, notReady(routes, route.Group)) {
@@ -115,11 +119,12 @@ func (s Selection) includes(group, notReady string) bool {
 }
 
 type Router struct {
-	kernel     *Kernel
-	routes     []claimed
-	enabled    []string
-	waiting    []string
-	lastResort Handler
+	kernel      *Kernel
+	routes      []claimed
+	enabled     []string
+	waiting     []string
+	lastResort  Handler
+	unavailable []claimed
 }
 
 type claimed struct {
@@ -185,7 +190,7 @@ type Disabled struct {
 }
 
 func NewRouter(ctx context.Context, kernel *Kernel, routes []Route, selection Selection) (*Router, []Disabled, error) {
-	if err := selection.Validate(routes); err != nil {
+	if err := selection.Validate(routes, kernel.standalone); err != nil {
 		return nil, nil, err
 	}
 	router := &Router{kernel: kernel}
@@ -236,12 +241,14 @@ func NewRouter(ctx context.Context, kernel *Kernel, routes []Route, selection Se
 			g.checked = time.Now()
 		} else {
 			g.ready.Store(true)
-			router.enabled = append(router.enabled, group)
 		}
 		reason, ready := readiness(ctx, kernel.store, routes, group)
 		if startupOnly && !ready {
 			disabled = append(disabled, Disabled{Group: group, Reason: reason})
 			continue
+		}
+		if len(missing) == 0 {
+			router.enabled = append(router.enabled, group)
 		}
 		for _, route := range routes {
 			if route.Group == group && !route.Always {
@@ -253,7 +260,9 @@ func NewRouter(ctx context.Context, kernel *Kernel, routes []Route, selection Se
 				if startupOnly {
 					routeReady = nil
 				}
-				router.routes = append(router.routes, claimed{group: group, method: route.Method, segments: strings.Split(route.Path, "/"), except: route.Except, where: route.Where, access: route.Access, ready: routeReady, reason: route.ReadyReason, count: route.Count, proxyCount: route.ProxyCount, inspect: route.Inspect, inspectWhenUnready: route.InspectWhenUnready, gate: g, handle: route.Handle, matchPath: route.MatchPath, claimOpen: route.ClaimOpen})
+				claim := route.claimed()
+				claim.ready, claim.gate = routeReady, g
+				router.routes = append(router.routes, claim)
 			}
 		}
 		if !ready {
@@ -265,12 +274,24 @@ func NewRouter(ctx context.Context, kernel *Kernel, routes []Route, selection Se
 	}
 	for _, route := range routes {
 		if route.Always {
-			router.routes = append(router.routes, claimed{group: route.Group, method: route.Method, segments: strings.Split(route.Path, "/"), except: route.Except, where: route.Where, access: route.Access, handle: route.Handle, matchPath: route.MatchPath, claimOpen: route.ClaimOpen})
+			router.routes = append(router.routes, route.claimed())
 		}
 	}
-	if router.lastResort != nil && len(disabled) != 0 {
+	if !kernel.standalone && router.lastResort != nil && len(disabled) != 0 {
 		group := disabled[0]
 		return nil, disabled, fmt.Errorf("the API fallback requires all route groups to be ready; %s is unavailable (%s %s)", group.Group, group.Reason, strings.Join(group.Missing, ", "))
+	}
+	if kernel.standalone {
+		for _, group := range disabled {
+			if group.Waiting || group.NotReady != "" {
+				continue
+			}
+			for _, route := range routes {
+				if route.Group == group.Group && !route.Always && !route.LastResort && (route.Handle != nil || route.ClaimOpen != nil) {
+					router.unavailable = append(router.unavailable, route.claimed())
+				}
+			}
+		}
 	}
 	for _, route := range routes {
 		if route.LastResort && selection.includes(route.Group, notReady(routes, route.Group)) && router.lastResort == nil {
@@ -279,6 +300,12 @@ func NewRouter(ctx context.Context, kernel *Kernel, routes []Route, selection Se
 	}
 
 	return router, disabled, nil
+}
+
+func (r Route) claimed() claimed {
+	return claimed{group: r.Group, method: r.Method, segments: strings.Split(r.Path, "/"), except: r.Except,
+		where: r.Where, access: r.Access, reason: r.ReadyReason, count: r.Count, proxyCount: r.ProxyCount,
+		inspect: r.Inspect, inspectWhenUnready: r.InspectWhenUnready, handle: r.Handle, matchPath: r.MatchPath, claimOpen: r.ClaimOpen}
 }
 
 func requiresStartupReadiness(routes []Route, group string) bool {
@@ -352,6 +379,9 @@ func (rt *Router) Claim(r *http.Request) (http.Handler, bool) {
 	if rt.lastResort != nil && fallbackPath && r.Method == http.MethodOptions {
 		return ReservedRouteProtocol(r.Method, true), true
 	}
+	if rt.lastResort != nil && fallbackPath && !frontdoor.APIMethod(r.Method) {
+		return http.HandlerFunc(frontdoor.UnsupportedAPIMethod), true
+	}
 
 	for _, route := range rt.routes {
 		if route.claimOpen != nil {
@@ -362,16 +392,15 @@ func (rt *Router) Claim(r *http.Request) (http.Handler, bool) {
 				if handler, claimed := route.claimOpen(&Request{HTTP: r, kernel: rt.kernel}); claimed {
 					return handler, true
 				}
+			} else if rt.kernel.standalone {
+				return rt.kernel.refuse(nativeUnavailable()), true
 			}
 			continue
 		}
 		if !ok || (!decodable && route.gate != nil) {
 			continue
 		}
-		if (route.method != "*" && route.method != r.Method) || slices.Contains(route.except, path) || (route.where != nil && !route.where(path)) || (route.matchPath != nil && !route.matchPath(r)) {
-			continue
-		}
-		params, matched := match(route.segments, strings.Split(path, "/"))
+		params, matched := route.match(r, path)
 		if !matched {
 			continue
 		}
@@ -387,6 +416,9 @@ func (rt *Router) Claim(r *http.Request) (http.Handler, bool) {
 			return rt.kernel.counted(r, route.access, params, route.count)
 		}
 		if !rt.ready(r, route) {
+			if rt.kernel.standalone {
+				return rt.kernel.serve(unavailableResponse, route.access, params), true
+			}
 			if route.proxyCount != nil {
 				return rt.kernel.counted(r, route.access, params, route.proxyCount)
 			}
@@ -400,11 +432,33 @@ func (rt *Router) Claim(r *http.Request) (http.Handler, bool) {
 		}
 		return rt.kernel.serve(route.handle, route.access, params), true
 	}
+	for _, route := range rt.unavailable {
+		if route.claimOpen != nil && route.matchPath(r) {
+			return rt.kernel.refuse(nativeUnavailable()), true
+		}
+		if ok && decodable {
+			if params, matched := route.match(r, path); matched {
+				return rt.kernel.serve(unavailableResponse, route.access, params), true
+			}
+		}
+	}
 	if rt.lastResort != nil && fallbackPath {
 		return rt.kernel.fallback(r, pathname, path, rt.lastResort), true
 	}
 
 	return nil, false
+}
+
+func (c claimed) match(r *http.Request, path string) (map[string]string, bool) {
+	if (c.method != "*" && c.method != r.Method) || slices.Contains(c.except, path) ||
+		(c.where != nil && !c.where(path)) || (c.matchPath != nil && !c.matchPath(r)) {
+		return nil, false
+	}
+	return match(c.segments, strings.Split(path, "/"))
+}
+
+func unavailableResponse(*Request) (Response, error) {
+	return Response{}, nativeUnavailable()
 }
 
 func (rt *Router) ready(r *http.Request, route claimed) bool {
