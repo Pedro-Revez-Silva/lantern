@@ -70,6 +70,8 @@ func TestDVRTrimRefusesUnfinishedSourceAndCancelsQueuedJob(t *testing.T) {
 	if out["canTrim"] != false || out["reason"] != "Wait until this recording has finished before trimming it." {
 		t.Fatal(out)
 	}
+	f.tunerRequest("POST", "recording-edits//preview", ownerToken, "{}", 400)
+	f.tunerRequest("GET", "recording-edits///other/part", ownerToken, "", 404)
 	out = f.tunerRequest("POST", "recording-edits/preview", ownerToken,
 		fmt.Sprintf(`{"recordingId":%q,"start":1.1,"end":3.2}`, dvrTestRecording), 409)
 	if out["error"] != "Wait until this recording has finished before trimming it." {

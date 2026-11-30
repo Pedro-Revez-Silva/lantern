@@ -108,6 +108,8 @@ func TestReviewedCatchupUsesBoundGuideEvidenceAndOneTuner(t *testing.T) {
 	}
 	manage := "/api/manage/tv-catchup"
 	call("GET", manage, memberToken, "", 403)
+	call("GET", manage+"//reviews/"+newID(), ownerToken, "", 404)
+	call("GET", manage+"///", ownerToken, "", 404)
 	management := call("GET", manage, ownerToken, "", 200)
 	if !strings.Contains(management, binding[:32]) || strings.Contains(management, providerURL) || archiveReads.Load() != 0 {
 		t.Fatal(management)

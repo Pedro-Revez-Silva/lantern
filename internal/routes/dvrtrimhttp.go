@@ -16,8 +16,7 @@ const trimActive = "state IN ('queued','running','retry')"
 
 func (d *DVRCapture) recordingEdits(r *api.Request) (api.Response, error) {
 	method := r.HTTP.Method
-	tail := strings.Trim(r.Param("trimPath"), "/")
-	id, action, _ := strings.Cut(tail, "/")
+	id, action, _ := strings.Cut(r.Param("trimPath"), "/")
 	if method != http.MethodGet {
 		limit := 10
 		if strings.HasSuffix(r.HTTP.URL.Path, "/preview") {
@@ -27,15 +26,18 @@ func (d *DVRCapture) recordingEdits(r *api.Request) (api.Response, error) {
 			return api.Response{}, err
 		}
 	}
+	if strings.Contains(action, "/") {
+		return api.Response{}, api.Fail(404, "Unknown trim endpoint.")
+	}
 	switch {
-	case tail == "" && method == http.MethodGet:
-		recording := r.HTTP.URL.Query().Get("recording")
+	case id == "" && method == http.MethodGet:
+		recording, _ := r.SearchParam("recording")
 		if !tunerPreviewID.MatchString(recording) {
 			return api.Response{}, api.Fail(400, "Choose a recording.")
 		}
 		return d.trimStatus(r, recording)
-	case method == http.MethodPost && (tail == "preview" || tail == ""):
-		return d.trim.review(r, tail == "")
+	case method == http.MethodPost && (id == "" || id == "preview" && action == ""):
+		return d.trim.review(r, id == "")
 	case tunerPreviewID.MatchString(id) && action == "" && method == http.MethodGet:
 		return d.trimJobResponse(r, id, 200, false)
 	case tunerPreviewID.MatchString(id) && (action == "cancel" || action == "retry") && method == http.MethodPost:

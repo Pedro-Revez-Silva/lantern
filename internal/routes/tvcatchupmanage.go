@@ -67,11 +67,11 @@ func (l *liveRoutes) manageCatchup(r *api.Request) (api.Response, error) {
 	if err := l.checkOwner(); err != nil {
 		return api.Response{}, err
 	}
-	p := strings.TrimPrefix(strings.TrimPrefix(r.Param("catchupAdminPath"), "/"), "/")
+	p := r.Param("catchupAdminPath")
 	if method == http.MethodGet && p == "" {
 		return l.listCatchupManagement(r)
 	}
-	if len(r.HTTP.URL.Query()) != 0 {
+	if len(r.SearchEntries()) != 0 {
 		return api.Response{}, api.Fail(400, "Catch-up settings requests take no query parameters.")
 	}
 	review := catchupAdminReview.FindStringSubmatch(p)
