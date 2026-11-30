@@ -24,14 +24,13 @@ test('TV route groups agree with the tuner owner', () => {
         LANTERN_NATIVE_ROUTES: selection,
         LANTERN_TV_TUNER_OWNER: 'lanternd',
       }),
-      { tuner: 'lanternd', guide: nativeGuide, capture: false },
+      { tuner: 'lanternd', guide: nativeGuide },
     )
     assert.throws(() => tvOwnership({ LANTERN_NATIVE_ROUTES: selection }), /TV ownership conflict/)
   }
   assert.deepEqual(tvOwnership({ LANTERN_NATIVE_ROUTES: 'all' }), {
     tuner: 'node',
     guide: false,
-    capture: false,
   })
   for (const selection of ['all', 'tv-dvr,tv-guide']) {
     assert.throws(

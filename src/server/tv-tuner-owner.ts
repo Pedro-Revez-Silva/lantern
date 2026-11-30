@@ -37,7 +37,7 @@ export function tvOwnership(env: NodeJS.ProcessEnv) {
     throw new Error(
       `${conflict} dvr-hls-capture requires an empty LANTERN_IPTV_PROGRAM_SELECTIONS.`,
     )
-  return { tuner, guide, capture }
+  return { tuner, guide, ...(capture ? { capture } : {}) }
 }
 
 function takeLease(path: string, resource: string) {
