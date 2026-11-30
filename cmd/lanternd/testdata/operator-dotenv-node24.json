@@ -1,0 +1,152 @@
+[
+  {
+    "name": "review escaped carriage return",
+    "env": "LANTERN_DB=\"expired\\restore.sqlite\"\n",
+    "database": "expired\\restore.sqlite",
+    "recordings": ""
+  },
+  {
+    "name": "literal carriage returns and CRLF",
+    "env": "LANTERN_DB=\"dir\rname\r\nlantern.sqlite\"\r\nLANTERN_RECORDINGS_ROOT=media\r\n",
+    "database": "dirname\nlantern.sqlite",
+    "recordings": "media"
+  },
+  {
+    "name": "literal controls",
+    "env": "LANTERN_DB=\t \"dir\tx\u000by\fz\u0001q.sqlite\"  \t\n",
+    "database": "dir\tx\u000by\fz\u0001q.sqlite",
+    "recordings": ""
+  },
+  {
+    "name": "NUL in a value",
+    "env": "LANTERN_DB=\"dir\u0000ignored.sqlite\"\n",
+    "database": "dir",
+    "recordings": ""
+  },
+  {
+    "name": "NUL in a key",
+    "env": "LANTERN_DB\u0000ignored=lantern.sqlite\n",
+    "database": "lantern.sqlite",
+    "recordings": ""
+  },
+  {
+    "name": "escapes in double quotes",
+    "env": "LANTERN_DB=\"dir\\t\\r\\n\\v\\f\\\\n\\q.sqlite\"\n",
+    "database": "dir\\t\\r\n\\v\\f\\\n\\q.sqlite",
+    "recordings": ""
+  },
+  {
+    "name": "escapes in single quotes and backticks",
+    "env": "LANTERN_DB='dir\\n\\r# \t'\nLANTERN_RECORDINGS_ROOT=`x\\n\\r#`\n",
+    "database": "dir\\n\\r# \t",
+    "recordings": "x\\n\\r#"
+  },
+  {
+    "name": "first matching double quote wins",
+    "env": "LANTERN_DB=\"dir\\\"tail.sqlite\"\nLANTERN_RECORDINGS_ROOT=media\n",
+    "database": "dir\\",
+    "recordings": "media"
+  },
+  {
+    "name": "first matching single quote wins",
+    "env": "LANTERN_DB='dir\\'tail.sqlite'\nLANTERN_RECORDINGS_ROOT=`dir\\`tail`\n",
+    "database": "dir\\",
+    "recordings": "dir\\"
+  },
+  {
+    "name": "unclosed quote preserves hash and trailing spaces",
+    "env": "LANTERN_DB=\"dir#path  \t\nLANTERN_RECORDINGS_ROOT=media\n",
+    "database": "\"dir#path  \t",
+    "recordings": "media"
+  },
+  {
+    "name": "unterminated backtick",
+    "env": "LANTERN_DB=`dir#path\nLANTERN_RECORDINGS_ROOT=media\n",
+    "database": "`dir#path",
+    "recordings": "media"
+  },
+  {
+    "name": "trailing whitespace and comments",
+    "env": " # irrelevant=x\n export  LANTERN_DB\t = \t dir /lantern.sqlite  \t # comment\nLANTERN_RECORDINGS_ROOT=\"archive  \t \" # comment\n",
+    "database": "dir /lantern.sqlite",
+    "recordings": "archive  \t "
+  },
+  {
+    "name": "spaces after an equals lead into the next line",
+    "env": "LANTERN_DB= \n \t  \n LANTERN_RECORDINGS_ROOT=media\n",
+    "database": "LANTERN_RECORDINGS_ROOT=media",
+    "recordings": ""
+  },
+  {
+    "name": "newline immediately after equals is empty",
+    "env": "LANTERN_DB=\nLANTERN_RECORDINGS_ROOT=media\n",
+    "database": ".data/lantern.sqlite",
+    "recordings": "media"
+  },
+  {
+    "name": "spaces after equals lead into multiline quotes",
+    "env": "LANTERN_DB= \n  \"dir\nlantern.sqlite\" other=ignored\nLANTERN_RECORDINGS_ROOT=media\n",
+    "database": "dir\nlantern.sqlite",
+    "recordings": "media"
+  },
+  {
+    "name": "key cannot cross a line break",
+    "env": "LANTERN_RECORDINGS_ROOT\nLANTERN_DB=lantern.sqlite\n",
+    "database": "lantern.sqlite",
+    "recordings": ""
+  },
+  {
+    "name": "BOM is part of the key",
+    "env": "﻿LANTERN_DB=not-selected.sqlite\nLANTERN_RECORDINGS_ROOT=media\n",
+    "database": ".data/lantern.sqlite",
+    "recordings": "media"
+  },
+  {
+    "name": "non-ASCII whitespace is literal",
+    "env": "LANTERN_DB= a b   \nLANTERN_RECORDINGS_ROOT =not-selected\n",
+    "database": " a b ",
+    "recordings": ""
+  },
+  {
+    "name": "duplicate assignment and exact export prefix",
+    "env": "export LANTERN_DB=first\nLANTERN_DB=last\nexport\tLANTERN_DB=ignored\n",
+    "database": "last",
+    "recordings": ""
+  },
+  {
+    "name": "variable-looking values stay literal",
+    "env": "LANTERN_DB=\"$HOME/${DATA_PATH}/lantern.sqlite\"\n",
+    "database": "$HOME/${DATA_PATH}/lantern.sqlite",
+    "recordings": ""
+  },
+  {
+    "name": "bare empty export keeps the prefix",
+    "env": "export LANTERN_DB=\nLANTERN_RECORDINGS_ROOT=media",
+    "database": ".data/lantern.sqlite",
+    "recordings": "media"
+  },
+  {
+    "name": "leading equals without a key",
+    "env": "=LANTERN_DB=dir/lantern.sqlite",
+    "database": "dir/lantern.sqlite",
+    "recordings": ""
+  },
+  {
+    "name": "quoted line leaves following indentation in place",
+    "env": "OTHER=\"value\"\n #= \nLANTERN_DB=dir/lantern.sqlite",
+    "database": ".data/lantern.sqlite",
+    "recordings": ""
+  },
+  {
+    "name": "comment line leaves following indentation in place",
+    "env": "#\n #= \nLANTERN_DB=dir/lantern.sqlite",
+    "database": ".data/lantern.sqlite",
+    "recordings": ""
+  },
+  {
+    "name": "exact key precedes a key with a NUL",
+    "env": "LANTERN_DB=selected.sqlite\nLANTERN_DB\u0000ignored=other.sqlite",
+    "database": "selected.sqlite",
+    "recordings": ""
+  }
+]

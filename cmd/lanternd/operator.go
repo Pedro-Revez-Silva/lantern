@@ -8,11 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 
 	"golang.org/x/sys/unix"
+	"golang.org/x/text/encoding/unicode"
 
 	"lantern/internal/api"
 	"lantern/internal/operations"
@@ -84,43 +87,61 @@ func operatorEnvironment(lookup func(string) (string, bool)) (operatorEnv, error
 }
 
 func parseOperatorEnv(raw string) map[string]string {
-	raw = strings.TrimPrefix(strings.ReplaceAll(raw, "\r", ""), "\ufeff")
-	values := map[string]string{}
-	for len(raw) != 0 {
-		raw = strings.TrimLeft(raw, " \t\n")
+	const whitespace = " \t\n"
+	raw = strings.Trim(strings.ReplaceAll(raw, "\r", ""), whitespace)
+	parsed := map[string]string{}
+	for raw != "" {
 		line, rest, _ := strings.Cut(raw, "\n")
-		raw = rest
-		if line == "" || line[0] == '#' {
+		equal := strings.IndexByte(line, '=')
+		if raw[0] == '#' || line == "" {
+			raw = rest
 			continue
 		}
-		key, value, found := strings.Cut(line, "=")
-		if !found {
+		if equal < 0 {
+			raw = strings.TrimLeft(rest, whitespace)
 			continue
 		}
-		key = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(key), "export "))
-		value = strings.TrimLeft(value, " \t")
+		key := strings.Trim(line[:equal], whitespace)
+		if equal == len(line)-1 {
+			parsed[key] = ""
+			raw = rest
+			continue
+		}
+		value := strings.TrimLeft(raw[equal+1:], whitespace)
+		if key == "" {
+			raw = value
+			continue
+		}
+		key = strings.Trim(strings.TrimPrefix(key, "export "), whitespace)
 		if value != "" && strings.ContainsRune("\"'`", rune(value[0])) {
 			quote := value[0]
 			after := value[1:]
-			if !strings.ContainsRune(after, rune(quote)) && raw != "" {
-				after += "\n" + raw
-			}
 			if close := strings.IndexByte(after, quote); close >= 0 {
-				rest := after[close+1:]
-				if strings.ContainsRune(after[:close], '\n') {
-					_, raw, _ = strings.Cut(rest, "\n")
-				}
+				_, raw, _ = strings.Cut(after[close+1:], "\n")
 				value = after[:close]
 				if quote == '"' {
 					value = strings.ReplaceAll(value, "\\n", "\n")
-					value = strings.ReplaceAll(value, "\\r", "\r")
 				}
-				values[key] = value
-				continue
+			} else {
+				value, raw, _ = strings.Cut(value, "\n")
 			}
+		} else {
+			value, raw, _ = strings.Cut(value, "\n")
+			value, _, _ = strings.Cut(value, "#")
+			value = strings.TrimRight(value, whitespace)
+			raw = strings.TrimLeft(raw, whitespace)
 		}
-		value, _, _ = strings.Cut(value, "#")
-		values[key] = strings.TrimSpace(value)
+		parsed[key] = value
+	}
+
+	values := make(map[string]string, len(parsed))
+	decoder := unicode.UTF8.NewDecoder()
+	for _, key := range slices.Sorted(maps.Keys(parsed)) {
+		name, _, _ := strings.Cut(key, "\x00")
+		if _, exists := values[name]; !exists {
+			value, _, _ := strings.Cut(parsed[key], "\x00")
+			values[name], _ = decoder.String(value)
+		}
 	}
 	return values
 }
