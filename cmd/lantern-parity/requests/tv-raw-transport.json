@@ -5,11 +5,11 @@
     { "mode": "copy", "path": "/selected.ts", "renditions": 2, "video": [0], "repeats": 1, "programme": 7 }
   ],
   "requests": [
-    { "method": "POST", "resource": "lease" },
-    { "method": "GET", "resource": "master" },
-    { "method": "GET", "resource": "variant" },
-    { "method": "GET", "resource": "segment" },
-    { "method": "HEAD", "resource": "segment" },
-    { "method": "DELETE", "resource": "lease" }
+    { "name": "open raw viewer", "method": "POST", "path": "/api/tv/playback/{{channel}}", "status": 200 },
+    { "name": "native master", "path": "{{streamUrl}}", "status": 200 },
+    { "name": "native rendition", "path": "{{variantUrl}}", "status": 200 },
+    { "name": "native segment", "path": "{{segmentUrl}}", "status": 200 },
+    { "name": "native segment HEAD", "method": "HEAD", "path": "{{segmentUrl}}", "status": 200 },
+    { "name": "release raw viewer", "method": "DELETE", "path": "/api/tv/session/{{lease}}", "status": 200 }
   ]
 }
