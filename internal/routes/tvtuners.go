@@ -6,6 +6,7 @@ import (
 
 	"lantern/internal/api"
 	"lantern/internal/jsstring"
+	"lantern/internal/livetv"
 	"lantern/internal/tvsource"
 )
 
@@ -86,6 +87,7 @@ func (g *tvRefresh) tunerStatus(q recordingQueries) (tvTunerStats, error) {
 	}
 	g.tuners.mu.Lock()
 	viewers := make(map[*liveSlot]int)
+	archives := make([]*liveArchive, 0, len(g.tuners.slots))
 	for _, session := range g.tuners.sessions {
 		viewers[session.slot]++
 	}
@@ -105,9 +107,20 @@ func (g *tvRefresh) tunerStatus(q recordingQueries) (tvTunerStats, error) {
 			stats.Groups.FallbackUsed++
 		}
 		stats.Channels = append(stats.Channels, channel)
+		archives = append(archives, slot.shift)
 	}
 	stats.Used, stats.Viewers = len(g.tuners.slots), len(g.tuners.sessions)
 	g.tuners.mu.Unlock()
+	for i, archive := range archives {
+		if archive == nil {
+			continue
+		}
+		if owner, ok := archive.ShiftArchive.(interface{ Facts() livetv.ShiftFacts }); ok {
+			facts := owner.Facts()
+			stats.Channels[i].Timeshift = facts
+			stats.CacheBytes += float64(facts.RetainedBytes)
+		}
+	}
 	slices.SortFunc(stats.Channels, func(a, b tvTunerChannel) int { return strings.Compare(a.ID, b.ID) })
 	for i := range stats.Channels {
 		channel := &stats.Channels[i]

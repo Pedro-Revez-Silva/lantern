@@ -66,6 +66,8 @@ type providerArchiveEntry struct {
 }
 
 type ProviderArchive struct {
+	member          *providerMember
+	acceptAudio     bool
 	opt             ProviderArchiveOptions
 	mu              sync.Mutex
 	entries         []*providerArchiveEntry
@@ -105,6 +107,26 @@ func (a *ProviderArchive) State() ShiftState {
 	return ShiftState{Bounds: a.boundsLocked(), Generation: 1, PresentationDelay: a.delay, Reason: a.reason, Message: a.message}
 }
 
+func (a *ProviderArchive) Facts() ShiftFacts {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	facts := ShiftFacts{State: "off"}
+	switch a.reason {
+	case "", "starting":
+		facts.State = "recording"
+		facts.ReservedSeconds = a.opt.Seconds
+	case "interrupted":
+		facts.State = "interrupted"
+	}
+	if bounds := a.boundsLocked(); bounds != nil {
+		facts.RetainedSeconds = int(bounds.Live - bounds.Oldest + 0.5)
+	}
+	for _, entry := range a.entries {
+		facts.RetainedBytes += entry.asset.Bytes()
+	}
+	return facts
+}
+
 func (a *ProviderArchive) Snapshot(target ShiftTarget) (ShiftSnapshot, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -112,11 +134,15 @@ func (a *ProviderArchive) Snapshot(target ShiftTarget) (ShiftSnapshot, error) {
 	if bounds == nil {
 		return ShiftSnapshot{}, api.Fail(409, ShiftStarting)
 	}
+	return a.snapshotLocked(target, *bounds)
+}
+
+func (a *ProviderArchive) snapshotLocked(target ShiftTarget, bounds ShiftBounds) (ShiftSnapshot, error) {
 	entries := make([]ShiftEntry, len(a.entries))
 	for i, entry := range a.entries {
 		entries[i] = entry.ShiftEntry
 	}
-	return ProviderShiftSnapshot(entries, *bounds, target, ShiftState{Generation: 1, PresentationDelay: a.delay}, a.master)
+	return ProviderShiftSnapshot(entries, bounds, target, ShiftState{Generation: 1, PresentationDelay: a.delay}, a.master)
 }
 
 type archiveReader struct {
@@ -211,7 +237,7 @@ func (a *ProviderArchive) finish(cause error) {
 
 func archiveRuntimeError(cause error) bool {
 	switch cause {
-	case archiveRead, archiveTimeline, archiveConfig, archiveChanged, archiveMissed, archiveStalled, archiveStorage, archiveLimit, mp4Config, mp4Timeline:
+	case archiveRead, archiveTimeline, archiveConfig, archiveChanged, archiveMissed, archiveStalled, archiveStorage, archiveLimit, archiveWrap, mp4Config, mp4Timeline:
 		return true
 	}
 	return false
@@ -297,7 +323,11 @@ func (a *ProviderArchive) sample(ctx context.Context) error {
 	mediaAddress, kind := a.opt.Address, ArchiveRoot
 	if providerIsMaster(initialText) {
 		var err error
-		master, err = parseProviderMaster(initialText, initialURL)
+		if a.member != nil {
+			master = a.member.masters[a.member.index]
+		} else {
+			master, err = parseProviderMaster(initialText, initialURL)
+		}
 		if err != nil {
 			return err
 		}
@@ -321,9 +351,15 @@ func (a *ProviderArchive) sample(ctx context.Context) error {
 	}
 	mediaFinal := initialURL.String()
 	next, lastRoot, advanced := playlist.last().seq, time.Now(), time.Now()
+	if a.member != nil {
+		next, err = a.member.cohort.prepare(ctx, a.member.index, next)
+		if err != nil {
+			return err
+		}
+	}
 	poll := time.Duration(playlist.target) * 500 * time.Millisecond
 	stall := min(20*time.Second, time.Duration(playlist.target)*3*time.Second)
-	history := providerIngest{archive: a, master: master}
+	history := providerIngest{archive: a, master: master, normalizer: fmp4Normalizer{presentationOrigin: a.member != nil}}
 	for {
 		for _, segment := range playlist.segments {
 			if segment.seq < next {
@@ -346,8 +382,7 @@ func (a *ProviderArchive) sample(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			again, err := parseProviderMaster(jsstring.Decode(data), final)
-			if err != nil || again != master {
+			if !a.sameRoot(jsstring.Decode(data), final, master) {
 				return archiveChanged
 			}
 			lastRoot = time.Now()
@@ -371,6 +406,15 @@ func (a *ProviderArchive) sample(ctx context.Context) error {
 		}
 		playlist = current
 	}
+}
+
+func (a *ProviderArchive) sameRoot(text string, base *url.URL, master providerMaster) bool {
+	if a.member == nil {
+		again, err := parseProviderMaster(text, base)
+		return err == nil && again == master
+	}
+	again, err := parseProviderMasters(text, base, maxProviderRenditions)
+	return err == nil && sameProviderMasters(again, a.member.masters)
 }
 
 type archiveReadBody struct {
@@ -402,6 +446,10 @@ func (a *ProviderArchive) read(ctx context.Context, uri string, kind ArchiveRead
 		if checkErr := check(); checkErr != nil {
 			return nil, nil, checkErr
 		}
+		var safe providerArchiveError
+		if errors.As(err, &safe) {
+			return nil, nil, safe
+		}
 		return nil, nil, archiveRead
 	}
 	defer response.Body.Close()
@@ -430,7 +478,7 @@ func (a *ProviderArchive) read(ctx context.Context, uri string, kind ArchiveRead
 		value := response.Headers.Get("Content-Type")
 		content, _, _ := mime.ParseMediaType(value)
 		if value != "" && !strings.HasPrefix(content, "video/") && content != "application/octet-stream" &&
-			content != "binary/octet-stream" && !(mapped && (content == "audio/mp4" || content == "application/mp4")) {
+			content != "binary/octet-stream" && !(a.acceptAudio && strings.HasPrefix(content, "audio/")) && !(mapped && (content == "audio/mp4" || content == "application/mp4")) {
 			return nil, nil, archiveMedia
 		}
 	} else if encoded {
@@ -488,24 +536,29 @@ func (a *ProviderArchive) decrypt(ctx context.Context, data []byte, key provider
 }
 
 type providerIngest struct {
-	archive    *ProviderArchive
-	master     providerMaster
-	normalizer fmp4Normalizer
-	clock      providerClock
-	aligner    providerAudioAligner
-	held       *ShiftEntry
-	timestamps fmp4Timestamps
-	published  int64
-	lead       float64
+	archive     *ProviderArchive
+	master      providerMaster
+	normalizer  fmp4Normalizer
+	audioMux    providerAudioMux
+	clock       providerClock
+	aligner     providerAudioAligner
+	held        *ShiftEntry
+	heldFacts   transportFacts
+	heldInitial bool
+	config      *transportFacts
+	mapped      bool
+	published   int64
+	lead        float64
 }
 
 func (s *providerIngest) ingest(ctx context.Context, segment providerSegment) error {
 	a := s.archive
 	check := func() error { return a.opt.Check(ctx) }
-	if segment.init.uri == "" {
-		return archiveMedia
+	mapped := segment.init.uri != ""
+	if s.config != nil && mapped != s.mapped {
+		return archiveConfig
 	}
-	raw, _, err := a.read(ctx, segment.uri, ArchiveResource, mp4MaxSegmentBytes, true, true)
+	raw, _, err := a.read(ctx, segment.uri, ArchiveResource, mp4MaxSegmentBytes, true, mapped)
 	if err != nil {
 		return err
 	}
@@ -513,96 +566,154 @@ func (s *providerIngest) ingest(ctx context.Context, segment providerSegment) er
 	if err != nil {
 		return err
 	}
-	limit := mp4MaxInitBytes
-	if segment.init.key.uri != "" {
-		limit += 16
-	}
-	mapBytes, _, err := a.read(ctx, segment.init.uri, ArchiveResource, limit, true, true)
-	if err != nil {
-		return err
-	}
-	mapBytes, err = a.decrypt(ctx, mapBytes, segment.init.key, 0)
-	if err != nil {
-		return err
-	}
-	init, err := s.normalizer.admit(mapBytes)
-	if err != nil {
-		return err
-	}
-	if err := checkProviderSPS(init.video.sps); err != nil {
-		return err
-	}
-	fragment, err := readFMP4Fragment(raw, init)
-	if err != nil {
-		return err
-	}
-	demuxed, err := a.opt.Probe(ctx, append(append([]byte{}, mapBytes...), raw...), true, check)
-	if err != nil {
-		if refusal := check(); refusal != nil {
-			return refusal
-		}
-		return archiveDecode
-	}
-	var facts providerProbeResult
-	if err := json.Unmarshal([]byte(demuxed), &facts); err != nil {
-		return archiveDecode
-	}
-	if err := providerFMP4Probe(raw, init, fragment, facts); err != nil {
-		return err
-	}
-	normalized, timestamps, err := s.normalizer.convert(raw, init, fragment, !s.clock.initial || s.clock.sourceEpoch != segment.epoch, mp4MaxSegmentBytes)
-	if err != nil {
-		return err
-	}
-	decoded, err := s.decode(ctx, normalized, init, timestamps, false)
-	if err != nil {
-		return err
-	}
-	if !s.clock.initial {
-		if err := s.master.verify(init, 90000/decoded.frameTicks); err != nil {
-			return err
-		}
-	}
-	s.lead = max(s.lead, decoded.delay, min(decoded.span, 4*decoded.frameTicks, 90000))
-	entry, err := s.clock.admit(segment, decoded, s.lead, providerFMP4Slack(init), len(normalized))
-	if err != nil {
-		return err
-	}
-	if decoded.delay > 0 {
-		next := entry
-		normalized, err = s.aligner.align(normalized, mp4AudioPID, decoded.videoPTS[0], entry.Epoch, decoded.sampleRate, mp4MaxSegmentBytes)
+	newEpoch := !s.clock.initial || s.clock.sourceEpoch != segment.epoch
+	var init fmp4Init
+	var timestamps fmp4Timestamps
+	if mapped {
+		raw, init, timestamps, err = s.normalize(ctx, segment, raw, newEpoch)
 		if err != nil {
 			return err
 		}
-		previous, previousTimestamps := s.held, s.timestamps
-		s.held, s.timestamps = &next, timestamps
+	}
+	facts, err := inspectProviderTransport(raw, newEpoch)
+	if err != nil {
+		return transportFailure(err)
+	}
+	if s.config != nil && !sameTransportConfig(*s.config, facts) {
+		return archiveConfig
+	}
+	decoded, err := s.decode(ctx, raw, facts)
+	if err != nil {
+		return err
+	}
+	if s.config == nil {
+		if err := s.master.verify(decoded.width, decoded.height, videoCodecFromSPS(facts.sps), decoded.fps); err != nil {
+			return err
+		}
+		s.config, s.mapped = &facts, mapped
+	}
+	lead, precision := decoded.delay, 0.0
+	if mapped {
+		if err := checkNormalizedTransport(init, timestamps, facts, decoded); err != nil {
+			return err
+		}
+		s.lead = max(s.lead, decoded.delay, min(decoded.span, 4*decoded.frameTicks, 90000))
+		lead, precision = s.lead, providerFMP4Slack(init)
+	}
+	entry, err := s.clock.admit(segment, decoded, lead, precision, len(raw))
+	if err != nil {
+		return err
+	}
+	if a.member != nil {
+		witness := providerWitness(segment, timestamps, facts, decoded, entry)
+		if err := a.member.cohort.admit(ctx, a.member.index, witness); err != nil {
+			return err
+		}
+	}
+	if decoded.delay > 0 {
+		next := entry
+		aligned, err := s.aligner.align(raw, facts.audioPID, decoded.videoPTS[0], entry.Epoch, decoded.sampleRate, mp4MaxSegmentBytes)
+		if err != nil {
+			return err
+		}
+		previous, previousFacts, previousInitial := s.held, s.heldFacts, s.heldInitial
+		s.held, s.heldFacts, s.heldInitial = &next, facts, newEpoch
 		if previous == nil {
 			return nil
 		}
 		entry = *previous
-		aligned, err := s.decode(ctx, normalized, init, previousTimestamps, true)
+		raw = aligned
+		got, err := inspectProviderTransport(raw, previousInitial)
+		if err != nil {
+			return transportFailure(err)
+		}
+		if !equalTransportVideo(got, previousFacts) {
+			return archiveDecode
+		}
+		checked, err := s.decode(ctx, raw, got)
 		if err != nil {
 			return err
 		}
-		offset := float64(transportDelta(aligned.audioPTS[0], aligned.videoPTS[0]))
-		end := offset + float64(len(aligned.audioPTS))*aligned.audioTicks - float64(len(aligned.videoPTS))*aligned.frameTicks
+		offset := float64(transportDelta(got.firstAudio, got.videoPTS[0]))
+		end := offset + float64(got.audioFrames)*checked.audioTicks - float64(len(got.videoPTS))*checked.frameTicks
 		low := -2.0
 		if next.Epoch != entry.Epoch {
-			low -= s.lead + aligned.audioTicks
+			low -= lead + precision + checked.audioTicks
 		}
-		if offset < -2 || offset > aligned.audioTicks+2 || end < low || end > aligned.audioTicks+2 {
+		if offset < -2 || offset > checked.audioTicks+2 || end < low || end > checked.audioTicks+2 {
 			return archiveDecode
+		}
+		facts = got
+	}
+	if a.member != nil && a.member.audioOnly {
+		raw, err = s.audioMux.audio(raw)
+		if err != nil {
+			return err
+		}
+		probe, err := a.opt.Probe(ctx, raw, false, check)
+		if err != nil {
+			if refusal := check(); refusal != nil {
+				return refusal
+			}
+			return archiveDecode
+		}
+		if err := decodeProviderAudio(probe, facts); err != nil {
+			return err
 		}
 	}
 	entry.Sequence, entry.Name = s.published, fmt.Sprintf("seg0-%09d.ts", s.published)
-	if err := a.save(entry, normalized, decoded.delay/90000, check); err != nil {
+	if err := a.save(entry, raw, decoded.delay/90000, check); err != nil {
 		return err
 	}
 	s.published++
 	return nil
 }
 
-func (s *providerIngest) decode(ctx context.Context, data []byte, init fmp4Init, timestamps fmp4Timestamps, aligned bool) (providerDecoded, error) {
+func (s *providerIngest) normalize(ctx context.Context, segment providerSegment, raw []byte, newEpoch bool) ([]byte, fmp4Init, fmp4Timestamps, error) {
+	a := s.archive
+	check := func() error { return a.opt.Check(ctx) }
+	limit := mp4MaxInitBytes
+	if segment.init.key.uri != "" {
+		limit += 16
+	}
+	mapBytes, _, err := a.read(ctx, segment.init.uri, ArchiveResource, limit, true, true)
+	if err != nil {
+		return nil, fmp4Init{}, fmp4Timestamps{}, err
+	}
+	mapBytes, err = a.decrypt(ctx, mapBytes, segment.init.key, 0)
+	if err != nil {
+		return nil, fmp4Init{}, fmp4Timestamps{}, err
+	}
+	init, err := s.normalizer.admit(mapBytes)
+	if err != nil {
+		return nil, fmp4Init{}, fmp4Timestamps{}, err
+	}
+	if err := checkProviderSPS(init.video.sps); err != nil {
+		return nil, fmp4Init{}, fmp4Timestamps{}, err
+	}
+	fragment, err := readFMP4Fragment(raw, init)
+	if err != nil {
+		return nil, fmp4Init{}, fmp4Timestamps{}, err
+	}
+	demuxed, err := a.opt.Probe(ctx, append(append([]byte{}, mapBytes...), raw...), true, check)
+	if err != nil {
+		if refusal := check(); refusal != nil {
+			return nil, fmp4Init{}, fmp4Timestamps{}, refusal
+		}
+		return nil, fmp4Init{}, fmp4Timestamps{}, archiveDecode
+	}
+	var facts providerProbeResult
+	if err := json.Unmarshal([]byte(demuxed), &facts); err != nil {
+		return nil, fmp4Init{}, fmp4Timestamps{}, archiveDecode
+	}
+	if err := providerFMP4Probe(raw, init, fragment, facts); err != nil {
+		return nil, fmp4Init{}, fmp4Timestamps{}, err
+	}
+	normalized, timestamps, err := s.normalizer.convert(raw, init, fragment, newEpoch, mp4MaxSegmentBytes)
+	return normalized, init, timestamps, err
+}
+
+func (s *providerIngest) decode(ctx context.Context, data []byte, facts transportFacts) (providerDecoded, error) {
 	check := func() error { return s.archive.opt.Check(ctx) }
 	probe, err := s.archive.opt.Probe(ctx, data, false, check)
 	if err != nil {
@@ -611,5 +722,5 @@ func (s *providerIngest) decode(ctx context.Context, data []byte, init fmp4Init,
 		}
 		return providerDecoded{}, archiveDecode
 	}
-	return decodeProviderTransport(probe, init, timestamps, aligned)
+	return decodeProviderTransport(probe, facts)
 }

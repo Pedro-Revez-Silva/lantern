@@ -158,14 +158,17 @@ func probeRate(raw string) (float64, float64) {
 
 type providerDecoded struct {
 	frameTicks, audioTicks float64
-	delay, span            float64
-	videoPTS, audioPTS     []int64
+	delay, span, fps       float64
+	width, height          int
+	videoPTS               []int64
+	audioPTS               []int64
 	sampleRate             int
 }
 
-func decodeProviderTransport(raw string, init fmp4Init, timestamps fmp4Timestamps, aligned bool) (providerDecoded, error) {
+func decodeProviderTransport(raw string, facts transportFacts) (providerDecoded, error) {
 	var probe providerProbeResult
-	if err := json.Unmarshal([]byte(raw), &probe); err != nil || len(probe.Streams) != 2 || len(probe.Programs) != 1 || probe.Programs[0].Number != 1 {
+	if err := json.Unmarshal([]byte(raw), &probe); err != nil || len(probe.Streams) != 2 ||
+		len(probe.Programs) != 1 || probe.Programs[0].Number != int(facts.programme) {
 		return providerDecoded{}, archiveDecode
 	}
 	var video, audio providerProbeStream
@@ -179,28 +182,24 @@ func decodeProviderTransport(raw string, init fmp4Init, timestamps fmp4Timestamp
 	}
 	fps, step := probeRate(video.FrameRate)
 	average, _ := probeRate(video.AverageRate)
-	limit := []string{"", "unknown", "bt709", "smpte170m", "bt470bg"}
-	color := slices.Contains(append(slices.Clone(limit), "bt470m"), video.ColorTransfer) &&
-		slices.Contains(append(slices.Clone(limit), "bt470m"), video.ColorPrimaries) &&
-		slices.Contains(append(slices.Clone(limit), "fcc"), video.ColorMatrix)
+	sdr := []string{"", "unknown", "bt709", "smpte170m", "bt470bg", "bt470m"}
+	color := slices.Contains(sdr, video.ColorTransfer) && slices.Contains(sdr, video.ColorPrimaries) &&
+		video.ColorMatrix != "bt470m" && (slices.Contains(sdr, video.ColorMatrix) || video.ColorMatrix == "fcc")
 	profiles := map[string]byte{"Constrained Baseline": 66, "Main": 77, "High": 100, "Progressive High": 100, "Constrained High": 100}
-	if video.CodecName != "h264" || profiles[video.Profile] != init.video.sps[1] || video.PixelFormat != "yuv420p" ||
-		(video.Bits != "" && video.Bits != "8") || video.FieldOrder != "progressive" || !color ||
-		video.Width < 32 || video.Height < 32 || video.Width > 4096 || video.Height > 2304 ||
-		video.Width != int(init.video.width) || video.Height != int(init.video.height) ||
-		video.Level < 1 || video.Level > 51 ||
-		!slices.Contains([]string{"", "1:1", "0:1", "N/A"}, video.SampleAspect) ||
+	codec := videoCodecFromSPS(facts.sps)
+	if len(codec) != len("avc1.000000") || video.CodecName != "h264" ||
+		len(facts.sps) < 4 || profiles[video.Profile] != facts.sps[1] || providerProbeAVC(video.Extradata) != codec ||
+		video.PixelFormat != "yuv420p" || (video.Bits != "" && video.Bits != "8") || video.FieldOrder != "progressive" ||
+		!color || video.Width < 32 || video.Height < 32 || video.Width > 4096 || video.Height > 2304 ||
+		video.Level < 1 || video.Level > 51 || !slices.Contains([]string{"", "1:1", "0:1", "N/A"}, video.SampleAspect) ||
 		math.IsNaN(fps) || math.IsNaN(average) || average < 1 || average > 60 || math.Abs(average-fps)/fps > 0.01 {
 		return providerDecoded{}, archiveFormat
 	}
 	sampleRate, rateOK := audio.SampleRate.integer()
 	audioRates := []int64{16000, 22050, 24000, 32000, 44100, 48000}
-	language := audio.Tags.Language
-	if language == "" {
-		language = "und"
-	}
 	if audio.CodecName != "aac" || audio.Profile != "LC" || !rateOK || !slices.Contains(audioRates, sampleRate) ||
-		int(sampleRate) != init.audio.rate || audio.Channels != init.audio.channelConfig || language != init.audio.language {
+		int(sampleRate) != facts.rate || audio.Channels < 1 || audio.Channels > 8 ||
+		liveLanguage(audio.Tags.Language) != facts.language {
 		return providerDecoded{}, archiveFormat
 	}
 	videoID, okVideo := video.ID.id()
@@ -208,55 +207,126 @@ func decodeProviderTransport(raw string, init fmp4Init, timestamps fmp4Timestamp
 	vCount, _ := video.FrameCount.integer()
 	vPackets, _ := video.PacketCount.integer()
 	aCount, _ := audio.FrameCount.integer()
-	if !okVideo || !okAudio || videoID != mp4VideoPID || audioID != mp4AudioPID || vCount != int64(len(timestamps.videoPTS)) ||
-		vCount != vPackets || aCount <= 0 || aCount > 1024 || !aligned && aCount != int64(len(timestamps.audioPTS)) ||
+	if !okVideo || !okAudio || videoID != int64(facts.videoPID) || audioID != int64(facts.audioPID) ||
+		vCount != int64(len(facts.videoPTS)) || vCount != vPackets || aCount != int64(facts.audioFrames) ||
 		video.Reordering < 0 || video.Reordering > 4 {
 		return providerDecoded{}, archiveDecode
 	}
-	out := providerDecoded{frameTicks: step, audioTicks: 1024 * 90000 / float64(sampleRate), sampleRate: int(sampleRate)}
+	out := providerDecoded{
+		frameTicks: step, audioTicks: facts.audioStep, sampleRate: facts.rate,
+		fps: average, width: video.Width, height: video.Height,
+	}
 	for _, frame := range probe.Frames {
 		pts, ok := frame.PTS.integer()
-		if !ok {
-			return providerDecoded{}, archiveDecode
-		}
-		pts %= transportClock
-		if pts < 0 {
-			pts += transportClock
-		}
-		switch frame.StreamIndex {
-		case video.Index:
+		if frame.StreamIndex == video.Index {
+			if !ok {
+				return providerDecoded{}, archiveDecode
+			}
+			pts %= transportClock
+			if pts < 0 {
+				pts += transportClock
+			}
 			out.videoPTS = append(out.videoPTS, pts)
-		case audio.Index:
-			out.audioPTS = append(out.audioPTS, pts)
-		default:
-			return providerDecoded{}, archiveDecode
 		}
 	}
-	sorted := slices.Clone(timestamps.videoPTS)
+	sorted := slices.Clone(facts.videoPTS)
 	slices.Sort(sorted)
-	if len(sorted) == 0 || sorted[0] != timestamps.videoPTS[0] ||
-		!slices.Equal(sorted, out.videoPTS) || len(out.audioPTS) != int(aCount) ||
-		!aligned && !slices.Equal(out.audioPTS, timestamps.audioPTS) {
+	if !slices.Equal(sorted, out.videoPTS) {
 		return providerDecoded{}, archiveDecode
 	}
-	for i, pts := range timestamps.videoPTS {
-		dts := timestamps.videoDTS[i]
-		if i > 0 && (math.Abs(float64(transportDelta(sorted[i], sorted[i-1]))-step) > 2 ||
-			math.Abs(float64(transportDelta(dts, timestamps.videoDTS[i-1]))-step) > 2) {
+	for i, pts := range facts.videoPTS {
+		dts := facts.videoDTS[i]
+		if i > 0 && (math.Abs(float64(sorted[i]-sorted[i-1])-step) > 2 ||
+			math.Abs(float64(dts-facts.videoDTS[i-1])-step) > 2) {
 			return providerDecoded{}, mp4Timing
 		}
-		out.span = max(out.span, float64(transportDelta(pts, dts)))
+		out.span = max(out.span, float64(pts-dts))
 	}
-	rawDelay := float64(transportDelta(timestamps.videoPTS[0], timestamps.videoDTS[0]))
+	rawDelay := float64(facts.videoPTS[0] - facts.videoDTS[0])
 	out.delay = math.Floor(rawDelay/step+0.5) * step
 	if out.delay < 0 || math.Abs(out.delay-rawDelay) > 2 || rawDelay > min(4*step, 90000)+2 ||
 		out.span > 16*step+2 || rawDelay != 0 && video.Reordering == 0 {
 		return providerDecoded{}, mp4Timing
 	}
-	for i := 1; i < len(out.audioPTS); i++ {
-		if math.Abs(float64(transportDelta(out.audioPTS[i], out.audioPTS[0]))-float64(i)*out.audioTicks) > 2 {
-			return providerDecoded{}, archiveTimeline
-		}
+	if out.delay > 0 && facts.clockPID == facts.audioPID {
+		return providerDecoded{}, archiveAudioClock
+	}
+	if facts.audioJitter > 2 {
+		return providerDecoded{}, archiveTimeline
+	}
+	out.audioPTS = make([]int64, facts.audioFrames)
+	for i := range out.audioPTS {
+		out.audioPTS[i] = int64(math.Floor(float64(facts.firstAudio) + float64(i)*facts.audioStep + 0.5))
 	}
 	return out, nil
+}
+
+func videoCodecFromSPS(sps []byte) string {
+	if len(sps) < 4 {
+		return ""
+	}
+	return "avc1." + hex.EncodeToString(sps[1:4])
+}
+
+func providerProbeAVC(text string) string {
+	if len(text) > 65536 {
+		return ""
+	}
+	var data []byte
+	for line := range strings.SplitSeq(text, "\n") {
+		_, value, ok := strings.Cut(line, ": ")
+		if !ok {
+			continue
+		}
+		value, _, _ = strings.Cut(value, "  ")
+		bytes, err := hex.DecodeString(strings.ReplaceAll(value, " ", ""))
+		if err != nil {
+			return ""
+		}
+		data = append(data, bytes...)
+	}
+	for i := 0; i+6 < len(data); i++ {
+		if data[i] == 0 && data[i+1] == 0 && data[i+2] == 1 && data[i+3]&31 == 7 {
+			return videoCodecFromSPS(data[i+3:])
+		}
+	}
+	return ""
+}
+
+func checkNormalizedTransport(init fmp4Init, timestamps fmp4Timestamps, facts transportFacts, decoded providerDecoded) error {
+	if !slices.Equal(timestamps.videoPTS, facts.videoPTS) || !slices.Equal(timestamps.videoDTS, facts.videoDTS) ||
+		len(timestamps.audioPTS) != facts.audioFrames || timestamps.audioPTS[0] != facts.firstAudio {
+		return archiveDecode
+	}
+	if !slices.Equal(init.video.sps, facts.sps) || !slices.Equal(init.video.pps, facts.pps) {
+		return archiveConfig
+	}
+	if int(init.video.width) != decoded.width || int(init.video.height) != decoded.height ||
+		init.video.codec != videoCodecFromSPS(facts.sps) || init.audio.rate != facts.rate || init.audio.channelConfig != facts.channels {
+		return archiveUntruthful
+	}
+	return nil
+}
+
+func decodeProviderAudio(raw string, facts transportFacts) error {
+	var probe providerProbeResult
+	if err := json.Unmarshal([]byte(raw), &probe); err != nil || len(probe.Streams) != 1 {
+		return archiveDecode
+	}
+	s := probe.Streams[0]
+	rate, _ := s.SampleRate.integer()
+	frames, _ := s.FrameCount.integer()
+	packets, _ := s.PacketCount.integer()
+	if s.CodecType != "audio" || s.CodecName != "aac" || s.Profile != "LC" || int(rate) != facts.rate ||
+		s.Channels != facts.channels || frames != int64(facts.audioFrames) || packets != frames || len(probe.Frames) != facts.audioFrames {
+		return archiveDecode
+	}
+	for i, f := range probe.Frames {
+		pts, ok := f.PTS.integer()
+		want := int64(math.Floor(float64(facts.firstAudio) + float64(i)*facts.audioStep + 0.5))
+		if !ok || absClockDelta(pts, want) > 2 {
+			return archiveDecode
+		}
+	}
+	return nil
 }

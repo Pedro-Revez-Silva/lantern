@@ -33,6 +33,7 @@ func (n *fmp4Normalizer) admit(data []byte) (fmp4Init, error) {
 
 type fmp4Timestamps struct {
 	videoPTS, videoDTS, audioPTS []int64
+	sourceVideo, sourceAudio     *big.Int
 }
 
 type fmp4Unit struct {
@@ -80,6 +81,14 @@ func (n *fmp4Normalizer) setOrigin(init fmp4Init, list []fmp4Sample) {
 		n.originD.SetUint64(uint64(init.video.timescale))
 		return
 	}
+	first = firstPresentationSample(list)
+	source, scale := sourceTime(init, init.video.fmp4Track, first.decode, first.compositionOffset)
+	n.originN.Set(source)
+	n.originD.Set(scale)
+}
+
+func firstPresentationSample(list []fmp4Sample) fmp4Sample {
+	first := list[0]
 	base, minimum := first.decode, first.compositionOffset
 	for _, sample := range list[1:] {
 		offset := int64(sample.decode-base) + sample.compositionOffset
@@ -88,9 +97,19 @@ func (n *fmp4Normalizer) setOrigin(init fmp4Init, list []fmp4Sample) {
 			minimum = offset
 		}
 	}
-	source, scale := sourceTime(init, init.video.fmp4Track, first.decode, first.compositionOffset)
-	n.originN.Set(source)
-	n.originD.Set(scale)
+	return first
+}
+
+func sourceClock(init fmp4Init, track fmp4Track, sample fmp4Sample) *big.Int {
+	source, scale := sourceTime(init, track, sample.decode, sample.compositionOffset)
+	source.Mul(source, big.NewInt(90000))
+	negative := source.Sign() < 0
+	source.Abs(source)
+	ticks := roundFMP4Ratio(source, scale)
+	if negative {
+		return ticks.Neg(ticks)
+	}
+	return ticks
 }
 
 func clockStamp(value *big.Int) int64 {
@@ -129,6 +148,10 @@ func (n *fmp4Normalizer) mux(raw []byte, init fmp4Init, fragment fmp4Fragment, n
 		n.setOrigin(init, video)
 	} else {
 		requireMP4(video[0].decode == n.videoNext && audio[0].decode == n.audioNext, mp4Timeline)
+	}
+	if n.presentationOrigin {
+		summary.sourceVideo = sourceClock(init, init.video.fmp4Track, firstPresentationSample(video))
+		summary.sourceAudio = sourceClock(init, init.audio.fmp4Track, audio[0])
 	}
 	frame := video[0].duration
 	audioFrame := 1024 * uint64(init.audio.timescale) / uint64(init.audio.rate)

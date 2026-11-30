@@ -1,0 +1,64 @@
+{
+  "headers": [{ "name": "Content-Type" }, { "name": "Cache-Control" }],
+  "requests": [
+    {
+      "name": "pause at the live edge",
+      "method": "POST",
+      "path": "/api/tv/timeshift/{{lease}}?clock=1",
+      "body": { "behind": 0 },
+      "status": 200
+    },
+    {
+      "name": "frozen snapshot master",
+      "path": "{{view}}&cap=240",
+      "status": 200
+    },
+    {
+      "name": "frozen snapshot media playlist",
+      "path": "{{view}}&native=stream0.m3u8&cap=240",
+      "status": 200
+    },
+    {
+      "name": "retained segment is a byte-identical MPEG-TS resource",
+      "path": "{{segment}}",
+      "status": 200
+    },
+    {
+      "name": "retained segment HEAD",
+      "method": "HEAD",
+      "path": "{{segment}}",
+      "status": 200
+    },
+    {
+      "name": "continue from the previous end",
+      "method": "POST",
+      "path": "/api/tv/timeshift/{{lease}}?clock=1",
+      "body": { "at": 5 },
+      "status": 200
+    },
+    {
+      "name": "the replaced view has expired",
+      "path": "{{previous}}",
+      "status": 410
+    },
+    {
+      "name": "seek to the oldest retained point",
+      "method": "POST",
+      "path": "/api/tv/timeshift/{{lease}}?clock=1",
+      "body": { "oldest": true },
+      "status": 200
+    },
+    {
+      "name": "return to live clears the view only",
+      "method": "DELETE",
+      "path": "/api/tv/timeshift/{{lease}}",
+      "status": 200
+    },
+    {
+      "name": "return to live preserves the ordinary provider playlist",
+      "path": "{{live}}",
+      "status": 200
+    }
+  ],
+  "tables": []
+}

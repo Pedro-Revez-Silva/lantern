@@ -441,96 +441,123 @@ func (m providerMaster) playlist() string {
 }
 
 func parseProviderMaster(text string, base *url.URL) (providerMaster, error) {
-	lines, err := archiveLines(text)
+	masters, err := parseProviderMasters(text, base, 1)
 	if err != nil {
 		return providerMaster{}, err
 	}
-	var master providerMaster
-	var pending bool
+	return masters[0], nil
+}
+
+func parseProviderMasters(text string, base *url.URL, limit int) ([]providerMaster, error) {
+	lines, err := archiveLines(text)
+	if err != nil {
+		return nil, err
+	}
+	var version int64
+	var independent bool
+	var masters []providerMaster
+	var pending string
+	havePending := false
 	metadata := 0
 	for _, line := range lines {
 		switch {
 		case line == "":
 			continue
 		case !strings.HasPrefix(line, "#"):
-			if !pending {
-				return providerMaster{}, archiveMalformed
+			if !havePending {
+				return nil, archiveMalformed
 			}
-			master.uri, err = archiveURL(line, base)
+			uri, err := archiveURL(line, base)
 			if err != nil {
-				return providerMaster{}, err
+				return nil, err
 			}
-			pending = false
+			for _, master := range masters {
+				if master.uri == uri {
+					return nil, archiveTopology
+				}
+			}
+			masters = append(masters, providerMaster{uri: uri, attributes: pending})
+			havePending = false
 			continue
 		case !strings.HasPrefix(line, "#EXT"):
 			continue
 		}
 		metadata += jsstring.Length(line)
 		if metadata > archiveMetadataLimit {
-			return providerMaster{}, archiveMalformed
+			return nil, archiveMalformed
 		}
 		tag, value, _ := strings.Cut(line, ":")
 		switch tag {
 		case "#EXT-X-VERSION":
-			if master.version != 0 {
-				return providerMaster{}, archiveMalformed
+			if version != 0 {
+				return nil, archiveMalformed
 			}
 			n, ok := hlsInteger(value)
 			if !ok || n < 1 || n > 7 {
-				return providerMaster{}, archiveUnknownTags
+				return nil, archiveUnknownTags
 			}
-			master.version = n
+			version = n
 		case "#EXT-X-INDEPENDENT-SEGMENTS":
-			master.independent = true
+			independent = true
 		case "#EXT-X-STREAM-INF":
-			if pending || master.uri != "" {
-				return providerMaster{}, archiveTopology
+			if havePending || len(masters) >= limit {
+				return nil, archiveTopology
 			}
-			master.attributes, pending = value, true
+			pending, havePending = value, true
 		case "#EXT-X-MEDIA", "#EXT-X-I-FRAME-STREAM-INF":
-			return providerMaster{}, archiveTopology
+			return nil, archiveTopology
 		case "#EXT-X-SESSION-KEY":
-			return providerMaster{}, archiveEncrypted
+			return nil, archiveEncrypted
 		default:
-			return providerMaster{}, archiveUnknownTags
+			return nil, archiveUnknownTags
 		}
 	}
-	if pending || master.uri == "" {
-		return providerMaster{}, archiveMalformed
+	if havePending || len(masters) == 0 {
+		return nil, archiveMalformed
 	}
+	for i := range masters {
+		masters[i].version, masters[i].independent = version, independent
+		if err := masters[i].checkAttributes(); err != nil {
+			return nil, err
+		}
+	}
+	return masters, nil
+}
+
+func (master providerMaster) checkAttributes() error {
 	attributes := media.AttributeList(master.attributes)
 	if attributes == nil {
-		return providerMaster{}, archiveMalformed
+		return archiveMalformed
 	}
 	keys := []string{"BANDWIDTH", "AVERAGE-BANDWIDTH", "CODECS", "RESOLUTION", "FRAME-RATE", "PROGRAM-ID",
 		"CLOSED-CAPTIONS", "VIDEO-RANGE", "HDCP-LEVEL", "SCORE", "STABLE-VARIANT-ID"}
 	for _, k := range attributes.Keys() {
 		if !slices.Contains(keys, k) {
-			return providerMaster{}, archiveTopology
+			return archiveTopology
 		}
 	}
 	bandwidth, _ := attributes.Get("BANDWIDTH")
 	if _, ok := hlsInteger(bandwidth); !ok {
-		return providerMaster{}, archiveMalformed
+		return archiveMalformed
 	}
 	if value, ok := attributes.Get("CLOSED-CAPTIONS"); ok && value != "NONE" {
-		return providerMaster{}, archiveTopology
+		return archiveTopology
 	}
 	if value, ok := attributes.Get("VIDEO-RANGE"); ok && value != "SDR" {
-		return providerMaster{}, archiveFormat
+		return archiveFormat
 	}
 	if value, ok := attributes.Get("HDCP-LEVEL"); ok && value != "NONE" {
-		return providerMaster{}, archiveEncrypted
+		return archiveEncrypted
 	}
-	return master, nil
+	return nil
 }
 
-func (m providerMaster) verify(init fmp4Init, fps float64) error {
+func (m providerMaster) verify(width, height int, codec string, fps float64) error {
 	if m.uri == "" {
 		return nil
 	}
 	attrs := media.AttributeList(m.attributes)
-	if value, ok := attrs.Get("RESOLUTION"); ok && value != fmt.Sprintf("%dx%d", init.video.width, init.video.height) {
+	if value, ok := attrs.Get("RESOLUTION"); ok && value != fmt.Sprintf("%dx%d", width, height) {
 		return archiveUntruthful
 	}
 	if value, ok := attrs.Get("CODECS"); ok {
@@ -538,7 +565,7 @@ func (m providerMaster) verify(init fmp4Init, fps float64) error {
 		for i := range codecs {
 			codecs[i] = jsstring.Trim(codecs[i])
 		}
-		if len(codecs) != 2 || !slices.Contains(codecs, init.video.codec) || !slices.Contains(codecs, "mp4a.40.2") {
+		if len(codecs) != 2 || !slices.Contains(codecs, codec) || !slices.Contains(codecs, "mp4a.40.2") {
 			return archiveUntruthful
 		}
 	}

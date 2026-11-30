@@ -57,6 +57,13 @@ type ShiftArchive interface {
 	Segment(context.Context, uint64, string, bool, func() error) (io.ReadCloser, error)
 }
 
+type ShiftFacts struct {
+	State           string `json:"state"`
+	ReservedSeconds int    `json:"reservedSeconds"`
+	RetainedSeconds int    `json:"retainedSeconds"`
+	RetainedBytes   int64  `json:"retainedBytes"`
+}
+
 type ShiftEntry struct {
 	Sequence int64
 	Epoch    int64

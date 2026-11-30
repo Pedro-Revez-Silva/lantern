@@ -36,8 +36,9 @@ var shiftMessages = map[string]string{
 }
 
 var (
-	shiftVariant = regexp.MustCompile(`^stream([0-9]+)\.m3u8$`)
-	shiftSegment = regexp.MustCompile(`^seg([0-9]+)-[0-9]+\.ts$`)
+	shiftVariant   = regexp.MustCompile(`^stream([0-9]+)\.m3u8$`)
+	shiftSegment   = regexp.MustCompile(`^seg([0-9]+)-[0-9]+\.ts$`)
+	shiftTaggedURI = regexp.MustCompile(`URI="([^"]+)"`)
 )
 
 type liveArchive struct {
@@ -303,15 +304,33 @@ func (l *liveRoutes) shiftResource(r *api.Request, session *liveSession, viewID,
 
 func rewriteShiftPlaylist(playlist, base string, cap int, capped bool) (string, error) {
 	lines := strings.Split(strings.ReplaceAll(playlist, "\r\n", "\n"), "\n")
+	link := func(name string) string {
+		if !shiftVariant.MatchString(name) && !shiftSegment.MatchString(name) {
+			return ""
+		}
+		return media.WithCap(base+"&native="+name, cap, capped)
+	}
 	for i, raw := range lines {
 		name := jsstring.Trim(raw)
-		if name == "" || strings.HasPrefix(name, "#") {
+		if name == "" {
 			continue
 		}
-		if !shiftVariant.MatchString(name) && !shiftSegment.MatchString(name) {
+		if strings.HasPrefix(name, "#") {
+			var invalid bool
+			lines[i] = shiftTaggedURI.ReplaceAllStringFunc(raw, func(attr string) string {
+				address := link(attr[5 : len(attr)-1])
+				invalid = invalid || address == ""
+				return `URI="` + address + `"`
+			})
+			if !invalid {
+				continue
+			}
 			return "", api.Fail(502, "The live encoder produced an invalid resource.")
 		}
-		lines[i] = media.WithCap(base+"&native="+name, cap, capped)
+		lines[i] = link(name)
+		if lines[i] == "" {
+			return "", api.Fail(502, "The live encoder produced an invalid resource.")
+		}
 	}
 	return strings.Join(lines, "\n"), nil
 }

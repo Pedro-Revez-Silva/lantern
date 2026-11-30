@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"lantern/internal/api"
 	"lantern/internal/livetv"
@@ -93,14 +94,19 @@ func (c *liveArchiveCache) Close() {
 	}
 }
 
-func (c *liveArchiveCache) reserve(key string, bytes int64) *liveArchiveStorage {
+func (c *liveArchiveCache) reserve(key string, bytes int64, count int) []livetv.ArchiveStorage {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.closed || c.reserved+bytes > c.limit {
+	if c.closed || c.reserved+bytes*int64(count) > c.limit {
 		return nil
 	}
-	c.reserved += bytes
-	return &liveArchiveStorage{cache: c, key: key, reservation: bytes}
+	c.reserved += bytes * int64(count)
+	storages := make([]livetv.ArchiveStorage, count)
+	for index := range count {
+		storages[index] = &liveArchiveStorage{cache: c, key: key, reservation: bytes}
+		key = newSessionID()
+	}
+	return storages
 }
 
 type liveArchiveStorage struct {
@@ -183,20 +189,6 @@ func (s *liveArchiveStorage) Save(name string, data []byte, check func() error) 
 		created: info.Ctim.Nano(), modified: info.Mtim.Nano()}, nil
 }
 
-type refusedLiveArchive struct{ reason string }
-
-func (a refusedLiveArchive) State() livetv.ShiftState {
-	return livetv.ShiftState{Reason: a.reason}
-}
-
-func (a refusedLiveArchive) Snapshot(livetv.ShiftTarget) (livetv.ShiftSnapshot, error) {
-	return livetv.ShiftSnapshot{}, api.Fail(409, livetv.ShiftStarting)
-}
-
-func (a refusedLiveArchive) Segment(context.Context, uint64, string, bool, func() error) (io.ReadCloser, error) {
-	return nil, api.Fail(410, livetv.ShiftPruned)
-}
-
 func (l *liveRoutes) checkArchive(ctx context.Context, slot *liveSlot) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -226,12 +218,6 @@ func (l *liveRoutes) startArchive(session *liveSession, profile api.Profile, res
 		return
 	}
 	seconds := minutes * 60
-	storage := l.archiveCache.reserve(slot.id, livetv.ProviderReservation(seconds))
-	if storage == nil {
-		slot.shift = &liveArchive{ShiftArchive: refusedLiveArchive{reason: "capacity"}, seconds: seconds}
-		r.mu.Unlock()
-		return
-	}
 	open := func(ctx context.Context, uri string, kind livetv.ArchiveReadKind) (livetv.Result, error) {
 		read := func(work context.Context) (livetv.Result, error) {
 			return l.provider.Fetch(work, uri, "", func() error { return l.checkArchive(work, slot) })
@@ -241,18 +227,48 @@ func (l *liveRoutes) startArchive(session *liveSession, profile api.Profile, res
 		}
 		return r.pool.Open(ctx, slot.ctx, slot.id, livetv.Resource{Address: uri, Root: kind == livetv.ArchiveRoot}, read)
 	}
-	archive := livetv.NewProviderArchive(livetv.ProviderArchiveOptions{
-		Seconds: seconds, Address: session.source.address, Final: result.Address, Manifest: manifest, Storage: storage,
+	var storages []livetv.ArchiveStorage
+	archive := livetv.NewProviderRetention(livetv.ProviderArchiveOptions{
+		Seconds: seconds, Address: session.source.address, Final: result.Address, Manifest: manifest,
 		Read: open, Check: func(ctx context.Context) error { return l.checkArchive(ctx, slot) }, Probe: l.archiveRunner.ProbeProvider,
+	}, func(count int) []livetv.ArchiveStorage {
+		storages = l.archiveCache.reserve(slot.id, livetv.ProviderReservation(seconds), count)
+		return storages
 	})
 	slot.shift = &liveArchive{ShiftArchive: archive, seconds: seconds}
 	slot.reads++
 	r.mu.Unlock()
 	if !r.kernel.Go(func(context.Context) {
 		defer r.finishSlotRead(slot)
-		archive.Run(slot.ctx)
+		l.runProviderArchive(slot, archive)
 	}) {
-		storage.Release()
+		for _, storage := range storages {
+			storage.Release()
+		}
 		r.finishSlotRead(slot)
 	}
+}
+
+func (l *liveRoutes) runProviderArchive(slot *liveSlot, archive livetv.ProviderRetention) {
+	ctx, cancel := context.WithCancel(slot.ctx)
+	settled := make(chan struct{})
+	go func() {
+		defer close(settled)
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if l.checkArchive(ctx, slot) != nil {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	archive.Run(ctx)
+	cancel()
+	<-settled
 }

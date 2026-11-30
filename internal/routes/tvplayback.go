@@ -30,9 +30,6 @@ const (
 )
 
 func ValidateTVPlayback(env nodeenv.Options) error {
-	if tvTimeshiftMinutes(env.TV.TimeshiftMinutes) > 0 {
-		return errors.New("native live playback requires LANTERN_IPTV_TIMESHIFT_MINUTES=0 until the pause buffer is ported")
-	}
 	if jsstring.Trim(env.TV.Catchup) == "reviewed" {
 		return errors.New("native live playback requires LANTERN_IPTV_CATCHUP=off until catch-up is ported")
 	}
