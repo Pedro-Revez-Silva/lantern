@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { Store } from '../src/server/store.ts'
+import { startBackgroundJobs } from '../src/server/jobs.ts'
 import { checkNodeDVRCaptureRoute, tvOwnership } from '../src/server/tv-tuner-owner.ts'
 
 const entrypoint = fileURLToPath(new URL('../scripts/serve.mjs', import.meta.url))
@@ -157,7 +158,11 @@ test('an HLS capture follower does not accept DVR mutations or compete for captu
     () => tvOwnership({ ...env, LANTERN_RECORDINGS_ROOT: undefined }),
     /configured recordings root/,
   )
-  const store = new Store(':memory:', { nativeDVRCapture: true, tvTunerOwner: 'lanternd' })
+  const store = new Store(':memory:', {
+    nativeTVGuide: true,
+    nativeDVRCapture: true,
+    tvTunerOwner: 'lanternd',
+  })
   try {
     for (const path of [
       'recordings/channel/schedule',
@@ -172,6 +177,11 @@ test('an HLS capture follower does not accept DVR mutations or compete for captu
       assert.throws(() => checkNodeDVRCaptureRoute(store, path, 'POST'), /owned by lanternd/)
     checkNodeDVRCaptureRoute(store, 'recordings/recording/master.m3u8', 'GET')
     checkNodeDVRCaptureRoute(store, 'dvr-rules', 'GET')
+    startBackgroundJobs(store)
+    assert.equal(
+      store.one("SELECT name FROM sqlite_master WHERE type='table' AND name='dvr_edit_jobs'"),
+      undefined,
+    )
   } finally {
     store.close()
   }

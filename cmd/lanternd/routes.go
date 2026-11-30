@@ -188,6 +188,11 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 	if tv.capture {
 		if !slices.Contains(router.Enabled(), routes.DVRCaptureGroup) {
 			closeRoutes()
+			for _, group := range disabled {
+				if group.Group == routes.DVRCaptureGroup {
+					return nil, nil, fmt.Errorf("dvr-hls-capture is unavailable: %s (%s)", group.Reason, strings.Join(group.Missing, ", "))
+				}
+			}
 			return nil, nil, errors.New("dvr-hls-capture schema or configuration is unavailable")
 		}
 		if err := capture.Start(ctx, kernel); err != nil {

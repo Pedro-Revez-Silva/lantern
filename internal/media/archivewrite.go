@@ -29,7 +29,10 @@ var (
 )
 
 type ArchiveWriter struct {
-	mu sync.Mutex
+	mu       sync.Mutex
+	usage    int64
+	revision archiveRevision
+	cached   bool
 }
 
 func ArchiveHash(data []byte) string {
@@ -165,7 +168,7 @@ func (a *ArchiveWriter) Publish(options Options, identity string, maximum float6
 		return err
 	}
 	defer staging.close()
-	used, err := archiveUsage(dir, assets, staging)
+	used, err := a.storageUsage(dir, assets, staging)
 	if err != nil {
 		return err
 	}
@@ -202,6 +205,11 @@ func (a *ArchiveWriter) Publish(options Options, identity string, maximum float6
 	if err := unix.Fsync(staging.fd); err != nil {
 		return err
 	}
+	info, err := assets.entry(name)
+	if err != nil {
+		return err
+	}
+	a.rememberUsage(dir, assets, staging, used+info.Blocks*512)
 	return check()
 }
 
@@ -301,6 +309,45 @@ func archiveUsageEntry(path, name string) (directory, valid bool) {
 		return false, name == "entry"
 	}
 	return false, false
+}
+
+type archiveStamp struct {
+	dev, ino uint64
+	modified unix.Timespec
+	changed  unix.Timespec
+}
+
+type archiveRevision struct {
+	assets  archiveStamp
+	staging archiveStamp
+}
+
+func (d archiveDirectory) stamp() (archiveStamp, error) {
+	var info unix.Stat_t
+	err := unix.Fstat(d.fd, &info)
+	return archiveStamp{info.Dev, info.Ino, info.Mtim, info.Ctim}, err
+}
+
+func archiveUsageRevision(root, assets, staging archiveDirectory) (archiveRevision, bool) {
+	if _, err := root.entry(archiveLifecycle); !missing(err) {
+		return archiveRevision{}, false
+	}
+	first, aErr := assets.stamp()
+	second, sErr := staging.stamp()
+	return archiveRevision{first, second}, aErr == nil && sErr == nil
+}
+
+func (a *ArchiveWriter) storageUsage(root, assets, staging archiveDirectory) (int64, error) {
+	revision, valid := archiveUsageRevision(root, assets, staging)
+	if valid && a.cached && revision == a.revision {
+		return a.usage, nil
+	}
+	return archiveUsage(root, assets, staging)
+}
+
+func (a *ArchiveWriter) rememberUsage(root, assets, staging archiveDirectory, used int64) {
+	a.revision, a.cached = archiveUsageRevision(root, assets, staging)
+	a.usage = used
 }
 
 func archiveUsage(root, assets, staging archiveDirectory) (int64, error) {
