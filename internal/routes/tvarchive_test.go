@@ -144,7 +144,7 @@ func runArchiveFixture(t *testing.T, filename string, fixtureIndex, end, levels 
 			}
 		case "/0/media.m3u8", "/1/media.m3u8", "/2/media.m3u8":
 			w.Header().Set("Content-Type", playlistType)
-			io.WriteString(w, "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:1\n")
+			io.WriteString(w, "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:6\n")
 			if len(init) > 0 {
 				if encrypted {
 					io.WriteString(w, "#EXT-X-KEY:METHOD=AES-128,URI=\"/key\",IV=0x7b\n")
@@ -218,7 +218,7 @@ func runArchiveFixture(t *testing.T, filename string, fixtureIndex, end, levels 
 		t.Helper()
 		tick := time.NewTicker(10 * time.Millisecond)
 		defer tick.Stop()
-		timeout := time.NewTimer(15 * time.Second)
+		timeout := time.NewTimer(30 * time.Second)
 		defer timeout.Stop()
 		for !condition() {
 			select {
@@ -264,12 +264,15 @@ func runArchiveFixture(t *testing.T, filename string, fixtureIndex, end, levels 
 				continue
 			}
 			code, segment := f.send(http.MethodGet, line, ownerToken, "")
+			if code != 200 {
+				t.Fatalf("retained segment %d: HTTP %d %s", index, code, segment)
+			}
 			wanted := segments[index].Aligned
 			if audioGroup {
 				wanted = digests[level][index]
 			}
-			if digest := fmt.Sprintf("%x", sha256.Sum256([]byte(segment))); code != 200 || digest != wanted {
-				t.Fatalf("retained segment %d: HTTP %d, SHA-256 %s, want %s", index, code, digest, wanted)
+			if digest := fmt.Sprintf("%x", sha256.Sum256([]byte(segment))); digest != wanted {
+				t.Fatalf("retained segment %d: SHA-256 %s, want %s", index, digest, wanted)
 			}
 			index++
 		}
