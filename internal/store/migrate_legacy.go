@@ -48,7 +48,7 @@ func upgradeSchema(ctx context.Context, tx *sql.Tx, before, expected []schemaObj
 	return nil
 }
 
-func applyGuardedColumns(ctx context.Context, tx *sql.Tx, script string) error {
+func applyGuardedColumns(ctx context.Context, tx migrationConnection, script string) error {
 	offset := 0
 	for _, match := range columnAddition.FindAllStringSubmatchIndex(script, -1) {
 		if _, err := tx.ExecContext(ctx, script[offset:match[0]]); err != nil {

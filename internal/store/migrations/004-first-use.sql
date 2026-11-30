@@ -520,7 +520,7 @@ CREATE TABLE IF NOT EXISTS jellyfin_migrations (
     phase TEXT NOT NULL, step INTEGER NOT NULL DEFAULT 0, cursor TEXT NOT NULL DEFAULT '{}',
     last_result TEXT, confirmed_digest TEXT, problem TEXT,
     created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, confirmed_at INTEGER, completed_at INTEGER
-  , classification_country TEXT, likes_read INTEGER, policy_read INTEGER);
+  );
 
 CREATE UNIQUE INDEX IF NOT EXISTS jellyfin_migrations_active ON jellyfin_migrations(active) WHERE active=1;
 
@@ -530,7 +530,7 @@ CREATE TABLE IF NOT EXISTS jellyfin_migration_users (
     has_password INTEGER NOT NULL, max_rating INTEGER, all_libraries INTEGER NOT NULL, libraries TEXT NOT NULL,
     audio_language TEXT, subtitle_language TEXT, last_activity_at TEXT,
     decision TEXT NOT NULL DEFAULT '{"kind":"skip"}', outcome TEXT NOT NULL DEFAULT 'pending',
-    outcome_reason TEXT, native_profile_id TEXT, max_sub_rating INTEGER, rating_invalid INTEGER NOT NULL DEFAULT 0, block_unrated TEXT NOT NULL DEFAULT '[]', policy_known INTEGER NOT NULL DEFAULT 0, library_outcome TEXT, unsupported_policy TEXT NOT NULL DEFAULT '[]', policy_flags TEXT, consent TEXT, reviewed_consent TEXT, policy_disposition TEXT,
+    outcome_reason TEXT, native_profile_id TEXT,
     PRIMARY KEY(migration_id,ref), UNIQUE(migration_id,source_user_id)
   );
 
@@ -641,6 +641,32 @@ CREATE TABLE IF NOT EXISTS jellyfin_migration_changes (
     id TEXT PRIMARY KEY, migration_id TEXT NOT NULL, title_id TEXT NOT NULL, item_id TEXT NOT NULL,
     fields TEXT NOT NULL, before TEXT NOT NULL, after TEXT NOT NULL, actor_id TEXT NOT NULL, at INTEGER NOT NULL
   );
+
+ALTER TABLE jellyfin_migration_users ADD COLUMN max_sub_rating INTEGER;
+
+ALTER TABLE jellyfin_migration_users ADD COLUMN rating_invalid INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE jellyfin_migration_users ADD COLUMN block_unrated TEXT NOT NULL DEFAULT '[]';
+
+ALTER TABLE jellyfin_migration_users ADD COLUMN policy_known INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE jellyfin_migration_users ADD COLUMN library_outcome TEXT;
+
+ALTER TABLE jellyfin_migration_users ADD COLUMN unsupported_policy TEXT NOT NULL DEFAULT '[]';
+
+ALTER TABLE jellyfin_migration_users ADD COLUMN policy_flags TEXT;
+
+ALTER TABLE jellyfin_migration_users ADD COLUMN consent TEXT;
+
+ALTER TABLE jellyfin_migration_users ADD COLUMN reviewed_consent TEXT;
+
+ALTER TABLE jellyfin_migration_users ADD COLUMN policy_disposition TEXT;
+
+ALTER TABLE jellyfin_migrations ADD COLUMN classification_country TEXT;
+
+ALTER TABLE jellyfin_migrations ADD COLUMN likes_read INTEGER;
+
+ALTER TABLE jellyfin_migrations ADD COLUMN policy_read INTEGER;
 
 CREATE TABLE IF NOT EXISTS jellyfin_organisation_runs (
     id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, account_id TEXT NOT NULL,
@@ -803,7 +829,7 @@ CREATE TABLE IF NOT EXISTS seerr_migration_requests (
       group_key TEXT,
       reviewed_plan TEXT,
       interest_id TEXT,
-      applied_at INTEGER, route TEXT, route_digest TEXT,
+      applied_at INTEGER,
       PRIMARY KEY(migration_id,source_request_id)
     );
 
@@ -814,7 +840,7 @@ CREATE TABLE IF NOT EXISTS seerr_migration_titles (
       state TEXT NOT NULL CHECK(state IN ('wanted','described','native','unavailable')),
       provider TEXT,
       fingerprint TEXT,
-      title_id TEXT, tvdb_id INTEGER, imdb_id TEXT, tvdb_state TEXT CHECK(tvdb_state IN ('validated','disputed')),
+      title_id TEXT,
       PRIMARY KEY(migration_id,kind,tmdb_id)
     );
 
@@ -856,7 +882,7 @@ CREATE TABLE IF NOT EXISTS seerr_request_imports (
       modified_by TEXT,
       modified_by_profile TEXT REFERENCES profiles(id),
       fingerprint TEXT NOT NULL,
-      imported_at INTEGER NOT NULL, route TEXT, route_state TEXT CHECK(route_state IN ('recorded','malformed','incomplete','no-choice')), route_version INTEGER, route_digest TEXT,
+      imported_at INTEGER NOT NULL,
       PRIMARY KEY(instance_id,source_request_id)
     );
 
@@ -871,6 +897,24 @@ CREATE TABLE IF NOT EXISTS seerr_imported_titles (
       created_at INTEGER NOT NULL,
       PRIMARY KEY(instance_id,kind,tmdb_id)
     );
+
+ALTER TABLE seerr_migration_titles ADD COLUMN tvdb_id INTEGER;
+
+ALTER TABLE seerr_migration_titles ADD COLUMN imdb_id TEXT;
+
+ALTER TABLE seerr_migration_titles ADD COLUMN tvdb_state TEXT CHECK(tvdb_state IN ('validated','disputed'));
+
+ALTER TABLE seerr_migration_requests ADD COLUMN route TEXT;
+
+ALTER TABLE seerr_migration_requests ADD COLUMN route_digest TEXT;
+
+ALTER TABLE seerr_request_imports ADD COLUMN route TEXT;
+
+ALTER TABLE seerr_request_imports ADD COLUMN route_state TEXT CHECK(route_state IN ('recorded','malformed','incomplete','no-choice'));
+
+ALTER TABLE seerr_request_imports ADD COLUMN route_version INTEGER;
+
+ALTER TABLE seerr_request_imports ADD COLUMN route_digest TEXT;
 
 CREATE TABLE IF NOT EXISTS seerr_watch_later_ownership (
       instance_id TEXT NOT NULL,
@@ -906,7 +950,7 @@ CREATE TABLE IF NOT EXISTS seerr_watchlist_moves (
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL,
       completed_at INTEGER
-    , create_titles INTEGER NOT NULL DEFAULT 0, country TEXT);
+    );
 
 CREATE TABLE IF NOT EXISTS seerr_watchlist_steps (
       move_id TEXT NOT NULL REFERENCES seerr_watchlist_moves(id),
@@ -991,6 +1035,10 @@ CREATE TABLE IF NOT EXISTS seerr_watchlist_creation_events (
       UNIQUE(move_id,kind,tmdb_id)
     );
 
+ALTER TABLE seerr_watchlist_moves ADD COLUMN create_titles INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE seerr_watchlist_moves ADD COLUMN country TEXT;
+
 CREATE TABLE IF NOT EXISTS arr_targets (
       id TEXT PRIMARY KEY,
       app TEXT NOT NULL CHECK(app IN ('radarr')),
@@ -1055,7 +1103,7 @@ CREATE TABLE IF NOT EXISTS arr_submissions (
       resolved_at INTEGER,
       resolved_by TEXT REFERENCES profiles(id),
       resolution TEXT
-    , proof_policy TEXT);
+    );
 
 CREATE UNIQUE INDEX IF NOT EXISTS arr_submissions_open ON arr_submissions(title_id,tier) WHERE resolved_at IS NULL;
 
@@ -1071,6 +1119,8 @@ CREATE TABLE IF NOT EXISTS arr_submission_events (
     );
 
 CREATE INDEX IF NOT EXISTS arr_submission_events_submission ON arr_submission_events(submission_id,at);
+
+ALTER TABLE arr_submissions ADD COLUMN proof_policy TEXT;
 
 CREATE TABLE IF NOT EXISTS arr_series_targets (
       id TEXT PRIMARY KEY,

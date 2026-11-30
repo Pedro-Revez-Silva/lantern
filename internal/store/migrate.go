@@ -130,7 +130,7 @@ func migrate(ctx context.Context, path string) (result error) {
 }
 
 func applyFirstUseMigration(ctx context.Context, tx *sql.Tx) error {
-	if _, err := tx.ExecContext(ctx, migration004); err != nil {
+	if err := applyGuardedColumns(ctx, tx, migration004); err != nil {
 		return fmt.Errorf("migration 004: %w", err)
 	}
 	for _, setting := range []struct {
@@ -156,6 +156,11 @@ type migrationExecutor interface {
 
 type migrationQuerier interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+type migrationConnection interface {
+	migrationExecutor
+	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
 var columnAddition = regexp.MustCompile(`(?m)^ALTER TABLE ([a-z_]+) ADD COLUMN ([a-z_]+) [^\n]+;`)
@@ -229,8 +234,8 @@ func completeSchema(ctx context.Context) ([]schemaObject, error) {
 	if err := applyBootMigrations(ctx, conn); err != nil {
 		return nil, err
 	}
-	if err := applyMigrations(ctx, conn, []numberedMigration{{"004", migration004}}); err != nil {
-		return nil, err
+	if err := applyGuardedColumns(ctx, conn, migration004); err != nil {
+		return nil, fmt.Errorf("migration 004: %w", err)
 	}
 	return schemaObjects(ctx, conn)
 }
