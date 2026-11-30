@@ -22,6 +22,7 @@ type captureWorker struct {
 	live    *liveRoutes
 	archive media.ArchiveWriter
 	serial  sync.Mutex
+	tail    <-chan struct{}
 	mu      sync.Mutex
 	running map[string]context.CancelFunc
 	wake    chan struct{}
@@ -145,11 +146,14 @@ func (w *captureWorker) Dispatch(ctx context.Context, recording string) (bool, e
 		claim.Release()
 		return false, err
 	}
+	run.after, run.admitted = w.tail, make(chan struct{})
+	w.tail = run.admitted
 	work, cancel := context.WithCancel(w.kernel.Context())
 	w.mu.Lock()
 	w.running[run.recording] = cancel
 	w.mu.Unlock()
 	if !w.kernel.Go(func(context.Context) { w.capture(work, cancel, &run) }) {
+		close(run.admitted)
 		w.remove(run.recording, cancel)
 		claim.Release()
 		return false, context.Canceled

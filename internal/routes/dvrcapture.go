@@ -37,6 +37,8 @@ type captureRun struct {
 	source    liveSource
 	media     *api.Claim
 	identity  string
+	after     <-chan struct{}
+	admitted  chan struct{}
 }
 
 type captureHolder struct {
@@ -231,27 +233,46 @@ func (r *captureRun) initialiseArchive(ctx context.Context) error {
 	return err
 }
 
-func (r *captureRun) capture(ctx context.Context) error {
+func (r *captureRun) admit(ctx context.Context) (*liveSlot, func(), error) {
+	if r.after != nil {
+		<-r.after
+	}
+	if r.admitted != nil {
+		defer close(r.admitted)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	if err := r.resolveSource(ctx); err != nil {
-		return err
+		return nil, nil, err
 	}
 	if err := r.checkAdmission(ctx); err != nil {
-		return err
+		return nil, nil, err
 	}
 	if err := r.guideAdmission(ctx); err != nil {
-		return err
+		return nil, nil, err
 	}
 	slot, release, err := r.live.viewers.claimCapture(ctx, r.source, r.check)
+	if err != nil {
+		return nil, nil, err
+	}
+	err = r.checkAdmission(ctx)
+	if err == nil {
+		err = r.guideAdmission(ctx)
+	}
+	if err != nil {
+		release()
+		return nil, nil, err
+	}
+	return slot, release, nil
+}
+
+func (r *captureRun) capture(ctx context.Context) error {
+	slot, release, err := r.admit(ctx)
 	if err != nil {
 		return err
 	}
 	defer release()
-	if err := r.checkAdmission(ctx); err != nil {
-		return err
-	}
-	if err := r.guideAdmission(ctx); err != nil {
-		return err
-	}
 	source := captureProvider{run: r, slot: slot}
 	root, text, err := source.read(ctx, r.source.address, nil, true)
 	if err != nil {
