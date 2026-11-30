@@ -191,3 +191,71 @@ func TestJellyfinRetiredCapabilitiesStayWithGoWhenBothGroupsAreOff(t *testing.T)
 		}
 	}
 }
+
+func newJellyfinMovieFixture(t *testing.T) (*compatFixture, *Services, string, string) {
+	t.Helper()
+	root := t.TempDir()
+	films := filepath.Join(root, "movies")
+	options := media.Options{Libraries: fmt.Sprintf(`[{"id":"movies","name":"Movies","kind":"movies","path":%q}]`, films),
+		PlaybackCacheRoot: filepath.Join(root, "node"), NativeCacheRoot: filepath.Join(root, "go"), LiveCacheRoot: filepath.Join(root, "live")}
+	f := newCompatFixtureWithMedia(t, options)
+	env := nodeenv.Options{Compat: nodeenv.Compat{Defined: true, Enabled: "on", ServerID: jellyfinTestServer}, Media: options}
+	services := NewServices(env)
+	router, disabled, err := api.NewRouter(t.Context(), f.kernel, services.Routes(env), api.Selection{Groups: []string{"vod", "jellyfin"}})
+	if err != nil || len(disabled) != 0 {
+		t.Fatalf("routes: %v %v", disabled, err)
+	}
+	f.router = router
+	storetest.Exec(t, f.db, "INSERT INTO titles (id,name,kind,age_rating) VALUES ('film','Film','movie',7)")
+	if err := os.MkdirAll(films, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(films, "file.mp4")
+	realMovie(t, path)
+	storetest.Exec(t, f.db, "INSERT INTO files (id,title_id,path,mime,library_id,duration) VALUES ('file','film',?,'video/mp4','movies',6)", path)
+	storetest.Exec(t, f.db, "INSERT INTO library_sources (id,name,kind,state) VALUES ('movies','Movies','movies','ready')")
+	return f, services, jellyfinTestAlias(t, f, "movie", "film"), path
+}
+
+type jellyfinTestPlay struct {
+	PlaySessionId string
+	MediaSources  []struct{ DirectStreamUrl, TranscodingUrl string }
+}
+
+func startJellyfinMovie(t *testing.T, f *compatFixture, item, body string) jellyfinTestPlay {
+	t.Helper()
+	got := f.send("POST", "/Items/"+item+"/PlaybackInfo", jellyfinTestToken, body)
+	var play jellyfinTestPlay
+	if err := json.Unmarshal(got.Body.Bytes(), &play); got.Code != 200 || err != nil || len(play.MediaSources) != 1 || !nativeVODSessionID(play.PlaySessionId) {
+		t.Fatalf("playback info: %d %s (%v)", got.Code, got.Body.String(), err)
+	}
+	return play
+}
+
+func TestJellyfinActiveEncodingsRetiresAnOfflineSource(t *testing.T) {
+	f, services, item, _ := newJellyfinMovieFixture(t)
+	play := startJellyfinMovie(t, f, item, `{"EnableDirectPlay":false}`)
+	master := play.MediaSources[0].TranscodingUrl
+	if master == "" {
+		t.Fatal("playback did not advertise a transcode")
+	}
+	session := services.vod.jellyfinSession(play.PlaySessionId)
+	if session == nil {
+		t.Fatal("playback session missing")
+	}
+	storetest.Exec(t, f.db, "UPDATE files SET present=0 WHERE id='file'")
+	stop := "/Videos/ActiveEncodings?PlaySessionId=" + play.PlaySessionId
+	if got := f.send("DELETE", stop, "", ""); got.Code != 401 || session.owner.ctx.Err() != nil {
+		t.Fatalf("unauthenticated stop: %d %s", got.Code, got.Body.String())
+	}
+	if got := f.send("DELETE", stop, jellyfinTestToken, ""); got.Code != 204 {
+		t.Errorf("stop after file goes offline: %d %s", got.Code, got.Body.String())
+	}
+	if session.owner.ctx.Err() == nil {
+		t.Error("stop left the VOD owner running")
+	}
+	storetest.Exec(t, f.db, "UPDATE files SET present=1 WHERE id='file'")
+	if got := f.send("GET", master, jellyfinTestToken, ""); got.Code != 404 {
+		t.Errorf("master after file comes back: %d, want 404", got.Code)
+	}
+}

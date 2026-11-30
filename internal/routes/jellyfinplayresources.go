@@ -158,6 +158,36 @@ func (v *vodRoutes) stopJellyfinDevice(device string) {
 	}
 }
 
+func (v vodRoutes) stopJellyfinEncoding(r *api.Request) error {
+	v.manager.mu.Lock()
+	s, err := v.sessionLocked(r)
+	v.manager.mu.Unlock()
+	if err != nil {
+		return api.Fail(404, jellyfinPlayGone)
+	}
+	s.mu.Lock()
+	var release func()
+	defer func() {
+		s.mu.Unlock()
+		run([]func(){release})
+	}()
+	if s.compat == nil {
+		return api.Fail(404, jellyfinPlayGone)
+	}
+	if s.owner.ctx.Err() != nil || s.dto.expiresAt < float64(r.Now()) {
+		release = v.retire(s, false)
+		return api.Fail(404, jellyfinPlayGone)
+	}
+	if err := v.live(r, func(*api.Scope) error { return nil }); err != nil {
+		return err
+	}
+	release = v.retire(s, true)
+	if release == nil {
+		return api.Fail(404, jellyfinPlayGone)
+	}
+	return nil
+}
+
 func (h jellyfinRoutes) jellyfinPlayAuth(c *jellyfinCall, id string, requireUser bool) (jellyfinIdentity, error) {
 	var identity jellyfinIdentity
 	c.aliases = newJellyfinAliases(c.config)
@@ -380,18 +410,11 @@ func (h jellyfinRoutes) jellyfinPlaybackReport(c *jellyfinCall) (jellyfinRespons
 	}
 	r := c.vodRequest(identity, c.request.HTTP.Method, map[string]string{"session": id})
 	if c.method == http.MethodDelete {
-		err = v.withSession(r, func(s *vodSession, releases *[]func()) error {
-			if s.compat == nil {
-				return api.Fail(404, jellyfinPlayGone)
-			}
-			*releases = append(*releases, v.retire(s, true))
-			return nil
-		})
-	} else {
-		err = v.withSession(r, func(s *vodSession, releases *[]func()) error {
-			return v.writeJellyfinPosition(r, s, releases, phase, item, source, jellyfinField(body, "positionticks"))
-		})
+		return jellyfinEmpty(), jellyfinAfterAdmission(v.stopJellyfinEncoding(r))
 	}
+	err = v.withSession(r, func(s *vodSession, releases *[]func()) error {
+		return v.writeJellyfinPosition(r, s, releases, phase, item, source, jellyfinField(body, "positionticks"))
+	})
 	var problem *api.Error
 	if errors.As(err, &problem) && problem.Message == messageVodGone && v.jellyfinSession(id) == nil {
 		return jellyfinResponse{}, api.Fail(404, jellyfinPlayGone)
