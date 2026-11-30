@@ -313,6 +313,17 @@ func (r *captureRun) admit(ctx context.Context) (*liveSlot, func(), error) {
 }
 
 func (r *captureRun) capture(ctx context.Context) error {
+	window := time.Duration(max(0, r.ends+8000-r.kernel.Now())) * time.Millisecond
+	work, stop := context.WithTimeout(ctx, window)
+	defer stop()
+	err := r.captureWithinWindow(work, ctx)
+	if work.Err() == context.DeadlineExceeded && ctx.Err() == nil && captureCancelled(err) {
+		return errCaptureWindowElapsed
+	}
+	return err
+}
+
+func (r *captureRun) captureWithinWindow(ctx, parent context.Context) error {
 	slot, release, err := r.admit(ctx)
 	if err != nil {
 		return err
@@ -351,10 +362,13 @@ func (r *captureRun) capture(ctx context.Context) error {
 			return api.Fail(502, "The source stopped providing new recording fragments.")
 		}
 		if err := captureDelay(ctx, 500*time.Millisecond); err != nil {
-			return err
+			if ctx.Err() != context.DeadlineExceeded || parent.Err() != nil {
+				return err
+			}
+			break
 		}
 	}
-	return r.check(ctx)
+	return r.check(parent)
 }
 
 func captureDelay(ctx context.Context, delay time.Duration) error {

@@ -298,13 +298,7 @@ func (w *captureWorker) capture(ctx context.Context, cancel context.CancelFunc, 
 	}) {
 		close(done)
 	}
-	window := time.Duration(max(0, run.ends+8000-w.kernel.Now())) * time.Millisecond
-	capture, stopCapture := context.WithTimeout(ctx, window)
-	err := run.capture(capture)
-	if capture.Err() == context.DeadlineExceeded && ctx.Err() == nil && captureCancelled(err) {
-		err = nil
-	}
-	stopCapture()
+	err := run.capture(ctx)
 	stopHeartbeat()
 	<-done
 	if heartbeatErr != nil {
@@ -324,6 +318,8 @@ func captureCancelled(err error) bool {
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
 		errors.As(err, &refusal) && refusal.Status == 499
 }
+
+var errCaptureWindowElapsed = errors.New("recording window elapsed during capture")
 
 func (r *captureRun) renew(ctx context.Context) error {
 	return r.kernel.BackgroundWrite(ctx, func(b *api.Background) error {
@@ -357,7 +353,7 @@ type captureOutcome struct {
 }
 
 func captureResult(err error, interrupted, mediaExists bool, now, ends int64) captureOutcome {
-	if err == nil {
+	if err == nil || !mediaExists && errors.Is(err, errCaptureWindowElapsed) {
 		switch {
 		case !mediaExists:
 			return captureOutcome{state: "failed", message: "No usable media was captured."}
