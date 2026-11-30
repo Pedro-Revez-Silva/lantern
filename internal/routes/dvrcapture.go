@@ -55,9 +55,6 @@ func (r *captureRun) claimCaptureLocked(ctx context.Context) (*liveSlot, func(),
 	if err := r.checkAdmission(ctx); err != nil {
 		return nil, nil, err
 	}
-	if len(m.sessions) >= 256 {
-		return nil, nil, api.Fail(503, "Too many live viewers are connected.")
-	}
 	slot, err := m.acquireSlotLocked(r.source)
 	if err != nil {
 		return nil, nil, err

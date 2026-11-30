@@ -124,9 +124,6 @@ func (l *liveRoutes) claimViewer(r *api.Request, source liveSource, implicit boo
 			return session, nil
 		}
 	}
-	if len(m.sessions) >= 256 {
-		return nil, api.Fail(503, "Too many live viewers are connected.")
-	}
 	slot, err := m.admitSlotLocked(source, func() error {
 		if !l.env.recordsConfig {
 			return nil
@@ -152,6 +149,13 @@ func (m *liveRegistry) acquireSlotLocked(source liveSource) (*liveSlot, error) {
 }
 
 func (m *liveRegistry) admitSlotLocked(source liveSource, admit func() error) (*liveSlot, error) {
+	subscribers := len(m.sessions)
+	for _, slot := range m.slots {
+		subscribers += len(slot.captures)
+	}
+	if subscribers >= 256 {
+		return nil, api.Fail(503, "Too many live viewers are connected.")
+	}
 	slot := m.slots[source]
 	if slot != nil && slot.ctx.Err() != nil {
 		return nil, api.Fail(503, "This channel is stopping. Retry shortly.")
