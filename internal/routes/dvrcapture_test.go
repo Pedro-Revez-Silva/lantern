@@ -83,7 +83,7 @@ func newCaptureFixtureWithSource(t *testing.T, source, mode string, streams http
 	if item.URL == nil {
 		t.Fatal("playlist did not match revision")
 	}
-	f.binding = f.live.recordingBinding(item, f.live.providerSource(item, revision))
+	f.binding = f.live.recordingBinding(item, f.live.providerSource(item))
 	return f
 }
 

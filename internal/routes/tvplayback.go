@@ -170,13 +170,13 @@ func (l *liveRoutes) inspectStream(r *api.Request) (bool, error) {
 }
 
 type liveSource struct {
-	channel   string
-	address   string
-	key       string
-	policyKey string
-	group     tvsource.TunerGroup
-	revision  string
-	programme int
+	channel         string
+	address         string
+	key             string
+	policyKey       string
+	group           tvsource.TunerGroup
+	catchupRevision string
+	programme       int
 }
 
 func (l *liveRoutes) checkScope(s *api.Scope, channel string) (bool, error) {
@@ -255,7 +255,7 @@ func (l *liveRoutes) source(r *api.Request, channel string) (liveSource, error) 
 	if item.URL == nil {
 		return liveSource{}, api.Fail(503, "Refresh the IPTV source before playing this channel.")
 	}
-	source := l.providerSource(item, revision)
+	source := l.providerSource(item)
 	if entry, selected := l.catalog.selection.entries[channel]; selected {
 		if err := r.Read(func(s *api.Scope) error { return verifyTVProgramme(s, channel, source.address, entry) }); err != nil {
 			return liveSource{}, liveReadError(err)
@@ -269,14 +269,19 @@ func (l *liveRoutes) source(r *api.Request, channel string) (liveSource, error) 
 	return source, nil
 }
 
-func (l *liveRoutes) providerSource(item tvLoadedChannel, revision string) liveSource {
+func (l *liveRoutes) providerSource(item tvLoadedChannel) liveSource {
 	address := item.URL.String()
 	group := l.viewers.policy.Group(item.URL)
 	return liveSource{
 		channel: item.id, address: address, key: digestText(address + l.catalog.selection.binding(item.id)),
 		policyKey: digestText(l.catalog.signature + ":" + address + l.providerBinding(item.id, group.ID)),
-		group:     group, revision: revision, programme: l.catalog.selection.entries[item.id].programme,
+		group:     group, programme: l.catalog.selection.entries[item.id].programme,
 	}
+}
+
+func (l *liveRoutes) matchesPlaybackSource(catalog tvCatalog, source liveSource) bool {
+	item := catalog.channels[source.channel]
+	return item.URL != nil && l.providerSource(item).policyKey == source.policyKey
 }
 
 func liveReadError(err error) error {
@@ -305,24 +310,36 @@ func (l *liveRoutes) checkViewer(ctx context.Context, session *liveSession) (api
 	request := session.request
 	request.HTTP = (&http.Request{}).WithContext(ctx)
 	var profile api.Profile
-	err := request.ReadLive(func(s *api.Scope) error {
+	var missingRevision string
+	check := func(s *api.Scope) error {
 		if s.Profile.ID != session.profile {
 			return api.Fail(409, liveProfileChange)
 		}
 		profile = s.Profile
-		_, err := l.checkScope(s, session.source.channel)
+		sample, err := l.checkScope(s, session.source.channel)
 		if err != nil {
 			return err
 		}
 		revision, err := liveCatalogRevision(s)
-		if err == nil && revision != session.source.revision {
+		if err != nil {
+			return err
+		}
+		catalog := l.catalog.knownPlaybackCatalog(revision)
+		if !sample && catalog.channels == nil {
+			missingRevision = revision
+		}
+		if sample || !l.matchesPlaybackSource(catalog, session.source) {
 			return api.Fail(409, liveSourceChange)
 		}
-		if err == nil && session.source.programme != 0 {
+		if session.source.programme != 0 {
 			return verifyTVProgramme(s, session.source.channel, session.source.address, l.catalog.selection.entries[session.source.channel])
 		}
-		return err
-	})
+		return nil
+	}
+	err := request.ReadLive(check)
+	if missingRevision != "" && l.catalog.playbackChannel(ctx, session.source.channel, missingRevision).URL != nil {
+		err = request.ReadLive(check)
+	}
 	return profile, liveReadError(err)
 }
 

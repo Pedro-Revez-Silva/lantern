@@ -118,7 +118,7 @@ func (r *captureRun) authority(b *api.Background) (api.Profile, error) {
 		return actor, err
 	}
 	revision, err := liveCatalogRevision(b)
-	if err == nil && (sample || revision != r.source.revision) {
+	if err == nil && (sample || !r.live.matchesPlaybackSource(r.live.catalog.knownPlaybackCatalog(revision), r.source)) {
 		err = api.Fail(409, captureSourceChanged)
 	}
 	if err == nil && r.source.programme != 0 {
@@ -217,7 +217,7 @@ func (r *captureRun) resolveSource(ctx context.Context) error {
 	if item.URL == nil {
 		return api.Fail(409, captureSourceChanged)
 	}
-	r.source = l.providerSource(item, revision)
+	r.source = l.providerSource(item)
 	if l.recordingBinding(item, r.source) != r.binding {
 		return api.Fail(409, captureSourceChanged)
 	}

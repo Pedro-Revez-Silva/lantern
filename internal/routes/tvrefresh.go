@@ -62,6 +62,8 @@ type tvRefresh struct {
 	loading               *tvRefreshAttempt
 	recoveryRevision      string
 	catalog               tvCatalog
+	previousPlayback      tvCatalog
+	pendingPlayback       tvCatalog
 	rulesWake             func()
 }
 
@@ -155,10 +157,14 @@ func (g *tvRefresh) refresh(ctx context.Context, force bool, write tvRefreshWrit
 	defer g.mu.Unlock()
 	defer close(attempt.done)
 	g.loading = nil
+	g.pendingPlayback = tvCatalog{}
 	var refusal *api.Error
 	switch {
 	case err == nil:
 		g.loadedAt = time.Now()
+		if g.catalog.revision != catalog.revision {
+			g.previousPlayback = g.catalog
+		}
 		g.catalog = catalog
 	case errors.As(err, &refusal) || errors.Is(err, context.Canceled) || ctx.Err() != nil:
 		g.attemptedAt = time.Time{}
@@ -192,6 +198,9 @@ func (g *tvRefresh) fetchAndPublish(ctx context.Context, write tvRefreshWrite) (
 	}
 	generation := newID()
 	catalog.generation = &generation
+	g.mu.Lock()
+	g.pendingPlayback = catalog
+	g.mu.Unlock()
 	err = write(func(w *api.Writing) error {
 		if err := g.publish(w, channels, guide, generation); err != nil {
 			return err
@@ -252,7 +261,21 @@ func (g *tvRefresh) loadPlaylist(ctx context.Context) ([]tvLoadedChannel, tvCata
 }
 
 func (g *tvRefresh) playbackChannel(ctx context.Context, channel, revision string) tvLoadedChannel {
+	if catalog := g.knownPlaybackCatalog(revision); catalog.channels != nil {
+		return catalog.channels[channel]
+	}
 	return g.recoverCatalog(ctx, revision, "").channels[channel]
+}
+
+func (g *tvRefresh) knownPlaybackCatalog(revision string) tvCatalog {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, catalog := range [...]tvCatalog{g.catalog, g.pendingPlayback, g.previousPlayback} {
+		if catalog.revision == revision && revision != "" {
+			return catalog
+		}
+	}
+	return tvCatalog{}
 }
 
 func (g *tvRefresh) recoverCatalog(ctx context.Context, revision, catchup string) tvCatalog {
@@ -290,6 +313,9 @@ func (g *tvRefresh) recoverCatalog(ctx context.Context, revision, catchup string
 		g.mu.Lock()
 		valid := err == nil && matches(catalog)
 		if valid {
+			if g.catalog.revision != catalog.revision {
+				g.previousPlayback = g.catalog
+			}
 			g.catalog = catalog
 		} else if ctx.Err() != nil {
 			g.recoveryRevision = ""

@@ -65,7 +65,7 @@ func (d *DVRCapture) schedule(r *api.Request) (api.Response, error) {
 	if item.URL == nil {
 		return api.Response{}, api.Fail(409, "Refresh the IPTV source before scheduling this channel.")
 	}
-	source := d.live.providerSource(item, revision)
+	source := d.live.providerSource(item)
 	binding := d.live.recordingBinding(item, source)
 	d.worker.serial.Lock()
 	defer d.worker.serial.Unlock()

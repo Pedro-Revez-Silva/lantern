@@ -627,7 +627,7 @@ func (l *liveRoutes) prepareCatchup(r *api.Request, channel, programme string, c
 	}
 	key := hashCatchup([]any{attempt.binding, programme, attempt.interval.start, attempt.interval.end, address, attempt.limited, cap})
 	return attempt, liveSource{channel: channel, address: address, key: "catchup:" + key,
-		group: l.viewers.policy.Group(catalog.item.URL), revision: catalog.live}, nil
+		group: l.viewers.policy.Group(catalog.item.URL), catchupRevision: catalog.live}, nil
 }
 
 func (l *liveRoutes) checkCatchup(ctx context.Context, session *liveSession) (api.Profile, error) {

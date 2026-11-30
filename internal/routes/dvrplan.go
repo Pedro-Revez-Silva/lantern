@@ -151,7 +151,7 @@ func (d *DVRCapture) forecast(s *api.Scope) (dvrPlanResult, error) {
 			priority: int64(api.Number(row["priority"].JS())), active: jsEqual(row["state"], "recording") && api.Number(row["lease_until"].JS()) > float64(now)}
 		if hasGroups {
 			item := catalogue.channels[c.channel]
-			if item.URL == nil || l.recordingBinding(item, l.providerSource(item, catalogue.revision)) != c.source {
+			if item.URL == nil || l.recordingBinding(item, l.providerSource(item)) != c.source {
 				out.Complete, out.Reason = false, jsjson.Some("source-unresolved")
 				return out, nil
 			}

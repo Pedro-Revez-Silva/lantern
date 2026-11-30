@@ -75,7 +75,7 @@ func TestCaptureSharesNativeTransportWithLivePlayback(t *testing.T) {
 				revision := *tvProgrammeSourceRevision(f.channel, item.URL.String(), salt)
 				storetest.Exec(t, f.raw, "INSERT INTO settings VALUES ('tv_programme_source_salt',?)", fmt.Sprintf("%x", salt))
 				f.live.catalog.selection = tvSelection{entries: map[string]tvSelectionEntry{f.channel: {programme: 7, revision: revision}}}
-				f.binding = f.live.recordingBinding(item, f.live.providerSource(item, catalogue.revision))
+				f.binding = f.live.recordingBinding(item, f.live.providerSource(item))
 				nodeBinding := digestText(f.live.catalog.signature + ":" + f.channel + ":" + item.URL.Scheme + "://" + item.URL.Host + ":video-mode=copy:programme=7:" + revision)
 				if f.binding != nodeBinding {
 					t.Fatal(f.binding, nodeBinding)

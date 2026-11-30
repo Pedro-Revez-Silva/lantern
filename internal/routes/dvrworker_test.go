@@ -260,7 +260,7 @@ func TestCapturePriorityDecidesWhichDueChannelAdmitsFirst(t *testing.T) {
 	current := f.live.catalog.currentCatalog()
 	item := current.channels[f.other]
 	storetest.Exec(t, f.raw, "UPDATE dvr_recordings SET channel_id=?,source_key=?,priority=10 WHERE id=?",
-		f.other, f.live.recordingBinding(item, f.live.providerSource(item, current.revision)), low)
+		f.other, f.live.recordingBinding(item, f.live.providerSource(item)), low)
 	worker := newCaptureWorker(f.kernel, f.live)
 	for range 2 {
 		if ok, err := worker.Dispatch(t.Context(), ""); !ok || err != nil {

@@ -56,7 +56,7 @@ func (d *DVRCapture) nativeProgrammeSearchModel(s *api.Scope) (tvGuideModel, err
 			if item.URL == nil {
 				return tvGuideModel{}, errTVCatalogChanged
 			}
-			binding := l.providerSource(item, revision)
+			binding := l.providerSource(item)
 			if entry, selected := g.selection.entries[channel]; selected {
 				if err := verifyTVProgramme(s, channel, binding.address, entry); err != nil {
 					var refusal *api.Error

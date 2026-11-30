@@ -158,7 +158,7 @@ func (l *liveRoutes) eligibleTunerCapture(s *api.Scope, catalog tvCatalog, now i
 	if item.URL == nil {
 		return dvrForecast{}, false
 	}
-	source := l.providerSource(item, catalog.revision)
+	source := l.providerSource(item)
 	if l.recordingBinding(item, source) != tunerRowText(row, "source_key") {
 		return dvrForecast{}, false
 	}
