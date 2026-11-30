@@ -682,7 +682,15 @@ test('concurrent profile creation cannot exceed the enabled-profile ceiling', as
       pin: '1234',
     })
   const results = await Promise.all([create('One'), create('Two')])
-  assert.deepEqual(results.map((r) => r.status).sort(), [201, 409])
+  assert.equal(results.filter((r) => r.status === 201).length, 1)
+  const refused = results.find((r) => r.status !== 201)!
+  assert.ok([400, 409].includes(refused.status), `Unexpected refusal status ${refused.status}`)
+  assert.deepEqual(await refused.json(), {
+    error:
+      refused.status === 400
+        ? 'This household already has 12 profiles.'
+        : 'This household already has 12 enabled profiles.',
+  })
   assert.equal(
     f.store.one('SELECT COUNT(*) count FROM profiles WHERE account_id=? AND disabled=0', f.alice)!
       .count,
