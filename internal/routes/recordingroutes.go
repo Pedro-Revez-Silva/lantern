@@ -490,7 +490,8 @@ func (c recordingRoutes) routes(env recordingEnv) []api.Route {
 	routes := []api.Route{
 		{Group: "recordings", Method: http.MethodGet, Path: "recordings", Tables: recordingTables, Withheld: withheld, Inspect: c.inspectList, Handle: c.list},
 		{Group: "recordings", Method: http.MethodGet, Path: "recordings/:recording", Except: []string{"recordings/plan"}, Tables: recordingTables, Withheld: withheld, Inspect: c.inspectOne, Handle: c.details},
-		{Group: "recordings", Method: http.MethodPost, Path: "recordings/:recording/progress", Tables: recordingTables, Withheld: withheld, Inspect: c.inspectProgress, Handle: c.progress},
+		{Group: "recordings", Method: http.MethodPost, Path: "recordings/:recording/progress/*", Tables: recordingTables, Withheld: withheld, Inspect: c.inspectProgress, Handle: c.progress},
+		{Group: "recordings", Method: http.MethodPost, Path: "recordings//progress/*", Tables: recordingTables, Withheld: withheld, Inspect: c.inspectProgress, Handle: c.progress},
 	}
 	for _, path := range []string{"recordings/:recording//*", "recordings/", "recordings///*"} {
 		routes = append(routes, api.Route{Group: "recordings", Method: http.MethodGet, Path: path, Tables: recordingTables, Withheld: withheld, Inspect: c.inspectOne, Handle: c.details})
