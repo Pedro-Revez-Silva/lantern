@@ -33,8 +33,10 @@ func TestStandaloneAPIFallbackAnswersWithoutACompleteSelection(t *testing.T) {
 		{"GET", "overlap", ownerToken, `"native"`, 200},
 		{"GET", "other", ownerToken, `{"error":"Unknown endpoint."}`, 404},
 		{"PUT", "overlap", ownerToken, `{"error":"Only HTML requests are supported here"}`, 406},
-		{"GET", "manage/arr/setup", ownerToken, `{"error":"Radarr and Sonarr setup requires Lantern with Node.","code":"standalone-feature-unavailable"}`, 501},
+		{"GET", "manage/arr/setup", ownerToken, `{"error":"Lantern with Node is required for Radarr and Sonarr setup.","code":"standalone-feature-unavailable"}`, 501},
 		{"GET", "manage/arr/typo", ownerToken, `{"error":"Unknown endpoint."}`, 404},
+		{"GET", "manage/acquisition-upgrades/%74itles/film", ownerToken, `{"error":"Lantern with Node is required for automatic upgrades.","code":"standalone-feature-unavailable"}`, 501},
+		{"GET", "manage/acquisition-upgrades/titles%2Ffilm", ownerToken, `{"error":"Unknown upgrade endpoint."}`, 404},
 		{"HEAD", "manage/jellyfin-migration", ownerToken, "", 405},
 	} {
 		request := httptest.NewRequest(tc.method, "/api/"+tc.path, nil)
