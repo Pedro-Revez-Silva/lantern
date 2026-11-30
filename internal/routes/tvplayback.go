@@ -2,6 +2,10 @@ package routes
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"net/http"
 	"net/url"
@@ -30,9 +34,6 @@ const (
 )
 
 func ValidateTVPlayback(env nodeenv.Options) error {
-	if jsstring.Trim(env.TV.Catchup) == "reviewed" {
-		return errors.New("native live playback requires LANTERN_IPTV_CATCHUP=off until catch-up is ported")
-	}
 	if jsstring.Trim(env.TV.ProgramSelections) != "" {
 		return errors.New("native live playback requires an empty LANTERN_IPTV_PROGRAM_SELECTIONS until the selected-programme transport is ported")
 	}
@@ -48,6 +49,8 @@ type liveRoutes struct {
 	viewers       *liveRegistry
 	archiveCache  *liveArchiveCache
 	archiveRunner *mediaproc.Runner
+	catchupKey    [32]byte
+	catchupCipher cipher.AEAD
 }
 
 func (g *tvRefresh) playbackRoutes(owner *livetv.OwnerLock) []api.Route {
@@ -55,6 +58,10 @@ func (g *tvRefresh) playbackRoutes(owner *livetv.OwnerLock) []api.Route {
 		env: g.keys, owner: owner, catalog: g, provider: livetv.NewProvider(g.source),
 		tokens: livetv.NewTokens(), viewers: g.tuners,
 	}
+	_, _ = rand.Read(live.catchupKey[:])
+	resourceKey := sha256.Sum256(append([]byte("lanternd catch-up resources"), live.catchupKey[:]...))
+	block, _ := aes.NewCipher(resourceKey[:])
+	live.catchupCipher, _ = cipher.NewGCMWithRandomNonce(block)
 	withheld := ""
 	if g.keys.tv.TunerOwner != "lanternd" {
 		withheld = "LANTERN_TV_TUNER_OWNER must be lanternd"
@@ -65,20 +72,28 @@ func (g *tvRefresh) playbackRoutes(owner *livetv.OwnerLock) []api.Route {
 		live.setupArchive(kernel)
 		return ""
 	}
+	catchupSchema := tvGuideTables
+	if jsstring.Trim(g.keys.tv.Catchup) == "reviewed" {
+		catchupSchema = catchupTables
+	}
 	routes := []api.Route{
-		{Method: http.MethodPost, Path: "tv/playback/:channel/*", Handle: live.open},
+		{Method: http.MethodPost, Path: "tv/playback/:channel/*", Handle: live.open, Tables: tvGuideTables},
+		{Method: http.MethodPost, Path: "tv/catchup/playback", Handle: live.openCatchup, Tables: catchupSchema},
+		{Method: http.MethodGet, Path: "tv/catchup/:channel", Handle: live.listCatchup, Tables: catchupSchema},
 		{Method: http.MethodGet, Path: "tv/stream/:channel/*", MatchPath: implicitLiveStream, Inspect: live.inspectStream, Handle: live.stream},
 		{Method: http.MethodHead, Path: "tv/stream/:channel/*", MatchPath: implicitLiveStream, Inspect: live.inspectStream, Handle: live.stream},
 	}
 	for i := range routes {
 		routes[i].Group, routes[i].NotReady, routes[i].Withheld, routes[i].Start = TVPlaybackGroup, tvPlaybackReview, withheld, start
-		routes[i].Tables = tvGuideTables
+		if routes[i].Tables == nil {
+			routes[i].Tables = tvGuideTables
+		}
 	}
 	return append(routes,
 		api.Route{Group: TVPlaybackGroup, Method: "*", Path: "tv/session/:session/*", Where: nativeLiveLeasePath, Always: true, Handle: live.touch},
 		api.Route{Group: TVPlaybackGroup, Method: "*", Path: "tv/timeshift/:session/*", Where: nativeLiveLeasePath, Always: true, Handle: live.timeshift},
 		api.Route{Group: TVPlaybackGroup, Method: "*", Path: "tv/stream/:channel/*", MatchPath: nativeLiveStream, Always: true, Handle: live.stream},
-		api.Route{Group: TVPlaybackGroup, Method: "*", Path: "tv/catchup/:kind/:session/*", Where: nativeLiveLeasePath, Always: true, Handle: expiredNativeCatchup},
+		api.Route{Group: TVPlaybackGroup, Method: "*", Path: "tv/catchup/:kind/:session/*", Where: nativeLiveLeasePath, Always: true, Handle: live.catchupLeaseRoute},
 		api.Route{Group: TVPlaybackGroup, Method: "*", Path: "tv/stream/*", MatchPath: nativeLiveStream, Always: true, Handle: unknownLiveEndpoint},
 	)
 }
@@ -124,13 +139,6 @@ var liveOK = struct {
 
 func unknownLiveEndpoint(_ *api.Request) (api.Response, error) {
 	return api.Response{}, api.Fail(404, "Unknown endpoint.")
-}
-
-func expiredNativeCatchup(r *api.Request) (api.Response, error) {
-	if r.Param("kind") == "session" && r.HTTP.Method == http.MethodDelete {
-		return api.JSON(liveOK), nil
-	}
-	return api.Response{}, api.Fail(410, "This catch-up session has expired. Reopen the programme.")
 }
 
 func (l *liveRoutes) inspectStream(r *api.Request) (bool, error) {
@@ -242,6 +250,9 @@ func (l *liveRoutes) checkViewer(ctx context.Context, session *liveSession) (api
 	if err := l.checkOwner(); err != nil {
 		return api.Profile{}, err
 	}
+	if session.catchup != nil {
+		return l.checkCatchup(ctx, session)
+	}
 	request := session.request
 	request.HTTP = (&http.Request{}).WithContext(ctx)
 	var profile api.Profile
@@ -342,7 +353,7 @@ func (l *liveRoutes) remove(r *api.Request, stop bool) (api.Response, error) {
 	if err != nil && session != nil {
 		return api.Response{}, err
 	}
-	if session != nil {
+	if session != nil && session.catchup == nil {
 		if stop {
 			l.viewers.release(session)
 		} else {
@@ -358,6 +369,9 @@ func (l *liveRoutes) own(r *api.Request, id string, explicit bool) (*liveSession
 	session, err := l.viewers.find(r, id, "")
 	if err != nil {
 		return nil, api.Profile{}, err
+	}
+	if session.catchup != nil {
+		return nil, api.Profile{}, api.Fail(410, liveExpired)
 	}
 	if explicit && session.implicit {
 		return nil, api.Profile{}, api.Fail(409, "Pause and rewind need a current Lantern app. Reload the channel.")

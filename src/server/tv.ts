@@ -90,6 +90,8 @@ type Runtime = {
   streams: Map<string, string>
   /** Catch-up candidates of the loaded playlist, by channel. Never returned. */
   catchup?: Map<string, CatchupHint>
+  catchupRevision?: string
+  catchupLiveRevision?: string
   key: Buffer
   loadedAt: number
   loadedKey: string
@@ -138,6 +140,65 @@ function sourceSignature(store: Store) {
       store.options.iptvAllowedOrigins,
     ]),
   )
+}
+function catchupCatalogDigest(hints: Map<string, CatchupHint>) {
+  return digest(
+    JSON.stringify([...hints].sort().map(([id, hint]) => [id, hint.mode, hint.source, hint.days])),
+  )
+}
+
+function catchupCatalogRevision(store: Store) {
+  return store.one("SELECT value FROM settings WHERE key='tv_catchup_catalog_revision'")?.value
+}
+
+function liveCatalogRevision(store: Store) {
+  return store.one("SELECT value FROM settings WHERE key='tv_playback_catalog_revision'")?.value
+}
+
+export async function prepareCatchupRuntime(store: Store) {
+  if (!store.options.nativeTVGuide) return refreshTv(store)
+  const source = store.options.iptvPlaylist
+  const revision = catchupCatalogRevision(store)
+  const live = liveCatalogRevision(store)
+  const state = runtime(store)
+  const signature = sourceSignature(store)
+  if (!source || !revision || !live) return
+  if (
+    state.catchupRevision === revision &&
+    state.catchupLiveRevision === live &&
+    state.loadedKey === signature
+  )
+    return
+  if (state.loading) return state.loading
+  state.loading = (async () => {
+    try {
+      const listing = await readSource(store, source, 8_000_000)
+      const streams = new Map<string, string>()
+      const hints = new Map<string, CatchupHint>()
+      for (const item of parseM3u(listing.text, listing.base)) {
+        const channel = `tv-${digest(`${item.guideId}:${item.name}`).slice(0, 24)}`
+        streams.set(channel, item.url)
+        if (item.catchup) hints.set(channel, item.catchup)
+      }
+      if (
+        sourceSignature(store) !== signature ||
+        catchupCatalogDigest(hints) !== revision ||
+        catchupCatalogRevision(store) !== revision ||
+        liveCatalogRevision(store) !== live ||
+        digest(JSON.stringify([...streams].sort())) !== live
+      )
+        return
+      state.streams = streams
+      state.catchup = hints
+      state.catchupRevision = revision
+      state.catchupLiveRevision = live
+      state.loadedKey = signature
+    } catch {
+    } finally {
+      state.loading = undefined
+    }
+  })()
+  return state.loading
 }
 /**
  * Live source binding: configuration, channel address, the operator video mode
@@ -482,6 +543,10 @@ export async function refreshTv(store: Store, force = false) {
         store.run(
           "INSERT INTO settings (key,value) VALUES ('tv_playback_catalog_revision',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
           playbackRevision,
+        )
+        store.run(
+          "INSERT INTO settings (key,value) VALUES ('tv_catchup_catalog_revision',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+          catchupCatalogDigest(catchups),
         )
         store.run(
           "INSERT INTO settings (key,value) VALUES ('tv_updated_at',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
@@ -1480,7 +1545,12 @@ export function tunerRuntime(store: Store): TunerRuntime {
  */
 export function catchupRuntime(store: Store) {
   const state = runtime(store)
-  const loaded = () => !!store.options.iptvPlaylist && state.loadedKey === sourceSignature(store)
+  const loaded = () =>
+    !!store.options.iptvPlaylist &&
+    state.loadedKey === sourceSignature(store) &&
+    (!store.options.nativeTVGuide ||
+      (state.catchupRevision === catchupCatalogRevision(store) &&
+        state.catchupLiveRevision === liveCatalogRevision(store)))
   return {
     loaded,
     policy: () => livePolicy(store),

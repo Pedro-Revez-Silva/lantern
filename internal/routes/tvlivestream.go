@@ -36,6 +36,9 @@ func (l *liveRoutes) stream(r *api.Request) (api.Response, error) {
 	var err error
 	if sessionID != "" {
 		session, err = l.viewers.find(r, sessionID, channel)
+		if err == nil && session.catchup != nil {
+			err = api.Fail(403, liveWrongSource)
+		}
 		if err == nil {
 			source = session.source
 			err = l.authorize(r.Context(), session, true)

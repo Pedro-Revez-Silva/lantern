@@ -16,6 +16,7 @@ import (
 	"lantern/internal/api"
 	"lantern/internal/jsjson"
 	"lantern/internal/jsstring"
+	"lantern/internal/livetv"
 	"lantern/internal/nodeenv"
 	"lantern/internal/store"
 	"lantern/internal/tvsource"
@@ -69,10 +70,12 @@ type tvRefreshAttempt struct {
 }
 
 type tvCatalog struct {
-	generation *string
-	warning    *string
-	channels   map[string]tvLoadedChannel
-	revision   string
+	generation      *string
+	warning         *string
+	channels        map[string]tvLoadedChannel
+	revision        string
+	catchupRevision string
+	catchups        map[string]livetv.CatchupHint
 }
 
 func newTVRefresh(env nodeenv.Options) *tvRefresh {
@@ -192,12 +195,18 @@ func (g *tvRefresh) fetchAndPublish(ctx context.Context, write tvRefreshWrite) (
 		if err := g.publish(w, channels, guide, generation); err != nil {
 			return err
 		}
-		return tvSetting(w, tvPlaybackRevisionKey, catalog.revision)
+		if err := tvSetting(w, tvPlaybackRevisionKey, catalog.revision); err != nil {
+			return err
+		}
+		return tvSetting(w, tvCatchupRevisionKey, catalog.catchupRevision)
 	})
 	return catalog, err
 }
 
-const tvPlaybackRevisionKey = "tv_playback_catalog_revision"
+const (
+	tvPlaybackRevisionKey = "tv_playback_catalog_revision"
+	tvCatchupRevisionKey  = "tv_catchup_catalog_revision"
+)
 
 func (g *tvRefresh) loadPlaylist(ctx context.Context) ([]tvLoadedChannel, tvCatalog, error) {
 	text, base, err := g.source.Read(ctx, g.keys.tv.Playlist, tvsource.PlaylistBytes)
@@ -209,11 +218,14 @@ func (g *tvRefresh) loadPlaylist(ctx context.Context) ([]tvLoadedChannel, tvCata
 		return nil, tvCatalog{}, err
 	}
 	channels := make([]tvLoadedChannel, 0, len(playlist))
-	catalog := tvCatalog{channels: make(map[string]tvLoadedChannel, len(playlist))}
+	catalog := tvCatalog{channels: make(map[string]tvLoadedChannel, len(playlist)), catchups: make(map[string]livetv.CatchupHint)}
 	for _, channel := range playlist {
 		id := "tv-" + digestText(jsstring.WellFormed(channel.GuideID + ":" + channel.Name))[:24]
 		item := tvLoadedChannel{channel, id}
 		catalog.channels[id] = item
+		if hint, ok := livetv.CatchupDeclaration(channel.Attributes); ok {
+			catalog.catchups[id] = hint
+		}
 		channels = append(channels, item)
 	}
 	pairs := make([][2]string, 0, len(catalog.channels))
@@ -225,20 +237,38 @@ func (g *tvRefresh) loadPlaylist(ctx context.Context) ([]tvLoadedChannel, tvCata
 		return nil, tvCatalog{}, err
 	}
 	catalog.revision = digestText(string(encoded))
+	hints := make([][4]string, 0, len(catalog.catchups))
+	for _, id := range slices.Sorted(maps.Keys(catalog.catchups)) {
+		hint := catalog.catchups[id]
+		hints = append(hints, [4]string{id, hint.Mode, hint.Source, hint.Days})
+	}
+	encoded, err = jsjson.Marshal(hints)
+	if err != nil {
+		return nil, tvCatalog{}, err
+	}
+	catalog.catchupRevision = digestText(string(encoded))
 	return channels, catalog, nil
 }
 
 func (g *tvRefresh) playbackChannel(r *api.Request, channel, revision string) tvLoadedChannel {
+	return g.recoverCatalog(r, revision, "").channels[channel]
+}
+
+func (g *tvRefresh) recoverCatalog(r *api.Request, revision, catchup string) tvCatalog {
 	if revision == "" {
-		return tvLoadedChannel{}
+		return tvCatalog{}
 	}
+	matches := func(c tvCatalog) bool {
+		return c.revision == revision && (catchup == "" || c.catchupRevision == catchup)
+	}
+	recovery := revision + catchup
 	for {
 		g.mu.Lock()
 		switch {
-		case g.catalog.revision == revision:
-			item := g.catalog.channels[channel]
+		case matches(g.catalog):
+			catalog := g.catalog
 			g.mu.Unlock()
-			return item
+			return catalog
 		case g.loading != nil:
 			current := g.loading
 			g.mu.Unlock()
@@ -246,18 +276,19 @@ func (g *tvRefresh) playbackChannel(r *api.Request, channel, revision string) tv
 			case <-current.done:
 				continue
 			case <-r.Context().Done():
-				return tvLoadedChannel{}
+				return tvCatalog{}
 			}
-		case g.publishesGuide || g.recoveryRevision == revision && time.Since(g.attemptedAt) < time.Minute:
+		case g.publishesGuide || g.recoveryRevision == recovery && time.Since(g.attemptedAt) < time.Minute:
 			g.mu.Unlock()
-			return tvLoadedChannel{}
+			return tvCatalog{}
 		}
 		attempt := &tvRefreshAttempt{done: make(chan struct{})}
-		g.loading, g.attemptedAt, g.recoveryRevision = attempt, time.Now(), revision
+		g.loading, g.attemptedAt, g.recoveryRevision = attempt, time.Now(), recovery
 		g.mu.Unlock()
 		_, catalog, err := g.loadPlaylist(r.Context())
 		g.mu.Lock()
-		if err == nil && catalog.revision == revision {
+		valid := err == nil && matches(catalog)
+		if valid {
 			g.catalog = catalog
 		} else if r.Context().Err() != nil {
 			g.recoveryRevision = ""
@@ -265,15 +296,11 @@ func (g *tvRefresh) playbackChannel(r *api.Request, channel, revision string) tv
 		g.loading = nil
 		close(attempt.done)
 		g.mu.Unlock()
-		return catalog.playbackChannel(channel, revision)
+		if !valid {
+			return tvCatalog{}
+		}
+		return catalog
 	}
-}
-
-func (c tvCatalog) playbackChannel(channel, revision string) tvLoadedChannel {
-	if c.revision != revision {
-		return tvLoadedChannel{}
-	}
-	return c.channels[channel]
 }
 
 func (g *tvRefresh) currentCatalog() tvCatalog {

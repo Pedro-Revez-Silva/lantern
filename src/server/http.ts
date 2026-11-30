@@ -223,6 +223,7 @@ import { discover, importMetadata, loadSeason } from './metadata.ts'
 import { setGuideMapping, setRatingRule } from './tv-guide.ts'
 import { routeProgrammeSearch, reviewedAiring, reviewPattern } from './programme-search.ts'
 import { isCatchupPath, routeCatchup } from './tv-catchup-http.ts'
+import { ensureCatchupSchema } from './tv-catchup.ts'
 import { checkNodeTVGuideRoute, configureTVTunerOwner, tvOwnership } from './tv-tuner-owner.ts'
 import {
   attachedAccount,
@@ -2465,6 +2466,7 @@ export function getStore() {
         identityProviderState(store).state === 'ready'
       )
         ensureIdentityProviderSchema(store)
+      if (tunerOwner.tuner === 'lanternd') ensureCatchupSchema(store)
       // Before any media opens: an enabled reviewed lifecycle policy refuses older players again.
       if (fileOwner === 'lanternd') {
         ensureFileBindingSchema(store)

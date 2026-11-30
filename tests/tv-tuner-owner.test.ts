@@ -6,7 +6,7 @@ import { changeRecording, DvrWorker, scheduleRecording, startDvr } from '../src/
 import { liveManager } from '../src/server/tv-sessions.ts'
 import { digest, HttpError, Store } from '../src/server/store.ts'
 import { tvOwnership, tvTunerOwner } from '../src/server/tv-tuner-owner.ts'
-import { refreshTv } from '../src/server/tv.ts'
+import { catchupRuntime, prepareCatchupRuntime, refreshTv } from '../src/server/tv.ts'
 import { tvFixture } from './helpers/tv.ts'
 
 test('the Node follower accepts native provider retention without taking the tuner', () => {
@@ -14,6 +14,7 @@ test('the Node follower accepts native provider retention without taking the tun
     LANTERN_NATIVE_ROUTES: 'tv-playback',
     LANTERN_TV_TUNER_OWNER: 'lanternd',
     LANTERN_IPTV_TIMESHIFT_MINUTES: '1',
+    LANTERN_IPTV_CATCHUP: 'reviewed',
   })
   assert.deepEqual(ownership, { tuner: 'lanternd', guide: false })
 })
@@ -57,6 +58,31 @@ test('refresh publishes only a digest of the committed provider address map', as
   state.badPlaylist = true
   await refreshTv(store, true)
   assert.equal(lookup(), updated)
+})
+
+test('catch-up hint revisions change independently of the live provider address map', async (t) => {
+  const { store, state, origin } = await tvFixture(t)
+  const load = (days: string) =>
+    `#EXTM3U\n#EXTINF:-1 tvg-id="family" catchup="append" catchup-source="&start={utc}" catchup-days="${days}",Family\n${origin}/master.m3u8`
+  const playback = () =>
+    store.one("SELECT value FROM settings WHERE key='tv_playback_catalog_revision'")?.value
+  const catchup = () =>
+    store.one("SELECT value FROM settings WHERE key='tv_catchup_catalog_revision'")?.value
+  state.playlist = load('1')
+  await refreshTv(store, true)
+  const channel = store.one('SELECT id FROM tv_channels WHERE present=1')!.id
+  const original = playback()
+  assert.equal(catchup(), digest(JSON.stringify([[channel, 'append', '&start={utc}', '1']])))
+  state.playlist = load('2')
+  await refreshTv(store, true)
+  assert.equal(playback(), original)
+  assert.equal(catchup(), digest(JSON.stringify([[channel, 'append', '&start={utc}', '2']])))
+  store.options.nativeTVGuide = true
+  await prepareCatchupRuntime(store)
+  assert.equal(catchupRuntime(store).hint(channel)?.days, '2')
+  store.run("UPDATE settings SET value='stale' WHERE key='tv_catchup_catalog_revision'")
+  await prepareCatchupRuntime(store)
+  assert.equal(catchupRuntime(store).loaded(), false)
 })
 
 test('Node keeps the native guide catalogue and queued refresh job untouched', async (t) => {

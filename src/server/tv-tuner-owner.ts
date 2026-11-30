@@ -29,10 +29,6 @@ export function tvOwnership(env: NodeJS.ProcessEnv) {
       `${conflict} native TV ownership requires recordings to be unconfigured until DVR capture is ported.`,
     )
   if (playback) {
-    if (env.LANTERN_IPTV_CATCHUP?.trim() === 'reviewed')
-      throw new Error(
-        `${conflict} native live playback requires LANTERN_IPTV_CATCHUP=off until catch-up is ported.`,
-      )
     if (env.LANTERN_IPTV_PROGRAM_SELECTIONS?.trim())
       throw new Error(
         `${conflict} native live playback requires an empty LANTERN_IPTV_PROGRAM_SELECTIONS until the selected-programme transport is ported.`,

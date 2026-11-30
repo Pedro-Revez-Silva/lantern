@@ -48,6 +48,7 @@ type liveSession struct {
 	shiftMu  sync.Mutex
 	clock    bool
 	view     *liveShiftView
+	catchup  *catchupAttempt
 }
 
 func newLiveRegistry(opt nodeenv.TV) *liveRegistry {
@@ -91,6 +92,10 @@ func (m *liveRegistry) sweep(ctx context.Context, check func(context.Context, *l
 }
 
 func (m *liveRegistry) claim(r *api.Request, source liveSource, implicit bool) (*liveSession, error) {
+	return m.claimWithCatchup(r, source, implicit, nil)
+}
+
+func (m *liveRegistry) claimWithCatchup(r *api.Request, source liveSource, implicit bool, catchup *catchupAttempt) (*liveSession, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.life == nil || m.life.Err() != nil || r.Context().Err() != nil {
@@ -117,7 +122,7 @@ func (m *liveRegistry) claim(r *api.Request, source liveSource, implicit bool) (
 	admitted.HTTP = nil
 	session := &liveSession{
 		id: newSessionID(), device: r.Device, profile: r.Profile.ID, source: source, slot: slot, request: admitted,
-		ctx: ctx, cancel: cancel, implicit: implicit, last: r.Now(),
+		ctx: ctx, cancel: cancel, implicit: implicit, last: r.Now(), catchup: catchup,
 	}
 	m.sessions[session.id] = session
 	return session, nil

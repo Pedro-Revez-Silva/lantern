@@ -1,0 +1,57 @@
+{
+  "headers": [{ "name": "Content-Type" }, { "name": "Cache-Control" }],
+  "requests": [
+    {
+      "name": "list the reviewed programme",
+      "path": "/api/tv/catchup/{{channel}}",
+      "status": 200
+    },
+    {
+      "name": "open the reviewed programme",
+      "method": "POST",
+      "path": "/api/tv/catchup/playback",
+      "body": { "channelId": "{{channel}}", "programmeId": "{{programme}}" },
+      "status": 200
+    },
+    {
+      "name": "read the frozen finite archive",
+      "path": "{{playlist}}",
+      "status": 200
+    },
+    {
+      "name": "read the archived MPEG transport",
+      "path": "{{resource}}",
+      "status": 200
+    },
+    {
+      "name": "derive the byte range from the validated archive response",
+      "path": "{{resource}}",
+      "headers": { "Range": "bytes=188-375" },
+      "status": 206
+    },
+    {
+      "name": "heartbeat checks the same review and programme",
+      "method": "POST",
+      "path": "/api/tv/catchup/session/{{lease}}",
+      "body": {},
+      "status": 200
+    },
+    {
+      "name": "revoked confirmer pauses the decision",
+      "path": "{{resource}}",
+      "status": 409
+    },
+    {
+      "name": "revoked archive request remains retired",
+      "path": "{{playlist}}",
+      "status": 410
+    },
+    {
+      "name": "stop remains idempotent",
+      "method": "DELETE",
+      "path": "/api/tv/catchup/session/{{lease}}",
+      "status": 200
+    }
+  ],
+  "tables": ["tv_catchup_reviews", "tv_catchup_decisions", "tv_catchup_events"]
+}

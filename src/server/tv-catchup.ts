@@ -38,7 +38,7 @@ import type {
 } from '../lib/types.ts'
 import { Store, digest, fail, HttpError, id as newId, type Row } from './store.ts'
 import { active, requireManager } from './domain.ts'
-import { refreshTv, catchupRuntime } from './tv.ts'
+import { prepareCatchupRuntime, catchupRuntime } from './tv.ts'
 import {
   guideState,
   guideKey,
@@ -268,8 +268,13 @@ function evaluate(store: Store, rt: Rt, channelId: string): Evaluation {
     !actorEligible(store, decision.actor_id, decision.actor_account_id)
   ) {
     store.transaction(() => {
-      const fresh = store.one('SELECT state FROM tv_catchup_decisions WHERE id=?', decision.id)
-      if (fresh?.state !== 'active') return
+      const fresh = currentDecision(store, channelId)
+      if (
+        fresh?.id !== decision.id ||
+        fresh.state !== 'active' ||
+        actorEligible(store, fresh.actor_id, fresh.actor_account_id)
+      )
+        return
       store.run(
         "UPDATE tv_catchup_decisions SET state='paused',reason='actor',updated_at=? WHERE id=?",
         Date.now(),
@@ -444,7 +449,7 @@ export async function catchupPage(
 ): Promise<TvCatchupPage> {
   for (const key of query.keys())
     if (!['cursor', 'limit', 'profile'].includes(key)) fail(400, 'Unknown catch-up list option.')
-  await refreshTv(store)
+  await prepareCatchupRuntime(store)
   const profile = fresh(),
     rt = catchupRuntime(store)
   const row = rt.channel(profile, channelId)
@@ -858,7 +863,7 @@ export async function startCatchup(
   input: { channelId: string; programmeId: string; qualityCap?: number | null },
   cancel?: AbortSignal,
 ): Promise<TvCatchupLease> {
-  await refreshTv(store)
+  await prepareCatchupRuntime(store)
   const profile = fresh(),
     rt = catchupRuntime(store)
   const channel = rt.channel(profile, input.channelId)
@@ -1308,7 +1313,7 @@ export async function catchupManagement(
 ): Promise<TvCatchupManagement> {
   catchupAdministrator(store, fresh)
   ensureCatchupSchema(store)
-  await refreshTv(store)
+  await prepareCatchupRuntime(store)
   catchupAdministrator(store, fresh)
   const rt = catchupRuntime(store),
     setting = catchupSetting(store)
