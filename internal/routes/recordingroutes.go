@@ -477,6 +477,9 @@ func (c recordingRoutes) routes(env recordingEnv) []api.Route {
 		{Group: "recordings", Method: http.MethodGet, Path: "recordings/:recording", Except: []string{"recordings/plan"}, Tables: recordingTables, Withheld: withheld, Inspect: c.inspectOne, Handle: c.details},
 		{Group: "recordings", Method: http.MethodPost, Path: "recordings/:recording/progress", Tables: recordingTables, Withheld: withheld, Inspect: c.inspectProgress, Handle: c.progress},
 	}
+	for _, path := range []string{"recordings/:recording//*", "recordings/", "recordings///*"} {
+		routes = append(routes, api.Route{Group: "recordings", Method: http.MethodGet, Path: path, Tables: recordingTables, Withheld: withheld, Inspect: c.inspectOne, Handle: c.details})
+	}
 	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
 		for _, path := range []string{"recordings/:recording/viewer", "recordings/:recording/viewer/:viewer", "recordings/:recording/viewer/:viewer/heartbeat"} {
 			routes = append(routes, api.Route{Group: "recordings", Method: method, Path: path, Where: viewerPath.MatchString, Tables: viewerTables, Ready: claimsReady, ReadyReason: "Node creates the media claim tables on the first claim", Withheld: withheld, Inspect: c.inspectViewer, Handle: c.viewer})

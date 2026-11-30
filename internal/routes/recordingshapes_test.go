@@ -111,3 +111,25 @@ func TestARecordingMediaSchemaObjectThatIsNotATableFailsAsNodeDoes(t *testing.T)
 		expect(t, status, body, 500, failedRequest)
 	}
 }
+
+func TestRecordingDetailsWhenTheSectionIsEmpty(t *testing.T) {
+	f := recordingFixture(t)
+	for _, recording := range []string{writeRecording, "missing", ""} {
+		base := "/api/recordings/" + recording
+		wantStatus, wantBody := 404, `{"error":"Recording unavailable."}`
+		if recording == writeRecording {
+			wantStatus = 200
+			status, body := f.send("GET", base, ownerToken, "")
+			if status != wantStatus {
+				t.Fatalf("canonical recording detail returned %d %s", status, body)
+			}
+			wantBody = body
+		}
+		for _, suffix := range []string{"//", "//ignored"} {
+			t.Run(recording+suffix, func(t *testing.T) {
+				status, body := f.send("GET", base+suffix, ownerToken, "")
+				expect(t, status, body, wantStatus, wantBody)
+			})
+		}
+	}
+}

@@ -171,6 +171,16 @@
       "compare": "bytes"
     },
     {
+      "name": "empty recording ID and section go to recording details",
+      "method": "GET",
+      "path": "/api/recordings//",
+      "status": 404,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "bytes"
+    },
+    {
       "name": "versions give their endpoint error",
       "method": "GET",
       "path": "/api/media-versions/film/bogus",
