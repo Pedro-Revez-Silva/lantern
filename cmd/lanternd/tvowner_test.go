@@ -1,10 +1,14 @@
 package main
 
 import (
+	"log/slog"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 
 	"lantern/internal/api"
+	"lantern/internal/config"
 	"lantern/internal/nodeenv"
 	"lantern/internal/routes"
 )
@@ -44,6 +48,39 @@ func TestTVGroupsUseOneTunerOwner(t *testing.T) {
 				}
 			} else if got != test.want || err != nil {
 				t.Fatalf("wanted %+v, got %+v and %v", test.want, got, err)
+			}
+		})
+	}
+}
+
+func TestStandaloneFallbackRequiresACompleteNativeReplacementForTheBridgedGuide(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		owner  string
+		omit   []string
+		refuse string
+	}{
+		{name: "both guide implementations selected", owner: config.SchemaOwnerGo, refuse: "tv-dvr and the Node-backed tv-guide cannot be selected together"},
+		{name: "Go guide and programme routes replace the bridge", owner: config.SchemaOwnerGo, omit: []string{"tv-guide"}, refuse: "native background work is incomplete: missing acquire, upgrade"},
+		{name: "Node schema ownership keeps the bridge requirement", owner: config.SchemaOwnerNode, omit: []string{"tv-guide"}, refuse: "api-fallback requires every other route group; enable tv-guide"},
+		{name: "programme routes remain required", owner: config.SchemaOwnerGo, omit: []string{"tv-guide", routes.DVRCaptureGroup}, refuse: "api-fallback requires every other route group; enable tv-guide, dvr-hls-capture"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cfg := backgroundTVConfig(t)
+			cfg.SchemaOwner = test.owner
+			t.Setenv("LANTERN_TV_TUNER_OWNER", "lanternd")
+			t.Setenv("LANTERN_FILE_RECORD_OWNER", "lanternd")
+			t.Setenv("LANTERN_BACKGROUND_WORK_OWNER", "lanternd")
+			t.Setenv("LANTERN_SUBTITLE_REQUEST_OWNER", "lanternd")
+			env := nodeenv.Load(os.LookupEnv)
+			cfg.NativeRoutes.Groups = api.Groups(slices.Concat(routes.NewMetadataService(os.LookupEnv, env.Media).Routes(), routes.All(env)))
+			cfg.NativeRoutes.Groups = slices.DeleteFunc(cfg.NativeRoutes.Groups, func(group string) bool { return slices.Contains(test.omit, group) })
+			_, closeRoutes, err := nativeRoutes(t.Context(), cfg, slog.New(slog.DiscardHandler))
+			if closeRoutes != nil {
+				closeRoutes()
+			}
+			if err == nil || !strings.Contains(err.Error(), test.refuse) {
+				t.Fatalf("wanted %q, got %v", test.refuse, err)
 			}
 		})
 	}
