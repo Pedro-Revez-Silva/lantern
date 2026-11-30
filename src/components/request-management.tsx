@@ -126,24 +126,28 @@ function Management() {
                 {r.importHold && <p className="review-note">{importHoldText(r.importHold)}</p>}
               </div>
               <div className="management-actions">
-                {r.review.state !== 'approved' && (
-                  <button
-                    className="button secondary compact"
-                    onClick={() => setReview({ request: r, state: 'approved' })}
-                  >
-                    <Check size={16} />
-                    Approve
-                  </button>
-                )}
-                {r.review.state !== 'declined' && (
-                  <button
-                    className="button secondary compact"
-                    onClick={() => setReview({ request: r, state: 'declined' })}
-                  >
-                    <X size={16} />
-                    Decline
-                  </button>
-                )}
+                {r.review.state !== 'approved' &&
+                  (app.data?.capabilities?.seerrMigration !== false ||
+                    r.importHold?.state !== 'held') && (
+                    <button
+                      className="button secondary compact"
+                      onClick={() => setReview({ request: r, state: 'approved' })}
+                    >
+                      <Check size={16} />
+                      Approve
+                    </button>
+                  )}
+                {r.review.state !== 'declined' &&
+                  (app.data?.capabilities?.seerrMigration !== false ||
+                    r.importHold?.state !== 'held') && (
+                    <button
+                      className="button secondary compact"
+                      onClick={() => setReview({ request: r, state: 'declined' })}
+                    >
+                      <X size={16} />
+                      Decline
+                    </button>
+                  )}
               </div>
             </article>
           ))}

@@ -15,6 +15,7 @@ import { RecordingOrphanPurgeSection } from './recording-orphan-purge'
 
 export function AutomationPanel() {
   const app = useApp()
+  const features = app.data?.capabilities
   if (app.profile?.accountId === 'demo-household')
     return (
       <p className="field-hint">
@@ -27,13 +28,25 @@ export function AutomationPanel() {
   return (
     <>
       <AutomationControls />
-      <LibraryRecoverySection key={app.profile?.id ?? 'none'} />
-      <RecordingRetentionSection key={`recording-retention:${app.profile?.id ?? 'none'}`} />
+      {features?.libraryLifecycle !== false && (
+        <LibraryRecoverySection key={app.profile?.id ?? 'none'} />
+      )}
+      {features?.recordingLifecycle !== false && (
+        <RecordingRetentionSection key={`recording-retention:${app.profile?.id ?? 'none'}`} />
+      )}
       {/* BEGIN library-retention island */}
-      <LibraryRetentionSection key={`library-retention:${app.profile?.id ?? 'none'}`} />
+      {features?.libraryLifecycle !== false && (
+        <LibraryRetentionSection key={`library-retention:${app.profile?.id ?? 'none'}`} />
+      )}
       {/* END library-retention island */}
-      <RecordingOrphanSection key={`recording-orphans:${app.profile?.id ?? 'none'}`} />
-      <RecordingOrphanPurgeSection key={`recording-orphan-purge:${app.profile?.id ?? 'none'}`} />
+      {features?.recordingLifecycle !== false && (
+        <>
+          <RecordingOrphanSection key={`recording-orphans:${app.profile?.id ?? 'none'}`} />
+          <RecordingOrphanPurgeSection
+            key={`recording-orphan-purge:${app.profile?.id ?? 'none'}`}
+          />
+        </>
+      )}
     </>
   )
 }
@@ -54,6 +67,7 @@ function AutomationControls() {
     })
   const [busy, setBusy] = useState<string | null>(null),
     [error, setError] = useState('')
+  const acquisition = app.data?.capabilities?.acquisition !== false
   if (status.isPending) return <Loading />
   if (status.error) return <ErrorState error={status.error} retry={() => status.refetch()} />
   const settings = status.data.pages[0].settings,
@@ -76,10 +90,12 @@ function AutomationControls() {
   return (
     <section className="automation-panel">
       <h2>Keep things moving.</h2>
-      <p>
-        Approved requests can be acquired in the background. Uncertain language, episode mappings
-        and editions wait for review. Existing downloads keep their seeding rules.
-      </p>
+      {acquisition && (
+        <p>
+          Approved requests can be acquired in the background. Uncertain language, episode mappings
+          and editions wait for review. Existing downloads keep their seeding rules.
+        </p>
+      )}
       <div className="automation-settings">
         {(
           [
@@ -87,17 +103,19 @@ function AutomationControls() {
             ['library', 'Refresh the library'],
             ['iptv', 'Refresh channels and guide'],
           ] as const
-        ).map(([key, label]) => (
-          <label className="toggle-row" key={key}>
-            <input
-              type="checkbox"
-              checked={settings[key]}
-              disabled={busy !== null}
-              onChange={(e) => update({ ...settings, [key]: e.target.checked })}
-            />
-            {label}
-          </label>
-        ))}
+        )
+          .filter(([key]) => acquisition || key !== 'acquisition')
+          .map(([key, label]) => (
+            <label className="toggle-row" key={key}>
+              <input
+                type="checkbox"
+                checked={settings[key]}
+                disabled={busy !== null}
+                onChange={(e) => update({ ...settings, [key]: e.target.checked })}
+              />
+              {label}
+            </label>
+          ))}
       </div>
       <details>
         <summary>Refresh intervals</summary>
@@ -109,7 +127,9 @@ function AutomationControls() {
             const fields = new FormData(e.currentTarget)
             update({
               ...settings,
-              searchMinutes: Number(fields.get('searchMinutes')),
+              searchMinutes: acquisition
+                ? Number(fields.get('searchMinutes'))
+                : settings.searchMinutes,
               libraryMinutes: Number(fields.get('libraryMinutes')),
               iptvMinutes: Number(fields.get('iptvMinutes')),
             })
@@ -121,19 +141,21 @@ function AutomationControls() {
               ['libraryMinutes', 'Library refresh'],
               ['iptvMinutes', 'Guide refresh'],
             ] as const
-          ).map(([key, label]) => (
-            <label key={key}>
-              {label} (minutes)
-              <input
-                type="number"
-                name={key}
-                min={5}
-                max={1440}
-                defaultValue={settings[key]}
-                required
-              />
-            </label>
-          ))}
+          )
+            .filter(([key]) => acquisition || key !== 'searchMinutes')
+            .map(([key, label]) => (
+              <label key={key}>
+                {label} (minutes)
+                <input
+                  type="number"
+                  name={key}
+                  min={5}
+                  max={1440}
+                  defaultValue={settings[key]}
+                  required
+                />
+              </label>
+            ))}
           <button className="button secondary compact" disabled={busy !== null}>
             Save intervals
           </button>
@@ -213,30 +235,36 @@ function AutomationControls() {
                   </ul>
                 </details>
               </div>
-              <button
-                className="button secondary compact"
-                aria-label={`Retry ${job.titleName || job.kind}`}
-                disabled={busy !== null || job.state === 'running' || job.state === 'cancelled'}
-                onClick={async () => {
-                  setBusy(job.id)
-                  setError('')
-                  try {
-                    await app.request(`manage/jobs/${job.id}`, { method: 'POST' })
-                    await status.refetch()
-                  } catch (e) {
-                    setError((e as Error).message)
-                  } finally {
-                    setBusy(null)
-                  }
-                }}
-              >
-                Retry now
-              </button>
+              {(acquisition || (job.kind !== 'acquire' && job.kind !== 'upgrade')) && (
+                <button
+                  className="button secondary compact"
+                  aria-label={`Retry ${job.titleName || job.kind}`}
+                  disabled={busy !== null || job.state === 'running' || job.state === 'cancelled'}
+                  onClick={async () => {
+                    setBusy(job.id)
+                    setError('')
+                    try {
+                      await app.request(`manage/jobs/${job.id}`, { method: 'POST' })
+                      await status.refetch()
+                    } catch (e) {
+                      setError((e as Error).message)
+                    } finally {
+                      setBusy(null)
+                    }
+                  }}
+                >
+                  Retry now
+                </button>
+              )}
             </article>
           ))}
         </div>
       ) : (
-        <p>Jobs appear when approved requests or scheduled refreshes need work.</p>
+        <p>
+          {acquisition
+            ? 'Jobs appear when approved requests or scheduled refreshes need work.'
+            : 'Jobs appear when the library or TV guide needs a scheduled refresh.'}
+        </p>
       )}
       {status.hasNextPage && (
         <button

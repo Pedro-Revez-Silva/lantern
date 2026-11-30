@@ -270,6 +270,7 @@ export function MediaVersionLabels({
   titleId: string
   sample?: boolean
 }) {
+  const canProtect = useApp().data?.capabilities?.mediaProtection !== false && !sample
   const client = useQueryClient(),
     admin = useData<MediaVersionAdmin>(
       'media-versions-admin',
@@ -383,7 +384,7 @@ export function MediaVersionLabels({
                 {editing === file.fileId && (
                   <LabelForm titleId={titleId} file={file} onSaved={saved} />
                 )}
-                {!sample && protecting === file.fileId && (
+                {canProtect && protecting === file.fileId && (
                   <MediaKeepControl
                     scope={{ kind: 'file', id: file.fileId }}
                     label={`Permanent protection · ${file.label || (file.ordinal ? `Version ${file.ordinal}` : 'unavailable file')}`}
@@ -399,7 +400,7 @@ export function MediaVersionLabels({
                   {editing === file.fileId ? 'Close' : 'Review label'}
                 </button>
               )}
-              {!sample && (
+              {canProtect && (
                 <button
                   type="button"
                   className="button secondary compact"

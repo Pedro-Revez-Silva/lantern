@@ -36,6 +36,7 @@ import {
 } from './title-details'
 import { AcquisitionPanel } from './acquisition'
 import { AcquisitionUpgrades } from './acquisition-upgrades'
+import { SeriesMatchingPanel } from './series-matching'
 import { TitleQuickActions } from './personal-media'
 import { RecordingsHome } from './recordings'
 import { PairTv } from './pair-tv'
@@ -291,6 +292,7 @@ function TitleContent({ id }: { id: string }) {
     }
   }
   const nativeTools = isAdmin && app.profile?.accountId !== 'demo-household'
+  const features = app.data?.capabilities
   const presented = presentation.data?.state === 'ready' ? presentation.data : undefined
   const synopsis = isScanPlaceholder(t.overview) ? (presented?.facts?.overview ?? '') : t.overview
   const heroArt = { ...t, backdrop: t.backdrop || presented?.facts?.backdrop || '' }
@@ -369,7 +371,7 @@ function TitleContent({ id }: { id: string }) {
                 <strong>{isAdmin ? 'Manage title' : 'Recording rules'}</strong>
                 <span>
                   {isAdmin
-                    ? `${recordingRules ? 'Recording rules, files' : 'Files'}, versions, captions, protection, acquisition, metadata and classification`
+                    ? `${recordingRules ? 'Recording rules, files' : 'Files'}, versions, captions, metadata and classification`
                     : 'Record new airings of this series'}
                 </span>
               </span>
@@ -400,15 +402,21 @@ function TitleContent({ id }: { id: string }) {
                       title={t}
                     />
                   ) : null}
-                  <MediaProtectionSection
-                    key={`media-keep:${app.profile?.id}:${t.id}`}
-                    title={t}
-                    season={selectedSeason}
-                  />
-                  {nativeTools && !t.sample ? (
+                  {features?.mediaProtection !== false && (
+                    <MediaProtectionSection
+                      key={`media-keep:${app.profile?.id}:${t.id}`}
+                      title={t}
+                      season={selectedSeason}
+                    />
+                  )}
+                  {features?.acquisition !== false && nativeTools && !t.sample ? (
                     <AcquisitionUpgrades key={`acquisition-upgrades:${t.id}`} title={t} />
                   ) : null}
-                  <AcquisitionPanel key={`acquisition:${t.id}`} title={t} />
+                  {features?.acquisition !== false ? (
+                    <AcquisitionPanel key={`acquisition:${t.id}`} title={t} />
+                  ) : nativeTools && t.kind === 'series' && !t.sample ? (
+                    <SeriesMatchingPanel key={t.id} title={t} />
+                  ) : null}
                   <MetadataManager key={t.id} title={t} />
                   <form onSubmit={classify} className="classification-form">
                     <label>
@@ -653,7 +661,8 @@ function LibraryContent() {
           </div>
         </div>
       </section>
-      {app.profile?.accountId !== 'demo-household' && <HistoryImportSection />}
+      {app.data?.capabilities?.historyImport !== false &&
+        app.profile?.accountId !== 'demo-household' && <HistoryImportSection />}
       {app.profile?.accountId !== 'demo-household' && <NotificationDeliverySection />}
       {admin && (
         <section className="settings-section">
@@ -738,10 +747,10 @@ function LibraryContent() {
       </section>
       {/* Unrestricted native administrators only (docs/metadata-sources.md). */}
       <MetadataSourcesSection />
-      <JellyfinMigrationSection />
-      <JellyfinOrganisationSection />
-      <SeerrMigrationSection />
-      <ArrSetupSection />
+      {app.data?.capabilities?.jellyfinMigration !== false && <JellyfinMigrationSection />}
+      {app.data?.capabilities?.jellyfinOrganisation !== false && <JellyfinOrganisationSection />}
+      {app.data?.capabilities?.seerrMigration !== false && <SeerrMigrationSection />}
+      {app.data?.capabilities?.acquisition !== false && <ArrSetupSection />}
       {admin && app.profile?.accountId !== 'demo-household' && <ServerStatus />}
       <section className="settings-section">
         <div className="settings-section-title">
@@ -749,19 +758,21 @@ function LibraryContent() {
           <h2>Connected services</h2>
         </div>
         <div className="settings-card">
-          <div className="setting-row">
-            <div>
-              <h3>Account migration</h3>
-              <p>
-                {app.data?.jellyfinMigration
-                  ? 'Existing Jellyfin accounts migrate at first sign-in. Lantern then owns their credentials.'
-                  : 'Lantern accounts are native. Jellyfin first-login migration is available when configured.'}
-              </p>
+          {app.data?.capabilities?.jellyfinMigration !== false && (
+            <div className="setting-row">
+              <div>
+                <h3>Account migration</h3>
+                <p>
+                  {app.data?.jellyfinMigration
+                    ? 'Existing Jellyfin accounts migrate at first sign-in. Lantern then owns their credentials.'
+                    : 'Lantern accounts are native. Jellyfin first-login migration is available when configured.'}
+                </p>
+              </div>
+              <span className="setting-badge neutral">
+                {app.data?.jellyfinMigration ? 'Configured' : 'Optional'}
+              </span>
             </div>
-            <span className="setting-badge neutral">
-              {app.data?.jellyfinMigration ? 'Configured' : 'Optional'}
-            </span>
-          </div>
+          )}
           <div className="setting-row">
             <div>
               <h3>Acquisition</h3>

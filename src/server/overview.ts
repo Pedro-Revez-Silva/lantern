@@ -1,6 +1,7 @@
 import { statfs } from 'node:fs/promises'
 import type { Profile } from '../lib/types.ts'
 import type { ServerOverview } from '../lib/operations.ts'
+import { nodeServerCapabilities } from '../lib/server-capabilities.ts'
 import { Store } from './store.ts'
 import { requireManager } from './domain.ts'
 import { acquisitionMissing } from './acquisition-config.ts'
@@ -56,5 +57,6 @@ export async function serverOverview(store: Store, profile: Profile): Promise<Se
       acquisition: acquisitionMissing(store.options).length === 0,
       television: !!store.options.iptvPlaylist,
     },
+    capabilities: nodeServerCapabilities,
   }
 }

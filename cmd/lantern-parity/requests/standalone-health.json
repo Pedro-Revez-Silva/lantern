@@ -7,6 +7,26 @@
   ],
   "requests": [
     { "name": "application health", "path": "/api/health", "status": 200 },
-    { "name": "bootstrap without a device", "path": "/api/bootstrap", "status": 200 }
+    {
+      "name": "bootstrap without a device",
+      "path": "/api/bootstrap",
+      "status": 200,
+      "fields": [
+        { "path": "capabilities.acquisition", "match": "^(true|false)$" },
+        { "path": "capabilities.mediaProtection", "match": "^(true|false)$" },
+        { "path": "capabilities.libraryLifecycle", "match": "^(true|false)$" },
+        { "path": "capabilities.recordingLifecycle", "match": "^(true|false)$" },
+        { "path": "capabilities.jellyfinMigration", "match": "^(true|false)$" },
+        { "path": "capabilities.jellyfinOrganisation", "match": "^(true|false)$" },
+        { "path": "capabilities.seerrMigration", "match": "^(true|false)$" },
+        { "path": "capabilities.historyImport", "match": "^(true|false)$" }
+      ],
+      "knownDifferences": [
+        {
+          "header": "Content-Length",
+          "reason": "Standalone bootstrap reports eight unavailable features, encoded as false instead of true."
+        }
+      ]
+    }
   ]
 }

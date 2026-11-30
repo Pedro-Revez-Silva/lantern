@@ -41,6 +41,7 @@ type overview struct {
 	LastLibraryScan        any                 `json:"lastLibraryScan"`
 	Archive                overviewArchive     `json:"archive"`
 	Sources                overviewSources     `json:"sources"`
+	Capabilities           serverCapabilities  `json:"capabilities"`
 }
 
 func overviewRoutes(env nodeenv.Options) []api.Route {
@@ -56,7 +57,7 @@ func overviewRoutes(env nodeenv.Options) []api.Route {
 			if err := overviewFamily.hit(r, r.Device); err != nil {
 				return api.Response{}, err
 			}
-			var out overview
+			out := overview{Capabilities: capabilities(env.Standalone)}
 			if err := r.Read(func(s *api.Scope) error {
 				_, err := s.RequireAdministrator()
 				out.CheckedAt = s.Now()

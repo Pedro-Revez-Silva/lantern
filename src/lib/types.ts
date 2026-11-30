@@ -336,6 +336,7 @@ export type Bootstrap = {
   allowSignup: boolean
   identityProvider?: import('./identity-provider').IdentityProviderBootstrap | null
   jellyfinQuickConnect?: boolean
+  capabilities?: import('./server-capabilities').ServerCapabilities
 }
 export type Feed = {
   featured: Title | null

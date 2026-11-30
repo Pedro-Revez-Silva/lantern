@@ -125,6 +125,7 @@ type bootstrapBody struct {
 	AllowSignup          bool               `json:"allowSignup"`
 	IdentityProvider     any                `json:"identityProvider"`
 	JellyfinQuickConnect bool               `json:"jellyfinQuickConnect"`
+	Capabilities         serverCapabilities `json:"capabilities"`
 }
 
 func bootstrapOf(s *api.Session, env nodeenv.Options, device string) (bootstrapBody, error) {
@@ -132,12 +133,13 @@ func bootstrapOf(s *api.Session, env nodeenv.Options, device string) (bootstrapB
 		Accounts:             []bootstrapAccount{},
 		Profiles:             []api.Profile{},
 		Demo:                 s.Demo(),
-		JellyfinMigration:    env.JellyfinMigration,
+		JellyfinMigration:    env.JellyfinMigration && !env.Standalone,
 		RecordingsConfigured: env.RecordingsConfigured,
-		Acquisition:          env.AcquisitionReady,
+		Acquisition:          env.AcquisitionReady && !env.Standalone,
 		AllowSignup:          env.AllowSignup,
 		IdentityProvider:     env.SingleSignOn.Bootstrap(),
 		JellyfinQuickConnect: env.Compat.QuickConnectAvailable(),
+		Capabilities:         capabilities(env.Standalone),
 	}
 	if device == "" {
 		return body, nil

@@ -31,6 +31,20 @@ test('administrator overview reports queue health without creating storage or ex
   assert.ok(!JSON.stringify(result).includes(f.root))
   const response = await handleRequest(f.store, f.request('manage/status'))
   assert.equal(response.status, 200)
+  const features = {
+    acquisition: true,
+    mediaProtection: true,
+    libraryLifecycle: true,
+    recordingLifecycle: true,
+    jellyfinMigration: true,
+    jellyfinOrganisation: true,
+    seerrMigration: true,
+    historyImport: true,
+  }
+  assert.deepEqual((await response.json()).capabilities, features)
+  const bootstrap = await handleRequest(f.store, new Request('http://lantern.local/api/bootstrap'))
+  assert.equal(bootstrap.status, 200)
+  assert.deepEqual((await bootstrap.json()).capabilities, features)
   await selectProfile(f.store, f.device, f.child.id)
   assert.equal((await handleRequest(f.store, f.request('manage/status'))).status, 403)
   assert.equal(

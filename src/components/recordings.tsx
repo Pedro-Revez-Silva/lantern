@@ -408,12 +408,19 @@ function RecordingsContent() {
 }
 export function RecordingPage({ id }: { id: string }) {
   const app = useApp()
+  const features = app.data?.capabilities
   return (
     <Shell>
       <RecordingContent key={`${app.profile?.id}:${id}`} id={id} />
-      <RecordingProtection key={`media-keep:${app.profile?.id}:${id}`} id={id} />
-      <RecordingLifecycleSection key={`recording-lifecycle:${app.profile?.id}:${id}`} id={id} />
-      <RecordingPurgeSection key={`recording-purge:${app.profile?.id}:${id}`} id={id} />
+      {features?.mediaProtection !== false && (
+        <RecordingProtection key={`media-keep:${app.profile?.id}:${id}`} id={id} />
+      )}
+      {features?.recordingLifecycle !== false && (
+        <>
+          <RecordingLifecycleSection key={`recording-lifecycle:${app.profile?.id}:${id}`} id={id} />
+          <RecordingPurgeSection key={`recording-purge:${app.profile?.id}:${id}`} id={id} />
+        </>
+      )}
     </Shell>
   )
 }

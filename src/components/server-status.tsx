@@ -79,7 +79,7 @@ function ServerHealth() {
               {Object.entries(data.sources)
                 .map(
                   ([name, configured]) =>
-                    `${name}: ${configured ? 'configured' : 'not configured'}`,
+                    `${name}: ${name === 'acquisition' && data.capabilities?.acquisition === false ? 'unavailable' : configured ? 'configured' : 'not configured'}`,
                 )
                 .join(' · ')}
             </p>

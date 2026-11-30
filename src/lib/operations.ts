@@ -1,3 +1,5 @@
+import type { ServerCapabilities } from './server-capabilities'
+
 export type ServerOverview = {
   checkedAt: number
   database: { healthy: boolean; bytes: number; freePages: number }
@@ -9,4 +11,5 @@ export type ServerOverview = {
   lastLibraryScan: string | null
   archive: { configured: boolean; available: boolean; freeBytes: number | null }
   sources: { library: boolean; metadata: boolean; acquisition: boolean; television: boolean }
+  capabilities?: ServerCapabilities
 }

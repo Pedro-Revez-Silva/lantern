@@ -2,6 +2,7 @@ import type { RecommendationSignal } from '../lib/collections.ts'
 import { readableMedia } from './media-paths.ts'
 import { ensureLibrarySchema, libraryTitleIds, resolveLibraries } from './library-sources.ts'
 import { acquisitionMissing } from './acquisition-config.ts'
+import { nodeServerCapabilities } from '../lib/server-capabilities.ts'
 import { recordViewing } from './history.ts'
 import { metadataRecord } from './metadata-record.ts'
 import { completeSeriesScope, selectSeriesEpisode } from '../lib/series.ts'
@@ -169,6 +170,7 @@ export function bootstrap(store: Store, device: string | null): Bootstrap {
     allowSignup: Boolean(store.options.allowSignup),
     identityProvider: identityProviderBootstrap(store),
     jellyfinQuickConnect: quickConnectAvailable(store),
+    capabilities: nodeServerCapabilities,
   }
 }
 export function attachAccount(store: Store, device: string, accountId: string) {

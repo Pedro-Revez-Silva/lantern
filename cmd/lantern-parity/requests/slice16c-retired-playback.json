@@ -19,7 +19,7 @@
       "path": "/api/playback/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/ownership",
       "status": 404,
       "headers": { "Cookie": "lantern_device={{owner}}", "X-Lantern-Request": "1" },
-      "body": {},
+      "json": {},
       "compare": "bytes"
     },
     {
@@ -44,7 +44,7 @@
       "path": "/api/tv/catchup/session/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "status": 410,
       "headers": { "Cookie": "lantern_device={{owner}}", "X-Lantern-Request": "1" },
-      "body": {},
+      "json": {},
       "compare": "bytes"
     }
   ]
