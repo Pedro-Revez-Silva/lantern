@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	OIDCGroup            = "oidc"
+	OIDCGroup            = identityprovider.RouteGroup
 	oidcPrefix           = "auth/oidc/"
 	oidcBrowserCookie    = "lantern_oidc_browser"
 	oidcAttemptMS        = 600000

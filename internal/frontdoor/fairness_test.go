@@ -199,6 +199,27 @@ func TestSingleSignOnStartFailsClosedWithoutAVerifiedCallback(t *testing.T) {
 	}
 }
 
+func TestNativeSingleSignOnStartReturnsItsOwnDisabledResponse(t *testing.T) {
+	const path = "/api/auth/oidc/start"
+	cfg := testConfig(t, "http://127.0.0.1:9")
+	publicHTTPS(&cfg)
+	native := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeError(w, http.StatusNotFound, "Single sign-on is not enabled on this server.")
+	})
+	handler := New(Options{Config: cfg, Logger: quietLogger(), Native: claimByPath{"POST " + path: native}})
+	request := httptest.NewRequest(http.MethodPost, path, strings.NewReader("{}"))
+	request.RemoteAddr = trustedPeer
+	request.Host = publicHost
+	request.Header.Set("Origin", publicOrigin)
+	request.Header.Set("X-Forwarded-Proto", "https")
+	request.Header.Set("X-Lantern-Request", "1")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusNotFound || recorder.Body.String() != `{"error":"Single sign-on is not enabled on this server."}` {
+		t.Fatalf("native single sign-on start: %d %s", recorder.Code, recorder.Body)
+	}
+}
+
 func TestAnOverflowingUploadThatGoesSilentGetsItsClosing413Promptly(t *testing.T) {
 	front, _ := frontFor(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)

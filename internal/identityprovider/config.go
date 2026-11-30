@@ -9,13 +9,15 @@ import (
 	"strings"
 	"time"
 
-	"lantern/internal/api"
 	"lantern/internal/jsstring"
 	"lantern/internal/nodepath"
 	"lantern/internal/origin"
 )
 
-const CallbackPath = "/api/auth/oidc/callback"
+const (
+	RouteGroup   = "oidc"
+	CallbackPath = "/api/auth/oidc/callback"
+)
 
 type Config struct {
 	Issuer, ClientID, RedirectURI, Origin string
@@ -141,7 +143,7 @@ func parse(lookup lookupEnv) (*Config, error) {
 		return nil, errors.New("LANTERN_OIDC_GROUPS_CLAIM must be a claim name.")
 	}
 	rawHours, _ := lookup("LANTERN_OIDC_SESSION_HOURS")
-	hours := api.Number(or(rawHours, "720"))
+	hours := jsstring.ToNumber(or(rawHours, "720"))
 	if hours < 1 || hours > 720 || hours != float64(int(hours)) {
 		return nil, errors.New("LANTERN_OIDC_SESSION_HOURS must be a whole number from 1 to 720.")
 	}

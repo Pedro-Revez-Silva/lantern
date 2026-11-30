@@ -214,6 +214,43 @@ func TestAcceptedTrustAndSingleSignOnShapes(t *testing.T) {
 	}
 }
 
+func TestInactiveNativeSingleSignOnDoesNotRequireACallbackOrigin(t *testing.T) {
+	for _, selection := range []string{"standalone", "all,oidc"} {
+		for _, enabled := range []string{"", "off", "false", "on"} {
+			cfg, err := LoadWith(lookup(map[string]string{
+				"LANTERN_NATIVE_ROUTES":     selection,
+				"LANTERN_PUBLIC_URL":        "http://127.0.0.1:48030",
+				"LANTERN_OIDC":              enabled,
+				"LANTERN_OIDC_ISSUER":       "http://127.0.0.1:48031",
+				"LANTERN_OIDC_CLIENT_ID":    "fixture",
+				"LANTERN_OIDC_REDIRECT_URI": "/invalid-callback",
+			}), loopbackResolver)
+			if err != nil || !cfg.SingleSignOnOrigin.IsZero() {
+				t.Errorf("selection %q, LANTERN_OIDC=%q: callback origin %v, error %v", selection, enabled, cfg.SingleSignOnOrigin, err)
+			}
+		}
+	}
+}
+
+func TestReadyNativeSingleSignOnRequiresThePublicCallbackOrigin(t *testing.T) {
+	values := map[string]string{
+		"LANTERN_NATIVE_ROUTES":     "standalone",
+		"LANTERN_PUBLIC_URL":        "http://127.0.0.1:48030",
+		"LANTERN_OIDC":              "on",
+		"LANTERN_OIDC_ISSUER":       "http://127.0.0.1:48031",
+		"LANTERN_OIDC_CLIENT_ID":    "fixture",
+		"LANTERN_OIDC_REDIRECT_URI": "http://127.0.0.1:48031/api/auth/oidc/callback",
+	}
+	if _, err := LoadWith(lookup(values), loopbackResolver); err == nil {
+		t.Fatal("startup accepted a ready provider with a different callback origin")
+	}
+	values["LANTERN_OIDC_REDIRECT_URI"] = "http://127.1:48030/api/auth/oidc/callback"
+	cfg, err := LoadWith(lookup(values), loopbackResolver)
+	if err != nil || cfg.SingleSignOnOrigin != cfg.PublicOrigin {
+		t.Fatalf("canonical callback origin %v, public origin %v, error %v", cfg.SingleSignOnOrigin, cfg.PublicOrigin, err)
+	}
+}
+
 func TestEveryInvalidValueIsReportedAtOnce(t *testing.T) {
 	_, err := Load(lookup(map[string]string{
 		"LANTERN_UPSTREAM":       "http://example.org",

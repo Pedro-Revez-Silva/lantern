@@ -73,7 +73,7 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 	env := nodeenv.Load(lookup)
 	env.Standalone = cfg.Upstream == nil
 	chosen := selection(cfg)
-	env.NativeSingleSignOn = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.OIDCGroup)
+	env.NativeSingleSignOn = cfg.NativeRoutes.SelectsSingleSignOn()
 	if env.NativeSingleSignOn && env.SingleSignOn.Config != nil && !chosen.All && !slices.Contains(chosen.Groups, "household-management") {
 		chosen.Groups = append(slices.Clone(chosen.Groups), "household-management")
 	}

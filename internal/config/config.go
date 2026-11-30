@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"lantern/internal/identityprovider"
 	"lantern/internal/origin"
 )
 
@@ -63,6 +64,10 @@ type NativeRoutes struct {
 	All        bool
 	Groups     []string
 	Standalone bool
+}
+
+func (n NativeRoutes) SelectsSingleSignOn() bool {
+	return n.Standalone || slices.Contains(n.Groups, identityprovider.RouteGroup)
 }
 
 func (n NativeRoutes) String() string {
@@ -190,7 +195,16 @@ func LoadWith(lookup func(string) string, resolve Resolver) (Config, error) {
 		problems = append(problems, fmt.Errorf("LANTERN_UPSTREAM: %s is lanternd's own address (LANTERN_LISTEN %s); point it at the Node server", cfg.Upstream, cfg.Listen))
 	}
 	if !cfg.PublicOrigin.IsZero() {
-		signOn, err := singleSignOnOrigin(strings.TrimSpace(lookup("LANTERN_OIDC_REDIRECT_URI")), cfg.PublicOrigin)
+		redirect := ""
+		if cfg.NativeRoutes.SelectsSingleSignOn() {
+			settings := identityprovider.Load(func(name string) (string, bool) { return lookup(name), true })
+			if settings.Config != nil {
+				redirect = settings.Config.RedirectURI
+			}
+		} else {
+			redirect = strings.TrimSpace(lookup("LANTERN_OIDC_REDIRECT_URI"))
+		}
+		signOn, err := singleSignOnOrigin(redirect, cfg.PublicOrigin)
 		if err != nil {
 			problems = append(problems, fmt.Errorf("LANTERN_OIDC_REDIRECT_URI: %w", err))
 		}

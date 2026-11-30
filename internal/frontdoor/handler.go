@@ -55,16 +55,16 @@ type Options struct {
 }
 
 type Handler struct {
-	logger    *slog.Logger
-	clients   *clientLimiter
-	signOn    bool
-	limits    bodyLimits
-	deadlines Deadlines
-	health    http.Handler
-	native    Native
-	static    *StaticClient
-	policy    originPolicy
-	proxy     http.Handler
+	logger           *slog.Logger
+	clients          *clientLimiter
+	verifyNodeSignOn bool
+	limits           bodyLimits
+	deadlines        Deadlines
+	health           http.Handler
+	native           Native
+	static           *StaticClient
+	policy           originPolicy
+	proxy            http.Handler
 }
 
 func New(options Options) *Handler {
@@ -89,16 +89,16 @@ func New(options Options) *Handler {
 		fallback = newProxy(options.Config.Upstream, transport, deadlines.UpstreamStall, logger)
 	}
 	return &Handler{
-		logger:    logger,
-		clients:   newClientLimiter(perClient),
-		signOn:    !options.Config.SingleSignOnOrigin.IsZero(),
-		limits:    bodyLimits{fallback: options.Config.MaxBodyBytes, larger: largerBodies},
-		deadlines: deadlines,
-		health:    health,
-		native:    options.Native,
-		static:    options.Static,
-		policy:    policy,
-		proxy:     fallback,
+		logger:           logger,
+		clients:          newClientLimiter(perClient),
+		verifyNodeSignOn: options.Config.Upstream != nil && options.Config.SingleSignOnOrigin.IsZero(),
+		limits:           bodyLimits{fallback: options.Config.MaxBodyBytes, larger: largerBodies},
+		deadlines:        deadlines,
+		health:           health,
+		native:           options.Native,
+		static:           options.Static,
+		policy:           policy,
+		proxy:            fallback,
 	}
 }
 
@@ -132,12 +132,6 @@ func (h *Handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		defer h.clients.release(client)
 	}
 	pathname := nodePathname(r)
-	if plan.authoritative() && r.Method == http.MethodPost && !h.signOn {
-		if path, ok := nodeAPIPath(pathname); ok && path == "auth/oidc/start" {
-			h.refuse(w, r, control, http.StatusServiceUnavailable, "Single sign-on cannot start on this address: lanternd was not given LANTERN_OIDC_REDIRECT_URI.")
-			return
-		}
-	}
 	limit := h.limits.forRequest(r.Method, pathname)
 	if r.ContentLength > limit {
 		h.refuse(w, r, control, http.StatusRequestEntityTooLarge, bodyTooLarge.message())
@@ -155,7 +149,17 @@ func (h *Handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}
 	cleanRequest(r, plan)
 	r = r.WithContext(withBody(withPlan(r.Context(), plan), w.body))
-	h.route(r, plan).ServeHTTP(w, r)
+	if handler := h.route(r, plan); handler != nil {
+		handler.ServeHTTP(w, r)
+		return
+	}
+	if h.verifyNodeSignOn && plan.authoritative() && r.Method == http.MethodPost {
+		if path, ok := nodeAPIPath(pathname); ok && path == "auth/oidc/start" {
+			h.refuse(w, r, control, http.StatusServiceUnavailable, "Single sign-on cannot start on this address: lanternd was not given LANTERN_OIDC_REDIRECT_URI.")
+			return
+		}
+	}
+	h.proxy.ServeHTTP(w, r)
 }
 
 func (h *Handler) refuse(w *progressWriter, r *http.Request, control *http.ResponseController, status int, message string) {
@@ -209,5 +213,5 @@ func (h *Handler) route(r *http.Request, plan requestPlan) http.Handler {
 			return handler
 		}
 	}
-	return h.proxy
+	return nil
 }
