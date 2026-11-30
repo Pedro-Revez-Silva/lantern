@@ -130,6 +130,34 @@ func (d archiveDirectory) child(name string) (archiveDirectory, error) {
 	return archiveDirectory{fd}, err
 }
 
+func (a *ArchiveWriter) Usage(options Options, identity string) (int64, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	root, err := archiveRoot(options)
+	if err != nil {
+		return 0, err
+	}
+	dir, err := openArchiveDirectory(root)
+	if err != nil {
+		return 0, err
+	}
+	defer dir.close()
+	if err := dir.verify(options, identity); err != nil {
+		return 0, err
+	}
+	assets, err := dir.child("assets")
+	if err != nil {
+		return 0, err
+	}
+	defer assets.close()
+	staging, err := dir.child("staging")
+	if err != nil {
+		return 0, err
+	}
+	defer staging.close()
+	return a.storageUsage(dir, assets, staging)
+}
+
 func (a *ArchiveWriter) Publish(options Options, identity string, maximum float64, hash string, data []byte, check func() error) error {
 	if len(data) > ArchiveAssetLimit {
 		return &Refusal{502, "A recording fragment exceeds 24 MB."}

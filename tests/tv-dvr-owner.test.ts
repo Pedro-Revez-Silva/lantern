@@ -188,6 +188,8 @@ test('an HLS capture follower does not accept DVR mutations or compete for captu
       'manage/tuner-policy',
       'manage/tuner-policy//',
       'dvr-rules',
+      'recording-edits',
+      'recording-edits/job',
       'tv/programmes',
       'tv/programmes/channel/airing',
     ]) {

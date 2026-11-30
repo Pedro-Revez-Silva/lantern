@@ -38,6 +38,7 @@ type DVRCapture struct {
 	worker       *captureWorker
 	rules        *dvrRuleWorker
 	episodeRules *dvrRuleWorker
+	trim         *dvrTrim
 }
 
 func (d *DVRCapture) routes(live *liveRoutes) []api.Route {
@@ -93,6 +94,11 @@ func (d *DVRCapture) routes(live *liveRoutes) []api.Route {
 		Group: DVRCaptureGroup, NotReady: "native HLS capture review pending",
 		Withheld: withheld, StartupOnly: true, Tables: []store.Table{{Name: "dvr_episode_link_previews"}, {Name: "dvr_episode_link_changes"}},
 	})
+	for _, path := range []string{"recording-edits", "recording-edits/...trimPath"} {
+		group = append(group, api.Route{Method: "*", Path: path, Handle: d.recordingEdits, Group: DVRCaptureGroup,
+			NotReady: "native HLS capture review pending", Withheld: withheld, StartupOnly: true,
+			Tables: []store.Table{{Name: "dvr_edit_jobs"}, {Name: "dvr_edit_links"}}})
+	}
 	return group
 }
 
@@ -107,9 +113,6 @@ func (d *DVRCapture) Start(ctx context.Context, k *api.Kernel) error {
 	if l.viewers.policyErr != nil {
 		return errors.New(tvInvalidGroups)
 	}
-	if err := d.validateExisting(ctx, k); err != nil {
-		return err
-	}
 	d.worker = newCaptureWorker(k, l)
 	if err := d.worker.Recover(ctx); err != nil {
 		return err
@@ -122,6 +125,9 @@ func (d *DVRCapture) Start(ctx context.Context, k *api.Kernel) error {
 	k.Go(d.worker.Run)
 	k.Go(d.rules.Run)
 	k.Go(d.episodeRules.Run)
+	d.trim = newDVRTrim(d, k)
+	d.trim.sweep(ctx)
+	k.Go(d.trim.run)
 	return nil
 }
 
@@ -135,31 +141,6 @@ func (d *DVRCapture) Dispatch(ctx context.Context, recording string) (bool, erro
 		return false, errors.New("DVR capture has not started")
 	}
 	return d.worker.Dispatch(ctx, recording)
-}
-
-func (d *DVRCapture) validateExisting(ctx context.Context, k *api.Kernel) error {
-	return k.BackgroundRead(ctx, func(b *api.Background) error {
-		checks := []struct{ table, clause, problem string }{
-			{"dvr_edit_jobs", "state IN ('queued','retry','running')", "dvr-hls-capture cannot take over pending recording trims"},
-		}
-		for _, check := range checks {
-			table, err := firstRow(b, "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", check.table)
-			if err != nil {
-				return err
-			}
-			if table == nil {
-				continue
-			}
-			unsupported, err := firstRow(b, "SELECT 1 FROM "+check.table+" WHERE "+check.clause+" LIMIT 1")
-			if err != nil {
-				return err
-			}
-			if unsupported != nil {
-				return errors.New(check.problem)
-			}
-		}
-		return nil
-	})
 }
 
 func (d *DVRCapture) response(r *api.Request, id string, status int) (api.Response, error) {

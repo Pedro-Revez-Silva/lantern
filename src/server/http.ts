@@ -8,7 +8,7 @@ import { serverOverview } from './overview.ts'
 import { ensureDvrRuleSchema, routeDvrRules, wakeDvrRules } from './dvr-rules.ts'
 import { routeDvrEpisodes, wakeDvrEpisodeRules } from './dvr-episode-rules.ts'
 import { ensureEpisodeIdentitySchema } from './episode-identity.ts'
-import { routeDvrEdits } from './dvr-edits.ts'
+import { ensureDvrEditSchema, routeDvrEdits } from './dvr-edits.ts'
 import { ensureMediaVersionsSchema, routeMediaVersions } from './media-versions.ts'
 import { dvrPlan, setRecordingPriority } from './dvr-plan.ts'
 import { ensureTorrentIdentitySchema } from './torrent-identity.ts'
@@ -2542,6 +2542,7 @@ export function getStore() {
       ensureTunerPolicySchema(store)
       ensureProgrammeReviewReceipts(store)
       if (tunerOwner.capture) {
+        ensureDvrEditSchema(store)
         ensureDvrRuleSchema(store)
         ensureEpisodeIdentitySchema(store)
       }

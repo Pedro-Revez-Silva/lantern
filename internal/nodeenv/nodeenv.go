@@ -64,21 +64,23 @@ type Playback struct {
 }
 
 type TV struct {
-	Playlist          string
-	PlaylistDefined   bool
-	Guide             string
-	GuideDefined      bool
-	ProgramSelections string
-	RecordingsMB      string
-	GuideSocket       string
-	AllowedOrigins    []string
-	TunerOwner        string
-	Tuners            string
-	TunerGroups       string
-	VideoMode         string
-	TimeshiftMinutes  string
-	CacheMB           string
-	Catchup           string
+	Playlist               string
+	PlaylistDefined        bool
+	Guide                  string
+	GuideDefined           bool
+	ProgramSelections      string
+	RecordingsMB           string
+	RecordingEditsRoot     string
+	RecordingEditsSourceMB string
+	GuideSocket            string
+	AllowedOrigins         []string
+	TunerOwner             string
+	Tuners                 string
+	TunerGroups            string
+	VideoMode              string
+	TimeshiftMinutes       string
+	CacheMB                string
+	Catchup                string
 }
 
 type Compat struct {
@@ -149,6 +151,8 @@ func loadTV(lookup func(string) (string, bool)) TV {
 	guide, guideDefined := lookup("LANTERN_IPTV_GUIDE")
 	selections, _ := lookup("LANTERN_IPTV_PROGRAM_SELECTIONS")
 	megabytes, _ := lookup("LANTERN_RECORDINGS_MB")
+	editsRoot, _ := lookup("LANTERN_RECORDING_EDITS_ROOT")
+	editsMB, _ := lookup("LANTERN_RECORDING_EDITS_SOURCE_MB")
 	socket, _ := lookup("LANTERN_TV_GUIDE_SOCKET")
 	allowed, defined := lookup("LANTERN_IPTV_ALLOWED_ORIGINS")
 	var origins []string
@@ -167,7 +171,7 @@ func loadTV(lookup func(string) (string, bool)) TV {
 	timeshift, _ := lookup("LANTERN_IPTV_TIMESHIFT_MINUTES")
 	cache, _ := lookup("LANTERN_IPTV_CACHE_MB")
 	catchup, _ := lookup("LANTERN_IPTV_CATCHUP")
-	return TV{Playlist: playlist, PlaylistDefined: playlistDefined, Guide: guide, GuideDefined: guideDefined, ProgramSelections: selections, RecordingsMB: megabytes, GuideSocket: socket, AllowedOrigins: origins, TunerOwner: owner, Tuners: tuners, TunerGroups: groups, VideoMode: mode, TimeshiftMinutes: timeshift, CacheMB: cache, Catchup: catchup}
+	return TV{Playlist: playlist, PlaylistDefined: playlistDefined, Guide: guide, GuideDefined: guideDefined, ProgramSelections: selections, RecordingEditsRoot: editsRoot, RecordingEditsSourceMB: editsMB, RecordingsMB: megabytes, GuideSocket: socket, AllowedOrigins: origins, TunerOwner: owner, Tuners: tuners, TunerGroups: groups, VideoMode: mode, TimeshiftMinutes: timeshift, CacheMB: cache, Catchup: catchup}
 }
 
 func downloader(value string) string {

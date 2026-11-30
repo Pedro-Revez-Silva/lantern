@@ -148,6 +148,7 @@ type Job struct {
 	Stream      chan<- []byte
 	transport   io.ReadCloser
 	liveDir     *os.File
+	trim        *recordingTrimIO
 }
 
 type Config struct {
@@ -399,6 +400,10 @@ func (f *failures) get() error {
 }
 
 func (r *Runner) render(job Job) ([]string, []*os.File, []byte, error) {
+	if job.trim != nil {
+		args, files, err := renderRecordingTrim(job)
+		return args, files, nil, err
+	}
 	if job.transport != nil {
 		args, files, err := renderLiveTransport(job)
 		return args, files, nil, err

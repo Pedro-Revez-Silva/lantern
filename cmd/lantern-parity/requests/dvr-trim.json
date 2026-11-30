@@ -1,0 +1,32 @@
+{
+  "requests": [
+    {
+      "name": "trim source eligibility and jobs",
+      "path": "/api/recording-edits?recording={{recording}}",
+      "status": 200,
+      "headers": { "Cookie": "lantern_device={{owner}}" }
+    },
+    {
+      "name": "review decoded frame boundaries",
+      "method": "POST",
+      "path": "/api/recording-edits/preview",
+      "status": 200,
+      "headers": { "Cookie": "lantern_device={{owner}}", "X-Lantern-Request": "1" },
+      "body": { "recordingId": "{{recording}}", "start": 3.3, "end": 9.71 },
+      "fields": [{ "path": "availableBytes" }]
+    },
+    {
+      "name": "refuse stale trim confirmation",
+      "method": "POST",
+      "path": "/api/recording-edits",
+      "status": 409,
+      "headers": { "Cookie": "lantern_device={{owner}}", "X-Lantern-Request": "1" },
+      "body": {
+        "recordingId": "{{recording}}",
+        "start": 3.3,
+        "end": 9.71,
+        "confirmation": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    }
+  ]
+}
