@@ -132,6 +132,14 @@ func (d *DVRCapture) trimJobResponse(r *api.Request, id string, status int, fres
 	return response, err
 }
 
+type trimProvenance struct {
+	Source    any  `json:"sourceId"`
+	Title     any  `json:"sourceTitle"`
+	Start     any  `json:"start"`
+	End       any  `json:"end"`
+	Available bool `json:"sourceAvailable"`
+}
+
 func (d *DVRCapture) trimStatus(r *api.Request, id string) (api.Response, error) {
 	out := jsjson.NewObject()
 	err := r.Read(func(s *api.Scope) error {
@@ -170,8 +178,7 @@ func (d *DVRCapture) trimStatus(r *api.Request, id string) (api.Response, error)
 					title = source["title"].JS()
 				}
 			}
-			derived = map[string]any{"sourceId": link["source_id"].JS(), "sourceTitle": title,
-				"start": link["start_time"].JS(), "end": link["end_time"].JS(), "sourceAvailable": visible}
+			derived = trimProvenance{link["source_id"].JS(), title, link["start_time"].JS(), link["end_time"].JS(), visible}
 		}
 		_, err = d.trimSource(s, row, false)
 		reason := ""
