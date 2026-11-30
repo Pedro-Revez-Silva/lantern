@@ -28,6 +28,16 @@ func TestVersionLabelWritesShareTheManagementLimitAndReturnHistory(t *testing.T)
 	if status != 200 || !strings.Contains(body, `"label":"Archive","edition":"extended","note":"Note","revision":1`) || !strings.Contains(body, `"sizeBytes":5`) {
 		t.Fatalf("label %d %s", status, body)
 	}
+	for _, route := range []string{"/api/media-versions/film/manage", "/api/media-versions/film/m%61nage", "/api/media-versions/film/manage/"} {
+		gotStatus, gotBody := f.send(http.MethodGet, route, ownerToken, "")
+		expect(t, gotStatus, gotBody, http.StatusOK, body)
+	}
+	status, body = f.send(http.MethodGet, "/api/media-versions/film/manage/unsupported", ownerToken, "")
+	expect(t, status, body, http.StatusTeapot, "")
+	status, body = f.send(http.MethodGet, "/api/media-versions/film/manage", memberToken, "")
+	if status != http.StatusForbidden {
+		t.Fatalf("non-administrator got %d: %s", status, body)
+	}
 	status, body = post(`{"label":"Archive","edition":"extended","note":"Note","expectedRevision":1}`)
 	if status != 200 {
 		t.Fatalf("no-op %d %s", status, body)

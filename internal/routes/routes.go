@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"slices"
 
 	"lantern/internal/api"
 	"lantern/internal/delivery"
@@ -70,8 +71,7 @@ func (s *Services) Routes(env nodeenv.Options) []api.Route {
 	registered = append(registered, s.scanner.routes(env, &s.vod)...)
 	registered = append(registered, s.jobs.routes(env)...)
 	registered = append(registered, jellyfinRouteWithVOD(env, &s.vod), jellyfinRetiredPlayRoute())
-	return handBackUnprovenDates(append([]api.Route{
-		versionLabelsRoute(env, withheld),
+	return handBackUnprovenDates(slices.Concat(versionLabelsRoutes(env, withheld), []api.Route{
 		APIFallbackRoute(),
 		{Group: "preferences", Method: http.MethodGet, Path: "preferences", Tables: preferenceTables, Handle: readPreferences},
 		{Group: "preferences", Method: http.MethodPost, Path: "preferences", Tables: preferenceTables, Handle: savePreferences},
@@ -108,7 +108,7 @@ func (s *Services) Routes(env nodeenv.Options) []api.Route {
 		{Group: "tv-pairing", Method: http.MethodGet, Path: "tv-pairing/status", Access: api.OpenAccess, Tables: tvPairingTables, Handle: pairingStatus},
 		{Group: "tv-pairing", Method: http.MethodPost, Path: "tv-pairing/approve", Tables: tvPairingTables, Handle: approvePairing},
 		{Group: "tv-pairing", Method: http.MethodPost, Path: "tv-devices/disconnect", Access: api.DeviceAccess, Tables: tvPairingTables, Handle: disconnectTV},
-	}, registered...))
+	}, registered))
 }
 
 func recordingGroup(env nodeenv.Options) []api.Route {

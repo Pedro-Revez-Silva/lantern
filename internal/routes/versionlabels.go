@@ -32,18 +32,21 @@ func versionLabelPath(path string) bool {
 	return err == nil && action == "labels"
 }
 
-func versionLabelsRoute(env nodeenv.Options, withheld string) api.Route {
+func versionLabelsRoutes(env nodeenv.Options, withheld string) []api.Route {
 	if withheld == "" {
 		withheld = catalogueWithheld(env)
 	}
 	h := versionLabels{media: env.Media}
-	return api.Route{Group: VersionLabelsGroup, Method: http.MethodPost, Path: "media-versions/:title/:action/:file", Where: versionLabelPath,
-		Tables: labelTables, NotReady: "version label writes await review", Withheld: withheld,
-		ProxyCount: manageFamily.countWhen(func(r *api.Request) bool {
-			path, _ := nodepath.APIPath(nodepath.Pathname(r.HTTP))
-			return labelsCounted(path)
-		}),
-		Handle: h.change}
+	return []api.Route{
+		{Group: VersionLabelsGroup, Method: http.MethodGet, Path: "media-versions/:title/:action/*", Where: versionEndpoint("manage"),
+			Tables: labelTables, NotReady: "version labels await review", Withheld: withheld, Handle: h.readAdmin},
+		{Group: VersionLabelsGroup, Method: http.MethodPost, Path: "media-versions/:title/:action/:file", Where: versionLabelPath,
+			ProxyCount: manageFamily.countWhen(func(r *api.Request) bool {
+				path, _ := nodepath.APIPath(nodepath.Pathname(r.HTTP))
+				return labelsCounted(path)
+			}),
+			Handle: h.change},
+	}
 }
 
 var labelTables = []store.Table{
@@ -112,8 +115,20 @@ func (h versionLabels) change(r *api.Request) (api.Response, error) {
 	if err != nil {
 		return api.Response{}, err
 	}
+	return h.adminResponse(r, title)
+}
+
+func (h versionLabels) readAdmin(r *api.Request) (api.Response, error) {
+	title, err := versionTitle(r.Param("title"))
+	if err != nil {
+		return api.Response{}, err
+	}
+	return h.adminResponse(r, title)
+}
+
+func (h versionLabels) adminResponse(r *api.Request, title string) (api.Response, error) {
 	var out versionAdmin
-	err = r.Read(func(s *api.Scope) error {
+	err := r.Read(func(s *api.Scope) error {
 		var err error
 		out, err = h.admin(s, title)
 		return err
