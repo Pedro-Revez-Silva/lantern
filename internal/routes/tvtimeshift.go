@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"lantern/internal/api"
 	"lantern/internal/jsstring"
@@ -319,6 +320,12 @@ func (l *liveRoutes) shiftMedia(r *api.Request, session *liveSession, view *live
 	ctx, done, err := l.viewers.borrow(r, session)
 	if err != nil {
 		return api.Response{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	settled := done
+	done = func() {
+		cancel()
+		settled()
 	}
 	verify := func() error {
 		_, err := l.verifyShift(ctx, session, view.ID)

@@ -35,6 +35,7 @@ type Result struct {
 	Length  int64
 	Headers http.Header
 	Body    io.ReadCloser
+	Decoded bool
 }
 
 func NewProvider(source tvsource.Source) *Provider {
@@ -124,7 +125,7 @@ func (p *Provider) Fetch(ctx context.Context, raw, byteRange string, check func(
 				return Result{}, err
 			}
 		default:
-			return Result{Address: target, Status: response.StatusCode, Length: response.ContentLength, Headers: response.Header, Body: response.Body}, nil
+			return Result{Address: target, Status: response.StatusCode, Length: response.ContentLength, Headers: response.Header, Body: response.Body, Decoded: response.Uncompressed}, nil
 		}
 	}
 	return Result{}, api.Fail(502, "The IPTV source redirected too many times.")

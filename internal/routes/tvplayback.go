@@ -12,6 +12,7 @@ import (
 	"lantern/internal/jsdate"
 	"lantern/internal/jsstring"
 	"lantern/internal/livetv"
+	"lantern/internal/mediaproc"
 	"lantern/internal/nodeenv"
 	"lantern/internal/nodepath"
 	"lantern/internal/tvsource"
@@ -42,12 +43,14 @@ func ValidateTVPlayback(env nodeenv.Options) error {
 }
 
 type liveRoutes struct {
-	env      recordingEnv
-	owner    *livetv.OwnerLock
-	catalog  *tvRefresh
-	provider *livetv.Provider
-	tokens   *livetv.Tokens
-	viewers  *liveRegistry
+	env           recordingEnv
+	owner         *livetv.OwnerLock
+	catalog       *tvRefresh
+	provider      *livetv.Provider
+	tokens        *livetv.Tokens
+	viewers       *liveRegistry
+	archiveCache  *liveArchiveCache
+	archiveRunner *mediaproc.Runner
 }
 
 func (g *tvRefresh) playbackRoutes(owner *livetv.OwnerLock) []api.Route {
@@ -62,6 +65,7 @@ func (g *tvRefresh) playbackRoutes(owner *livetv.OwnerLock) []api.Route {
 	start := func(kernel *api.Kernel) string {
 		live.viewers.start(kernel, live.check)
 		kernel.OnClose(live.provider.Close)
+		live.setupArchive(kernel)
 		return ""
 	}
 	routes := []api.Route{

@@ -81,6 +81,7 @@ const (
 	atlasInput
 	syntheticInput
 	encoderSampleInput
+	providerSampleInput
 )
 
 type Input struct {
@@ -428,6 +429,12 @@ func (r *Runner) render(job Job) ([]string, []*os.File, []byte, error) {
 			}
 			stdin = in.atlas
 			return "pipe:0", "mpegts", "pipe", nil
+		case providerSampleInput:
+			if job.Program != FFprobe || stdin != nil || len(in.atlas) == 0 || len(in.atlas) > providerProbeInputLimit {
+				return "", "", "", ErrArgs
+			}
+			stdin = in.atlas
+			return "pipe:0", in.spec, "pipe", nil
 		}
 		return "", "", "", ErrArgs
 	}
@@ -443,6 +450,28 @@ func (r *Runner) render(job Job) ([]string, []*os.File, []byte, error) {
 		inputs++
 	}
 	if job.Program == FFprobe {
+		if len(job.Inputs) == 1 && job.Inputs[0].kind == providerSampleInput {
+			if inputs != 1 {
+				return nil, nil, nil, ErrArgs
+			}
+			for _, arg := range job.Args {
+				switch {
+				case arg.isInput:
+					name, _, _, err := path(arg.input)
+					if err != nil {
+						return nil, nil, nil, err
+					}
+					argv = append(argv, "-i", name)
+				case arg.policy == protocolPolicy:
+					argv = append(argv, "-protocol_whitelist", "pipe")
+				case arg.policy == noPolicy:
+					argv = append(argv, arg.text)
+				default:
+					return nil, nil, nil, ErrArgs
+				}
+			}
+			return argv, files, stdin, nil
+		}
 		if len(job.Inputs) == 1 && job.Inputs[0].kind == encoderSampleInput {
 			if inputs != 1 {
 				return nil, nil, nil, ErrArgs

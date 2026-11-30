@@ -237,12 +237,7 @@ func (m *liveRegistry) borrow(r *api.Request, session *liveSession) (context.Con
 	done := func() {
 		stop()
 		cancel()
-		m.mu.Lock()
-		slot.reads--
-		if slot.users == 0 && slot.reads == 0 {
-			delete(m.slots, slot.source)
-		}
-		m.mu.Unlock()
+		m.finishSlotRead(slot)
 		close(settled)
 	}
 	if !m.kernel.Go(func(context.Context) { <-settled }) {
@@ -250,6 +245,15 @@ func (m *liveRegistry) borrow(r *api.Request, session *liveSession) (context.Con
 		return nil, nil, api.Fail(503, "Live playback is unavailable.")
 	}
 	return ctx, done, nil
+}
+
+func (m *liveRegistry) finishSlotRead(slot *liveSlot) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	slot.reads--
+	if slot.users == 0 && slot.reads == 0 {
+		delete(m.slots, slot.source)
+	}
 }
 
 func (m *liveRegistry) slotViewers(slot *liveSlot) []*liveSession {

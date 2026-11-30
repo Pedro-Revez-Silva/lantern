@@ -49,9 +49,10 @@ func WithCap(link string, cap int, capped bool) string {
 type attributes struct {
 	keys   []string
 	values map[string]string
+	quoted map[string]bool
 }
 
-func (a *attributes) get(key string) (string, bool) {
+func (a *attributes) Get(key string) (string, bool) {
 	if a == nil {
 		return "", false
 	}
@@ -59,8 +60,12 @@ func (a *attributes) get(key string) (string, bool) {
 	return v, ok
 }
 
+func (a *attributes) Keys() []string { return a.keys }
+
+func (a *attributes) Quoted(key string) bool { return a.quoted[key] }
+
 func AttributeList(text string) *attributes {
-	attrs := &attributes{values: map[string]string{}}
+	attrs := &attributes{values: map[string]string{}, quoted: map[string]bool{}}
 	i := 0
 	for i < len(text) {
 		name := attributeName.FindString(text[i:])
@@ -76,6 +81,7 @@ func AttributeList(text string) *attributes {
 				return nil
 			}
 			value = text[i+1 : i+1+end]
+			attrs.quoted[key] = true
 			i = i + 1 + end + 1
 		} else {
 			end := strings.IndexByte(text[i:], ',')
@@ -101,7 +107,7 @@ func AttributeList(text string) *attributes {
 }
 
 func declaredHeight(attrs *attributes) (int, bool) {
-	raw, _ := attrs.get("RESOLUTION")
+	raw, _ := attrs.Get("RESOLUTION")
 	match := resolution.FindStringSubmatch(raw)
 	if match == nil {
 		return 0, false
@@ -112,11 +118,11 @@ func declaredHeight(attrs *attributes) (int, bool) {
 }
 
 func audioOnly(attrs *attributes) bool {
-	codecs, ok := attrs.get("CODECS")
+	codecs, ok := attrs.Get("CODECS")
 	if !ok || codecs == "" {
 		return false
 	}
-	if _, has := attrs.get("RESOLUTION"); has {
+	if _, has := attrs.Get("RESOLUTION"); has {
 		return false
 	}
 	for _, codec := range strings.Split(codecs, ",") {
@@ -188,7 +194,7 @@ func CapPlaylist(text string, cap int, top bool, subject string) (string, map[st
 					kept = append(kept, height)
 				}
 				allowed[jsstring.Trim(lines[uri])] = true
-				if group, ok := attrs.get("VIDEO"); ok && group != "" {
+				if group, ok := attrs.Get("VIDEO"); ok && group != "" {
 					videoGroups[group] = true
 				}
 			} else {
@@ -198,7 +204,7 @@ func CapPlaylist(text string, cap int, top bool, subject string) (string, map[st
 		} else if tag(line, "EXT-X-I-FRAME-STREAM-INF") {
 			attrs := tagAttributes(line)
 			height, known := declaredHeight(attrs)
-			uri, _ := attrs.get("URI")
+			uri, _ := attrs.Get("URI")
 			if known && height <= cap && uri != "" {
 				allowed[uri] = true
 			} else {
@@ -217,14 +223,14 @@ func CapPlaylist(text string, cap int, top bool, subject string) (string, map[st
 			continue
 		}
 		attrs := tagAttributes(line)
-		if kind, _ := attrs.get("TYPE"); kind == "VIDEO" {
-			group, _ := attrs.get("GROUP-ID")
+		if kind, _ := attrs.Get("TYPE"); kind == "VIDEO" {
+			group, _ := attrs.Get("GROUP-ID")
 			if !videoGroups[group] {
 				removed[i] = true
 				continue
 			}
 		}
-		if uri, ok := attrs.get("URI"); ok && uri != "" {
+		if uri, ok := attrs.Get("URI"); ok && uri != "" {
 			allowed[uri] = true
 		}
 	}

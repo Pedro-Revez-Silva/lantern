@@ -165,6 +165,7 @@ func (l *liveRoutes) liveManifest(
 	if !strings.HasPrefix(jsstring.Trim(manifest), "#EXTM3U") {
 		return api.Response{}, api.Fail(502, "The channel returned an invalid HLS playlist.")
 	}
+	original := manifest
 	if capped {
 		manifest, _, err = media.CapPlaylist(manifest, cap, root, "channel")
 		if err != nil {
@@ -182,8 +183,12 @@ func (l *liveRoutes) liveManifest(
 	if err != nil {
 		return api.Response{}, liveStreamError(err)
 	}
-	if err := l.authorize(ctx, session, false); err != nil {
+	profile, err := l.authorizeViewer(ctx, session, false)
+	if err != nil {
 		return api.Response{}, liveStreamError(err)
+	}
+	if root && r.HTTP.Method == http.MethodGet && upstream.Status == http.StatusOK {
+		l.startArchive(session, profile, upstream, original)
 	}
 	return api.Response{Status: 200, Payload: []byte(rewritten), ContentType: playlistType, CacheControl: liveCacheControl}, nil
 }
