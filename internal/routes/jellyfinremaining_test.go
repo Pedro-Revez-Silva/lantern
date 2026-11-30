@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -257,5 +258,38 @@ func TestJellyfinActiveEncodingsRetiresAnOfflineSource(t *testing.T) {
 	storetest.Exec(t, f.db, "UPDATE files SET present=1 WHERE id='file'")
 	if got := f.send("GET", master, jellyfinTestToken, ""); got.Code != 404 {
 		t.Errorf("master after file comes back: %d, want 404", got.Code)
+	}
+}
+
+func TestJellyfinDirectStreamAcceptsAnUnrelatedGUIDCacheTag(t *testing.T) {
+	f, _, item, path := newJellyfinMovieFixture(t)
+	play := startJellyfinMovie(t, f, item, "{}")
+	if play.MediaSources[0].DirectStreamUrl == "" {
+		t.Fatal("playback did not advertise a direct stream")
+	}
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cacheTag := strings.Repeat("0", 32)
+	stream := "/Videos/" + item + "/Stream"
+	for _, step := range []struct {
+		name, query, token string
+		status             int
+	}{
+		{"unrelated cache tag", "tag=" + cacheTag, jellyfinTestToken, 200},
+		{"live session tag", "tag=" + strings.ToUpper(play.PlaySessionId), "", 200},
+		{"unauthenticated cache tag", "tag=" + cacheTag, "", 401},
+		{"explicit Node play ID", "tag=" + play.PlaySessionId + "&PlaySessionId=" + cacheTag, jellyfinTestToken, 418},
+	} {
+		t.Run(step.name, func(t *testing.T) {
+			got := f.send("GET", stream+"?"+step.query, step.token, "")
+			if got.Code != step.status {
+				t.Fatalf("stream: %d, want %d", got.Code, step.status)
+			}
+			if got.Code == 200 && !bytes.Equal(got.Body.Bytes(), contents) {
+				t.Fatalf("stream body: %d bytes, want the %d-byte source", got.Body.Len(), len(contents))
+			}
+		})
 	}
 }

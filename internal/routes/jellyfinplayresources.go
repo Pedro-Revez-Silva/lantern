@@ -135,6 +135,23 @@ func (v vodRoutes) jellyfinSession(id string) *vodSession {
 	return v.manager.sessions[sha256.Sum256([]byte(id))]
 }
 
+func (v vodRoutes) jellyfinPlayTag(tag string) string {
+	tag = jsunicode.ToLower(tag)
+	if !jellyfinGUID.MatchString(tag) {
+		return ""
+	}
+	s := v.jellyfinSession(tag)
+	if s == nil {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.compat == nil {
+		return ""
+	}
+	return tag
+}
+
 func (v *vodRoutes) stopJellyfinDevice(device string) {
 	if v == nil {
 		return
@@ -245,10 +262,7 @@ func (h jellyfinRoutes) jellyfinPlayResource(c *jellyfinCall) (jellyfinResponse,
 		} else {
 			source, resource = c.query.text("mediaSourceId"), "original"
 			if id == "" {
-				tag := jsunicode.ToLower(c.query.text("tag"))
-				if jellyfinGUID.MatchString(tag) {
-					id = tag
-				}
+				id = v.jellyfinPlayTag(c.query.text("tag"))
 			}
 		}
 	}
