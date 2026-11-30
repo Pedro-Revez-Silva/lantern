@@ -9,6 +9,7 @@
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { fork, spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { existsSync, readFileSync, readdirSync, readlinkSync } from 'node:fs'
 import { access, readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -260,13 +261,13 @@ test('a database write fault after a real move leaves the return interrupted; re
   const before = await f.published()
   const op = await f.stage('keep', 'A')
   const review = (await f.returnReview(op.id)).body
-  let holder: ReturnType<typeof spawn> | undefined
+  let holderClosed: Promise<unknown[]> | undefined
   setRecordingPurgeTestHooks(f.store, {
     clockOffset: 8 * DAY,
     replyWaitMs: 100,
     point: async (name) => {
-      if (name !== 'return-receipt' || holder) return
-      holder = spawn(
+      if (name !== 'return-receipt' || holderClosed) return
+      const holder = spawn(
         process.execPath,
         [
           '-e',
@@ -275,14 +276,16 @@ test('a database write fault after a real move leaves the return interrupted; re
         ],
         { stdio: ['ignore', 'pipe', 'inherit'] },
       )
+      holderClosed = once(holder, 'close')
       await new Promise<void>((r) =>
-        holder!.stdout!.on('data', (b: Buffer) => b.toString().includes('locked') && r()),
+        holder.stdout.on('data', (b: Buffer) => b.toString().includes('locked') && r()),
       )
     },
   })
   await f.returnConfirm(review)
   await recordingPurgeIdle(f.store)
-  await new Promise((r) => holder!.once('close', r))
+  assert.ok(holderClosed)
+  await holderClosed
   assert.deepEqual(returnState(f.store), ['interrupted'])
   assert.equal((await f.status('A')).state, 'purged', 'no false availability')
   assert.equal(recordingPurgeStatus(f.store, fresh(f)).reconcile.required, true)
