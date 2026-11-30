@@ -287,6 +287,15 @@ func (r *captureRun) admit(ctx context.Context) (*liveSlot, func(), error) {
 	}
 	slot, release, err := r.tunerAdmission(ctx)
 	if err != nil {
+		var refusal *api.Error
+		if errors.As(err, &refusal) && refusal.Status == 403 {
+			if current := r.guideAdmission(ctx); current != nil {
+				return nil, nil, current
+			}
+			if current := r.episodeAdmission(ctx); current != nil {
+				return nil, nil, current
+			}
+		}
 		return nil, nil, err
 	}
 	err = r.checkAdmission(ctx)
