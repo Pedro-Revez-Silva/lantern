@@ -192,11 +192,39 @@ func TestTVPlaybackSnapshotContinuationExpiryAndReturnToLive(t *testing.T) {
 	if latest.Position != 14 {
 		t.Fatal(latest)
 	}
-	for range 5 {
+	for range 4 {
 		clock.Add(40_000)
 		check("GET", address, ownerToken, "", 200)
 	}
+	clock.Add(20_000)
+	if raw := check("GET", address, ownerToken, "", 200); !strings.Contains(raw, latest.ID) {
+		t.Fatal("snapshot missing at its expiry boundary:", raw)
+	}
+	check("GET", latest.StreamURL, ownerToken, "", 200)
+	clock.Add(1)
+	if raw := check("GET", address, ownerToken, "", 200); !strings.Contains(raw, `"view":null`) {
+		t.Fatal("status advertised an expired snapshot:", raw)
+	}
 	check("GET", latest.StreamURL, ownerToken, "", 410)
+
+	swept := view(`{"oldest":true}`)
+	for range 4 {
+		clock.Add(40_000)
+		check("GET", address, ownerToken, "", 200)
+	}
+	clock.Add(20_001)
+	registry.sweep(t.Context(), func(context.Context, *liveSession) error { return nil })
+	registry.mu.Lock()
+	session := registry.sessions[lease.ID]
+	registry.mu.Unlock()
+	session.shiftMu.Lock()
+	expiredView := session.view
+	session.shiftMu.Unlock()
+	if expiredView != nil {
+		t.Fatal("sweep retained the expired snapshot", expiredView.ID)
+	}
+	check("GET", swept.StreamURL, ownerToken, "", 410)
+
 	returning := view(`{"oldest":true}`)
 	check("DELETE", address, memberToken, "", 403)
 	check("DELETE", address, ownerToken, "", 200)

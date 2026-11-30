@@ -59,6 +59,13 @@ type liveShiftView struct {
 	expires  int64
 }
 
+func (s *liveSession) viewAtLocked(now int64) *liveShiftView {
+	if s.view != nil && s.view.expires < now {
+		s.view = nil
+	}
+	return s.view
+}
+
 type liveShiftDTO struct {
 	Available bool                `json:"available"`
 	Reason    *string             `json:"reason"`
@@ -137,7 +144,7 @@ func (l *liveRoutes) currentShift(session *liveSession, profile api.Profile) (li
 		return status, owner, state
 	}
 	status.Available, status.Window = true, state.Bounds
-	if view := session.view; view != nil {
+	if view := session.viewAtLocked(l.viewers.kernel.Now()); view != nil {
 		if view.owner == owner && view.snapshot.Generation == state.Generation {
 			status.View = &view.liveShiftSelection
 		} else {
@@ -244,8 +251,8 @@ func (l *liveRoutes) verifyShift(ctx context.Context, session *liveSession, view
 	if !status.Available {
 		return nil, status.refusal()
 	}
-	view := session.view
-	if view == nil || view.ID != viewID || view.expires < l.viewers.kernel.Now() {
+	view := session.viewAtLocked(l.viewers.kernel.Now())
+	if view == nil || view.ID != viewID {
 		return nil, api.Fail(410, shiftEnded)
 	}
 	return view, nil

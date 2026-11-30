@@ -97,6 +97,9 @@ func (m *liveRegistry) sweep(ctx context.Context, check func(context.Context, *l
 		if ctx.Err() != nil {
 			return
 		}
+		session.shiftMu.Lock()
+		session.viewAtLocked(m.kernel.Now())
+		session.shiftMu.Unlock()
 		if session.ctx.Err() == nil && check(ctx, session) != nil {
 			m.release(session)
 		}
