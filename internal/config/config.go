@@ -388,14 +388,16 @@ func singleSignOnOrigin(redirect string, public origin.Origin) (origin.Origin, e
 	if redirect == "" {
 		return origin.Origin{}, nil
 	}
-	shown := redacted(redirect)
 	parsed, err := url.Parse(redirect)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return origin.Origin{}, fmt.Errorf("%q is not an absolute http(s) URL, so single sign-on cannot be checked against LANTERN_PUBLIC_URL %s", shown, public)
+		return origin.Origin{}, errors.New("must be an absolute http(s) URL")
 	}
 	callback, err := origin.Canonical(parsed.Scheme, parsed.Host)
-	if err != nil || callback != public {
-		return origin.Origin{}, fmt.Errorf("%q is on %s, but LANTERN_PUBLIC_URL is %s; single sign-on must start and return on the public origin", shown, callback, public)
+	if err != nil {
+		return origin.Origin{}, errors.New("must have a valid http(s) origin")
+	}
+	if callback != public {
+		return origin.Origin{}, errors.New("callback origin must match LANTERN_PUBLIC_URL")
 	}
 	return callback, nil
 }

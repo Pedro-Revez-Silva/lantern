@@ -171,9 +171,9 @@ func TestSecurityLimitsOnConfiguration(t *testing.T) {
 		{map[string]string{"LANTERN_NATIVE_WRITE_QUEUE": "-1"}, loopbackResolver, `LANTERN_NATIVE_WRITE_QUEUE: "-1" must be a whole number of waiting writes`},
 		{map[string]string{"LANTERN_NATIVE_HASHES": "65"}, loopbackResolver, `LANTERN_NATIVE_HASHES: "65" must be from 1 to 64`},
 		{map[string]string{"LANTERN_NATIVE_HASHES": "many"}, loopbackResolver, `LANTERN_NATIVE_HASHES: "many" must be a whole number of concurrent password checks`},
-		{map[string]string{"LANTERN_PUBLIC_URL": "https://lantern.example.org", "LANTERN_OIDC_REDIRECT_URI": "https://sso.example.org/api/auth/oidc/callback"}, loopbackResolver, `LANTERN_OIDC_REDIRECT_URI: "https://sso.example.org/api/auth/oidc/callback" is on https://sso.example.org, but LANTERN_PUBLIC_URL is https://lantern.example.org`},
-		{map[string]string{"LANTERN_PUBLIC_URL": "https://lantern.example.org", "LANTERN_OIDC_REDIRECT_URI": "http://lantern.example.org/api/auth/oidc/callback"}, loopbackResolver, "is on http://lantern.example.org, but LANTERN_PUBLIC_URL is https://lantern.example.org"},
-		{map[string]string{"LANTERN_PUBLIC_URL": "https://lantern.example.org", "LANTERN_OIDC_REDIRECT_URI": "/api/auth/oidc/callback"}, loopbackResolver, "is not an absolute http(s) URL"},
+		{map[string]string{"LANTERN_PUBLIC_URL": "https://lantern.example.org", "LANTERN_OIDC_REDIRECT_URI": "https://sso.example.org/api/auth/oidc/callback"}, loopbackResolver, "LANTERN_OIDC_REDIRECT_URI: callback origin must match LANTERN_PUBLIC_URL"},
+		{map[string]string{"LANTERN_PUBLIC_URL": "https://lantern.example.org", "LANTERN_OIDC_REDIRECT_URI": "http://lantern.example.org/api/auth/oidc/callback"}, loopbackResolver, "LANTERN_OIDC_REDIRECT_URI: callback origin must match LANTERN_PUBLIC_URL"},
+		{map[string]string{"LANTERN_PUBLIC_URL": "https://lantern.example.org", "LANTERN_OIDC_REDIRECT_URI": "/api/auth/oidc/callback"}, loopbackResolver, "LANTERN_OIDC_REDIRECT_URI: must be an absolute http(s) URL"},
 	}
 	for _, c := range cases {
 		_, err := LoadWith(lookup(c.values), c.resolve)
@@ -248,6 +248,28 @@ func TestReadyNativeSingleSignOnRequiresThePublicCallbackOrigin(t *testing.T) {
 	cfg, err := LoadWith(lookup(values), loopbackResolver)
 	if err != nil || cfg.SingleSignOnOrigin != cfg.PublicOrigin {
 		t.Fatalf("canonical callback origin %v, public origin %v, error %v", cfg.SingleSignOnOrigin, cfg.PublicOrigin, err)
+	}
+}
+
+func TestSingleSignOnCallbackErrorsOmitConfiguredURLs(t *testing.T) {
+	for _, redirect := range []string{
+		"https://fixture-user@callback.example.org/private-path?tag=fixture-query#fixture-fragment",
+		"https://callback.example.org:invalid/private-path?tag=fixture-query#fixture-fragment",
+		"/private-path?tag=fixture-query#fixture-fragment",
+	} {
+		_, err := LoadWith(lookup(map[string]string{
+			"LANTERN_PUBLIC_URL":        "https://public.example.org",
+			"LANTERN_OIDC_REDIRECT_URI": redirect,
+		}), loopbackResolver)
+		if err == nil || !strings.Contains(err.Error(), "LANTERN_OIDC_REDIRECT_URI") {
+			t.Errorf("expected a callback setting error, got %v", err)
+			continue
+		}
+		for _, part := range []string{"fixture-user", "callback.example.org", "public.example.org", "private-path", "fixture-query", "fixture-fragment"} {
+			if strings.Contains(err.Error(), part) {
+				t.Errorf("configuration error disclosed a URL component: %q", part)
+			}
+		}
 	}
 }
 

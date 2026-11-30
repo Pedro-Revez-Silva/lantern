@@ -118,7 +118,7 @@ func run(logger *slog.Logger) error {
 	server := frontdoor.NewServer(handler, logger)
 	logger.Info("lanternd listening", "address", listener.Addr().String(), "upstream", cfg.Upstream, "public_origin", cfg.PublicOrigin.String(), "trusted_proxies", len(cfg.TrustedProxies), "max_body_bytes", cfg.MaxBodyBytes, "max_connections", cfg.MaxConnections, "max_requests_per_client", cfg.MaxRequestsPerClient)
 	if cfg.Upstream != nil && !cfg.NativeRoutes.SelectsSingleSignOn() && !cfg.PublicOrigin.IsZero() && cfg.SingleSignOnOrigin.IsZero() {
-		logger.Warn("single sign-on start is refused on the public origin: lanternd was not given LANTERN_OIDC_REDIRECT_URI, so it cannot check that Node's callback is on " + cfg.PublicOrigin.String())
+		logger.Warn("single sign-on start is refused on the public origin because lanternd was not given LANTERN_OIDC_REDIRECT_URI to check against LANTERN_PUBLIC_URL")
 	}
 	err = frontdoor.Serve(ctx, server, listener, frontdoor.ShutdownGrace)
 	if errors.Is(err, frontdoor.ErrShutdownForced) {
