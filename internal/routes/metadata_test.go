@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"lantern/internal/api"
 	"lantern/internal/jsjson"
@@ -50,6 +51,8 @@ func metadataFake(t *testing.T, handler http.HandlerFunc) *tmdbClient {
 }
 
 func TestTMDBCacheAndBoundedFailures(t *testing.T) {
+	kernel := api.NewKernel(api.Options{})
+	t.Cleanup(kernel.Close)
 	var good, retry, wrongHost atomic.Int32
 	provider := metadataFake(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") == "" || r.Header.Get("Accept") != "application/json" {
@@ -83,7 +86,7 @@ func TestTMDBCacheAndBoundedFailures(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 20 {
 		wg.Go(func() {
-			obj, err := provider.get(t.Context(), "good", metadataParameter{"query", "a ~*%"})
+			obj, err := provider.get(t.Context(), kernel, "good", metadataParameter{"query", "a ~*%"})
 			if err != nil || metadataField(obj, "reply") != true {
 				t.Errorf("get %v", err)
 			}
@@ -103,7 +106,7 @@ func TestTMDBCacheAndBoundedFailures(t *testing.T) {
 		{"redirect", 502, tmdbUnreachable},
 		{"large", 502, "The metadata response is too large."},
 	} {
-		_, err := provider.get(t.Context(), tc.path)
+		_, err := provider.get(t.Context(), kernel, tc.path)
 		if tc.status == 200 {
 			if err != nil {
 				t.Fatal(err)
@@ -225,7 +228,7 @@ func TestMetadataAttachmentConfirmationAndReplay(t *testing.T) {
 	if err := f.raw.QueryRow("SELECT name FROM episodes WHERE id='native-ep' AND season=7 AND number=7").Scan(&name); err != nil || name != "Provider one" {
 		t.Fatal(name, err)
 	}
-	if _, err := client.get(context.Background(), "tv/44/season/1"); err != nil {
+	if _, err := client.get(context.Background(), f.kernel, "tv/44/season/1"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -361,5 +364,82 @@ func TestMalformedTMDBCertificationLeavesTheRestrictedCatalogueUnchanged(t *test
 	}
 	if got := count(t, f, "SELECT COUNT(*) FROM titles WHERE id='metadata-film' AND name='Rated film' AND age_rating=15 AND overview='Original overview' AND poster='original.jpg'"); got != 1 {
 		t.Error("malformed certification changed the stored title")
+	}
+}
+
+func TestTMDBImportSurvivesItsFirstWaiterLeaving(t *testing.T) {
+	var calls atomic.Int32
+	started, release := make(chan struct{}), make(chan struct{}, 1)
+	client := metadataFake(t, func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			close(started)
+		}
+		select {
+		case <-release:
+			fmt.Fprint(w, `{"id":82,"title":"Shared import"}`)
+		case <-r.Context().Done():
+		}
+	})
+	defer close(release)
+	f, _, router := newMetadataFixture(t, client)
+	waiting := make(chan struct{})
+	var watchClock atomic.Bool
+	clock := client.now
+	client.now = func() time.Time {
+		if watchClock.Swap(false) {
+			close(waiting)
+		}
+		return clock()
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	first, disconnect := context.WithCancel(ctx)
+	defer disconnect()
+	send := func(ctx context.Context) <-chan int {
+		result := make(chan int, 1)
+		r := httptest.NewRequestWithContext(ctx, "POST", "/api/metadata/import", strings.NewReader(`{"kind":"movie","providerId":82}`))
+		r.Header.Set("X-Lantern-Request", "1")
+		r.Header.Set("Cookie", "lantern_device="+ownerToken)
+		handler, ok := router.Claim(r)
+		if !ok {
+			t.Fatal("metadata import was not claimed")
+		}
+		go func() {
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+			result <- w.Code
+		}()
+		return result
+	}
+	firstResult := send(first)
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("provider request did not start")
+	}
+	watchClock.Store(true)
+	secondResult := send(ctx)
+	select {
+	case <-waiting:
+	case <-ctx.Done():
+		t.Fatal("the second import did not join the provider request")
+	}
+	disconnect()
+	select {
+	case <-firstResult:
+	case <-ctx.Done():
+		t.Fatal("the disconnected import kept waiting for its provider")
+	}
+	release <- struct{}{}
+	select {
+	case status := <-secondResult:
+		if status != 200 {
+			t.Errorf("the remaining import answered %d", status)
+		}
+	case <-ctx.Done():
+		t.Fatal("the remaining import did not finish")
+	}
+	if calls.Load() != 1 || count(t, f, "SELECT COUNT(*) FROM title_metadata WHERE provider_id=82") != 1 {
+		t.Errorf("expected one provider call and one committed title, got %d calls", calls.Load())
 	}
 }

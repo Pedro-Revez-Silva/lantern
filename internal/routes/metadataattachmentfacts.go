@@ -76,7 +76,7 @@ type attachmentPayload struct {
 func (h MetadataService) gatherAttachment(r *api.Request, id int64) (attachmentProviderFacts, attachmentPayload, error) {
 	var facts attachmentProviderFacts
 	var payload attachmentPayload
-	data, err := h.tmdb.get(r.Context(), "tv/"+strconv.FormatInt(id, 10), metadataParameter{"append_to_response", "credits,content_ratings,videos,external_ids"})
+	data, err := h.tmdb.get(r.Context(), r.Kernel(), "tv/"+strconv.FormatInt(id, 10), metadataParameter{"append_to_response", "credits,content_ratings,videos,external_ids"})
 	if err != nil {
 		return facts, payload, err
 	}
@@ -135,7 +135,7 @@ func (h MetadataService) gatherAttachment(r *api.Request, id int64) (attachmentP
 		if summary.count == 0 {
 			continue
 		}
-		data, err := h.tmdb.get(r.Context(), metadataSeasonPath(id, summary.number))
+		data, err := h.tmdb.get(r.Context(), r.Kernel(), metadataSeasonPath(id, summary.number))
 		if err != nil {
 			return facts, payload, err
 		}

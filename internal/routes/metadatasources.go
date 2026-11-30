@@ -305,7 +305,7 @@ func (h MetadataService) metadataSourceCheck(r *api.Request, tmdb bool) (api.Res
 		case h.tmdb.token == "":
 			check.Message = "TMDB is not configured. Set LANTERN_TMDB_TOKEN and restart Lantern."
 		default:
-			data, err := h.tmdb.get(r.Context(), "configuration")
+			data, err := h.tmdb.get(r.Context(), r.Kernel(), "configuration")
 			if err != nil {
 				check.Message = sourceMessage(err, "TMDB could not be reached.")
 			} else {

@@ -223,7 +223,7 @@ func (h MetadataService) receiveMetadata(r *api.Request, input importMetadataInp
 	if input.kind == "series" {
 		ratings = "content_ratings"
 	}
-	data, err := h.tmdb.get(r.Context(), metadataMedia(input.kind)+"/"+strconv.FormatInt(input.providerID, 10),
+	data, err := h.tmdb.get(r.Context(), r.Kernel(), metadataMedia(input.kind)+"/"+strconv.FormatInt(input.providerID, 10),
 		metadataParameter{"append_to_response", "credits," + ratings + ",videos,external_ids"})
 	if err != nil {
 		return api.Response{}, err
@@ -255,7 +255,7 @@ func (h MetadataService) receiveMetadata(r *api.Request, input importMetadataInp
 		for _, season := range seasons {
 			if season.number > 0 && season.count > 0 {
 				firstNumber = season.number
-				firstEpisodes, err = h.tmdb.get(r.Context(), metadataSeasonPath(input.providerID, firstNumber))
+				firstEpisodes, err = h.tmdb.get(r.Context(), r.Kernel(), metadataSeasonPath(input.providerID, firstNumber))
 				if err != nil {
 					return api.Response{}, err
 				}
@@ -416,11 +416,11 @@ func (h MetadataService) loadMetadataSeason(r *api.Request) (api.Response, error
 	}
 	number, _ := strconv.ParseInt(r.Param("season"), 10, 64)
 	titleID := r.Param("title")
-	err := h.populateSeason(r.Context(), r.Read, r.Write, titleID, number)
+	err := h.populateSeason(r.Context(), r.Kernel(), r.Read, r.Write, titleID, number)
 	return h.metadataTitleResponse(r, titleID, err)
 }
 
-func (h MetadataService) populateSeason(ctx context.Context, read func(func(*api.Scope) error) error, write func(func(*api.Writing) error) error, titleID string, number int64) error {
+func (h MetadataService) populateSeason(ctx context.Context, kernel *api.Kernel, read func(func(*api.Scope) error) error, write func(func(*api.Writing) error) error, titleID string, number int64) error {
 	var id int64
 	err := read(func(s *api.Scope) error {
 		var err error
@@ -430,7 +430,7 @@ func (h MetadataService) populateSeason(ctx context.Context, read func(func(*api
 	if err != nil {
 		return err
 	}
-	data, err := h.tmdb.get(ctx, metadataSeasonPath(id, number))
+	data, err := h.tmdb.get(ctx, kernel, metadataSeasonPath(id, number))
 	if err != nil {
 		return err
 	}

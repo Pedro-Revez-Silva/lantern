@@ -34,10 +34,16 @@ const (
 )
 
 type tmdbResponse struct {
-	expires time.Time
 	ready   chan struct{}
+	cancel  context.CancelFunc
+	waiters int
 	object  *jsjson.Object
 	err     error
+}
+
+type tmdbCachedResponse struct {
+	expires time.Time
+	object  *jsjson.Object
 }
 
 type tmdbClient struct {
@@ -47,7 +53,8 @@ type tmdbClient struct {
 	country  string
 	now      func() time.Time
 	mu       sync.Mutex
-	cache    map[string]*tmdbResponse
+	cache    map[string]tmdbCachedResponse
+	pending  map[string]*tmdbResponse
 	order    []string
 }
 
@@ -60,7 +67,7 @@ func newTMDBClient(client *http.Client, token, language, country string) *tmdbCl
 	}
 	return &tmdbClient{
 		client: client, token: token, language: language, country: country,
-		cache: make(map[string]*tmdbResponse), now: time.Now,
+		cache: make(map[string]tmdbCachedResponse), pending: make(map[string]*tmdbResponse), now: time.Now,
 	}
 }
 
@@ -92,36 +99,73 @@ func metadataQuery(parameters []metadataParameter) string {
 	return query.String()
 }
 
-func (t *tmdbClient) get(ctx context.Context, path string, query ...metadataParameter) (*jsjson.Object, error) {
+func (t *tmdbClient) get(ctx context.Context, kernel *api.Kernel, path string, query ...metadataParameter) (*jsjson.Object, error) {
 	if t.token == "" {
 		return nil, api.Fail(503, tmdbNotConfigured)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	params := append([]metadataParameter{{"language", t.language}}, query...)
 	key := path + "?" + metadataQuery(params)
 	t.mu.Lock()
-	if cached := t.cache[key]; cached != nil && cached.expires.After(t.now()) {
+	now := t.now()
+	if cached := t.cache[key]; cached.expires.After(now) {
 		t.mu.Unlock()
-		<-cached.ready
-		return cached.object, cached.err
+		return cached.object, nil
 	}
-	if len(t.cache) >= tmdbCacheEntries {
-		t.remove(t.order[0])
+	pending := t.pending[key]
+	if pending == nil {
+		fetchCtx, cancel := context.WithCancel(context.Background())
+		pending = &tmdbResponse{ready: make(chan struct{}), cancel: cancel}
+		if !kernel.Go(func(life context.Context) {
+			stop := context.AfterFunc(life, cancel)
+			defer stop()
+			defer cancel()
+			t.completeFetch(fetchCtx, key, pending, now.Add(tmdbCacheLifetime))
+		}) {
+			t.mu.Unlock()
+			cancel()
+			return nil, context.Canceled
+		}
+		t.pending[key] = pending
 	}
-	if t.cache[key] == nil {
-		t.order = append(t.order, key)
-	}
-	pending := &tmdbResponse{expires: t.now().Add(tmdbCacheLifetime), ready: make(chan struct{})}
-	t.cache[key] = pending
+	pending.waiters++
 	t.mu.Unlock()
 
+	select {
+	case <-pending.ready:
+		return pending.object, pending.err
+	case <-ctx.Done():
+		t.mu.Lock()
+		pending.waiters--
+		if pending.waiters == 0 && t.pending[key] == pending {
+			delete(t.pending, key)
+			pending.cancel()
+		}
+		t.mu.Unlock()
+		return nil, ctx.Err()
+	}
+}
+
+func (t *tmdbClient) completeFetch(ctx context.Context, key string, pending *tmdbResponse, expires time.Time) {
 	pending.object, pending.err = t.fetch(ctx, key)
 	t.mu.Lock()
-	if pending.err != nil && t.cache[key] == pending {
-		t.remove(key)
+	defer t.mu.Unlock()
+	if t.pending[key] == pending {
+		delete(t.pending, key)
+		if pending.err == nil {
+			if _, exists := t.cache[key]; exists {
+				t.remove(key)
+			}
+			if len(t.cache) >= tmdbCacheEntries {
+				t.remove(t.order[0])
+			}
+			t.cache[key] = tmdbCachedResponse{expires: expires, object: pending.object}
+			t.order = append(t.order, key)
+		}
 	}
 	close(pending.ready)
-	t.mu.Unlock()
-	return pending.object, pending.err
 }
 
 func (t *tmdbClient) fetch(ctx context.Context, key string) (*jsjson.Object, error) {

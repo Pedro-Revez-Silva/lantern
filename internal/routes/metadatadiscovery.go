@@ -65,7 +65,7 @@ func (h MetadataService) providerDiscovery(r *api.Request) (api.Response, error)
 		path = "search/" + source
 		params = append(params, metadataParameter{"query", query})
 	}
-	data, err := h.tmdb.get(r.Context(), path, params...)
+	data, err := h.tmdb.get(r.Context(), r.Kernel(), path, params...)
 	if err != nil {
 		return api.Response{}, err
 	}

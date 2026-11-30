@@ -88,8 +88,8 @@ func (h MetadataService) readPresentation(r *api.Request, path string, held func
 	if h.presentation.paused(path, h.tmdb.now()) {
 		return nil, api.Fail(503, presentationUnavailable)
 	}
-	data, err := h.tmdb.get(r.Context(), path, query...)
-	if err != nil && held() {
+	data, err := h.tmdb.get(r.Context(), r.Kernel(), path, query...)
+	if err != nil && r.Context().Err() == nil && held() {
 		h.presentation.pause(path, h.tmdb.now())
 	}
 	return data, err
