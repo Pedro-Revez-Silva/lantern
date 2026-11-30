@@ -666,26 +666,6 @@ CREATE TABLE IF NOT EXISTS media_default_promotions (
   CREATE TRIGGER IF NOT EXISTS media_default_resume_associations_no_delete BEFORE DELETE ON media_default_resume_associations
     BEGIN SELECT RAISE(ABORT,'Resume associations are immutable.'); END;
 
-CREATE TABLE IF NOT EXISTS dvr_edit_jobs (
-      id TEXT PRIMARY KEY,source_id TEXT NOT NULL REFERENCES dvr_recordings(id),
-      requester_id TEXT NOT NULL REFERENCES profiles(id),
-      requested_start REAL NOT NULL,requested_end REAL NOT NULL,start_time REAL NOT NULL,end_time REAL NOT NULL,
-      source_revision TEXT NOT NULL,confirmation TEXT NOT NULL,copy_title TEXT NOT NULL,
-      state TEXT NOT NULL,phase TEXT NOT NULL DEFAULT 'waiting',progress REAL NOT NULL DEFAULT 0,
-      message TEXT NOT NULL DEFAULT '',attempts INTEGER NOT NULL DEFAULT 0,retryable INTEGER NOT NULL DEFAULT 1,
-      frames INTEGER,lease_owner TEXT,lease_until INTEGER NOT NULL DEFAULT 0,next_at INTEGER NOT NULL DEFAULT 0,
-      copy_id TEXT REFERENCES dvr_recordings(id),created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS dvr_edit_jobs_due ON dvr_edit_jobs(state,next_at);
-    CREATE INDEX IF NOT EXISTS dvr_edit_jobs_source ON dvr_edit_jobs(source_id,created_at);
-    CREATE TABLE IF NOT EXISTS dvr_edit_links (
-      recording_id TEXT PRIMARY KEY REFERENCES dvr_recordings(id),
-      source_id TEXT NOT NULL REFERENCES dvr_recordings(id),job_id TEXT NOT NULL REFERENCES dvr_edit_jobs(id),
-      start_time REAL NOT NULL,end_time REAL NOT NULL,frames INTEGER NOT NULL,
-      source_revision TEXT NOT NULL,range_key TEXT NOT NULL,provenance TEXT NOT NULL,created_at INTEGER NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS dvr_edit_links_source ON dvr_edit_links(source_id,range_key);
-
 CREATE TABLE IF NOT EXISTS dvr_rules (
       id TEXT PRIMARY KEY,profile_id TEXT NOT NULL REFERENCES profiles(id),channel_id TEXT NOT NULL REFERENCES tv_channels(id),
       title TEXT NOT NULL,title_key TEXT NOT NULL,source_key TEXT NOT NULL,
@@ -799,6 +779,26 @@ CREATE TABLE IF NOT EXISTS dvr_episode_links (
     confirmed_at INTEGER, outcome TEXT, result_rule_id TEXT, result_revision INTEGER
   );
   CREATE INDEX IF NOT EXISTS dvr_episode_rule_previews_profile ON dvr_episode_rule_previews(profile_id,created_at);
+
+CREATE TABLE IF NOT EXISTS dvr_edit_jobs (
+      id TEXT PRIMARY KEY,source_id TEXT NOT NULL REFERENCES dvr_recordings(id),
+      requester_id TEXT NOT NULL REFERENCES profiles(id),
+      requested_start REAL NOT NULL,requested_end REAL NOT NULL,start_time REAL NOT NULL,end_time REAL NOT NULL,
+      source_revision TEXT NOT NULL,confirmation TEXT NOT NULL,copy_title TEXT NOT NULL,
+      state TEXT NOT NULL,phase TEXT NOT NULL DEFAULT 'waiting',progress REAL NOT NULL DEFAULT 0,
+      message TEXT NOT NULL DEFAULT '',attempts INTEGER NOT NULL DEFAULT 0,retryable INTEGER NOT NULL DEFAULT 1,
+      frames INTEGER,lease_owner TEXT,lease_until INTEGER NOT NULL DEFAULT 0,next_at INTEGER NOT NULL DEFAULT 0,
+      copy_id TEXT REFERENCES dvr_recordings(id),created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS dvr_edit_jobs_due ON dvr_edit_jobs(state,next_at);
+    CREATE INDEX IF NOT EXISTS dvr_edit_jobs_source ON dvr_edit_jobs(source_id,created_at);
+    CREATE TABLE IF NOT EXISTS dvr_edit_links (
+      recording_id TEXT PRIMARY KEY REFERENCES dvr_recordings(id),
+      source_id TEXT NOT NULL REFERENCES dvr_recordings(id),job_id TEXT NOT NULL REFERENCES dvr_edit_jobs(id),
+      start_time REAL NOT NULL,end_time REAL NOT NULL,frames INTEGER NOT NULL,
+      source_revision TEXT NOT NULL,range_key TEXT NOT NULL,provenance TEXT NOT NULL,created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS dvr_edit_links_source ON dvr_edit_links(source_id,range_key);
 
 CREATE TABLE IF NOT EXISTS notification_delivery_profiles (
       profile_id TEXT PRIMARY KEY REFERENCES profiles(id),

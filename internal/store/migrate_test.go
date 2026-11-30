@@ -51,6 +51,34 @@ func TestSchemaMigrationPreservesAnExistingDatabase(t *testing.T) {
 	}
 }
 
+func TestFreshSchemaCreatesDVRRulesBeforeTrimJobs(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "lantern.sqlite")
+	_, release, err := PrepareSchema(ctx, path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var order string
+	err = db.QueryRowContext(ctx, `SELECT group_concat(name, ',') FROM (
+		SELECT name FROM sqlite_master
+		WHERE name IN ('dvr_rules', 'dvr_episode_rule_previews', 'dvr_edit_jobs', 'notification_deliveries')
+		ORDER BY rowid
+	)`).Scan(&order)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "dvr_rules,dvr_episode_rule_previews,dvr_edit_jobs,notification_deliveries"
+	if order != want {
+		t.Fatalf("DVR table order is %q, want %q", order, want)
+	}
+}
+
 func TestSchemaMigrationRefusesAnOldDatabase(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "lantern.sqlite")
