@@ -65,7 +65,13 @@ const wait = async (check: () => boolean | Promise<boolean>, what: string, timeo
   }
 }
 async function fixture(t: TestContext, names: string[], tuners: number, extra = '') {
+  let worker: DvrWorker | undefined
+  t.after(async () => {
+    worker?.stop()
+    await worker?.settled()
+  })
   const f = await tvFixture(t)
+  worker = new DvrWorker(f.store)
   f.store.options.recordingsRoot = join(f.root, 'archive')
   f.store.options.iptvCacheRoot = join(f.root, 'live-cache')
   f.store.options.iptvGuide = undefined
@@ -80,12 +86,7 @@ async function fixture(t: TestContext, names: string[], tuners: number, extra = 
     String(f.store.one('SELECT id FROM tv_channels WHERE name=?', `${name} channel`)!.id)
   for (const c of f.store.all('SELECT id FROM tv_channels WHERE present=1 AND sample=0'))
     classifyChannel(f.store, f.owner, c.id, 6)
-  t.after(async () => {
-    const manager = liveManager(f.store)
-    for (const s of [...manager.sessions.values()]) manager.release(s.id)
-    await Promise.allSettled([...manager.slots.values()].map((s) => s.closing))
-  })
-  return { ...f, channel }
+  return { ...f, channel, worker }
 }
 async function enable(f: Fixture, mode: 'reserve' | 'preempt', leadSeconds = 120) {
   const status = await (await handleRequest(f.store, f.request('manage/tuner-policy'))).json()
@@ -214,11 +215,7 @@ test('a due capture stops exactly the live-only channel it needs, records the cu
     raws = f.state.rawRequests
   // A due capture on a third channel: both tuners are busy with live TV.
   const recording = due(f, f.channel('rec'), 10)
-  const worker = new DvrWorker(f.store)
-  t.after(async () => {
-    worker.stop()
-    await worker.settled()
-  })
+  const { worker } = f
   await worker.tick()
   await wait(
     () => [...manager.slots.values()].some((s) => s.channel === f.channel('rec')),
@@ -319,11 +316,7 @@ test('a due capture stops exactly the live-only channel it needs, records the cu
 test('a running lower-priority capture and a DVR/live shared slot are never stopped; nobody is interrupted', async (t) => {
   const f = await fixture(t, ['low', 'high'], 1)
   await enable(f, 'preempt', 120)
-  const worker = new DvrWorker(f.store)
-  t.after(async () => {
-    worker.stop()
-    await worker.settled()
-  })
+  const { worker } = f
   const low = due(f, f.channel('low'), 30, 10)
   await worker.tick()
   const manager = liveManager(f.store)
@@ -410,11 +403,7 @@ test('a held provider response is torn down before the capture opens its provide
   const victim = [...manager.slots.values()][0]
   assert.equal(victim.reads?.size, 1, 'the streamed body is an owned read of the slot')
   const recording = due(f, f.channel('cap'), 8)
-  const worker = new DvrWorker(f.store)
-  t.after(async () => {
-    worker.stop()
-    await worker.settled()
-  })
+  const { worker } = f
   await worker.tick()
   await wait(() => terminal(f, recording), 'capture end')
   assert.ok(provider.state.closedAt > 0, 'the held upstream response was closed')
@@ -434,6 +423,8 @@ test('a held provider response is torn down before the capture opens its provide
 for (const change of ['permission', 'guide', 'source'] as const)
   test(`owner, guide and source are rechecked after the victim's cleanup wait (${change})`, async (t) => {
     const provider = await heldProvider(t)
+    const { promise: gate, resolve: resume } = Promise.withResolvers<void>()
+    t.after(() => resume())
     const f = await fixture(
       t,
       ['live'],
@@ -459,8 +450,6 @@ for (const change of ['permission', 'guide', 'source'] as const)
     const manager = liveManager(f.store)
     const transport = manager.sessions.get(lease.id)!.slot.transport!
     // Hold the victim's real pipeline cleanup until the change is made.
-    let resume!: () => void
-    const gate = new Promise<void>((r) => (resume = r))
     let closing = false
     const close = transport.close.bind(transport)
     transport.close = async () => {
@@ -469,12 +458,7 @@ for (const change of ['permission', 'guide', 'source'] as const)
       await close()
     }
     const recording = due(f, f.channel('cap'), 8)
-    const worker = new DvrWorker(f.store)
-    t.after(async () => {
-      resume()
-      worker.stop()
-      await worker.settled()
-    })
+    const { worker } = f
     await worker.tick()
     await wait(() => closing, 'victim cleanup in progress')
     assert.equal(manager.holds.size, 1, 'the capture holds its capacity while it waits')
