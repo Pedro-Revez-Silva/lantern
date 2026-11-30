@@ -290,7 +290,7 @@ func TestJellyfinMetadataTransportKeepsArtworkOnConfiguredOrigin(t *testing.T) {
 		w.WriteHeader(302)
 	}))
 	t.Cleanup(server.Close)
-	base, err := url.Parse(server.URL + "/base/")
+	base, err := jellyfinMetadataBase(server.URL + "/base/")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -548,4 +548,91 @@ func TestTMDBRefreshKeepsConfirmedSourceFieldsAndPublishedArtwork(t *testing.T) 
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
 	expect(t, w.Code, w.Body.String(), 200, "test")
+}
+
+func TestJellyfinMetadataBaseMatchesNodeURL(t *testing.T) {
+	for _, tc := range []struct{ raw, canonical string }{
+		{"http://127.0.0.1/unused/../jelly/", "http://127.0.0.1/jelly/"},
+		{`  HtTP:\0x7f.01:00080\old\.%2E\jelly\\  `, "http://127.0.0.1/jelly/"},
+		{"http:0177.1:00081/jelly", "http://127.0.0.1:81/jelly/"},
+		{"https:////127.1:00443/one/%2e%2E/jelly//", "https://127.0.0.1/jelly/"},
+		{"https://%E2%98%83.Example:/p/é%2f%zz|^[]{}", "https://xn--n3h.example/p/%C3%A9%2f%zz|%5E[]%7B%7D/"},
+		{"http://[0:0:0:0:0:ffff:127.0.0.1]:080/a//b//", "http://[::ffff:7f00:1]/a//b/"},
+		{"http://:@EXAMPLE.com/a?", "http://example.com/a/?"},
+		{"http://@EXAMPLE.com/a#", "http://example.com/a/#"},
+		{"http://EXAMPLE.com/a?#", "http://example.com/a/?#"},
+		{"http://EXAMP\tLE.com/je\nlly", "http://example.com/jelly/"},
+		{"http://a_b--.Local./a;=+!'(),$~", "http://a_b--.local./a;=+!'(),$~/"},
+		{"http://xn--a/a", "http://xn--a/a/"},
+		{"http://ࡻb/a", "http://xn--b-0ld/a/"},
+		{"http://क्‍ष/a", "http://xn--11b2ezcw70k/a/"},
+		{"http://اب࢚ب.com/a", ""},
+		{"http://é.xn--a/a", ""},
+		{"http://127.0.0.9:65536/jelly", ""},
+		{"http://127.0.0.09/jelly", ""},
+		{"http://[::1%25lo]/jelly", ""},
+		{"http://user@localhost/jelly", ""},
+		{"http://localhost/jelly?a", ""},
+		{"http://localhost/jelly#x", ""},
+		{"ftp://localhost/jelly", ""},
+	} {
+		t.Run(tc.raw, func(t *testing.T) {
+			base, err := jellyfinMetadataBase(tc.raw)
+			if tc.canonical == "" {
+				if err == nil {
+					t.Errorf("accepted a disallowed URL as %s", base)
+				}
+			} else if err != nil || base.String() != tc.canonical {
+				t.Errorf("got %v, %v, want %s", base, err, tc.canonical)
+			}
+		})
+	}
+}
+
+func TestJellyfinMetadataInternationalHostUsesNodesByteLimit(t *testing.T) {
+	for _, size := range []int{8192, 8193} {
+		_, err := jellyfinMetadataBase("http://" + strings.Repeat("é", size))
+		if want := size == 8192; (err == nil) != want {
+			t.Errorf("%d-byte host: %v, accepted=%v, want %v", size*2, err, err == nil, want)
+		}
+	}
+}
+
+func TestJellyfinMetadataTransportUsesTheCanonicalBasePath(t *testing.T) {
+	for _, tc := range []struct{ rawPath, requestPath string }{
+		{"/unused/../jelly/", "/jelly/System/Info"},
+		{"/unused/%2e%2E//jelly%2fwith|pipe//", "//jelly%2fwith|pipe/System/Info"},
+	} {
+		t.Run(tc.requestPath, func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				requestPath := strings.TrimPrefix(r.RequestURI, "http://"+r.Host)
+				if requestPath != tc.requestPath {
+					t.Errorf("requested %s", requestPath)
+					http.NotFound(w, r)
+					return
+				}
+				fmt.Fprint(w, `{"ServerName":"Fixture Jellyfin"}`)
+			}))
+			t.Cleanup(server.Close)
+			base, err := jellyfinMetadataBase(server.URL + tc.rawPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			config := jellyfinMetadataConfig{base: base, client: server.Client()}
+			info, err := config.getJSON(t.Context(), "System/Info")
+			if err != nil || metadataField(info, "ServerName") != "Fixture Jellyfin" {
+				t.Errorf("health check gave %v, %v", info, err)
+			}
+			for _, outside := range []string{"../outside", "%2e%2e/outside", "http://127.0.0.1:1/outside"} {
+				if _, err := config.getJSON(t.Context(), outside); err == nil {
+					t.Errorf("transport accepted an endpoint outside the canonical base: %q", outside)
+				}
+			}
+			if calls.Load() != 1 {
+				t.Errorf("expected one in-base request, got %d", calls.Load())
+			}
+		})
+	}
 }

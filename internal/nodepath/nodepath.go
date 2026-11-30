@@ -8,7 +8,11 @@ import (
 )
 
 func Pathname(r *http.Request) string {
-	segments := strings.Split(strings.TrimPrefix(r.URL.EscapedPath(), "/"), "/")
+	return CanonicalPath(r.URL.EscapedPath())
+}
+
+func CanonicalPath(escaped string) string {
+	segments := strings.Split(strings.TrimPrefix(escaped, "/"), "/")
 	var kept []string
 	for i, segment := range segments {
 		last := i == len(segments)-1

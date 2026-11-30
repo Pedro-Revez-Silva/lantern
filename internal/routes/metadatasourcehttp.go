@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/url"
 	"path"
 	"regexp"
 	"slices"
@@ -50,7 +49,7 @@ type jellyfinMetadataMapping struct {
 }
 
 type jellyfinMetadataConfig struct {
-	base     *url.URL
+	base     *jellyfinBaseURL
 	key      string
 	user     *string
 	mappings []jellyfinMetadataMapping
@@ -89,36 +88,6 @@ func (m jellyfinMetadataMapping) mapPath(source string) string {
 		return path.Join(m.local, rel)
 	}
 	return ""
-}
-
-func jellyfinMetadataBase(raw string) (*url.URL, error) {
-	base, err := url.Parse(raw)
-	if err != nil {
-		return nil, api.Fail(503, "The Jellyfin import URL is not a valid address.")
-	}
-	base.Scheme = strings.ToLower(base.Scheme)
-	if base.Scheme != "http" && base.Scheme != "https" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
-		return nil, api.Fail(503, "The Jellyfin import URL must be a plain http(s) address without credentials.")
-	}
-	if base.Hostname() == "" || strings.ContainsAny(base.Hostname(), "%") {
-		return nil, api.Fail(503, "The Jellyfin import URL is not a valid address.")
-	}
-	base.Host = strings.ToLower(base.Host)
-	port := base.Port()
-	if port != "" {
-		if _, err := strconv.ParseUint(port, 10, 16); err != nil {
-			return nil, api.Fail(503, "The Jellyfin import URL is not a valid address.")
-		}
-	}
-	if base.Scheme == "http" && port == "80" || base.Scheme == "https" && port == "443" {
-		base.Host = strings.TrimSuffix(base.Host, ":"+port)
-	}
-	base.Path = strings.TrimRight(base.Path, "/") + "/"
-	if base.RawPath != "" {
-		base.RawPath = strings.TrimRight(base.RawPath, "/") + "/"
-	}
-	base.ForceQuery = false
-	return base, nil
 }
 
 func (o jellyfinMetadataOptions) configured() bool {
@@ -224,19 +193,15 @@ func (c jellyfinMetadataConfig) mapping(library, kind string) (jellyfinMetadataM
 }
 
 func (c jellyfinMetadataConfig) get(ctx context.Context, endpoint string, parameters []metadataParameter, accept string, limit int64) (int, string, []byte, error) {
-	ref, err := url.Parse(endpoint)
+	target, err := c.base.resolve(endpoint)
 	if err != nil {
-		return 0, "", nil, api.Fail(500, jellyfinMetadataUnreachable)
-	}
-	target := c.base.ResolveReference(ref)
-	if target.Scheme != c.base.Scheme || target.Host != c.base.Host || !strings.HasPrefix(target.EscapedPath(), c.base.EscapedPath()) || target.User != nil {
-		return 0, "", nil, api.Fail(500, jellyfinMetadataUnreachable)
+		return 0, "", nil, err
 	}
 	target.RawQuery = metadataQuery(parameters)
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, "GET", target.String(), nil)
-	if err != nil {
+	req := (&http.Request{Method: http.MethodGet, URL: target, Header: make(http.Header)}).WithContext(ctx)
+	if err := configureJellyfinProxyPath(req, c.client); err != nil {
 		return 0, "", nil, api.Fail(502, jellyfinMetadataUnreachable)
 	}
 	metadataHeaders(req, `MediaBrowser Client="Lantern", Device="Lantern server", DeviceId="lantern-metadata-import", Version="1", Token="`+c.key+`"`, accept)
