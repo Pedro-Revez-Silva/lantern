@@ -54,7 +54,7 @@ func forecastDVR(captures []dvrForecast, limit int, budget map[string]int, now i
 			}
 			slot := [2]string{c.source, c.channel}
 			if !occupied[slot] {
-				if len(occupied) >= limit || c.group != "" && groups[c.group] >= budget[c.group] {
+				if len(occupied) >= limit || budget != nil && c.group != "" && groups[c.group] >= budget[c.group] {
 					continue
 				}
 				occupied[slot] = true
@@ -113,22 +113,11 @@ func (d *DVRCapture) forecast(s *api.Scope) (dvrPlanResult, error) {
 	now, policy := s.Now(), l.viewers.policy
 	out := dvrPlanResult{GeneratedAt: now, Tuners: policy.Limit, Complete: true, Items: []dvrPlanItem{},
 		Policy: dvrTunerVisibility{Mode: "share", State: "off", Lead: 120}}
-	hasPolicy, err := firstRow(s, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='dvr_tuner_policy'")
+	p, err := readDVRTunerPolicy(s)
 	if err != nil {
 		return out, err
 	}
-	if hasPolicy != nil {
-		row, err := firstRow(s, "SELECT state,lead_seconds FROM dvr_tuner_policy WHERE id=1")
-		if err != nil {
-			return out, err
-		}
-		if jsEqual(row["state"], "paused") {
-			out.Policy.State = "paused"
-		}
-		if lead, ok := row["lead_seconds"].JS().(float64); ok && lead >= 0 && lead <= 300 && lead == float64(int64(lead)) {
-			out.Policy.Lead = int64(lead)
-		}
-	}
+	out.Policy = p.visibility()
 	if s.Profile.AccountID == "demo-household" {
 		return out, nil
 	}

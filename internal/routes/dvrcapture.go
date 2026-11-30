@@ -44,25 +44,28 @@ type captureRun struct {
 type captureHolder struct {
 	ctx   context.Context
 	check func(context.Context) error
+	ends  int64
 }
 
-func (m *liveRegistry) claimCapture(ctx context.Context, source liveSource, check func(context.Context) error) (*liveSlot, func(), error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+func (r *captureRun) claimCaptureLocked(ctx context.Context) (*liveSlot, func(), error) {
+	m := r.live.viewers
 	if m.life == nil || m.life.Err() != nil || ctx.Err() != nil {
 		return nil, nil, api.Fail(499, "Recording stopped.")
 	}
-	for _, viewer := range m.sessions {
-		m.expiredLocked(viewer, m.kernel.Now())
+	if err := r.checkAdmission(ctx); err != nil {
+		return nil, nil, err
 	}
-	slot, err := m.acquireSlotLocked(source)
+	if len(m.sessions) >= 256 {
+		return nil, nil, api.Fail(503, "Too many live viewers are connected.")
+	}
+	slot, err := m.acquireSlotLocked(r.source)
 	if err != nil {
 		return nil, nil, err
 	}
 	if slot.captures == nil {
 		slot.captures = map[*captureHolder]bool{}
 	}
-	holder := &captureHolder{ctx: ctx, check: check}
+	holder := &captureHolder{ctx: ctx, check: r.check, ends: r.ends}
 	slot.captures[holder] = true
 	return slot, func() {
 		m.mu.Lock()
@@ -253,7 +256,7 @@ func (r *captureRun) admit(ctx context.Context) (*liveSlot, func(), error) {
 	if err := r.live.viewers.retryTransport(ctx, r.source, false); err != nil {
 		return nil, nil, err
 	}
-	slot, release, err := r.live.viewers.claimCapture(ctx, r.source, r.check)
+	slot, release, err := r.tunerAdmission(ctx)
 	if err != nil {
 		return nil, nil, err
 	}

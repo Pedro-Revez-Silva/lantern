@@ -70,7 +70,7 @@ func (l *liveRoutes) openCatchup(r *api.Request) (api.Response, error) {
 	if err != nil {
 		return api.Response{}, err
 	}
-	session, err := l.viewers.claimWithCatchup(r, source, false, attempt)
+	session, err := l.claimViewer(r, source, false, attempt)
 	if err != nil {
 		return api.Response{}, err
 	}
@@ -116,6 +116,9 @@ func (l *liveRoutes) decodeCatchupResource(session *liveSession, token string) (
 
 func (l *liveRoutes) verifyOwnedCatchup(ctx context.Context, session *liveSession) error {
 	if ctx.Err() != nil || !l.viewers.current(session) {
+		if err := l.viewers.endedSession(session); isTunerPreempted(err) {
+			return err
+		}
 		return api.Fail(410, catchupEnded)
 	}
 	return l.authorize(ctx, session, false)
@@ -264,10 +267,14 @@ func (l *liveRoutes) catchupLeaseRoute(r *api.Request) (api.Response, error) {
 	}
 	stop := kind == "session" && method == http.MethodDelete
 	if stop {
+		l.viewers.forgetPreemption(r.Param("session"), r.Profile.ID, r.Device)
 		if session != nil && session.catchup != nil {
 			l.viewers.release(session)
 		}
 		return catchupJSON(liveOK), nil
+	}
+	if isTunerPreempted(err) {
+		return api.Response{}, err
 	}
 	if session == nil || session.catchup == nil || !session.catchup.isReady() {
 		return api.Response{}, api.Fail(410, catchupEnded)

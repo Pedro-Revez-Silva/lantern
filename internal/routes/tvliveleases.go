@@ -23,10 +23,14 @@ type liveRegistry struct {
 	policy    tvsource.TunerPolicy
 	policyErr error
 	pool      *livetv.Pool
+	hold      *liveSource
+	stopped   map[string]tunerStop
+	stopOrder []string
 }
 
 type liveSlot struct {
 	id                 string
+	created            int64
 	source             liveSource
 	ctx                context.Context
 	cancel             context.CancelFunc
@@ -99,11 +103,13 @@ func (m *liveRegistry) sweep(ctx context.Context, check func(context.Context, *l
 	}
 }
 
-func (m *liveRegistry) claim(r *api.Request, source liveSource, implicit bool) (*liveSession, error) {
-	return m.claimWithCatchup(r, source, implicit, nil)
-}
-
-func (m *liveRegistry) claimWithCatchup(r *api.Request, source liveSource, implicit bool, catchup *catchupAttempt) (*liveSession, error) {
+func (l *liveRoutes) claimViewer(r *api.Request, source liveSource, implicit bool, catchup *catchupAttempt) (*liveSession, error) {
+	if l.env.recordsConfig {
+		if err := l.checkTunerPolicyActor(r.Context(), r.Kernel()); err != nil {
+			return nil, err
+		}
+	}
+	m := l.viewers
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.life == nil || m.life.Err() != nil || r.Context().Err() != nil {
@@ -121,7 +127,12 @@ func (m *liveRegistry) claimWithCatchup(r *api.Request, source liveSource, impli
 	if len(m.sessions) >= 256 {
 		return nil, api.Fail(503, "Too many live viewers are connected.")
 	}
-	slot, err := m.acquireSlotLocked(source)
+	slot, err := m.admitSlotLocked(source, func() error {
+		if !l.env.recordsConfig {
+			return nil
+		}
+		return l.admitNewViewer(r, source, m.tunerSnapshotLocked(r.Now(), false))
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -137,12 +148,21 @@ func (m *liveRegistry) claimWithCatchup(r *api.Request, source liveSource, impli
 }
 
 func (m *liveRegistry) acquireSlotLocked(source liveSource) (*liveSlot, error) {
+	return m.admitSlotLocked(source, nil)
+}
+
+func (m *liveRegistry) admitSlotLocked(source liveSource, admit func() error) (*liveSlot, error) {
 	slot := m.slots[source]
 	if slot != nil && slot.ctx.Err() != nil {
 		return nil, api.Fail(503, "This channel is stopping. Retry shortly.")
 	}
 	if slot == nil {
-		if len(m.slots) >= m.policy.Limit {
+		held := m.hold != nil && *m.hold != source && m.slots[*m.hold] == nil
+		count := len(m.slots)
+		if held {
+			count++
+		}
+		if count >= m.policy.Limit {
 			return nil, api.Fail(409, "All live TV tuners are busy. Stop another channel and retry.")
 		}
 		if source.group.ID != "" {
@@ -152,12 +172,20 @@ func (m *liveRegistry) acquireSlotLocked(source liveSource) (*liveSlot, error) {
 					count++
 				}
 			}
+			if held && m.hold.group.ID == source.group.ID {
+				count++
+			}
 			if count >= source.group.Limit {
 				return nil, api.Fail(409, "All live TV tuners for this channel’s provider are busy. Stop another channel from this provider and retry.")
 			}
 		}
+		if admit != nil {
+			if err := admit(); err != nil {
+				return nil, err
+			}
+		}
 		ctx, cancel := context.WithCancel(m.life)
-		slot = &liveSlot{id: newSessionID(), source: source, ctx: ctx, cancel: cancel, settled: make(chan struct{})}
+		slot = &liveSlot{id: newSessionID(), created: m.kernel.Now(), source: source, ctx: ctx, cancel: cancel, settled: make(chan struct{})}
 		m.slots[source] = slot
 	}
 	slot.users++
@@ -169,6 +197,9 @@ func (m *liveRegistry) find(r *api.Request, id, channel string) (*liveSession, e
 	defer m.mu.Unlock()
 	session := m.sessions[id]
 	if session == nil || m.expiredLocked(session, r.Now()) {
+		if err := m.preemptedLocked(id, r.Profile.ID, r.Device, r.Now()); err != nil {
+			return nil, err
+		}
 		return nil, api.Fail(410, liveExpired)
 	}
 	if session.device != r.Device || session.profile != r.Profile.ID || channel != "" && session.source.channel != channel {
@@ -239,7 +270,11 @@ func (m *liveRegistry) borrow(r *api.Request, session *liveSession) (context.Con
 func (m *liveRegistry) borrowLive(r *api.Request, session *liveSession, transferable bool) (context.Context, func(), func(), error) {
 	m.mu.Lock()
 	if m.expiredLocked(session, r.Now()) {
+		err := m.preemptedLocked(session.id, session.profile, session.device, r.Now())
 		m.mu.Unlock()
+		if err != nil {
+			return nil, nil, nil, err
+		}
 		return nil, nil, nil, api.Fail(410, liveExpired)
 	}
 	slot := session.slot
@@ -332,7 +367,7 @@ func (l *liveRoutes) authorize(ctx context.Context, session *liveSession, renew 
 
 func (l *liveRoutes) authorizeViewer(ctx context.Context, session *liveSession, renew bool) (api.Profile, error) {
 	if err := session.ctx.Err(); err != nil {
-		return api.Profile{}, api.Fail(410, liveExpired)
+		return api.Profile{}, l.viewers.endedSession(session)
 	}
 	if err := ctx.Err(); err != nil {
 		return api.Profile{}, err
@@ -345,7 +380,7 @@ func (l *liveRoutes) authorizeViewer(ctx context.Context, session *liveSession, 
 		return api.Profile{}, err
 	}
 	if renew && !l.viewers.touch(session) || session.ctx.Err() != nil {
-		return api.Profile{}, api.Fail(410, liveExpired)
+		return api.Profile{}, l.viewers.endedSession(session)
 	}
 	return profile, nil
 }

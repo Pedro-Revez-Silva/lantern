@@ -19,6 +19,12 @@ const DVRCaptureGroup = "dvr-hls-capture"
 var dvrReview = regexp.MustCompile(`^[a-f0-9]{32}\.[a-f0-9]{64}$`)
 var dvrRevision = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
+var dvrTunerPolicyTables = []store.Table{
+	{Name: "dvr_tuner_policy"},
+	{Name: "dvr_tuner_policy_previews"},
+	{Name: "dvr_tuner_policy_audit"},
+}
+
 var dvrCaptureTables = append(append(append([]store.Table{}, tvRefreshTables...), recordingTables...), append(api.ClaimTables,
 	store.Table{Name: "dvr_recordings", Columns: []string{"programme_id", "lease_owner", "lease_until", "retry_at", "created_at", "updated_at", "source_key"}},
 	store.Table{Name: "dvr_recording_guide_policy", Columns: []string{"recording_id", "policy", "programme_id", "namespace", "refused_at", "refused_reason"}},
@@ -49,6 +55,13 @@ func (d *DVRCapture) routes(live *liveRoutes) []api.Route {
 	for i := range group {
 		group[i].Group, group[i].NotReady = DVRCaptureGroup, "native HLS capture review pending"
 		group[i].Withheld, group[i].Tables, group[i].StartupOnly = withheld, dvrCaptureTables, true
+	}
+	for _, path := range []string{"manage/tuner-policy", "manage/tuner-policy/...tunerPath"} {
+		group = append(group, api.Route{
+			Method: "*", Path: path, Handle: d.tunerPolicy, Group: DVRCaptureGroup,
+			NotReady: "native HLS capture review pending", Withheld: withheld, StartupOnly: true,
+			Tables: append(append([]store.Table{}, dvrCaptureTables...), dvrTunerPolicyTables...),
+		})
 	}
 	return group
 }
@@ -86,8 +99,6 @@ func (d *DVRCapture) Dispatch(ctx context.Context, recording string) (bool, erro
 func (d *DVRCapture) validateExisting(ctx context.Context, k *api.Kernel) error {
 	return k.BackgroundRead(ctx, func(b *api.Background) error {
 		checks := []struct{ table, clause, problem string }{
-			{"dvr_tuner_policy", "state='on' AND mode IN ('reserve','preempt')",
-				"dvr-hls-capture requires the shared tuner policy"},
 			{"dvr_rules", "enabled=1", "dvr-hls-capture cannot evaluate enabled DVR rules"},
 			{"dvr_episode_rules", "enabled=1", "dvr-hls-capture cannot evaluate enabled episode rules"},
 			{"dvr_edit_jobs", "state IN ('queued','retry','running')", "dvr-hls-capture cannot take over pending recording trims"},

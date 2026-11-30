@@ -60,6 +60,7 @@ func (w *captureWorker) Run(ctx context.Context) {
 		case <-ticker.C:
 		case <-w.wake:
 		}
+		_ = w.live.checkTunerPolicyActor(ctx, w.kernel)
 		if err := w.expireWindows(ctx); err != nil {
 			continue
 		}

@@ -75,7 +75,7 @@ func (l *liveRoutes) stream(r *api.Request) (api.Response, error) {
 		if err := l.viewers.retryTransport(r.Context(), source, true); err != nil {
 			return api.Response{}, err
 		}
-		session, err = l.viewers.claim(r, source, true)
+		session, err = l.claimViewer(r, source, true, nil)
 		if err != nil {
 			return api.Response{}, err
 		}

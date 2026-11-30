@@ -342,7 +342,7 @@ func (l *liveRoutes) open(r *api.Request) (api.Response, error) {
 	if err := l.viewers.retryTransport(r.Context(), source, false); err != nil {
 		return api.Response{}, err
 	}
-	session, err := l.viewers.claim(r, source, false)
+	session, err := l.claimViewer(r, source, false, nil)
 	if err != nil {
 		return api.Response{}, err
 	}
@@ -371,6 +371,11 @@ func (l *liveRoutes) touch(r *api.Request) (api.Response, error) {
 func (l *liveRoutes) remove(r *api.Request, stop bool) (api.Response, error) {
 	session, err := l.viewers.find(r, r.Param("session"), "")
 	if err != nil && session != nil {
+		return api.Response{}, err
+	}
+	if stop {
+		l.viewers.forgetPreemption(r.Param("session"), r.Profile.ID, r.Device)
+	} else if err != nil && isTunerPreempted(err) {
 		return api.Response{}, err
 	}
 	if session != nil && session.catchup == nil {

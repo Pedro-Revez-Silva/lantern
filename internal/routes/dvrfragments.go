@@ -14,22 +14,24 @@ import (
 )
 
 func (r *captureRun) checkAdmission(ctx context.Context) error {
-	return r.kernel.BackgroundRead(ctx, func(b *api.Background) error {
-		if _, err := r.authority(b); err != nil {
-			return err
-		}
-		if r.starts > b.Now() || r.ends <= b.Now() {
-			return api.Fail(409, "The recording window changed.")
-		}
-		unproven, err := captureHasEpisodeIdentity(b, r.recording)
-		if err != nil {
-			return err
-		}
-		if unproven {
-			return api.ErrUnproven
-		}
-		return nil
-	})
+	return r.kernel.BackgroundRead(ctx, r.verifyAdmission)
+}
+
+func (r *captureRun) verifyAdmission(b *api.Background) error {
+	if _, err := r.authority(b); err != nil {
+		return err
+	}
+	if r.starts > b.Now() || r.ends <= b.Now() {
+		return api.Fail(409, "The recording window changed.")
+	}
+	unproven, err := captureHasEpisodeIdentity(b, r.recording)
+	if err != nil {
+		return err
+	}
+	if unproven {
+		return api.ErrUnproven
+	}
+	return nil
 }
 
 func captureHasEpisodeIdentity(q recordingQueries, recording string) (bool, error) {
@@ -48,24 +50,10 @@ func (r *captureRun) guideAdmission(ctx context.Context) error {
 		if _, err := r.authority(b); err != nil {
 			return err
 		}
-		snapshot, err := firstRow(b, "SELECT * FROM dvr_recording_guide_policy WHERE recording_id=?", r.recording)
-		if err != nil || !jsEqual(snapshot["policy"], "guide-new-only") {
-			return err
-		}
-		recording, err := recordingRow(b, r.recording)
-		if err != nil {
-			return err
-		}
-		programme, ok := snapshot["programme_id"].Text()
-		if !ok {
-			return api.ErrUnproven
-		}
-		if jsEqual(recording["programme_id"], programme) {
-			reason, err = r.guidePolicyProblem(b, programme, snapshot["namespace"].JS())
-		} else {
-			reason = "The guide no longer lists this airing."
-		}
-		if err != nil {
+		var found bool
+		var err error
+		reason, found, err = r.guideAdmissionProblem(b)
+		if err != nil || !found {
 			return err
 		}
 		var at, message any
@@ -79,6 +67,31 @@ func (r *captureRun) guideAdmission(ctx context.Context) error {
 		return api.Fail(403, "Not captured: this schedule records only broadcasts the guide labels as new. "+reason+" Retry to check the guide again.")
 	}
 	return err
+}
+
+func (r *captureRun) readGuideAdmission(q recordingQueries) (string, error) {
+	reason, _, err := r.guideAdmissionProblem(q)
+	return reason, err
+}
+
+func (r *captureRun) guideAdmissionProblem(q recordingQueries) (string, bool, error) {
+	snapshot, err := firstRow(q, "SELECT * FROM dvr_recording_guide_policy WHERE recording_id=?", r.recording)
+	if err != nil || !jsEqual(snapshot["policy"], "guide-new-only") {
+		return "", false, err
+	}
+	recording, err := recordingRow(q, r.recording)
+	if err != nil {
+		return "", true, err
+	}
+	programme, ok := snapshot["programme_id"].Text()
+	if !ok {
+		return "", true, api.ErrUnproven
+	}
+	if !jsEqual(recording["programme_id"], programme) {
+		return "The guide no longer lists this airing.", true, nil
+	}
+	reason, err := r.guidePolicyProblem(q, programme, snapshot["namespace"].JS())
+	return reason, true, err
 }
 
 func (r *captureRun) guidePolicyProblem(q recordingQueries, programme string, expected any) (string, error) {

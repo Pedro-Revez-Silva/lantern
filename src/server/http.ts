@@ -15,7 +15,7 @@ import { ensureDownloaderBindingSchema } from './downloaders.ts'
 import { ensureHistoryImportSchema, routeHistoryImport } from './history-import.ts'
 import { routeHistoryExport } from './history-export.ts'
 import { routeJobEventRetention } from './job-retention.ts'
-import { routeTunerPolicy } from './dvr-tuner-policy.ts'
+import { ensureTunerPolicySchema, routeTunerPolicy } from './dvr-tuner-policy.ts'
 import { routeJobEventExport } from './job-event-export.ts'
 import { routeOperationalMetrics } from './operational-metrics.ts'
 import { routeMediaKeep } from './media-keep-http.ts'
@@ -2533,6 +2533,7 @@ export function getStore() {
       )
         ensureIdentityProviderSchema(store)
       if (tunerOwner.tuner === 'lanternd') ensureCatchupSchema(store)
+      if (tunerOwner.capture) ensureTunerPolicySchema(store)
       // Before any media opens: an enabled reviewed lifecycle policy refuses older players again.
       if (fileOwner === 'lanternd') {
         ensureFileBindingSchema(store)

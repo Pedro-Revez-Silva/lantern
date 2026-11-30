@@ -1,0 +1,39 @@
+{
+  "requests": [
+    {
+      "name": "tuner policy status",
+      "path": "/api/manage/tuner-policy",
+      "status": 200,
+      "headers": { "Cookie": "lantern_device={{owner}}" }
+    },
+    {
+      "name": "tuner policy extra slash",
+      "path": "/api/manage/tuner-policy//",
+      "status": 200,
+      "headers": { "Cookie": "lantern_device={{owner}}" }
+    },
+    {
+      "name": "tuner policy unknown endpoint",
+      "path": "/api/manage/tuner-policy/inspect",
+      "status": 404,
+      "headers": { "Cookie": "lantern_device={{owner}}" }
+    },
+    {
+      "name": "negative tuner lead",
+      "path": "/api/manage/tuner-policy/previews",
+      "status": 400,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}",
+        "Content-Type": "application/json",
+        "X-Lantern-Request": "1"
+      },
+      "method": "POST",
+      "json": { "mode": "reserve", "leadSeconds": -1, "expectedRevision": 0 }
+    }
+  ],
+  "rows": [
+    { "table": "dvr_tuner_policy", "orderBy": ["id"] },
+    { "table": "dvr_tuner_policy_previews", "orderBy": ["id"] },
+    { "table": "dvr_tuner_policy_audit", "orderBy": ["id"] }
+  ]
+}
