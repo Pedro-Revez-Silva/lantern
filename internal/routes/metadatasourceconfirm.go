@@ -234,6 +234,7 @@ func (h MetadataService) metadataSourceConfirm(r *api.Request, id string) (api.R
 		return api.Response{}, err
 	}
 	var receipt any
+	var replayRow *metadataSourceReviewRow
 	at := r.Now()
 	err = r.Write(func(w *api.Writing) error {
 		if err := guard(&w.Scope); err != nil {
@@ -244,8 +245,8 @@ func (h MetadataService) metadataSourceConfirm(r *api.Request, id string) (api.R
 			return err
 		}
 		if row.state == "confirmed" {
-			receipt, err = metadataReviewReplay(row)
-			return err
+			replayRow = &row
+			return nil
 		}
 		for _, p := range plans {
 			if err := h.confirmSourcePlan(&w.Scope, row, p); err != nil {
@@ -271,6 +272,12 @@ func (h MetadataService) metadataSourceConfirm(r *api.Request, id string) (api.R
 		_, err = w.Exec("DELETE FROM metadata_source_review_art WHERE review_id=?", id)
 		return err
 	})
+	if err != nil {
+		return api.Response{}, err
+	}
+	if replayRow != nil {
+		receipt, err = metadataReviewReplay(*replayRow)
+	}
 	return presentationResponse(receipt), err
 }
 
