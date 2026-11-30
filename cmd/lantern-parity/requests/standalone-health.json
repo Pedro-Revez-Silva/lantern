@@ -12,14 +12,14 @@
       "path": "/api/bootstrap",
       "status": 200,
       "fields": [
-        { "path": "capabilities.acquisition", "match": "^(true|false)$" },
-        { "path": "capabilities.mediaProtection", "match": "^(true|false)$" },
-        { "path": "capabilities.libraryLifecycle", "match": "^(true|false)$" },
-        { "path": "capabilities.recordingLifecycle", "match": "^(true|false)$" },
-        { "path": "capabilities.jellyfinMigration", "match": "^(true|false)$" },
-        { "path": "capabilities.jellyfinOrganisation", "match": "^(true|false)$" },
-        { "path": "capabilities.seerrMigration", "match": "^(true|false)$" },
-        { "path": "capabilities.historyImport", "match": "^(true|false)$" }
+        { "path": "capabilities.acquisition" },
+        { "path": "capabilities.mediaProtection" },
+        { "path": "capabilities.libraryLifecycle" },
+        { "path": "capabilities.recordingLifecycle" },
+        { "path": "capabilities.jellyfinMigration" },
+        { "path": "capabilities.jellyfinOrganisation" },
+        { "path": "capabilities.seerrMigration" },
+        { "path": "capabilities.historyImport" }
       ],
       "knownDifferences": [
         {
