@@ -51,6 +51,20 @@ func TestLiteralBackslashIsRejectedBeforeRouting(t *testing.T) {
 	}
 }
 
+func TestInvalidPathEscapesAreRejectedBeforeRouting(t *testing.T) {
+	upstream := &recordingUpstream{}
+	front, _ := frontFor(t, upstream)
+	for _, path := range []string{"/api/%", "/api/%2", "/api/%zz"} {
+		response, body := rawExchange(t, hostOf(front), "GET "+path+" HTTP/1.1\r\nHost: lantern.test\r\n\r\n")
+		if response.StatusCode != http.StatusBadRequest || !response.Close || string(body) != "400 Bad Request" {
+			t.Errorf("%s: status %d, close %t, body %q", path, response.StatusCode, response.Close, body)
+		}
+	}
+	if upstream.count() != 0 {
+		t.Fatalf("upstream requests %d", upstream.count())
+	}
+}
+
 func TestAsteriskOptionsIsRejectedByTheFrontDoor(t *testing.T) {
 	upstream := &recordingUpstream{}
 	back := httptest.NewServer(upstream)
