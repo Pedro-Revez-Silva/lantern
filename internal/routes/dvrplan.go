@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"lantern/internal/api"
+	"lantern/internal/jsjson"
 	"lantern/internal/media"
 )
 
@@ -72,13 +73,13 @@ type dvrTunerVisibility struct {
 }
 
 type dvrPlanResult struct {
-	GeneratedAt int64              `json:"generatedAt"`
-	Tuners      int                `json:"tuners"`
-	Complete    bool               `json:"complete"`
-	Reason      string             `json:"reason,omitempty"`
-	TunerGroups bool               `json:"tunerGroups,omitempty"`
-	Policy      dvrTunerVisibility `json:"tunerPolicy"`
-	Items       []dvrPlanItem      `json:"items"`
+	GeneratedAt int64                   `json:"generatedAt"`
+	Tuners      int                     `json:"tuners"`
+	Complete    bool                    `json:"complete"`
+	Reason      jsjson.Optional[string] `json:"reason"`
+	TunerGroups jsjson.Optional[bool]   `json:"tunerGroups"`
+	Policy      dvrTunerVisibility      `json:"tunerPolicy"`
+	Items       []dvrPlanItem           `json:"items"`
 }
 
 type dvrPlanItem struct {
@@ -137,16 +138,17 @@ func (d *DVRCapture) forecast(s *api.Scope) (dvrPlanResult, error) {
 		return out, err
 	}
 	if len(rows) > 2000 {
-		out.Complete, out.Reason = false, "overflow"
+		out.Complete, out.Reason = false, jsjson.Some("overflow")
 		return out, nil
 	}
 	if l.viewers.policyErr != nil {
-		out.Complete, out.Reason = false, "tuner-groups-invalid"
+		out.Complete, out.Reason = false, jsjson.Some("tuner-groups-invalid")
 		return out, nil
 	}
 	catalogue := l.catalog.currentCatalog()
-	if len(policy.Groups) > 0 {
-		out.TunerGroups = true
+	hasGroups := len(policy.Groups) > 0
+	if hasGroups {
+		out.TunerGroups = jsjson.Some(true)
 	}
 	budget := make(map[string]int, len(policy.Groups))
 	for _, group := range policy.Groups {
@@ -158,10 +160,10 @@ func (d *DVRCapture) forecast(s *api.Scope) (dvrPlanResult, error) {
 			channel: api.JSString(row["channel_id"].JS()), start: int64(api.Number(row["starts_at"].JS())),
 			end: int64(api.Number(row["ends_at"].JS())), created: int64(api.Number(row["created_at"].JS())),
 			priority: int64(api.Number(row["priority"].JS())), active: jsEqual(row["state"], "recording") && api.Number(row["lease_until"].JS()) > float64(now)}
-		if out.TunerGroups {
+		if hasGroups {
 			item := catalogue.channels[c.channel]
 			if item.URL == nil || l.recordingBinding(item, l.providerSource(item, catalogue.revision)) != c.source {
-				out.Complete, out.Reason = false, "source-unresolved"
+				out.Complete, out.Reason = false, jsjson.Some("source-unresolved")
 				return out, nil
 			}
 			c.group = policy.Group(item.URL).ID

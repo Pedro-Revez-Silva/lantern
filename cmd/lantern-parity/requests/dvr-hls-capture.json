@@ -9,8 +9,7 @@
       },
       "fields": [
         {
-          "path": "events.*.at",
-          "match": "^[0-9]{13}$"
+          "path": "events.*.at"
         }
       ]
     },
@@ -23,8 +22,7 @@
       },
       "fields": [
         {
-          "path": "items.*.events.*.at",
-          "match": "^[0-9]{13}$"
+          "path": "items.*.events.*.at"
         }
       ]
     },
@@ -121,8 +119,7 @@
       },
       "fields": [
         {
-          "path": "events.*.at",
-          "match": "^[0-9]{13}$"
+          "path": "events.*.at"
         }
       ],
       "changesState": true
@@ -150,12 +147,10 @@
       },
       "fields": [
         {
-          "path": "generatedAt",
-          "match": "^[0-9]{13}$"
+          "path": "generatedAt"
         },
         {
-          "path": "items.*.captureStartsAt",
-          "match": "^[0-9]{13}$"
+          "path": "items.*.captureStartsAt"
         }
       ]
     }
@@ -167,9 +162,7 @@
         "id"
       ],
       "ignore": [
-        "updated_at",
-        "lease_owner",
-        "lease_until"
+        "updated_at"
       ]
     },
     {
@@ -221,17 +214,26 @@
     {
       "table": "media_claims",
       "orderBy": [
-        "id"
+        "kind",
+        "rowid"
       ],
-      "ignore": []
+      "ignore": [
+        "id",
+        "owner",
+        "lease_until",
+        "created_at"
+      ]
     },
     {
       "table": "media_claim_resources",
       "orderBy": [
-        "claim_id",
+        "scope",
+        "target_id",
         "ordinal"
       ],
-      "ignore": []
+      "ignore": [
+        "claim_id"
+      ]
     }
   ]
 }
