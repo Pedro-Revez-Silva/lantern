@@ -222,7 +222,7 @@ func nativeRoutes(value string) (NativeRoutes, error) {
 			continue
 		}
 		if !groupName.MatchString(entry) || entry == "all" || entry == "none" || entry == "standalone" {
-			return NativeRoutes{}, fmt.Errorf("%q must be all, none, standalone, or a comma-separated list of route group names such as preferences,household, optionally with all to add groups that are not ready to the ready ones", value)
+			return NativeRoutes{}, fmt.Errorf("%q must be all, none, or a comma-separated list of route group names such as preferences,household, optionally with all to add groups that are not ready to the ready ones. Use standalone by itself for the Go-only profile", value)
 		}
 		if slices.Contains(groups, entry) {
 			return NativeRoutes{}, fmt.Errorf("%q names %s twice", value, entry)
