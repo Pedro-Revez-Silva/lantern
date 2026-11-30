@@ -1,8 +1,10 @@
 import { backup, DatabaseSync } from 'node:sqlite'
 import { createHash, randomBytes } from 'node:crypto'
+import { tmpdir } from 'node:os'
 import { constants, type Stats } from 'node:fs'
 import {
   mkdir,
+  mkdtemp,
   open,
   readdir,
   lstat,
@@ -245,7 +247,38 @@ export async function createBackup(options: {
     }
   }
 }
-export async function verifyBackup(directory: string) {
+async function checkBackupWal(database: string) {
+  let info: Awaited<ReturnType<typeof lstat>>
+  try {
+    info = await lstat(database + '-wal')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+    throw error
+  }
+  if (!info.isFile() || info.size !== 0)
+    throw new Error(
+      'The backup has a WAL outside its database checksum. Earlier versions could verify this backup and omit WAL data on restore. Create a new backup from the original database.',
+    )
+}
+
+async function withVerifiedBackup<T>(
+  directory: string,
+  use: (manifest: Manifest, database: string) => Promise<T>,
+) {
+  const staging = await mkdtemp(join(tmpdir(), 'lantern-verify-'))
+  try {
+    const database = join(staging, 'lantern.sqlite')
+    return await use(await verifyBackupInto(directory, database), database)
+  } finally {
+    await rm(staging, { recursive: true, force: true })
+  }
+}
+
+export function verifyBackup(directory: string) {
+  return withVerifiedBackup(directory, async (manifest) => manifest)
+}
+
+async function verifyBackupInto(directory: string, database: string) {
   const manifest = JSON.parse(
     (await regular(join(directory, 'manifest.json'), 32 * 1048576)).toString(),
   ) as Manifest
@@ -257,10 +290,13 @@ export async function verifyBackup(directory: string) {
     !manifest.database
   )
     throw new Error('Unsupported or incomplete Lantern backup.')
-  const data = await checksum(join(directory, 'lantern.sqlite'))
+  const source = join(directory, 'lantern.sqlite')
+  await checkBackupWal(source)
+  const data = await checksum(source, database)
   if (data.bytes !== manifest.database.bytes || data.sha256 !== manifest.database.sha256)
     throw new Error('The backup database checksum does not match.')
-  const db = new DatabaseSync(join(directory, 'lantern.sqlite'), { readOnly: true })
+  await checkBackupWal(source)
+  const db = new DatabaseSync(database, { readOnly: true })
   try {
     validateDatabase(db)
     const media = recordingArchiveReferences(db),
@@ -288,14 +324,20 @@ export async function verifyBackup(directory: string) {
     db.close()
   }
 }
-export async function restoreBackup(options: { source: string; destination: string }) {
-  const manifest = await verifyBackup(options.source)
+export function restoreBackup(options: { source: string; destination: string }) {
+  return withVerifiedBackup(options.source, (manifest, database) =>
+    restoreVerifiedBackup(options, manifest, database),
+  )
+}
+
+async function restoreVerifiedBackup(
+  options: { source: string; destination: string },
+  manifest: Manifest,
+  database: string,
+) {
   const target = await freshDirectory(options.destination, [options.source])
   try {
-    const copied = await checksum(
-      join(options.source, 'lantern.sqlite'),
-      join(target, 'lantern.sqlite'),
-    )
+    const copied = await checksum(database, join(target, 'lantern.sqlite'))
     if (copied.bytes !== manifest.database.bytes || copied.sha256 !== manifest.database.sha256)
       throw new Error('The backup database changed during restore.')
     if (manifest.archiveId) {
@@ -651,7 +693,9 @@ export async function restoreBackup(options: { source: string; destination: stri
           .get()
       )
         db.exec('DELETE FROM jellyfin_migration_user_feedback')
-      if (db.prepare("SELECT name FROM sqlite_master WHERE name='jellyfin_organisation_runs'").get())
+      if (
+        db.prepare("SELECT name FROM sqlite_master WHERE name='jellyfin_organisation_runs'").get()
+      )
         db.exec(
           "UPDATE jellyfin_organisation_runs SET state='stale',active=NULL,problem='Lantern was restored from a backup. Start a new move of collections and playlists.' WHERE active=1",
         )

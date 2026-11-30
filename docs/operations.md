@@ -27,6 +27,8 @@ The destination must be new and separate from source data. SQLite's online-backu
 
 The completed bundle contains `lantern.sqlite`, referenced content-addressed assets and `manifest.json`. The manifest is written last and includes SHA-256 checksums; interrupted/incomplete bundles cannot pass verification. Verification also checks SQLite integrity/foreign keys, archive identity, unique asset references and each content address. Database copies/checksums stream in bounded chunks. Directories are private (0700) and files are private (0600).
 
+Verification uses a private copy of the checksummed main database and needs temporary disk space for that copy. Both backup formats require a self-contained database. If verification reports a WAL outside the checksum, create a new backup from the original database. Earlier versions could approve such a bundle and omit the WAL contents during restore.
+
 Backups contain password hashes, personal history and potentially recording decryption keys. Keep the bundle private and use encrypted storage/transport appropriate to the host. Verification detects damage and inconsistency; it is not an authenticated signature against an attacker who can replace both data and manifest.
 
 ## Restore into a new instance

@@ -362,3 +362,23 @@ test('inventory repairs missing assets only from a verified matching backup and 
   assert.deepEqual(damaged.damaged, [f.hash])
   assert.equal(await readFile(asset, 'utf8'), 'damaged')
 })
+
+test('verify and restore reject a committed WAL outside the checksummed database', async (t) => {
+  const f = await fixture(t)
+  await createBackup(f)
+  const path = join(f.destination, 'lantern.sqlite')
+  const before = await readFile(path)
+  const writer = new DatabaseSync(path)
+  try {
+    writer.exec(`PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
+      INSERT INTO settings (key,value) VALUES ('wal-only-fixture','committed only to WAL');`)
+    assert.ok((await stat(path + '-wal')).size > 32)
+    assert.deepEqual(await readFile(path), before)
+    const destination = join(f.root, 'restored-wal')
+    await assert.rejects(verifyBackup(f.destination), /WAL/)
+    await assert.rejects(restoreBackup({ source: f.destination, destination }), /WAL/)
+    await assert.rejects(stat(destination), { code: 'ENOENT' })
+  } finally {
+    writer.close()
+  }
+})

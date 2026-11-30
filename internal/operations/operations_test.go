@@ -128,3 +128,44 @@ func TestBackupAndRestorePreserveArchiveAndResetLiveState(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestVerifyAndRestoreRejectUnchecksummedWAL(t *testing.T) {
+	ctx := t.Context()
+	source := storetest.NewDatabase(t)
+	root := t.TempDir()
+	bundle := filepath.Join(root, "backup")
+	if _, err := CreateBackup(ctx, source, "", bundle); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(bundle, sqliteName)
+	before, err := checksumFile(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := openDatabase(path, "rw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(ctx, `PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
+		INSERT INTO settings(key,value) VALUES ('wal-only-fixture','committed only to WAL');`); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(path + "-wal"); err != nil || info.Size() <= 32 {
+		t.Fatalf("fixture did not produce a populated WAL: %v", err)
+	}
+	after, err := checksumFile(path, "")
+	if err != nil || before != after {
+		t.Fatalf("fixture changed the checksummed file: %v", err)
+	}
+	if _, err := VerifyBackup(ctx, bundle); err == nil || !strings.Contains(err.Error(), "WAL") {
+		t.Errorf("verification did not identify an unchecksummed WAL: %v", err)
+	}
+	destination := filepath.Join(root, "restored")
+	if _, err := RestoreBackup(ctx, bundle, destination); err == nil || !strings.Contains(err.Error(), "WAL") {
+		t.Errorf("restore did not identify an unchecksummed WAL: %v", err)
+	}
+	if _, err := os.Stat(destination); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("invalid backup published its restore destination: %v", err)
+	}
+}

@@ -234,6 +234,15 @@ func VerifyBackup(ctx context.Context, directory string) (VerifyResult, error) {
 }
 
 func verifyBackup(ctx context.Context, directory string) (manifest, error) {
+	staging, err := os.MkdirTemp("", "lantern-verify-")
+	if err != nil {
+		return manifest{}, err
+	}
+	defer os.RemoveAll(staging)
+	return verifyBackupInto(ctx, directory, filepath.Join(staging, sqliteName))
+}
+
+func verifyBackupInto(ctx context.Context, directory, database string) (manifest, error) {
 	var doc manifest
 	data, err := readRegular(nil, filepath.Join(directory, "manifest.json"), 32*1048576)
 	if err != nil {
@@ -245,13 +254,19 @@ func verifyBackup(ctx context.Context, directory string) (manifest, error) {
 		string(fields["database"]) == "null" || doc.Assets == nil {
 		return doc, errors.New("Unsupported or incomplete Lantern backup.")
 	}
-	database := filepath.Join(directory, sqliteName)
-	actual, err := checksumFile(database, "")
+	source := filepath.Join(directory, sqliteName)
+	if err := checkBackupWAL(source); err != nil {
+		return doc, err
+	}
+	actual, err := checksumFile(source, database)
 	if err != nil {
 		return doc, err
 	}
 	if actual != doc.Database {
 		return doc, errors.New("The backup database checksum does not match.")
+	}
+	if err := checkBackupWAL(source); err != nil {
+		return doc, err
 	}
 	db, err := openDatabase(database, "ro")
 	if err != nil {
@@ -298,6 +313,20 @@ func verifyBackup(ctx context.Context, directory string) (manifest, error) {
 	return doc, nil
 }
 
+func checkBackupWAL(database string) error {
+	info, err := os.Lstat(database + "-wal")
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() != 0 {
+		return errors.New("The backup has a WAL outside its database checksum. Earlier versions could verify this backup and omit WAL data on restore. Create a new backup from the original database.")
+	}
+	return nil
+}
+
 func validRecordingMedia(raw json.RawMessage, value *recordingMedia, expected []unavailableRecording) bool {
 	if value == nil || value.Protocol != 1 || value.Unavailable == nil || !slices.Equal(value.Unavailable, expected) {
 		return false
@@ -320,10 +349,6 @@ func validRecordingMedia(raw json.RawMessage, value *recordingMedia, expected []
 
 func RestoreBackup(ctx context.Context, source, destination string) (RestoreResult, error) {
 	var result RestoreResult
-	doc, err := verifyBackup(ctx, source)
-	if err != nil {
-		return result, err
-	}
 	target, err := destinationPath(destination, []string{source})
 	if err != nil {
 		return result, err
@@ -340,12 +365,9 @@ func RestoreBackup(ctx context.Context, source, destination string) (RestoreResu
 	}
 	defer os.RemoveAll(staging)
 	database := filepath.Join(staging, sqliteName)
-	sum, err := checksumFile(filepath.Join(source, sqliteName), database)
+	doc, err := verifyBackupInto(ctx, source, database)
 	if err != nil {
 		return result, err
-	}
-	if sum != doc.Database {
-		return result, errors.New("The backup database changed during restore.")
 	}
 	if doc.ArchiveID != nil {
 		if err := restoreArchive(ctx, filepath.Join(staging, "recordings"), source, doc); err != nil {
