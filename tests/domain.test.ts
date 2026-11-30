@@ -666,3 +666,20 @@ test('SQLite state persists across server restarts', async (t) => {
   assert.equal(restored.simulated, true)
   assert.deepEqual(restored.events, eventsBeforeRestart)
 })
+
+test('demo request retry checks the current preview after acquiring the writer', async (t) => {
+  const { store, pedro } = await fixture()
+  t.after(() => store.close())
+  requestTitle(store, pedro, 'agent-327')
+  previewAcquisition(store, pedro, 'agent-327', 'failed', null)
+  const transact = store.transaction.bind(store)
+  store.transaction = (write) => {
+    store.run("UPDATE acquisition_previews SET status='searching' WHERE title_id='agent-327'")
+    return transact(write)
+  }
+  assert.throws(
+    () => previewAcquisition(store, pedro, 'agent-327', 'requested', null, true),
+    /This request does not need a retry/,
+  )
+  assert.equal(requestDetails(store, pedro, 'agent-327').status, 'searching')
+})

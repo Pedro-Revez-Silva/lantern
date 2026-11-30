@@ -27,6 +27,8 @@ type Options struct {
 	RecordingsConfigured bool
 	AcquisitionReady     bool
 	ArrConfigured        bool
+	MetadataConfigured   bool
+	Standalone           bool
 	SecureCookies        bool
 	SingleSignOnDefined  bool
 	NativeSingleSignOn   bool
@@ -128,6 +130,7 @@ func Load(lookup func(string) (string, bool)) Options {
 		RecordingsConfigured: set("LANTERN_RECORDINGS_ROOT"),
 		AcquisitionReady:     len(acquisitionMissing(text)) == 0,
 		ArrConfigured:        arrConfigured(text("LANTERN_ARR_TARGETS")),
+		MetadataConfigured:   set("LANTERN_TMDB_TOKEN"),
 		SecureCookies:        text("LANTERN_SECURE_COOKIES") == "true",
 		SingleSignOnDefined:  singleSignOn,
 		SingleSignOn:         identityprovider.Load(lookup),

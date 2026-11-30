@@ -94,3 +94,39 @@ func (t *ReadTx) TableInfo(ctx context.Context, table string) ([]Column, error) 
 	}
 	return columns, nil
 }
+
+type DatabaseStats struct {
+	Healthy   bool  `json:"healthy"`
+	Bytes     int64 `json:"bytes"`
+	FreePages int64 `json:"freePages"`
+}
+
+func (t *ReadTx) DatabaseStats(ctx context.Context) (DatabaseStats, error) {
+	read := func(query string) (any, error) {
+		rows, err := t.store.controlRows(ctx, t.conn, query)
+		if err != nil {
+			return nil, err
+		}
+		if len(rows) == 0 || len(rows[0]) != 1 {
+			return nil, fmt.Errorf("store: unexpected database statistics for %s", query)
+		}
+		return rows[0][0], nil
+	}
+	health, err := read("PRAGMA quick_check(1)")
+	if err != nil {
+		return DatabaseStats{}, err
+	}
+	numbers := make([]int64, 0, 3)
+	for _, query := range []string{"PRAGMA page_count", "PRAGMA page_size", "PRAGMA freelist_count"} {
+		value, err := read(query)
+		if err != nil {
+			return DatabaseStats{}, err
+		}
+		number, ok := value.(int64)
+		if !ok {
+			return DatabaseStats{}, fmt.Errorf("store: expected an integer for %s", query)
+		}
+		numbers = append(numbers, number)
+	}
+	return DatabaseStats{Healthy: health == "ok", Bytes: numbers[0] * numbers[1], FreePages: numbers[2]}, nil
+}

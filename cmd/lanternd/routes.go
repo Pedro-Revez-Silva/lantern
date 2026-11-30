@@ -67,6 +67,7 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 
 func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger, prepareBackground func(*routes.Services, *api.Kernel, *slog.Logger) *backgroundjobs.Worker) (frontdoor.Native, func(), error) {
 	env := nodeenv.Load(os.LookupEnv)
+	env.Standalone = cfg.Upstream == nil
 	chosen := selection(cfg)
 	env.NativeSingleSignOn = slices.Contains(chosen.Groups, routes.OIDCGroup)
 	if env.NativeSingleSignOn && env.SingleSignOn.Config != nil && !chosen.All && !slices.Contains(chosen.Groups, "household-management") {

@@ -70,6 +70,8 @@ func (s *Services) Routes(env nodeenv.Options) []api.Route {
 	registered = append(registered, playbackRoutes...)
 	registered = append(registered, s.scanner.routes(env, &s.vod)...)
 	registered = append(registered, s.jobs.routes(env)...)
+	registered = append(registered, overviewRoutes(env)...)
+	registered = append(registered, jobEventExportRoutes()...)
 	registered = append(registered, jellyfinRouteWithVOD(env, &s.vod), jellyfinRetiredPlayRoute())
 	return handBackUnprovenDates(slices.Concat(versionLabelsRoutes(env, withheld), []api.Route{
 		APIFallbackRoute(),

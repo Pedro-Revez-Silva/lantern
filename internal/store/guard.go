@@ -144,6 +144,12 @@ var controlPragmas = map[string]func(argument string) bool{
 	"journal_mode": func(argument string) bool { return argument == "" },
 	"table_info":   func(string) bool { return true },
 	"synchronous":  func(argument string) bool { return argument == "" || argument == "NORMAL" || argument == "FULL" },
+	"quick_check":  func(argument string) bool { return argument == "1" },
+	"page_count":   func(argument string) bool { return argument == "" },
+	"page_size":    func(argument string) bool { return argument == "" },
+	"freelist_count": func(argument string) bool {
+		return argument == ""
+	},
 }
 
 type observer func(action sqlite.AuthorizerActionCode, first, second string)

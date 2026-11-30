@@ -90,4 +90,16 @@ var setupManagementFamily = rateFamily{Bucket: "account-setup:manage:", Limit: 2
 var operationalMetricsFamily = rateFamily{Bucket: "operational-metrics:", Limit: 30, Group: OperationalMetricsGroup, Members: []familyMember{
 	{Node: "http.ts: if (path === 'manage/metrics' || path.startsWith('manage/metrics/')) {", Routes: []string{"* manage/metrics", "* manage/metrics/*"}},
 }}
-var rateFamilies = []*rateFamily{&pairingFamily, &approvalFamily, &codeLookupFamily, &profileFamily, &loginFamily, &registrationFamily, &manageFamily, &historyExportFamily, &viewerFamily, &playbackFamily, &capabilitiesFamily, &ownershipFamily, &encoderCheckFamily, &coordinateFamily, &programmeSearchFamily, &setupGlobalFamily, &setupTokenFamily, &setupManagementFamily, &operationalMetricsFamily}
+var rateFamilies = []*rateFamily{&pairingFamily, &approvalFamily, &codeLookupFamily, &profileFamily, &loginFamily, &registrationFamily, &manageFamily, &historyExportFamily, &viewerFamily, &playbackFamily, &capabilitiesFamily, &ownershipFamily, &encoderCheckFamily, &coordinateFamily, &programmeSearchFamily, &setupGlobalFamily, &setupTokenFamily, &setupManagementFamily, &operationalMetricsFamily, &overviewFamily, &jobEventExportFamily, &jobEventRetentionFamily}
+
+var overviewFamily = rateFamily{Bucket: "overview:", Limit: 30, Group: OperatorStatusGroup, Members: []familyMember{
+	{Node: "http.ts: if (path === 'manage/status' && method === 'GET') {", Routes: []string{"GET manage/status"}},
+}}
+
+var jobEventExportFamily = rateFamily{Bucket: "job-event-export:", Limit: 6, Group: JobEventExportGroup, Members: []familyMember{
+	{Node: "http.ts: if (path === 'manage/job-event-export') {", Routes: []string{"* manage/job-event-export"}},
+}}
+
+var jobEventRetentionFamily = rateFamily{Bucket: "job-event-retention:", Limit: 20, Group: BackgroundWorkGroup, Members: []familyMember{
+	{Node: "http.ts: if (method !== 'GET') / if (path === 'manage/job-event-retention' || path.startsWith('manage/job-event-retention/')) {", Routes: []string{"* manage/job-event-retention/*"}},
+}}

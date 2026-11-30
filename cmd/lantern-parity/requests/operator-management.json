@@ -1,0 +1,55 @@
+{
+  "headers": [
+    {"name": "Content-Type"},
+    {"name": "Cache-Control"},
+    {"name": "Content-Disposition"},
+    {"name": "X-Content-Type-Options"}
+  ],
+  "requests": [
+    {
+      "name": "server overview",
+      "path": "/api/manage/status",
+      "status": 200,
+      "headers": {"Cookie": "lantern_device={{owner}}"},
+      "fields": [{"path": "checkedAt"}]
+    },
+    {
+      "name": "server overview member refusal",
+      "path": "/api/manage/status",
+      "status": 403,
+      "headers": {"Cookie": "lantern_device={{member}}"}
+    },
+    {
+      "name": "job retention policy",
+      "path": "/api/manage/job-event-retention",
+      "status": 200,
+      "headers": {"Cookie": "lantern_device={{owner}}"}
+    },
+    {
+      "name": "job event timeline",
+      "path": "/api/manage/job-event-export?kind=library",
+      "status": 200,
+      "headers": {"Cookie": "lantern_device={{owner}}"},
+      "fields": [{"path": "exportedAt"}]
+    },
+    {
+      "name": "job timeline duplicate filters",
+      "path": "/api/manage/job-event-export?kind=library&kind=library",
+      "status": 400,
+      "headers": {"Cookie": "lantern_device={{owner}}"}
+    },
+    {
+      "name": "job timeline member refusal",
+      "path": "/api/manage/job-event-export",
+      "status": 403,
+      "headers": {"Cookie": "lantern_device={{member}}"}
+    },
+    {
+      "name": "retry unavailable interest",
+      "method": "POST",
+      "path": "/api/requests/report-title/retry",
+      "status": 404,
+      "headers": {"Cookie": "lantern_device={{owner}}"}
+    }
+  ]
+}

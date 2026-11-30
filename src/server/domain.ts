@@ -1443,13 +1443,13 @@ export function previewAcquisition(
   progress: number | null,
   retry = false,
 ) {
-  const request = requestDetails(store, profile, titleId)
-  if (!request.canSimulate)
-    fail(403, 'Acquisition previews are only available to the demo household owner.')
-  if (request.status === 'withdrawn' || request.availability === 'ready')
-    fail(409, 'Only active requests without a playable file can be simulated.')
-  if (retry && request.status !== 'failed') fail(409, 'This request does not need a retry.')
   store.transaction(() => {
+    const request = requestDetails(store, profile, titleId)
+    if (!request.canSimulate)
+      fail(403, 'Acquisition previews are only available to the demo household owner.')
+    if (request.status === 'withdrawn' || request.availability === 'ready')
+      fail(409, 'Only active requests without a playable file can be simulated.')
+    if (retry && request.status !== 'failed') fail(409, 'This request does not need a retry.')
     store.run(
       `INSERT INTO acquisition_previews (title_id,status,progress) VALUES (?,?,?)
        ON CONFLICT(title_id) DO UPDATE SET status=excluded.status,progress=excluded.progress,updated_at=CURRENT_TIMESTAMP`,

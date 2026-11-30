@@ -372,3 +372,10 @@ func (r *Request) ReadJSON() (any, error) {
 	}
 	return value, nil
 }
+
+func (s *Scope) DatabaseStats() (store.DatabaseStats, error) {
+	if tx, ok := s.q.(*store.ReadTx); ok {
+		return tx.DatabaseStats(s.ctx)
+	}
+	return store.DatabaseStats{}, errReadOnly
+}

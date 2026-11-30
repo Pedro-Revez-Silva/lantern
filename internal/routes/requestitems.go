@@ -38,12 +38,14 @@ func requestItemsRoutes(env nodeenv.Options) []api.Route {
 	get.Except = []string{"requests/allowance"}
 	get.Where = func(path string) bool { action := requestAction(path); return action == "" || action == "context" }
 	submit := route(http.MethodPost, "requests/:title/*", h.inspectSubmit, h.submit)
+	retry := route(http.MethodPost, "requests/:title/*", h.inspectRetry, h.retry)
+	retry.Where = func(path string) bool { return requestAction(path) == "retry" }
 	remove := route(http.MethodDelete, "requests/:title/*", h.inspectWithdraw, h.withdraw)
 	submit.Where = func(path string) bool { return requestAction(path) == "" }
 	remove.Where = submit.Where
 	return []api.Route{
 		route(http.MethodGet, "requests", h.inspectRead, h.read),
-		get, submit, remove,
+		get, submit, remove, retry,
 		route(http.MethodGet, "manage/requests", h.inspectRead, h.read),
 	}
 }
