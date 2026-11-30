@@ -68,8 +68,10 @@ type tvRefresh struct {
 }
 
 type tvRefreshAttempt struct {
-	done chan struct{}
-	err  error
+	done        chan struct{}
+	err         error
+	cancelled   bool
+	replacement *tvRefreshAttempt
 }
 
 type tvCatalog struct {
@@ -133,25 +135,46 @@ func (g *tvRefresh) refresh(ctx context.Context, force bool, write tvRefreshWrit
 	if g.keys.tv.Playlist == "" {
 		return nil
 	}
-	g.mu.Lock()
-	if current := g.loading; current != nil {
-		g.mu.Unlock()
-		select {
-		case <-current.done:
-			return current.err
-		case <-ctx.Done():
-			return ctx.Err()
+	var cancelled *tvRefreshAttempt
+	for ctx.Err() == nil {
+		g.mu.Lock()
+		current := g.loading
+		if cancelled != nil && cancelled.replacement != nil {
+			current = cancelled.replacement
 		}
-	}
-	if !force && (time.Since(g.loadedAt) < time.Hour || time.Since(g.attemptedAt) < time.Minute) {
+		if current != nil {
+			if cancelled != nil {
+				cancelled.replacement = current
+			}
+			g.mu.Unlock()
+			select {
+			case <-current.done:
+				if !current.cancelled {
+					return current.err
+				}
+				cancelled = current
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			continue
+		}
+		if cancelled == nil && !force && (time.Since(g.loadedAt) < time.Hour || time.Since(g.attemptedAt) < time.Minute) {
+			g.mu.Unlock()
+			return nil
+		}
+		g.attemptedAt = time.Now()
+		attempt := &tvRefreshAttempt{done: make(chan struct{})}
+		if cancelled != nil {
+			cancelled.replacement = attempt
+		}
+		g.loading = attempt
 		g.mu.Unlock()
-		return nil
+		return g.completeRefresh(ctx, write, attempt)
 	}
-	g.attemptedAt = time.Now()
-	attempt := &tvRefreshAttempt{done: make(chan struct{})}
-	g.loading = attempt
-	g.mu.Unlock()
+	return ctx.Err()
+}
 
+func (g *tvRefresh) completeRefresh(ctx context.Context, write tvRefreshWrite, attempt *tvRefreshAttempt) error {
 	catalog, err := g.fetchAndPublish(ctx, write)
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -169,6 +192,7 @@ func (g *tvRefresh) refresh(ctx context.Context, force bool, write tvRefreshWrit
 	case errors.As(err, &refusal) || errors.Is(err, context.Canceled) || ctx.Err() != nil:
 		g.attemptedAt = time.Time{}
 		attempt.err = err
+		attempt.cancelled = ctx.Err() != nil
 	default:
 		warning := tvRefreshWarning
 		g.catalog.warning = &warning
@@ -319,6 +343,7 @@ func (g *tvRefresh) recoverCatalog(ctx context.Context, revision, catchup string
 			g.catalog = catalog
 		} else if ctx.Err() != nil {
 			g.recoveryRevision = ""
+			attempt.cancelled = true
 		}
 		g.loading = nil
 		close(attempt.done)
