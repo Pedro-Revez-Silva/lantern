@@ -127,6 +127,9 @@ func TestDVRTunerPreemptionWaitsForReadsAndKeepsReasonPrivate(t *testing.T) {
 	if impact := m.tunerSnapshot(now); len(impact.slots) != 2 {
 		t.Fatal("closing slot and pending capture must both be charged", impact)
 	}
+	if out := f.tunerRequest("DELETE", "tv/timeshift/"+session, ownerToken, "", 200); out["ok"] != true {
+		t.Fatal(out)
+	}
 	path := "tv/session/" + session
 	if out := f.tunerRequest("POST", path, ownerToken, "", 410); out["code"] != tunerPreemptedCode {
 		t.Fatal(out)

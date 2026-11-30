@@ -427,8 +427,6 @@ func (l *liveRoutes) remove(r *api.Request, stop bool) (api.Response, error) {
 	}
 	if stop {
 		l.viewers.forgetPreemption(r.Param("session"), r.Profile.ID, r.Device)
-	} else if err != nil && isTunerPreempted(err) {
-		return api.Response{}, err
 	}
 	if session != nil && session.catchup == nil {
 		if stop {
