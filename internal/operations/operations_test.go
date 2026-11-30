@@ -169,3 +169,64 @@ func TestVerifyAndRestoreRejectUnchecksummedWAL(t *testing.T) {
 		t.Errorf("invalid backup published its restore destination: %v", err)
 	}
 }
+
+func TestVerifyAndRestoreRequireExactDatabaseChecksumFields(t *testing.T) {
+	database := storetest.NewDatabase(t)
+	root := t.TempDir()
+	backup := filepath.Join(root, "backup")
+	if _, err := CreateBackup(t.Context(), database, "", backup); err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(backup, "manifest.json")
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ field, wrong string }{
+		{"bytes", "Bytes"}, {"sha256", "SHA256"}, {"format", "Format"},
+		{"database", "Database"}, {"assets", "Assets"}, {"archiveId", "ArchiveId"},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			changed := bytes.Replace(data, []byte(`"`+tc.field+`":`), []byte(`"`+tc.wrong+`":`), 1)
+			if bytes.Equal(changed, data) {
+				t.Fatalf("fixture did not contain %s", tc.field)
+			}
+			if err := os.WriteFile(manifestPath, changed, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := VerifyBackup(t.Context(), backup); err == nil {
+				t.Error("verify accepted a case-mismatched field")
+			}
+			destination := filepath.Join(root, tc.field)
+			if _, err := RestoreBackup(t.Context(), backup, destination); err == nil {
+				t.Error("restore accepted a case-mismatched field")
+			}
+			if _, err := os.Stat(destination); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("invalid backup published its restore destination: %v", err)
+			}
+		})
+	}
+}
+
+func TestBackupIgnoresCaseAliasesWhenExactChecksumFieldsExist(t *testing.T) {
+	database := storetest.NewDatabase(t)
+	backup := filepath.Join(t.TempDir(), "backup")
+	if _, err := CreateBackup(t.Context(), database, "", backup); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(backup, "manifest.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := bytes.Replace(data, []byte("\n  },"), []byte(",\n    \"Bytes\": -1,\n    \"SHA256\": null\n  },"), 1)
+	if bytes.Equal(changed, data) {
+		t.Fatal("fixture did not contain a database object")
+	}
+	if err := os.WriteFile(path, changed, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifyBackup(t.Context(), backup); err != nil {
+		t.Fatal(err)
+	}
+}

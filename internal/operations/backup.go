@@ -242,17 +242,62 @@ func verifyBackup(ctx context.Context, directory string) (manifest, error) {
 	return verifyBackupInto(ctx, directory, filepath.Join(staging, sqliteName))
 }
 
-func verifyBackupInto(ctx context.Context, directory, database string) (manifest, error) {
+func readBackupManifest(directory string) (manifest, json.RawMessage, error) {
 	var doc manifest
 	data, err := readRegular(nil, filepath.Join(directory, "manifest.json"), 32*1048576)
 	if err != nil {
-		return doc, err
+		return doc, nil, err
 	}
+	incomplete := errors.New("Unsupported or incomplete Lantern backup.")
 	var fields map[string]json.RawMessage
-	if json.Unmarshal(data, &fields) != nil || json.Unmarshal(data, &doc) != nil ||
-		(doc.Format != backupV1 && doc.Format != backupV2) || fields["database"] == nil ||
-		string(fields["database"]) == "null" || doc.Assets == nil {
-		return doc, errors.New("Unsupported or incomplete Lantern backup.")
+	var database map[string]json.RawMessage
+	var assets []map[string]json.RawMessage
+	if json.Unmarshal(data, &fields) != nil ||
+		json.Unmarshal(fields["format"], &doc.Format) != nil ||
+		(doc.Format != backupV1 && doc.Format != backupV2) ||
+		json.Unmarshal(fields["database"], &database) != nil || database == nil ||
+		json.Unmarshal(fields["assets"], &assets) != nil || assets == nil {
+		return doc, nil, incomplete
+	}
+	if !decodeBackupChecksum(database, &doc.Database) {
+		return doc, nil, errors.New("The backup database checksum does not match.")
+	}
+	if field := fields["createdAt"]; field != nil && json.Unmarshal(field, &doc.CreatedAt) != nil {
+		return doc, nil, incomplete
+	}
+	if json.Unmarshal(fields["archiveId"], &doc.ArchiveID) != nil {
+		return doc, nil, errors.New("The backup archive index does not match its database.")
+	}
+	doc.Assets = make([]asset, 0, len(assets))
+	for _, fields := range assets {
+		var entry asset
+		if json.Unmarshal(fields["hash"], &entry.Hash) != nil || !decodeBackupChecksum(fields, &entry.checksum) {
+			return doc, nil, errors.New("Invalid backup asset reference.")
+		}
+		doc.Assets = append(doc.Assets, entry)
+	}
+	recordingMediaJSON := fields["recordingMedia"]
+	if recordingMediaJSON != nil && json.Unmarshal(recordingMediaJSON, &doc.RecordingMedia) != nil {
+		return doc, nil, incomplete
+	}
+	return doc, recordingMediaJSON, nil
+}
+
+func decodeBackupChecksum(fields map[string]json.RawMessage, sum *checksum) bool {
+	var length *int64
+	var digest *string
+	if json.Unmarshal(fields["bytes"], &length) != nil || length == nil ||
+		json.Unmarshal(fields["sha256"], &digest) != nil || digest == nil {
+		return false
+	}
+	*sum = checksum{*length, *digest}
+	return true
+}
+
+func verifyBackupInto(ctx context.Context, directory, database string) (manifest, error) {
+	doc, recordingMediaJSON, err := readBackupManifest(directory)
+	if err != nil {
+		return doc, err
 	}
 	source := filepath.Join(directory, sqliteName)
 	if err := checkBackupWAL(source); err != nil {
@@ -281,10 +326,10 @@ func verifyBackupInto(ctx context.Context, directory, database string) (manifest
 		return doc, err
 	}
 	if doc.Format == backupV1 {
-		if len(refs.unavailable) != 0 || fields["recordingMedia"] != nil {
+		if len(refs.unavailable) != 0 || recordingMediaJSON != nil {
 			return doc, errors.New("This backup format cannot represent recording media availability.")
 		}
-	} else if !validRecordingMedia(fields["recordingMedia"], doc.RecordingMedia, refs.unavailable) {
+	} else if !validRecordingMedia(recordingMediaJSON, doc.RecordingMedia, refs.unavailable) {
 		return doc, errors.New("The backup recording media metadata does not match its database.")
 	}
 	id, err := readArchiveIdentity(ctx, db)
@@ -295,7 +340,7 @@ func verifyBackupInto(ctx context.Context, directory, database string) (manifest
 	for _, entry := range doc.Assets {
 		seen[entry.Hash] = true
 	}
-	if fields["archiveId"] == nil || !sameIdentity(id, doc.ArchiveID) ||
+	if !sameIdentity(id, doc.ArchiveID) ||
 		len(refs.hashes) != len(doc.Assets) || len(seen) != len(refs.hashes) {
 		return doc, errors.New("The backup archive index does not match its database.")
 	}
