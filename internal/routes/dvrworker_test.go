@@ -242,3 +242,41 @@ func TestCaptureWindowCancelsAStalledProviderAndReleasesItsSlot(t *testing.T) {
 		t.Fatal("the timed-out provider still holds a tuner")
 	}
 }
+
+func TestCapturePriorityDecidesWhichDueChannelAdmitsFirst(t *testing.T) {
+	highOpened := make(chan struct{})
+	f := newCaptureFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/master.m3u8" {
+			t.Error("lower-priority capture opened the provider", r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		close(highOpened)
+		<-r.Context().Done()
+	})
+	low := "99000000000000000000000000000000"
+	f.seedRecording(low, "scheduled", now-3000, now+20000, 0, "")
+	f.seedRecording(dvrTestRecording, "scheduled", now-1000, now+20000, 0, "")
+	current := f.live.catalog.currentCatalog()
+	item := current.channels[f.other]
+	storetest.Exec(t, f.raw, "UPDATE dvr_recordings SET channel_id=?,source_key=?,priority=10 WHERE id=?",
+		f.other, f.live.recordingBinding(item, f.live.providerSource(item, current.revision)), low)
+	worker := newCaptureWorker(f.kernel, f.live)
+	for range 2 {
+		if ok, err := worker.Dispatch(t.Context(), ""); !ok || err != nil {
+			t.Fatal(ok, err)
+		}
+	}
+	select {
+	case <-highOpened:
+	case <-time.After(10 * time.Second):
+		t.Fatal("higher-priority capture did not open the provider")
+	}
+	waitDVR(t, func() bool {
+		var retry int64
+		if err := f.raw.QueryRow("SELECT retry_at FROM dvr_recordings WHERE id=?", low).Scan(&retry); err != nil {
+			t.Fatal(err)
+		}
+		return retry == now+5000
+	})
+}

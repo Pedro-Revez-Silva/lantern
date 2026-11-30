@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -25,6 +27,7 @@ type captureFixture struct {
 	*fixture
 	live    *liveRoutes
 	channel string
+	other   string
 	binding string
 	clock   atomic.Int64
 }
@@ -34,7 +37,7 @@ func newCaptureFixture(t *testing.T, streams http.HandlerFunc) *captureFixture {
 	var address string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/channels" {
-			io.WriteString(w, "#EXTM3U\n#EXTINF:-1 tvg-id=\"playlist-family\",Family fixture\n"+address+"/master.m3u8\n")
+			io.WriteString(w, "#EXTM3U\n#EXTINF:-1 tvg-id=\"playlist-family\",Family fixture\n"+address+"/master.m3u8\n#EXTINF:-1 tvg-id=\"other\",Another channel\n"+address+"/other.m3u8\n")
 			return
 		}
 		streams(w, r)
@@ -46,7 +49,7 @@ func newCaptureFixture(t *testing.T, streams http.HandlerFunc) *captureFixture {
 		TV:    nodeenv.TV{Playlist: address + "/channels", PlaylistDefined: true, Tuners: "1", TunerOwner: "lanternd"},
 		Media: media.Options{RecordingsRoot: filepath.Join(root, "archive"), PlaybackCacheRoot: filepath.Join(root, "vod"), LiveCacheRoot: filepath.Join(root, "live")},
 	}
-	f := &captureFixture{channel: liveChannel("playlist-family", "Family fixture")}
+	f := &captureFixture{channel: liveChannel("playlist-family", "Family fixture"), other: liveChannel("other", "Another channel")}
 	f.clock.Store(now)
 	f.fixture = newFixtureWithClock(t, env, func() time.Time { return time.UnixMilli(f.clock.Load()) })
 	catalog := newTVRefresh(env)
@@ -65,8 +68,11 @@ func newCaptureFixture(t *testing.T, streams http.HandlerFunc) *captureFixture {
 	storetest.Exec(t, f.raw, "UPDATE accounts SET can_record=1 WHERE id='home'")
 	storetest.Exec(t, f.raw, "UPDATE profiles SET can_record=1 WHERE id='owner'")
 	storetest.Exec(t, f.raw, "INSERT INTO tv_channels (id,guide_id,name,number,age_rating,source_key) VALUES (?,'playlist-family','Family fixture',1,6,?)", f.channel, catalog.keys.playlistKey)
-	pairs, _ := jsjson.Marshal([][2]string{{f.channel, address + "/master.m3u8"}})
-	revision := digestText(string(pairs))
+	storetest.Exec(t, f.raw, "INSERT INTO tv_channels (id,guide_id,name,number,age_rating,source_key) VALUES (?,'other','Another channel',2,6,?)", f.other, catalog.keys.playlistKey)
+	pairs := [][2]string{{f.channel, address + "/master.m3u8"}, {f.other, address + "/other.m3u8"}}
+	slices.SortFunc(pairs, func(a, b [2]string) int { return strings.Compare(a[0], b[0]) })
+	encoded, _ := jsjson.Marshal(pairs)
+	revision := digestText(string(encoded))
 	storetest.Exec(t, f.raw, "INSERT INTO settings VALUES ('tv_playback_catalog_revision',?)", revision)
 	item := catalog.playbackChannel(t.Context(), f.channel, revision)
 	if item.URL == nil {
