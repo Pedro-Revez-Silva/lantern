@@ -29,11 +29,6 @@ export function tvOwnership(env: NodeJS.ProcessEnv) {
       `${conflict} native TV ownership requires recordings to be unconfigured until DVR capture is ported.`,
     )
   if (playback) {
-    const minutes = env.LANTERN_IPTV_TIMESHIFT_MINUTES?.trim() ?? ''
-    if (/^(?:[1-9]|[12][0-9]|30)$/.test(minutes))
-      throw new Error(
-        `${conflict} native live playback requires LANTERN_IPTV_TIMESHIFT_MINUTES=0 until the pause buffer is ported.`,
-      )
     if (env.LANTERN_IPTV_CATCHUP?.trim() === 'reviewed')
       throw new Error(
         `${conflict} native live playback requires LANTERN_IPTV_CATCHUP=off until catch-up is ported.`,

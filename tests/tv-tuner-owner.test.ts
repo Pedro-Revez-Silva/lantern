@@ -5,9 +5,18 @@ import { BackgroundWorker } from '../src/server/jobs.ts'
 import { changeRecording, DvrWorker, scheduleRecording, startDvr } from '../src/server/dvr.ts'
 import { liveManager } from '../src/server/tv-sessions.ts'
 import { digest, HttpError, Store } from '../src/server/store.ts'
-import { tvTunerOwner } from '../src/server/tv-tuner-owner.ts'
+import { tvOwnership, tvTunerOwner } from '../src/server/tv-tuner-owner.ts'
 import { refreshTv } from '../src/server/tv.ts'
 import { tvFixture } from './helpers/tv.ts'
+
+test('the Node follower accepts native provider retention without taking the tuner', () => {
+  const ownership = tvOwnership({
+    LANTERN_NATIVE_ROUTES: 'tv-playback',
+    LANTERN_TV_TUNER_OWNER: 'lanternd',
+    LANTERN_IPTV_TIMESHIFT_MINUTES: '1',
+  })
+  assert.deepEqual(ownership, { tuner: 'lanternd', guide: false })
+})
 
 test('only the configured tuner owner can admit and capture in Node', async (t) => {
   const store = new Store(':memory:', {
