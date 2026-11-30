@@ -295,3 +295,23 @@ func TestJellyfinMetadataTransportKeepsArtworkOnConfiguredOrigin(t *testing.T) {
 		t.Fatal(state, image, err, calls.Load())
 	}
 }
+
+func TestMetadataSeasonSkipsEpisodesOutsideSafeIntegerRange(t *testing.T) {
+	client := metadataFake(t, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"season_number":2,"episodes":[{"episode_number":1,"name":"Ordinary episode"},{"episode_number":9007199254740992,"name":"Oversized episode"},{"episode_number":9007199254740991,"name":"Largest safe episode"}]}`)
+	})
+	f, _, router := newMetadataFixture(t, client)
+	storetest.Exec(t, f.raw, "INSERT INTO titles(id,name,kind) VALUES('metadata-series','Series','series')")
+	storetest.Exec(t, f.raw, "INSERT INTO title_metadata(title_id,provider_id,kind,details) VALUES('metadata-series',84,'series','{}')")
+	storetest.Exec(t, f.raw, "INSERT INTO title_seasons(title_id,number,name,episode_count) VALUES('metadata-series',2,'Season 2',3)")
+	metadataCall(t, router, "POST", "/api/metadata/metadata-series/seasons/2", ownerToken, "", 200)
+	if got := count(t, f, "SELECT COUNT(*) FROM episodes WHERE title_id='metadata-series'"); got != 2 {
+		t.Fatalf("stored %d episodes", got)
+	}
+	if got := count(t, f, "SELECT COUNT(*) FROM episodes WHERE title_id='metadata-series' AND (number=1 AND name='Ordinary episode' OR number=9007199254740991 AND name='Largest safe episode')"); got != 2 {
+		t.Fatalf("stored %d safe provider episodes", got)
+	}
+	if got := count(t, f, "SELECT loaded FROM title_seasons WHERE title_id='metadata-series' AND number=2"); got != 1 {
+		t.Fatalf("season loaded=%d", got)
+	}
+}

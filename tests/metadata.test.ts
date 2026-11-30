@@ -21,7 +21,10 @@ import { handleRequest } from '../src/server/http.ts'
 import { scanLibrary } from '../src/server/library.ts'
 import { saveSeriesSource } from '../src/server/series-matching.ts'
 
-async function fixture(t: TestContext) {
+async function fixture(
+  t: TestContext,
+  seasonTwoEpisodes?: { episode_number: number; name: string }[],
+) {
   const calls: { path: string; query: URLSearchParams; authorization?: string }[] = []
   const movie = {
     id: 42,
@@ -86,13 +89,15 @@ async function fixture(t: TestContext) {
       response.end(
         JSON.stringify({
           season_number: number,
-          episodes: Array.from(
-            { length: series.seasons.find((s) => s.season_number === number)!.episode_count },
-            (_, i) => ({
-              episode_number: i + 1,
-              name: `Story ${number}.${i + 1}`,
-            }),
-          ),
+          episodes:
+            (number === 2 ? seasonTwoEpisodes : undefined) ??
+            Array.from(
+              { length: series.seasons.find((s) => s.season_number === number)!.episode_count },
+              (_, i) => ({
+                episode_number: i + 1,
+                name: `Story ${number}.${i + 1}`,
+              }),
+            ),
         }),
       )
     } else {
@@ -394,4 +399,31 @@ test('metadata import preserves a manual classification committed before its wri
   }
   const refreshed = await importMetadata(store, pedro, 'movie', 42)
   assert.equal(refreshed.ageRating, 18)
+})
+
+test('season load skips provider episode numbers outside the safe integer range', async (t) => {
+  const { store, pedro, req } = await fixture(t, [
+    { episode_number: 1, name: 'Ordinary episode' },
+    { episode_number: Number.MAX_SAFE_INTEGER + 1, name: 'Oversized episode' },
+    { episode_number: Number.MAX_SAFE_INTEGER, name: 'Largest safe episode' },
+  ])
+  const title = await importMetadata(store, pedro, 'series', 84)
+  const response = await handleRequest(store, req(`metadata/${title.id}/seasons/2`, 'POST'))
+  assert.equal(response.status, 200)
+  assert.deepEqual(
+    store
+      .all(
+        'SELECT number,name FROM episodes WHERE title_id=? AND season=2 ORDER BY number',
+        title.id,
+      )
+      .map((row) => [row.number, row.name]),
+    [
+      [1, 'Ordinary episode'],
+      [Number.MAX_SAFE_INTEGER, 'Largest safe episode'],
+    ],
+  )
+  assert.equal(
+    store.one('SELECT loaded FROM title_seasons WHERE title_id=? AND number=2', title.id)!.loaded,
+    1,
+  )
 })

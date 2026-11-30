@@ -258,7 +258,7 @@ function writeEpisodes(store: Store, titleId: string, number: number, data: Json
   if (data.season_number !== number || !Array.isArray(data.episodes))
     return fail(502, 'The provider returned unexpected season metadata.')
   for (const ep of data.episodes.slice(0, 1000)) {
-    if (!Number.isInteger(ep.episode_number) || ep.episode_number < 1) continue
+    if (!Number.isSafeInteger(ep.episode_number) || ep.episode_number < 1) continue
     store.run(
       `INSERT INTO episodes (id,title_id,season,number,name) VALUES (?,?,?,?,?)
       ON CONFLICT(title_id,season,number) DO UPDATE SET name=excluded.name`,
