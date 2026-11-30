@@ -149,3 +149,7 @@ func (k *Kernel) Derivations() int64 {
 func (r *Request) HashSecret(secret string) (string, error) {
 	return r.kernel.hasher.hash(r.Context(), secret)
 }
+
+func (k *Kernel) HashSecret(ctx context.Context, secret string) (string, error) {
+	return k.hasher.hash(ctx, secret)
+}

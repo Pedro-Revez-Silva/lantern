@@ -20,10 +20,12 @@ import (
 )
 
 const usage = `Usage: lanternd [-h | --help | --version]
+       lanternd ops <backup|verify|restore|inspect|status> [options]
+       lanternd reset-password --username <household-username>
 
 lanternd is Lantern's front door: it serves the routes it owns natively and
-proxies every other request to Node. It takes no other arguments; it is
-configured through environment variables, starting with LANTERN_LISTEN,
+proxies remaining requests when a Node upstream is configured. Server
+settings use environment variables, starting with LANTERN_LISTEN,
 LANTERN_UPSTREAM, LANTERN_DB and LANTERN_NATIVE_ROUTES.
 `
 
@@ -52,6 +54,8 @@ func version() string {
 
 func commandLine(args []string, out, problems io.Writer) (int, bool) {
 	switch {
+	case len(args) > 0 && (args[0] == "ops" || args[0] == "reset-password"):
+		return operatorCommand(args, os.Stdin, out, problems), true
 	case len(args) == 0:
 		return 0, false
 	case len(args) == 1 && (args[0] == "-h" || args[0] == "--help"):

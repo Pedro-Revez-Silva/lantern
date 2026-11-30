@@ -1,0 +1,329 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"strings"
+
+	"golang.org/x/sys/unix"
+
+	"lantern/internal/api"
+	"lantern/internal/operations"
+	"lantern/internal/routes"
+	"lantern/internal/store"
+)
+
+const operationsUsage = "Usage: lanternd ops backup --destination NEW_DIR, verify --source BACKUP, restore --source BACKUP --destination NEW_DIR, inspect --recordings ARCHIVE, or status [--source BACKUP --max-age-hours 48]. Optional: --database DB."
+const recoveryUsage = "Usage: lanternd reset-password --username <household-username>"
+
+func operatorCommand(args []string, in *os.File, out, problems io.Writer) int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	env, err := operatorEnvironment(os.LookupEnv)
+	if err != nil {
+		fmt.Fprintln(problems, err)
+		return 1
+	}
+	if args[0] == "reset-password" {
+		err = resetPassword(ctx, args[1:], env.database, in, out)
+		if err == nil {
+			return 0
+		}
+		if ctx.Err() != nil {
+			fmt.Fprintln(problems, "Password recovery cancelled.")
+			return 130
+		}
+		fmt.Fprintln(problems, err)
+		return 1
+	}
+	result, code, err := runOperations(ctx, args[1:], env)
+	if err != nil {
+		fmt.Fprintln(problems, err)
+		return 1
+	}
+	encoder := json.NewEncoder(out)
+	encoder.SetEscapeHTML(false)
+	encoder.SetIndent("", "  ")
+	if err := encoder.Encode(result); err != nil {
+		fmt.Fprintln(problems, err)
+		return 1
+	}
+	return code
+}
+
+type operatorEnv struct {
+	database, recordings string
+}
+
+func operatorEnvironment(lookup func(string) (string, bool)) (operatorEnv, error) {
+	values := map[string]string{}
+	data, err := os.ReadFile(".env")
+	if err == nil {
+		values = parseOperatorEnv(string(data))
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return operatorEnv{}, err
+	}
+	read := func(key string) string {
+		if value, ok := lookup(key); ok {
+			return value
+		}
+		return values[key]
+	}
+	database := read("LANTERN_DB")
+	if database == "" {
+		database = ".data/lantern.sqlite"
+	}
+	return operatorEnv{database, read("LANTERN_RECORDINGS_ROOT")}, nil
+}
+
+func parseOperatorEnv(raw string) map[string]string {
+	raw = strings.TrimPrefix(strings.ReplaceAll(raw, "\r", ""), "\ufeff")
+	values := map[string]string{}
+	for len(raw) != 0 {
+		raw = strings.TrimLeft(raw, " \t\n")
+		line, rest, _ := strings.Cut(raw, "\n")
+		raw = rest
+		if line == "" || line[0] == '#' {
+			continue
+		}
+		key, value, found := strings.Cut(line, "=")
+		if !found {
+			continue
+		}
+		key = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(key), "export "))
+		value = strings.TrimLeft(value, " \t")
+		if value != "" && strings.ContainsRune("\"'`", rune(value[0])) {
+			quote := value[0]
+			after := value[1:]
+			if !strings.ContainsRune(after, rune(quote)) && raw != "" {
+				after += "\n" + raw
+			}
+			if close := strings.IndexByte(after, quote); close >= 0 {
+				rest := after[close+1:]
+				if strings.ContainsRune(after[:close], '\n') {
+					_, raw, _ = strings.Cut(rest, "\n")
+				}
+				value = after[:close]
+				if quote == '"' {
+					value = strings.ReplaceAll(value, "\\n", "\n")
+					value = strings.ReplaceAll(value, "\\r", "\r")
+				}
+				values[key] = value
+				continue
+			}
+		}
+		value, _, _ = strings.Cut(value, "#")
+		values[key] = strings.TrimSpace(value)
+	}
+	return values
+}
+
+func parseOperatorArgs(args []string) ([]string, map[string]string, error) {
+	values := map[string]string{}
+	var positionals []string
+	for len(args) > 0 {
+		arg := args[0]
+		args = args[1:]
+		if arg == "--" {
+			positionals = append(positionals, args...)
+			break
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			positionals = append(positionals, arg)
+			continue
+		}
+		name, value, assigned := strings.Cut(strings.TrimPrefix(arg, "--"), "=")
+		switch name {
+		case "database", "recordings", "source", "destination", "quarantine", "max-age-hours", "asset":
+		default:
+			return nil, nil, fmt.Errorf("Unknown option '%s'", strings.SplitN(arg, "=", 2)[0])
+		}
+		if !assigned {
+			if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+				return nil, nil, fmt.Errorf("Option '--%s' needs a value.", name)
+			}
+			value, args = args[0], args[1:]
+		}
+		values[name] = value
+	}
+	return positionals, values, nil
+}
+
+func runOperations(ctx context.Context, args []string, env operatorEnv) (any, int, error) {
+	positionals, values, err := parseOperatorArgs(args)
+	if err != nil {
+		return nil, 1, err
+	}
+	if len(positionals) == 0 {
+		return nil, 1, errors.New(operationsUsage)
+	}
+	if _, exists := values["asset"]; exists && positionals[0] != "inspect-orphans" {
+		return nil, 1, errors.New("--asset is only used by inspect-orphans.")
+	}
+	database, recordings := env.database, env.recordings
+	if path := values["database"]; path != "" {
+		database = path
+	}
+	if path := values["recordings"]; path != "" {
+		recordings = path
+	}
+	source, destination := values["source"], values["destination"]
+	switch positionals[0] {
+	case "backup":
+		if destination != "" {
+			result, err := operations.CreateBackup(ctx, database, recordings, destination)
+			return result, 0, err
+		}
+	case "verify":
+		if source != "" {
+			result, err := operations.VerifyBackup(ctx, source)
+			return result, 0, err
+		}
+	case "restore":
+		if source != "" && destination != "" {
+			result, err := operations.RestoreBackup(ctx, source, destination)
+			return result, 0, err
+		}
+	case "inspect":
+		if recordings != "" {
+			result, err := operations.InspectArchive(ctx, database, recordings)
+			return result, 0, err
+		}
+	case "status":
+		maximumAge := 48.0
+		if age, ok := values["max-age-hours"]; ok {
+			maximumAge = api.Number(age)
+		}
+		result, err := operations.RuntimeStatus(ctx, database, recordings, source, maximumAge)
+		if err == nil && !result.Healthy {
+			return result, 2, nil
+		}
+		return result, 0, err
+	}
+	return nil, 1, errors.New(operationsUsage)
+}
+
+func resetPassword(ctx context.Context, args []string, database string, in *os.File, out io.Writer) error {
+	if len(args) != 2 || args[0] != "--username" || args[1] == "" {
+		return errors.New(recoveryUsage)
+	}
+	if _, err := os.Stat(database); errors.Is(err, os.ErrNotExist) {
+		return errors.New("The configured Lantern database does not exist.")
+	} else if err != nil {
+		return err
+	}
+	terminal, err := passwordTerminal(in)
+	if err != nil {
+		return err
+	}
+	password, err := readPassword(ctx, in, out, terminal != nil)
+	if terminal != nil {
+		err = errors.Join(err, unix.IoctlSetTermios(int(in.Fd()), unix.TCSETS, terminal))
+	}
+	if err != nil {
+		return err
+	}
+	db, err := store.Open(database)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if err := routes.RecoverAccount(ctx, db, args[1], password); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(out, "Password updated. All sign-ins for this household were revoked; profiles and history were kept.")
+	return err
+}
+
+func passwordTerminal(in *os.File) (*unix.Termios, error) {
+	fd := int(in.Fd())
+	settings, err := unix.IoctlGetTermios(fd, unix.TCGETS)
+	if errors.Is(err, unix.ENOTTY) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	muted := *settings
+	muted.Lflag &^= unix.ECHO | unix.ECHONL
+	if err := unix.IoctlSetTermios(fd, unix.TCSETS, &muted); err != nil {
+		return nil, err
+	}
+	return settings, nil
+}
+
+type passwordLine struct {
+	text string
+	err  error
+}
+
+func readPassword(ctx context.Context, in io.Reader, out io.Writer, tty bool) (string, error) {
+	reader := bufio.NewScanner(in)
+	reader.Buffer(make([]byte, 1024), 1024*1024)
+	reader.Split(passwordLines)
+	read := func(label string) (string, error) {
+		if tty {
+			fmt.Fprint(out, label)
+		}
+		line := make(chan passwordLine, 1)
+		go func() {
+			if reader.Scan() {
+				line <- passwordLine{text: reader.Text()}
+			} else if err := reader.Err(); err != nil {
+				line <- passwordLine{err: err}
+			} else {
+				line <- passwordLine{err: errors.New("Two password lines are required on standard input.")}
+			}
+		}()
+		select {
+		case <-ctx.Done():
+			if tty {
+				fmt.Fprintln(out)
+			}
+			return "", ctx.Err()
+		case result := <-line:
+			if tty {
+				fmt.Fprintln(out)
+			}
+			return result.text, result.err
+		}
+	}
+	password, err := read("New household password: ")
+	if err != nil {
+		return "", err
+	}
+	confirmation, err := read("Confirm household password: ")
+	if err != nil {
+		return "", err
+	}
+	if password != confirmation {
+		return "", errors.New("Passwords do not match.")
+	}
+	return password, nil
+}
+
+func passwordLines(data []byte, atEOF bool) (int, []byte, error) {
+	if end := bytes.IndexAny(data, "\r\n"); end >= 0 {
+		next := end + 1
+		if data[end] == '\r' {
+			if next == len(data) && !atEOF {
+				return 0, nil, nil
+			}
+			if next < len(data) && data[next] == '\n' {
+				next++
+			}
+		}
+		return next, data[:end], nil
+	}
+	if atEOF && len(data) > 0 {
+		return len(data), data, nil
+	}
+	return 0, nil, nil
+}

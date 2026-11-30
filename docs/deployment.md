@@ -183,15 +183,34 @@ adoption reports an older layout, start the same release's Node deployment with
 `LANTERN_SCHEMA_OWNER=node` to apply its upgrades. Stop that deployment before starting the Go
 owner with the same volume. The schema ownership lock is stored beside the SQLite file.
 
+To run the Go background worker, explicitly include `background-work` in
+`LANTERN_NATIVE_ROUTES` and set `LANTERN_BACKGROUND_WORK_OWNER=lanternd` on both processes
+when deploying with a Node upstream. Disable acquisition automation and settle outstanding
+acquire and upgrade jobs before switching. Startup reports any acquisition configuration or
+outstanding jobs that prevent the switch. Library and IPTV scheduling require their corresponding
+native owners. Include `operator-status,job-event-export` to enable the overview and export.
+
 ## Back up and restore
 
 Optional [subtitle check evidence](subtitle-evidence.md) needs an explicitly mounted existing Subtitler state directory and `LANTERN_SUBTITLER_CATALOGUE` in the private runtime environment. Mount the directory read-only, including its live SQLite WAL/SHM files, alongside the existing read-only media roots. `LANTERN_SUBTITLER_PATH_MAP` maps exact owner/local prefixes when their namespaces differ. No state directory is mounted or created by default. Different device/inode identities, including mergerfs backing-branch fingerprints, fail closed; a path mapping does not override physical identity. Lantern does not run the owner or generate/replace captions.
 
-Run the operator CLI with paths inside the container or another matching Node 24+ environment:
+Run the operator commands in either container image. Use paths visible inside the container.
 
 ```sh
-docker compose exec lantern node --experimental-strip-types scripts/operations.mts status --database /data/db/lantern.sqlite --recordings /data/recordings
+docker compose exec lantern lanternd ops status
+docker compose exec lantern lanternd ops inspect --recordings /data/recordings
+docker compose exec lantern lanternd ops backup --destination /backups/lantern-2026-11-30
+docker compose exec lantern lanternd ops verify --source /backups/lantern-2026-11-30
+docker compose exec lantern lanternd ops restore --source /backups/lantern-2026-11-30 --destination /backups/lantern-restored
+docker compose exec lantern lanternd reset-password --username household-username
 ```
+
+The commands use `LANTERN_DB` and `LANTERN_RECORDINGS_ROOT` from the environment or a local
+`.env` file. The operations commands also accept `--database` and `--recordings`. Backups use the
+same format as the Node operator CLI. For monitoring, add `--source BACKUP --max-age-hours 48`
+to `ops status`. Status exits 2 when a completed check finds an unhealthy runtime and 1 on error.
+Password recovery reads two matching lines from standard input, with echo disabled at a terminal.
+It revokes the household's existing sign-ins and preserves its profiles and history.
 
 For backup destinations, explicitly mount a private backup directory outside `/data`; do not use the read-only application directory. Follow [the backup and restore contract](operations.md). Preserve the old image and data volume during upgrades. Restore into a new isolated destination, then configure a stopped instance to use it. Restored device grants, automation, active captures and recording rules stay disabled until explicitly enabled. Unfinished trims are cancelled; completed trimmed copies and their independent progress survive. Source media, payloads and external service secrets require their separate existing backups/configuration.
 
