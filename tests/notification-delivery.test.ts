@@ -521,7 +521,7 @@ test('a restart mid-send resends the leased delivery with the same ID only after
   const dir = await mkdtemp(join(base, 'notification-restart-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const path = join(dir, 'lantern.sqlite')
-  const config = hook(hookServer.url, { timeoutMs: 2000, leaseMs: 900 })
+  const config = hook(hookServer.url, { timeoutMs: 2000, leaseMs: 900, maxAttempts: 1 })
   const first = new Store(path, options(config))
   const { owner } = await household(first)
   startNotificationDelivery(first)
@@ -552,6 +552,7 @@ test('a restart mid-send resends the leased delivery with the same ID only after
   assert.equal(hookServer.received[1].headers['x-lantern-delivery'], leased.id)
   assert.equal(hookServer.received[1].body, hookServer.received[0].body)
   assert.equal(deliveries(second).length, 1, 'no duplicate outbox rows')
+  assert.equal(deliveries(second)[0].attempts, 1, 'the expired claim reuses its attempt slot')
 })
 
 test('destination or key changes hold pending deliveries for review; turning delivery off cancels and re-baselines', async (t) => {

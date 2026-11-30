@@ -641,7 +641,7 @@ function enqueuePass(store: Store, config: Ready) {
 
 // --------------------------------------------------------------------- send
 
-type Verdict = { state: 'cancelled' | 'held' | 'dead'; outcome: string } | null
+type Verdict = { state: 'cancelled' | 'held'; outcome: string } | null
 
 /** Re-checked immediately before every attempt. */
 function verdict(store: Store, row: Row, config: Ready): Verdict {
@@ -666,11 +666,6 @@ function verdict(store: Store, row: Row, config: Ready): Verdict {
     return {
       state: 'held',
       outcome: 'The server’s delivery destination changed. Review before sending.',
-    }
-  if (row.state === 'sending' && row.attempts >= config.maxAttempts)
-    return {
-      state: 'dead',
-      outcome: `The outcome of the last attempt is unknown. Gave up after ${row.attempts} attempts.`,
     }
   return null
 }
@@ -798,14 +793,16 @@ async function deliver(store: Store, config: Ready, owner: string, deliveryId: s
       )
       return null
     }
+    const attempts = Math.max(1, row.attempts + (row.state === 'sending' ? 0 : 1))
     store.run(
-      "UPDATE notification_deliveries SET state='sending',lease_owner=?,lease_until=?,attempts=attempts+1,outcome='Sending.',updated_at=? WHERE id=?",
+      "UPDATE notification_deliveries SET state='sending',lease_owner=?,lease_until=?,attempts=?,outcome='Sending.',updated_at=? WHERE id=?",
       owner,
       now + config.leaseMs,
+      attempts,
       now,
       row.id,
     )
-    return { ...row, attempts: row.attempts + 1 }
+    return { ...row, attempts }
   })
   if (!claimed) return false
   const result = await attempt(store, config, claimed)

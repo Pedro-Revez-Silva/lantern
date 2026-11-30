@@ -545,9 +545,6 @@ func (d *DeliveryWorker) verdict(w *api.Writing, row map[string]store.Value) (st
 	if row["fingerprint"].JS() != any(d.config.Fingerprint) {
 		return "held", outcomeHeldDestination, nil
 	}
-	if attempts := api.Number(row["attempts"].JS()); row["state"].JS() == any("sending") && attempts >= d.config.MaxAttempts {
-		return "dead", "The outcome of the last attempt is unknown. Gave up after " + api.JSString(attempts) + " attempts.", nil
-	}
 	return "", "", nil
 }
 
@@ -575,10 +572,15 @@ func (d *DeliveryWorker) claim(ctx context.Context, id string) (*claimedDelivery
 			_, err := b.Exec("UPDATE notification_deliveries SET state=?,outcome=?,lease_owner=NULL,lease_until=0,updated_at=? WHERE id=?", stop, outcome, now, id)
 			return err
 		}
-		if _, err := b.Exec("UPDATE notification_deliveries SET state='sending',lease_owner=?,lease_until=?,attempts=attempts+1,outcome='Sending.',updated_at=? WHERE id=?", d.owner, float64(now)+d.config.LeaseMs, now, id); err != nil {
+		attempts := api.Number(row["attempts"].JS())
+		if state != any("sending") {
+			attempts++
+		}
+		attempts = max(1, attempts)
+		if _, err := b.Exec("UPDATE notification_deliveries SET state='sending',lease_owner=?,lease_until=?,attempts=?,outcome='Sending.',updated_at=? WHERE id=?", d.owner, float64(now)+d.config.LeaseMs, attempts, now, id); err != nil {
 			return err
 		}
-		claimed = &claimedDelivery{id: id, kind: api.JSString(row["kind"].JS()), attempts: api.Number(row["attempts"].JS()) + 1, occurredAt: row["occurred_at"].JS()}
+		claimed = &claimedDelivery{id: id, kind: api.JSString(row["kind"].JS()), attempts: attempts, occurredAt: row["occurred_at"].JS()}
 		return nil
 	})
 	return claimed, err
