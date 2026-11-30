@@ -52,7 +52,7 @@ import {
 import { Store, digest, fail, id, HttpError, type Row } from './store.ts'
 import { profileDto } from './domain.ts'
 import { mediaPath } from './media-paths.ts'
-import { provider } from './metadata.ts'
+import { confirmedJellyfinFields, provider } from './metadata.ts'
 import {
   artworkSchemaPresent,
   artworkStoreBytes,
@@ -647,12 +647,19 @@ function proposeDetails(store: Store, plan: Planned, item: JellyfinItem, title: 
       "SELECT 1 FROM sqlite_master WHERE type='table' AND name='metadata_attachments'",
     ) &&
       !!store.one('SELECT 1 FROM metadata_attachments WHERE title_id=?', title.id))
+  const confirmed = locked ? confirmedJellyfinFields(store, title.id) : new Set<string>()
+  const canReview = (field: string) => !locked || confirmed.has(field)
   if (locked) {
-    plan.kept.push('Name, year, overview and genres stay with this title’s TMDB identity.')
-    return
+    if (!['name', 'year', 'overview', 'genres'].some(canReview)) {
+      plan.kept.push('Name, year, overview and genres stay with this title’s TMDB identity.')
+      return
+    }
+    plan.kept.push(
+      'Details not previously confirmed from Jellyfin stay with this title’s TMDB identity.',
+    )
   }
-  const name = item.name,
-    year = item.year ?? title.year
+  const name = canReview('name') ? item.name : title.name
+  const year = canReview('year') ? (item.year ?? title.year) : title.year
   if (name !== title.name || year !== title.year) {
     if (!String(title.id).startsWith('library-'))
       plan.kept.push(
@@ -675,12 +682,16 @@ function proposeDetails(store: Store, plan: Planned, item: JellyfinItem, title: 
       }
     }
   }
-  if (item.overview.trim() && item.overview !== title.overview) {
+  if (canReview('overview') && item.overview.trim() && item.overview !== title.overview) {
     plan.changes.push({ field: 'overview', before: title.overview, after: item.overview })
     plan.apply.overview = item.overview
   }
   const genres = JSON.parse(title.genres || '[]') as string[]
-  if (item.genres.length && JSON.stringify(item.genres) !== JSON.stringify(genres)) {
+  if (
+    canReview('genres') &&
+    item.genres.length &&
+    JSON.stringify(item.genres) !== JSON.stringify(genres)
+  ) {
     plan.changes.push({ field: 'genres', before: genres.join(', '), after: item.genres.join(', ') })
     plan.apply.genres = item.genres
   }

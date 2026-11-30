@@ -100,8 +100,11 @@ For a matched, ready item, a confirmed review may write:
 - **Details** (when chosen): overview and genres when Jellyfin has them; name
   and year only for scan-derived titles (`library-…` ids, whose future files
   are matched by filename-derived id) and only when no other Lantern title of
-  that kind already has that name and year. Titles with a TMDB identity or a
-  reviewed episode attachment keep their details (TMDB stays authoritative).
+  that kind already has that name and year. For titles with a TMDB identity
+  or a reviewed episode attachment, a new Jellyfin review can replace only
+  the detail fields a previous Jellyfin review applied. Automatic TMDB
+  refreshes retain each detail field and artwork slot applied by a confirmed
+  Jellyfin review.
 - **Artwork** (when chosen): the poster (`Primary`) and first backdrop, as
   JPEG/PNG/WebP up to 4 MiB, 16–8192 px a side and 40 MP. SVG, GIF, AVIF and
   anything whose bytes do not match its declared type are refused.

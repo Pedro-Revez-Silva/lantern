@@ -60,6 +60,10 @@ type metadataImportBasis struct {
 	locked         bool
 	name           store.Value
 	year           store.Value
+	overview       store.Value
+	genres         store.Value
+	poster         store.Value
+	backdrop       store.Value
 	duration       store.Value
 	age            store.Value
 	external       store.Value
@@ -116,8 +120,8 @@ func metadataBasis(s *api.Scope, input importMetadataInput, initialID *string) (
 		return basis, err
 	}
 	var kind string
-	err = s.QueryRow("SELECT kind,name,year,age_rating,duration,external_ids FROM titles WHERE id=?", basis.id).
-		Scan(&kind, &basis.name, &basis.year, &basis.age, &basis.duration, &basis.external)
+	err = s.QueryRow("SELECT kind,name,year,overview,genres,poster,backdrop,age_rating,duration,external_ids FROM titles WHERE id=?", basis.id).
+		Scan(&kind, &basis.name, &basis.year, &basis.overview, &basis.genres, &basis.poster, &basis.backdrop, &basis.age, &basis.duration, &basis.external)
 	if err != nil {
 		return basis, err
 	}
@@ -301,15 +305,25 @@ func (h MetadataService) receiveMetadata(r *api.Request, input importMetadataInp
 		if titleID == "" {
 			titleID = randomHex(16)
 		}
-		var appliedName, year, runtime any = name, metadataYear(metadataFirst(metadataField(data, "release_date"), metadataField(data, "first_air_date"))),
-			math.Max(0, math.Min(1440, metadataNumber(metadataField(data, "runtime"), 0))) * 60
-		if current.attached {
-			appliedName, year, runtime = current.name.JS(), current.year.JS(), current.duration.JS()
+		confirmed, err := confirmedJellyfinFields(&w.Scope, titleID)
+		if err != nil {
+			return err
 		}
+		choose := func(field string, stored store.Value, fromProvider any) any {
+			if current.attached || confirmed[field] {
+				return stored.JS()
+			}
+			return fromProvider
+		}
+		year := metadataYear(metadataFirst(metadataField(data, "release_date"), metadataField(data, "first_air_date")))
+		runtime := math.Max(0, math.Min(1440, metadataNumber(metadataField(data, "runtime"), 0))) * 60
 		_, err = w.Exec(`INSERT INTO titles (id,name,kind,year,overview,genres,age_rating,duration,poster,backdrop,external_ids) VALUES (?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET name=excluded.name,year=excluded.year,overview=excluded.overview,genres=excluded.genres,age_rating=excluded.age_rating,duration=excluded.duration,poster=excluded.poster,backdrop=excluded.backdrop,external_ids=excluded.external_ids`,
-			titleID, appliedName, input.kind, year, metadataText(metadataField(data, "overview"), 4000), string(genres), rating, runtime,
-			metadataImage(metadataField(data, "poster_path"), "w342"), metadataImage(metadataField(data, "backdrop_path"), "w1280"), string(external))
+			titleID, choose("name", current.name, name), input.kind, choose("year", current.year, year),
+			choose("overview", current.overview, metadataText(metadataField(data, "overview"), 4000)),
+			choose("genres", current.genres, string(genres)), rating, choose("duration", current.duration, runtime),
+			choose("poster", current.poster, metadataImage(metadataField(data, "poster_path"), "w342")),
+			choose("backdrop", current.backdrop, metadataImage(metadataField(data, "backdrop_path"), "w1280")), string(external))
 		if err != nil {
 			return err
 		}

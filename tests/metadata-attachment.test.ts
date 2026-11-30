@@ -189,9 +189,10 @@ test('refresh, season loading and background acquisition keep the reviewed ident
   const identity = nativeIdentity(f.store, f.titleId)
   const episodeNames = names(f).slice(0, names(f).indexOf(']') + 1)
 
-  // Ordinary refresh: title facts only; native name/year/age kept, no provider seasons.
   f.provider.catalogue.get(500)!.details.overview = 'Updated provider overview.'
   f.provider.catalogue.get(500)!.details.name = 'Renamed Provider Saga'
+  f.provider.catalogue.get(500)!.details.tagline = 'Updated provider tagline.'
+  f.provider.catalogue.get(500)!.details.poster_path = '/updated-poster.jpg'
   f.provider.catalogue.get(500)!.details.content_ratings = {
     results: [{ iso_3166_1: 'PT', rating: 'M/6' }],
   }
@@ -203,11 +204,11 @@ test('refresh, season loading and background acquisition keep the reviewed ident
     targetId: f.titleId,
   })
   assert.equal(refreshed.status, 200, refreshed.text)
-  const row = f.store.one('SELECT name,overview,age_rating FROM titles WHERE id=?', f.titleId)!
   assert.deepEqual(
-    [row.name, row.overview, row.age_rating],
-    ['Local Saga', 'Updated provider overview.', 12],
+    [refreshed.body.name, refreshed.body.overview, refreshed.body.poster, refreshed.body.ageRating],
+    ['Local Saga', preview.body.after.overview, preview.body.after.poster.previewUrl, 12],
   )
+  assert.equal(refreshed.body.metadata.tagline, 'Updated provider tagline.')
   assert.equal(count(f, 'SELECT COUNT(*) n FROM title_overrides WHERE title_id=?', f.titleId), 0)
   assert.equal(count(f, 'SELECT COUNT(*) n FROM title_seasons WHERE title_id=?', f.titleId), 0)
   // Discovery import of the same provider id resolves to the attached title, never a duplicate.

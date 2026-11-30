@@ -606,3 +606,60 @@ test('backup and restore keep imported artwork; pending reviews do not survive',
   assert.equal(refused.status, 409)
   assert.equal(store.one('SELECT COUNT(*) n FROM metadata_source_review_art')!.n, 0)
 })
+
+test('TMDB refresh preserves confirmed Jellyfin details and artwork until another review replaces them', async (t) => {
+  const fx = await sourcesFixture(t, { tmdb: true })
+  const titleId = fx.titleOf('Blade Runner').id
+  const blade = fx.jellyfin.items.find((entry) => entry.Id === JF.blade)!
+  const arrival = fx.jellyfin.items.find((entry) => entry.Id === JF.arrival)!
+  blade.Name = 'Reviewed Blade Runner'
+  blade.ProductionYear = 2018
+  blade.BackdropImageTags = []
+  arrival.ImageTags = { Primary: 'p1' }
+  const created = await review(fx, { fields: { ...both, identity: true } })
+  assert.equal(created.status, 201, created.text)
+  const confirmed = await confirm(fx, created.body)
+  assert.equal(confirmed.status, 200, confirmed.text)
+  const before = fx.titleOf(blade.Name)
+  const sharedPoster = fx.titleOf('Arrival').poster
+  const beforeImage = await imageBytes(
+    await handleRequest(fx.store, fx.request(before.poster.slice(5))),
+  )
+
+  const refresh = await fx.call('metadata/import', 'POST', {
+    kind: 'movie',
+    providerId: 335984,
+    targetId: titleId,
+  })
+  assert.equal(refresh.status, 200, refresh.text)
+  assert.deepEqual(
+    [
+      refresh.body.name,
+      refresh.body.year,
+      refresh.body.overview,
+      refresh.body.genres,
+      refresh.body.poster,
+    ],
+    [before.name, before.year, before.overview, JSON.parse(before.genres), before.poster],
+  )
+  assert.equal(refresh.body.backdrop, 'https://image.tmdb.org/t/p/w1280/tmdb-backdrop.jpg')
+  const served = await handleRequest(fx.store, fx.request(before.poster.slice(5)))
+  assert.equal(served.status, 200)
+  assert.deepEqual(await imageBytes(served), beforeImage)
+
+  blade.Name = 'Revised Blade Runner'
+  blade.Overview = 'A deliberate second review.'
+  blade.ImageTags = { Primary: 'replacement' }
+  fx.jellyfin.images.set('replacement', { type: 'image/png', bytes: png(39, 39, [50, 80, 90]) })
+  const next = await review(fx)
+  assert.equal(next.status, 201, next.text)
+  const replaced = await confirm(fx, next.body)
+  assert.equal(replaced.status, 200, replaced.text)
+  const changed = fx.titleOf(blade.Name)
+  assert.equal(changed.overview, blade.Overview)
+  assert.notEqual(changed.poster, before.poster)
+  assert.equal((await handleRequest(fx.store, fx.request(before.poster.slice(5)))).status, 404)
+  const shared = await handleRequest(fx.store, fx.request(sharedPoster.slice(5)))
+  assert.equal(shared.status, 200)
+  assert.deepEqual(await imageBytes(shared), beforeImage)
+})

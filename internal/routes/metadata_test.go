@@ -228,6 +228,12 @@ func TestMetadataAttachmentConfirmationAndReplay(t *testing.T) {
 	if err := f.raw.QueryRow("SELECT name FROM episodes WHERE id='native-ep' AND season=7 AND number=7").Scan(&name); err != nil || name != "Provider one" {
 		t.Fatal(name, err)
 	}
+	storetest.Exec(t, f.raw, "UPDATE titles SET overview='Reviewed overview' WHERE id='metadata-series'")
+	refreshed := metadataCall(t, router, "POST", "/api/metadata/import", ownerToken, `{"kind":"series","providerId":44}`, 200)
+	if metadataField(refreshed, "overview") != "Reviewed overview" {
+		t.Errorf("attached series lost reviewed overview: %v", metadataField(refreshed, "overview"))
+	}
+
 	if _, err := client.get(context.Background(), f.kernel, "tv/44/season/1"); err != nil {
 		t.Fatal(err)
 	}
@@ -491,4 +497,55 @@ func TestMetadataSeasonHandlesLegacyDatesBeforeCommitting(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTMDBRefreshKeepsConfirmedSourceFieldsAndPublishedArtwork(t *testing.T) {
+	client := metadataFake(t, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"id":1855,"title":"Automatic provider name","overview":"Automatic overview","release_date":"2021-08-03","poster_path":"/new.jpg","backdrop_path":"/backdrop.jpg","genres":[{"name":"Drama"}],"tagline":"New provider details"}`)
+	})
+	f, h, _ := newMetadataFixture(t, client)
+	router, disabled, err := api.NewRouter(t.Context(), f.kernel, append(h.Routes(), metadataArtworkRoute()), api.Selection{Groups: []string{MetadataGroup, artworkGroup}})
+	if err != nil || len(disabled) != 0 {
+		t.Fatal(err, disabled)
+	}
+	const hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	const titleID = "library-reviewed"
+	poster := "/api/artwork/" + titleID + "/poster/" + hash[:32]
+	storetest.Exec(t, f.raw, "INSERT INTO titles(id,name,kind,year,overview,age_rating,poster) VALUES(?, 'Reviewed name', 'movie', 2000, 'Reviewed overview', 15, ?)", titleID, poster)
+	storetest.Exec(t, f.raw, `INSERT INTO metadata_source_changes(id,review_id,title_id,source,server_id,item_id,actor_id,actor_account_id,fields,before,after,at)
+		VALUES('change-1','confirmed-review',?,'jellyfin','server','item','owner','home','["name","overview","poster","identity"]','{}','{}',1)`, titleID)
+	storetest.Exec(t, f.raw, `INSERT INTO metadata_source_identities(source,server_id,item_id,kind,provider,provider_id,title_id,review_id,change_id,actor_id,at)
+		VALUES('jellyfin','server','item','movie','tmdb',1855,?,'confirmed-review','change-1','owner',1)`, titleID)
+	storetest.Exec(t, f.raw, "INSERT INTO artwork_blobs(sha256,mime,width,height,size,bytes,created_at) VALUES(?,'image/png',64,64,4,?,1)", hash, []byte("test"))
+	storetest.Exec(t, f.raw, "INSERT INTO title_artwork(title_id,slot,sha256,source,source_server,source_item,change_id,at) VALUES(?,'poster',?,'jellyfin','server','item','change-1',1)", titleID, hash)
+	for _, input := range []string{
+		`{"kind":"movie","providerId":1855,"targetId":"library-reviewed"}`,
+		`{"kind":"movie","providerId":1855}`,
+	} {
+		title := metadataCall(t, router, "POST", "/api/metadata/import", ownerToken, input, 200)
+		want := map[string]any{
+			"name": "Reviewed name", "overview": "Reviewed overview", "ageRating": float64(15), "poster": poster,
+			"year": float64(2021), "backdrop": "https://image.tmdb.org/t/p/w1280/backdrop.jpg",
+		}
+		for field, expected := range want {
+			if actual := metadataField(title, field); actual != expected {
+				t.Errorf("%s = %v, want %v", field, actual, expected)
+			}
+		}
+		if genre := metadataArray(metadataField(title, "genres"), 1); len(genre) != 1 || genre[0] != "Drama" {
+			t.Errorf("unreviewed genres did not refresh: %v", genre)
+		}
+		if tagline := metadataField(metadataField(title, "metadata"), "tagline"); tagline != "New provider details" {
+			t.Errorf("provider details did not refresh: %v", tagline)
+		}
+	}
+	r := httptest.NewRequest("GET", poster, nil)
+	r.Header.Set("Cookie", "lantern_device="+ownerToken)
+	handler, ok := router.Claim(r)
+	if !ok {
+		t.Fatal("metadata artwork was not claimed")
+	}
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+	expect(t, w.Code, w.Body.String(), 200, "test")
 }

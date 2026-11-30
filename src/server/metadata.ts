@@ -313,6 +313,22 @@ export function providerDetails(data: Json, kind: Kind, country: string) {
   return { rating, details, genres, imdb }
 }
 
+export function confirmedJellyfinFields(store: Store, titleId: string): Set<string> {
+  if (
+    !store.one("SELECT 1 FROM sqlite_master WHERE type='table' AND name='metadata_source_changes'")
+  )
+    return new Set()
+  return new Set(
+    store
+      .all(
+        `SELECT DISTINCT f.value AS field FROM metadata_source_changes c, json_each(c.fields) f
+       WHERE c.title_id=? AND c.source='jellyfin' AND f.type='text'`,
+        titleId,
+      )
+      .map((row) => row.field as string),
+  )
+}
+
 export async function importMetadata(
   store: Store,
   profile: Profile,
@@ -406,24 +422,28 @@ export async function importMetadata(
       'Another metadata identity was linked while this request was running. Refresh and review the match.',
     )
   store.transaction(() => {
-    if (existing) titleRow(store, profile, titleId)
+    const current = existing && titleRow(store, profile, titleId)
+    const currentReviewed = current && attachedSeries(store, titleId)
+    const confirmed = current ? confirmedJellyfinFields(store, titleId) : new Set<string>()
+    const choose = (field: string, fromProvider: string | number) =>
+      current && (currentReviewed || confirmed.has(field)) ? current[field] : fromProvider
     store.run(
       `INSERT INTO titles (id,name,kind,year,overview,genres,age_rating,duration,poster,backdrop,external_ids) VALUES (?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET name=excluded.name,year=excluded.year,overview=excluded.overview,genres=excluded.genres,age_rating=CASE WHEN EXISTS (SELECT 1 FROM title_overrides WHERE title_id=titles.id)
         THEN titles.age_rating ELSE excluded.age_rating END,duration=excluded.duration,poster=excluded.poster,backdrop=excluded.backdrop,external_ids=excluded.external_ids`,
       titleId,
-      reviewed ? existing!.name : name,
+      choose('name', name),
       kind,
-      reviewed ? existing!.year : year(data.release_date || data.first_air_date),
-      text(data.overview),
-      JSON.stringify(genres),
-      age,
-      reviewed ? existing!.duration : Math.max(0, Math.min(1440, Number(data.runtime) || 0)) * 60,
-      image(data.poster_path),
-      image(data.backdrop_path, 'w1280'),
+      choose('year', year(data.release_date || data.first_air_date)),
+      choose('overview', text(data.overview)),
+      choose('genres', JSON.stringify(genres)),
+      currentReviewed ? current.age_rating : age,
+      choose('duration', Math.max(0, Math.min(1440, Number(data.runtime) || 0)) * 60),
+      choose('poster', image(data.poster_path)),
+      choose('backdrop', image(data.backdrop_path, 'w1280')),
       JSON.stringify(externalIds),
     )
-    if (locked && !reviewed)
+    if (locked && !currentReviewed)
       store.run('INSERT OR IGNORE INTO title_overrides (title_id) VALUES (?)', titleId)
     store.run(
       `INSERT INTO title_metadata (title_id,provider_id,kind,details) VALUES (?,?,?,?)
@@ -433,6 +453,7 @@ export async function importMetadata(
       kind,
       JSON.stringify(details),
     )
+    if (currentReviewed) return
     for (const s of seasonRows)
       store.run(
         `INSERT INTO title_seasons (title_id,number,name,episode_count) VALUES (?,?,?,?)

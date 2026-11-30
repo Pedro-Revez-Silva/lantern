@@ -93,10 +93,11 @@ episodes is refused. Adult or missing provider series are unavailable.
 
 ## Integration after attachment
 
-- **Refresh** (`metadata/import` with the same id) updates title-level facts
-  only: native name, year, duration and classification are kept, no season
-  summaries are written and no episodes are touched. A different id is still
-  refused as a replacement of an established identity.
+- **Refresh** (`metadata/import` with the same id) updates the provider
+  metadata record. It keeps the title's name, year, duration, overview, genres,
+  artwork and classification, along with its native seasons and episodes.
+  Replacing the established provider identity still requires a separate
+  matching workflow.
 - **Season loading is frozen.** `POST /api/metadata/:id/seasons/:n` and
   `loadSeason` refuse with 409 and contact no provider; background automatic
   acquisition skips provider season loading for the series. Provider

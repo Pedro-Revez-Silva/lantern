@@ -351,17 +351,43 @@ func sourceSameName(s *api.Scope, titleID, kind, name string, year int64) (bool,
 	return catalogueHas(s, "SELECT 1 FROM titles WHERE id<>? AND kind=? AND lower(name)=lower(?) AND year=? LIMIT 1", titleID, kind, name, year)
 }
 
+func confirmedJellyfinFields(s *api.Scope, titleID string) (map[string]bool, error) {
+	rows, err := scanAll(s, `SELECT DISTINCT f.value AS field FROM metadata_source_changes c, json_each(c.fields) f
+		WHERE c.title_id=? AND c.source='jellyfin' AND f.type='text'`, titleID)
+	if err != nil {
+		return nil, err
+	}
+	fields := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		if field, ok := row["field"].Text(); ok {
+			fields[field] = true
+		}
+	}
+	return fields, nil
+}
+
 func sourceProposeDetails(s *api.Scope, plan *metadataSourcePlan, item *jellyfinMetadataItem, title media.Row, kind string) error {
 	locked, err := catalogueHas(s, `SELECT 1 FROM title_metadata WHERE title_id=? UNION ALL SELECT 1 FROM metadata_attachments WHERE title_id=? LIMIT 1`, plan.Title.ID, plan.Title.ID)
 	if err != nil {
 		return err
 	}
+	var confirmed map[string]bool
 	if locked {
-		plan.Kept = append(plan.Kept, "Name, year, overview and genres stay with this title’s TMDB identity.")
-		return nil
+		confirmed, err = confirmedJellyfinFields(s, plan.Title.ID)
+		if err != nil {
+			return err
+		}
+		if !confirmed["name"] && !confirmed["year"] && !confirmed["overview"] && !confirmed["genres"] {
+			plan.Kept = append(plan.Kept, "Name, year, overview and genres stay with this title’s TMDB identity.")
+			return nil
+		}
+		plan.Kept = append(plan.Kept, "Details not previously confirmed from Jellyfin stay with this title’s TMDB identity.")
 	}
-	name, year := item.name, plan.Title.Year
-	if item.year != nil {
+	name, year := plan.Title.Name, plan.Title.Year
+	if !locked || confirmed["name"] {
+		name = item.name
+	}
+	if item.year != nil && (!locked || confirmed["year"]) {
 		year = *item.year
 	}
 	if name != plan.Title.Name || year != plan.Title.Year {
@@ -391,11 +417,11 @@ func sourceProposeDetails(s *api.Scope, plan *metadataSourcePlan, item *jellyfin
 		}
 	}
 	previous := title["overview"].JS()
-	if jsstring.Trim(item.overview) != "" && item.overview != previous {
+	if (!locked || confirmed["overview"]) && jsstring.Trim(item.overview) != "" && item.overview != previous {
 		plan.Apply.Overview = jsjson.Some(item.overview)
 		plan.Changes = append(plan.Changes, metadataSourceChange{"overview", previous, item.overview})
 	}
-	if len(item.genres) > 0 {
+	if (!locked || confirmed["genres"]) && len(item.genres) > 0 {
 		genres, err := api.ParseColumn(title["genres"].JS())
 		if err != nil {
 			return api.ErrUnproven
