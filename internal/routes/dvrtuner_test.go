@@ -14,9 +14,13 @@ import (
 	"lantern/internal/tvsource"
 )
 
-func (f *captureFixture) mountTunerRoutes() {
+func (f *captureFixture) mountTunerRoutes() *DVRCapture {
 	f.t.Helper()
 	dvr := &DVRCapture{}
+	dvr.worker = newCaptureWorker(f.kernel, f.live)
+	dvr.rules = newDVRRuleWorker(dvr, f.kernel)
+	dvr.episodeRules = newDVRRuleWorker(dvr, f.kernel)
+	dvr.episodeRules.episode = true
 	routes := append(f.live.routes(), dvr.routes(f.live)...)
 	router, disabled, err := api.NewRouter(f.t.Context(), f.kernel, routes, api.Selection{Groups: []string{TVPlaybackGroup, DVRCaptureGroup}})
 	if err != nil || len(disabled) != 0 {
@@ -31,6 +35,7 @@ func (f *captureFixture) mountTunerRoutes() {
 		handler.ServeHTTP(w, r)
 	}))
 	f.t.Cleanup(f.server.Close)
+	return dvr
 }
 
 func (f *captureFixture) tunerRequest(method, path, device, body string, want int) map[string]any {

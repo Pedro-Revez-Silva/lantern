@@ -5,8 +5,9 @@ import {
 } from './background-work-owner.ts'
 import { resolve } from 'node:path'
 import { serverOverview } from './overview.ts'
-import { routeDvrRules, wakeDvrRules } from './dvr-rules.ts'
+import { ensureDvrRuleSchema, routeDvrRules, wakeDvrRules } from './dvr-rules.ts'
 import { routeDvrEpisodes, wakeDvrEpisodeRules } from './dvr-episode-rules.ts'
+import { ensureEpisodeIdentitySchema } from './episode-identity.ts'
 import { routeDvrEdits } from './dvr-edits.ts'
 import { ensureMediaVersionsSchema, routeMediaVersions } from './media-versions.ts'
 import { dvrPlan, setRecordingPriority } from './dvr-plan.ts'
@@ -2533,7 +2534,11 @@ export function getStore() {
       )
         ensureIdentityProviderSchema(store)
       if (tunerOwner.tuner === 'lanternd') ensureCatchupSchema(store)
-      if (tunerOwner.capture) ensureTunerPolicySchema(store)
+      if (tunerOwner.capture) {
+        ensureTunerPolicySchema(store)
+        ensureDvrRuleSchema(store)
+        ensureEpisodeIdentitySchema(store)
+      }
       // Before any media opens: an enabled reviewed lifecycle policy refuses older players again.
       if (fileOwner === 'lanternd') {
         ensureFileBindingSchema(store)

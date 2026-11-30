@@ -194,13 +194,6 @@ func (w *captureWorker) claim(ctx context.Context, run *captureRun) (bool, error
 		if err != nil {
 			return err
 		}
-		unproven, err := captureHasEpisodeIdentity(b, run.recording)
-		if err != nil {
-			return err
-		}
-		if unproven {
-			return api.ErrUnproven
-		}
 		_, err = b.Exec(`UPDATE dvr_recordings SET state='recording',message='',lease_owner=?,lease_until=?,updated_at=?
 			WHERE id=?`, run.token, now+api.ClaimLeaseMs, now, run.recording)
 		if err != nil {

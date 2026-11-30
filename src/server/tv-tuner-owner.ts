@@ -109,8 +109,10 @@ export function checkNodeDVRCaptureRoute(store: Store, path: string, method: str
           ['schedule', 'control', 'priority', 'metadata'].includes(section)))) ||
     path === 'manage/tuner-policy' ||
     path.startsWith('manage/tuner-policy/') ||
-    (method !== 'GET' &&
-      (root === 'recording-edits' || root === 'dvr-rules' || root === 'dvr-episodes'))
+    root === 'dvr-rules' ||
+    path === 'dvr-episodes/rules' ||
+    path.startsWith('dvr-episodes/rules/') ||
+    (method !== 'GET' && (root === 'recording-edits' || root === 'dvr-episodes'))
   )
     fail(503, 'DVR capture and scheduling are owned by lanternd.')
 }

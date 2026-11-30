@@ -34,8 +34,10 @@ var dvrCaptureTables = append(append(append([]store.Table{}, tvRefreshTables...)
 )...)
 
 type DVRCapture struct {
-	live   *liveRoutes
-	worker *captureWorker
+	live         *liveRoutes
+	worker       *captureWorker
+	rules        *dvrRuleWorker
+	episodeRules *dvrRuleWorker
 }
 
 func (d *DVRCapture) routes(live *liveRoutes) []api.Route {
@@ -63,6 +65,23 @@ func (d *DVRCapture) routes(live *liveRoutes) []api.Route {
 			Tables: append(append([]store.Table{}, dvrCaptureTables...), dvrTunerPolicyTables...),
 		})
 	}
+	for _, path := range []string{"dvr-rules", "dvr-rules/...rulePath"} {
+		group = append(group, api.Route{
+			Method: "*", Path: path, Handle: d.recordingRules, Group: DVRCaptureGroup,
+			NotReady: "native HLS capture review pending", Withheld: withheld, StartupOnly: true,
+			Tables: []store.Table{{Name: "dvr_rules", Columns: []string{"priority", "airing_policy"}},
+				{Name: "dvr_rule_matches"}, {Name: "dvr_rule_events"}},
+		})
+	}
+	for _, path := range []string{"dvr-episodes/rules", "dvr-episodes/rules/...episodeRulePath"} {
+		group = append(group, api.Route{
+			Method: "*", Path: path, Handle: d.episodeRuleHTTP, Group: DVRCaptureGroup,
+			NotReady: "native HLS capture review pending", Withheld: withheld, StartupOnly: true,
+			Tables: []store.Table{{Name: "dvr_episode_rules"}, {Name: "dvr_episode_links"},
+				{Name: "dvr_recording_episode_identity"}, {Name: "dvr_episode_rule_channels"},
+				{Name: "dvr_episode_rule_episodes"}, {Name: "dvr_episode_rule_matches"}, {Name: "dvr_episode_rule_events"}},
+		})
+	}
 	return group
 }
 
@@ -85,8 +104,19 @@ func (d *DVRCapture) Start(ctx context.Context, k *api.Kernel) error {
 		return err
 	}
 	l.start(k)
+	d.rules = newDVRRuleWorker(d, k)
+	d.episodeRules = newDVRRuleWorker(d, k)
+	d.episodeRules.episode = true
+	l.catalog.rulesWake = d.wakeRules
 	k.Go(d.worker.Run)
+	k.Go(d.rules.Run)
+	k.Go(d.episodeRules.Run)
 	return nil
+}
+
+func (d *DVRCapture) wakeRules() {
+	d.rules.Wake()
+	d.episodeRules.Wake()
 }
 
 func (d *DVRCapture) Dispatch(ctx context.Context, recording string) (bool, error) {
@@ -99,12 +129,7 @@ func (d *DVRCapture) Dispatch(ctx context.Context, recording string) (bool, erro
 func (d *DVRCapture) validateExisting(ctx context.Context, k *api.Kernel) error {
 	return k.BackgroundRead(ctx, func(b *api.Background) error {
 		checks := []struct{ table, clause, problem string }{
-			{"dvr_rules", "enabled=1", "dvr-hls-capture cannot evaluate enabled DVR rules"},
-			{"dvr_episode_rules", "enabled=1", "dvr-hls-capture cannot evaluate enabled episode rules"},
 			{"dvr_edit_jobs", "state IN ('queued','retry','running')", "dvr-hls-capture cannot take over pending recording trims"},
-			{"dvr_recording_episode_identity",
-				"recording_id IN (SELECT id FROM dvr_recordings WHERE state IN ('scheduled','recording'))",
-				"dvr-hls-capture cannot verify pending native episode identities"},
 		}
 		for _, check := range checks {
 			table, err := firstRow(b, "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", check.table)
@@ -227,12 +252,18 @@ func (d *DVRCapture) retry(w *api.Writing, id string, row media.Row) error {
 			return api.Fail(409, "Another recording already covers this programme. Existing media and history are kept.")
 		}
 	}
-	episode, err := captureHasEpisodeIdentity(w, id)
+	snapshot, err := dvrEpisodeSnapshot(w, id)
 	if err != nil {
 		return err
 	}
-	if episode {
-		return api.Fail(409, "This tuner owner cannot retry a reviewed native episode recording.")
+	if snapshot != nil {
+		claim, err := dvrEpisodeClaim(w, tunerRowText(snapshot, "profile_id"), tunerRowText(snapshot, "episode_id"), id, true)
+		if err != nil {
+			return err
+		}
+		if claim != nil {
+			return api.Fail(409, "Another recording already covers this Lantern episode for this profile. Existing media and history are kept.")
+		}
 	}
 	_, err = w.Exec("UPDATE dvr_recordings SET state='scheduled',retry_at=0,lease_owner=NULL,lease_until=0,message='Retry requested.',updated_at=? WHERE id=?", w.Now(), id)
 	if err != nil {

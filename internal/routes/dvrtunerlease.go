@@ -133,6 +133,17 @@ func (r *captureRun) canPreempt(ctx context.Context) (bool, error) {
 		if reason != "" {
 			return api.Fail(403, "Not captured: this schedule records only broadcasts the guide labels as new. "+reason+" Retry to check the guide again.")
 		}
+		actor, err := r.owner(b)
+		if err != nil {
+			return err
+		}
+		reason, _, err = r.live.readCaptureEpisodeCheck(&b.As(actor).Scope, r.recording, r.channel)
+		if err != nil {
+			return err
+		}
+		if reason != "" {
+			return episodeIdentityRefusal(reason)
+		}
 		allowed = true
 		return nil
 	})

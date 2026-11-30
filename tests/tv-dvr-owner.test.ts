@@ -175,8 +175,7 @@ test('an HLS capture follower does not accept DVR mutations or compete for captu
     ])
       assert.throws(() => checkNodeDVRCaptureRoute(store, path, 'POST'), /owned by lanternd/)
     checkNodeDVRCaptureRoute(store, 'recordings/recording/master.m3u8', 'GET')
-    checkNodeDVRCaptureRoute(store, 'dvr-rules', 'GET')
-    for (const path of ['manage/tuner-policy', 'manage/tuner-policy//']) {
+    for (const path of ['manage/tuner-policy', 'manage/tuner-policy//', 'dvr-rules']) {
       assert.throws(() => checkNodeDVRCaptureRoute(store, path, 'GET'), /owned by lanternd/)
     }
     startBackgroundJobs(store)

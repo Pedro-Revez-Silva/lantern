@@ -24,24 +24,46 @@ func (r *captureRun) verifyAdmission(b *api.Background) error {
 	if r.starts > b.Now() || r.ends <= b.Now() {
 		return api.Fail(409, "The recording window changed.")
 	}
-	unproven, err := captureHasEpisodeIdentity(b, r.recording)
-	if err != nil {
-		return err
-	}
-	if unproven {
-		return api.ErrUnproven
-	}
 	return nil
 }
 
-func captureHasEpisodeIdentity(q recordingQueries, recording string) (bool, error) {
-	table, err := firstRow(q, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='dvr_recording_episode_identity'")
-	if err != nil || table == nil {
-		return false, err
+func episodeIdentityRefusal(reason string) error {
+	return api.Fail(403, "Not captured: this schedule records a reviewed Lantern episode link. "+reason+" Retry to check the guide again.")
+}
+
+func (r *captureRun) episodeAdmission(ctx context.Context) error {
+	var present bool
+	err := r.kernel.BackgroundRead(ctx, func(b *api.Background) error {
+		row, err := dvrEpisodeSnapshot(b, r.recording)
+		present = row != nil
+		return err
+	})
+	if err != nil || !present {
+		return err
 	}
-	var found bool
-	err = q.QueryRow("SELECT EXISTS(SELECT 1 FROM dvr_recording_episode_identity WHERE recording_id=?)", recording).Scan(&found)
-	return found, err
+	var reason string
+	err = r.kernel.BackgroundWrite(ctx, func(b *api.Background) error {
+		actor, err := r.authority(b)
+		if err != nil {
+			return err
+		}
+		rechecked, found, err := r.live.readCaptureEpisodeCheck(&b.As(actor).Scope, r.recording, r.channel)
+		if err != nil || !found {
+			return err
+		}
+		reason = rechecked
+		var at, message any
+		if reason != "" {
+			at, message = b.Now(), reason
+		}
+		_, err = b.Exec("UPDATE dvr_recording_episode_identity SET refused_at=?,refused_reason=? WHERE recording_id=?",
+			at, message, r.recording)
+		return err
+	})
+	if err == nil && reason != "" {
+		return episodeIdentityRefusal(reason)
+	}
+	return err
 }
 
 func (r *captureRun) guideAdmission(ctx context.Context) error {
@@ -100,43 +122,48 @@ func (r *captureRun) guidePolicyProblem(q recordingQueries, programme string, ex
 		return "", err
 	}
 	if channel == nil {
-		return "The guide no longer lists this airing.", nil
+		return dvrGuideMissing, nil
 	}
-	env := r.live.env
-	binding := r.live.catalog.selection.binding(r.channel)
+	namespace, reason, err := r.live.guideEvidenceForDVR(q, channel, programme)
+	if err == nil && reason == "" && expected != namespace {
+		reason = dvrGuideSource
+	}
+	return reason, err
+}
+
+func (l *liveRoutes) guideEvidenceForDVR(q recordingQueries, channel media.Row, programme string) (string, string, error) {
+	id := tunerRowText(channel, "id")
+	env := l.env
+	binding := l.catalog.selection.binding(id)
 	state, err := env.tvGuideState(q, channel, binding)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if state.status != "matched" || !truthy(state.id) {
-		return "The channel guide is unavailable, so this airing’s guide labels cannot be checked.", nil
+		return "", dvrGuideUnavailable, nil
 	}
-	row, err := firstRow(q, `SELECT p.id,e.namespace,e.newness FROM tv_programmes p
-		LEFT JOIN tv_programme_episode_evidence e ON p.id=e.programme_id WHERE p.id=? AND p.channel_id=?`, programme, r.channel)
+	row, err := firstRow(q, `SELECT p.id,e.programme_id evidence_id,e.namespace,e.newness FROM tv_programmes p
+		LEFT JOIN tv_programme_episode_evidence e ON p.id=e.programme_id WHERE p.id=? AND p.channel_id=?`, programme, id)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if row == nil {
-		return "The guide no longer lists this airing.", nil
+		return "", dvrGuideMissing, nil
 	}
 	namespace := digestText("guide-episode-evidence:" + env.guideKey + ":" + api.JSString(state.id) + binding)[:32]
-	sourceReason := "This airing’s guide labels are not from the channel’s current guide source."
-	if !row["namespace"].IsNull() && !jsEqual(row["namespace"], namespace) {
-		return sourceReason, nil
+	if !row["evidence_id"].IsNull() && !jsEqual(row["namespace"], namespace) {
+		return "", dvrGuideSource, nil
 	}
 	switch row["newness"].JS() {
 	case "new":
-		if expected != namespace {
-			return sourceReason, nil
-		}
+		return namespace, "", nil
 	case "repeat":
-		return "The guide labels this airing as a repeat.", nil
+		return "", dvrGuideRepeat, nil
 	case "conflicting":
-		return "The guide’s new and repeat labels for this airing conflict.", nil
+		return "", dvrGuideConflicting, nil
 	default:
-		return "The guide does not label this airing as new.", nil
+		return "", dvrGuideUnknown, nil
 	}
-	return "", nil
 }
 
 func (r *captureRun) segmentAge(b *api.Background, part dvr.Part) (any, error) {

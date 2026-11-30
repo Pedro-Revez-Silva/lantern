@@ -253,6 +253,9 @@ func (r *captureRun) admit(ctx context.Context) (*liveSlot, func(), error) {
 	if err := r.guideAdmission(ctx); err != nil {
 		return nil, nil, err
 	}
+	if err := r.episodeAdmission(ctx); err != nil {
+		return nil, nil, err
+	}
 	if err := r.live.viewers.retryTransport(ctx, r.source, false); err != nil {
 		return nil, nil, err
 	}
@@ -263,6 +266,9 @@ func (r *captureRun) admit(ctx context.Context) (*liveSlot, func(), error) {
 	err = r.checkAdmission(ctx)
 	if err == nil {
 		err = r.guideAdmission(ctx)
+	}
+	if err == nil {
+		err = r.episodeAdmission(ctx)
 	}
 	if err != nil {
 		release()

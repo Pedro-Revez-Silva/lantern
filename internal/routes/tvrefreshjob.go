@@ -96,6 +96,7 @@ func (g *tvRefresh) refreshJob(ctx context.Context, k *api.Kernel, jobID, owner 
 	if warning := g.currentCatalog().warning; warning != nil {
 		return result, api.Fail(http.StatusBadGateway, *warning)
 	}
+	g.wakeRecordingRules()
 	result.State, result.Message = "waiting", "Channels and programme guide refreshed."
 	return result, nil
 }

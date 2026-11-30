@@ -193,8 +193,7 @@ func (l *liveRoutes) eligibleTunerCapture(s *api.Scope, catalog tvCatalog, now i
 		return dvrForecast{}, false
 	}
 	if !active {
-		unproven, err := captureHasEpisodeIdentity(act, id)
-		if unproven || err != nil {
+		if reason, _, err := l.readCaptureEpisodeCheck(act, id, channel); err != nil || reason != "" {
 			return dvrForecast{}, false
 		}
 		run := captureRun{recording: id, channel: channel, live: l}

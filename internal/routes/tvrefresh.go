@@ -62,6 +62,7 @@ type tvRefresh struct {
 	loading               *tvRefreshAttempt
 	recoveryRevision      string
 	catalog               tvCatalog
+	rulesWake             func()
 }
 
 type tvRefreshAttempt struct {
@@ -309,6 +310,12 @@ func (g *tvRefresh) currentCatalog() tvCatalog {
 	return g.catalog
 }
 
+func (g *tvRefresh) wakeRecordingRules() {
+	if g.rulesWake != nil {
+		g.rulesWake()
+	}
+}
+
 func (g *tvRefresh) guide(r *api.Request) (api.Response, error) {
 	force := r.HTTP.Method == http.MethodPost
 	require := func(s *api.Scope) error {
@@ -335,6 +342,9 @@ func (g *tvRefresh) guide(r *api.Request) (api.Response, error) {
 	})
 	if err != nil {
 		return api.Response{}, refreshProfileError(err, force)
+	}
+	if force {
+		g.wakeRecordingRules()
 	}
 	if g.demo && g.keys.tv.Playlist == "" {
 		if err := ensureNativeTVDemo(r); err != nil {
