@@ -2545,9 +2545,6 @@ export function getStore() {
         identityProviderState(store).state === 'ready'
       )
         ensureIdentityProviderSchema(store)
-      ensureCatchupSchema(store)
-      ensureTunerPolicySchema(store)
-      ensureProgrammeReviewReceipts(store)
       if (tunerOwner.capture) {
         ensureDvrEditSchema(store)
         ensureDvrRuleSchema(store)
@@ -2569,6 +2566,9 @@ export function getStore() {
       provisionCombinedDownloadsSchema(store)
       ensureSubtitleOwnerSchema(store)
       protectSubtitleRequests(store)
+      ensureCatchupSchema(store)
+      ensureTunerPolicySchema(store)
+      ensureProgrammeReviewReceipts(store)
       // Establish configured hardware availability early; failures stay visible in Server status.
       if (vodEncoderConfig(store).backend === 'vaapi') void checkVodEncoder(store).catch(() => {})
       return store

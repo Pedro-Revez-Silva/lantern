@@ -17,6 +17,9 @@ var migration001 string
 //go:embed migrations/002-reviewed-media-administration.sql
 var migration002 string
 
+//go:embed migrations/003-dvr-reviewed-scheduling.sql
+var migration003 string
+
 const upgradeWithNode = "start the Node deployment from this Lantern release with LANTERN_SCHEMA_OWNER=node to upgrade the database, then stop it before starting lanternd"
 
 func migrate(ctx context.Context, path string) error {
@@ -87,7 +90,9 @@ type migrationExecutor interface {
 }
 
 func applyBootMigrations(ctx context.Context, db migrationExecutor) error {
-	for _, migration := range []struct{ id, script string }{{"001", migration001}, {"002", migration002}} {
+	for _, migration := range []struct{ id, script string }{
+		{"001", migration001}, {"002", migration002}, {"003", migration003},
+	} {
 		if _, err := db.ExecContext(ctx, migration.script); err != nil {
 			return fmt.Errorf("migration %s: %w", migration.id, err)
 		}

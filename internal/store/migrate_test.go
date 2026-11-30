@@ -97,6 +97,17 @@ func TestSchemaAdoptionRecognizesTheReviewedMediaMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, release, err = PrepareSchema(ctx, path, true)
+	if err == nil {
+		release()
+		t.Fatal("adopted a database missing the DVR review schema")
+	}
+	if !strings.Contains(err.Error(), upgradeWithNode) {
+		t.Fatalf("error lacks upgrade instructions: %s", err)
+	}
+	if _, err := db.Exec(migration003); err != nil {
+		t.Fatal(err)
+	}
+	_, release, err = PrepareSchema(ctx, path, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +178,7 @@ func TestBootMigrationsPinNodeSchemaSources(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := fmt.Sprintf("%x", hash.Sum(nil))
-	pinned, err := os.ReadFile(filepath.Join("migrations", "002-node-sources.sha256"))
+	pinned, err := os.ReadFile(filepath.Join("migrations", "003-node-sources.sha256"))
 	if err != nil {
 		t.Fatal(err)
 	}
