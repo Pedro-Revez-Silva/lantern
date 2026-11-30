@@ -2,6 +2,7 @@ package routes
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -76,14 +77,29 @@ func writeScanOutcome(w scanWriter, root scanRoot, result scanOutcome) error {
 	return err
 }
 
+func scanStrings(values []string) string {
+	if len(values) == 0 {
+		return "[]"
+	}
+	data, _ := json.Marshal(values)
+	return string(data)
+}
+
 func scanAdoptable(q recordingQueries, root scanRoot, configured map[string]bool) ([]media.Row, error) {
-	rows, err := scanRows(q, "SELECT id,path,library_id FROM files WHERE source='library' AND present=1")
+	var libraries []string
+	for id, present := range configured {
+		if present {
+			libraries = append(libraries, id)
+		}
+	}
+	rows, err := scanRows(q, `SELECT id,path FROM files
+		WHERE source='library' AND present=1 AND COALESCE(library_id,'') NOT IN (SELECT value FROM json_each(?))`, scanStrings(libraries))
 	if err != nil {
 		return nil, err
 	}
 	var adopt []media.Row
 	for _, row := range rows {
-		if !configured[scanText(row, "library_id")] && root.contains(scanText(row, "path")) {
+		if root.contains(scanText(row, "path")) {
 			adopt = append(adopt, row)
 		}
 	}
@@ -94,79 +110,78 @@ func scanCombined(q recordingQueries, file scanLocated) (media.Row, error) {
 	return firstRow(q, "SELECT * FROM combined_episode_sets WHERE path=? OR (device=? AND inode=?) LIMIT 1", file.verified, file.identity.device, file.identity.inode)
 }
 
-func (commit *scanCommit) validate(w scanWriter) error {
+func (commit *scanCommit) validate(w scanWriter, scanID string) error {
 	redirects, err := scanLoadRedirects(w)
 	if err != nil {
 		return err
 	}
-	var catalog *scanCatalogue
 	for _, item := range commit.items {
 		if _, absorbed := redirects[item.title]; absorbed {
 			return scanFail(409, "failed", fmt.Sprintf("A title in %s was consolidated during the scan. Nothing in this library was changed; scan it again. %s", commit.root.label(), scanKept))
 		}
-		combined, err := scanCombined(w, item.scanLocated)
+	}
+	combined, err := firstRow(w, `SELECT 1 FROM temp.lantern_scan_stage s
+		WHERE s.scan_id=? AND s.kept=0 AND EXISTS (
+			SELECT 1 FROM combined_episode_sets c WHERE c.path=s.path OR (c.device=s.device AND c.inode=s.inode)
+		) LIMIT 1`, scanID)
+	if err != nil {
+		return err
+	}
+	if combined != nil {
+		return scanFail(409, "failed", fmt.Sprintf("A combined episode source in %s was registered during the scan. Nothing in this library was changed; scan it again. %s", commit.root.label(), scanKept))
+	}
+	binding, err := firstRow(w, `WITH bases(id,title,episode,revision) AS (
+			SELECT basis_id,basis_title,basis_episode,basis_revision FROM temp.lantern_scan_stage WHERE scan_id=? AND basis_id IS NOT NULL
+			UNION ALL
+			SELECT destination_id,destination_title,destination_episode,destination_revision FROM temp.lantern_scan_stage WHERE scan_id=? AND destination_id IS NOT NULL
+		)
+		SELECT 1 FROM bases x LEFT JOIN files f ON f.id=x.id LEFT JOIN file_binding_current b ON b.file_id=f.id
+		WHERE f.id IS NULL OR +f.title_id IS NOT x.title OR +f.episode_id IS NOT x.episode OR +b.revision IS NOT x.revision LIMIT 1`, scanID, scanID)
+	if err != nil {
+		return err
+	}
+	if binding != nil {
+		return scanFail(409, "failed", fmt.Sprintf("A file binding in %s was corrected during the scan. Nothing in this library was changed; scan it again. %s", commit.root.label(), scanKept))
+	}
+
+	stale := scanFail(409, "failed", fmt.Sprintf("Episode numbering for a series in %s changed during the scan. Nothing in this library was changed; scan it again. %s", commit.root.label(), scanKept))
+	source, err := firstRow(w, `SELECT 1 FROM temp.lantern_scan_stage s
+		LEFT JOIN series_sources current ON current.id=(
+			SELECT x.id FROM series_sources x
+			WHERE x.title_id=s.title_id AND x.kind='library' AND x.indexer_id=0
+			AND (x.release_group='' OR substr(s.release_label,-length(x.release_group)-1)='-'||x.release_group)
+			ORDER BY length(x.release_group) DESC LIMIT 1
+		)
+		WHERE s.scan_id=? AND s.release_label IS NOT NULL
+		AND (+current.id IS NOT s.numbering_source OR +current.revision IS NOT s.numbering_revision) LIMIT 1`, scanID)
+	if err != nil {
+		return err
+	}
+	if source != nil {
+		return stale
+	}
+	var catalog *scanCatalogue
+	for _, item := range commit.items {
+		if !item.coordinateMatch {
+			continue
+		}
+		if catalog == nil {
+			current, err := scanLoadCatalogue(w)
+			if err != nil {
+				return err
+			}
+			catalog = &current
+		}
+		now, err := catalog.coordinate(w, item.numberingFilename, item.numbering.coordinate)
 		if err != nil {
 			return err
 		}
-		if combined != nil {
-			return scanFail(409, "failed", fmt.Sprintf("A combined episode source in %s was registered during the scan. Nothing in this library was changed; scan it again. %s", commit.root.label(), scanKept))
-		}
-		for _, basis := range []*scanBasis{item.basis, item.destination} {
-			if basis == nil {
-				continue
-			}
-			now, err := firstRow(w, "SELECT f.title_id,f.episode_id,b.revision"+scanBindingJoin+"WHERE f.id=?", basis.id)
-			if err != nil {
-				return err
-			}
-			if now == nil || !numberingEqual(basis.title, now["title_id"].JS()) || !numberingEqual(basis.episode, now["episode_id"].JS()) || !numberingEqual(basis.revision, now["revision"].JS()) {
-				return scanFail(409, "failed", fmt.Sprintf("A file binding in %s was corrected during the scan. Nothing in this library was changed; scan it again. %s", commit.root.label(), scanKept))
-			}
-		}
-		if item.numberingFilename == "" {
-			continue
-		}
-		var selected media.Row
-		changed := false
-		if item.coordinateMatch {
-			if catalog == nil {
-				current, err := scanLoadCatalogue(w)
-				if err != nil {
-					return err
-				}
-				catalog = &current
-			}
-			now, err := catalog.coordinate(w, item.numberingFilename, item.numbering.coordinate)
-			if err != nil {
-				return err
-			}
-			changed = now == nil || scanText(now.title, "id") != item.title || !numberingEqual(now.episode["id"].JS(), item.episodeID)
-			if !changed {
-				selected = now.source
-			}
-		} else {
-			selected, err = scanSeriesSource(w, item.title, item.numberingFilename)
-			if err != nil {
-				return err
-			}
-		}
-		if changed || !numberingEqual(selected["id"].JS(), item.numbering.source) || !numberingEqual(selected["revision"].JS(), item.numbering.revision) {
-			return scanFail(409, "failed", fmt.Sprintf("Episode numbering for a series in %s changed during the scan. Nothing in this library was changed; scan it again. %s", commit.root.label(), scanKept))
+		if now == nil || scanText(now.title, "id") != item.title || !numberingEqual(now.episode["id"].JS(), item.episodeID) ||
+			!numberingEqual(now.source["id"].JS(), item.numbering.source) || !numberingEqual(now.source["revision"].JS(), item.numbering.revision) {
+			return stale
 		}
 	}
 	return commit.validateSidecars()
-}
-
-func scanWriteSubtitles(w scanWriter, fileID string, subtitles []scanSidecar) error {
-	if _, err := w.Exec("DELETE FROM subtitles WHERE file_id=?", fileID); err != nil {
-		return err
-	}
-	for _, sub := range subtitles {
-		if _, err := w.Exec("INSERT INTO subtitles VALUES (?,?,?,?,?)", digestText(fileID + ":" + sub.path)[:32], fileID, sub.path, sub.language, sub.label); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (item *scanItem) carryBinding(w scanWriter, root scanRoot) error {
@@ -247,88 +262,44 @@ func (item *scanItem) writeNumbering(w scanWriter) error {
 	return err
 }
 
-func (item *scanItem) write(w scanWriter, root scanRoot) error {
-	const overview = "Discovered in your media library. Metadata and age classification can be added by the administrator."
-	if !item.reviewed && !item.coordinateMatch {
-		if _, err := w.Exec("INSERT OR IGNORE INTO titles (id,name,kind,year,duration,overview) VALUES (?,?,?,?,?,?)", item.title, item.name, item.kind(), item.year, item.probe.duration, overview); err != nil {
-			return err
-		}
-		if item.number != nil {
-			if _, err := w.Exec("INSERT OR IGNORE INTO episodes VALUES (?,?,?,?,?)", item.episodeID, item.title, item.number.season, item.number.episode, fmt.Sprintf("Episode %d", item.number.episode)); err != nil {
-				return err
-			}
-		}
-	}
-	if _, err := w.Exec(`INSERT INTO files (id,title_id,episode_id,path,mime,duration,resolution,present,source,library_id) VALUES (?,?,?,?,?,?,?,1,'library',?)
-		ON CONFLICT(id) DO UPDATE SET present=1,duration=excluded.duration,resolution=excluded.resolution,library_id=excluded.library_id`,
-		item.id, item.title, item.episodeID, item.verified, item.mime, item.probe.duration, item.probe.resolution, root.ID); err != nil {
-		return err
-	}
-	if _, err := w.Exec("INSERT OR IGNORE INTO catalogued_file_identities (file_id,path,device,inode,size,mtime) VALUES (?,?,?,?,?,?)", append([]any{item.id, item.verified}, item.identity.args()...)...); err != nil {
-		return err
-	}
-	if err := item.carryBinding(w, root); err != nil {
-		return err
-	}
-	if err := item.writeNumbering(w); err != nil {
-		return err
-	}
-	if err := scanWriteSubtitles(w, item.id, item.subs); err != nil {
-		return err
-	}
-	_, err := w.Exec(`INSERT INTO library_probes (path,library_id,device,inode,size,mtime,ok,duration,resolution,probed_at) VALUES (?,?,?,?,?,?,?,?,?,?)
-		ON CONFLICT(path) DO UPDATE SET library_id=excluded.library_id,device=excluded.device,inode=excluded.inode,size=excluded.size,
-		mtime=excluded.mtime,ok=excluded.ok,duration=excluded.duration,resolution=excluded.resolution,probed_at=excluded.probed_at`,
-		item.verified, root.ID, item.identity.device, item.identity.inode, item.identity.size, item.identity.mtime, item.probe.ok,
-		item.probe.duration, item.probe.resolution, item.probe.at)
-	return err
-}
-
-func (commit *scanCommit) apply(w scanWriter) error {
-	if err := commit.validate(w); err != nil {
+func (commit *scanCommit) apply(w scanWriter, scanID string) error {
+	if err := commit.validate(w, scanID); err != nil {
 		return err
 	}
 	adopt, err := scanAdoptable(w, commit.root, commit.configured)
 	if err != nil {
 		return err
 	}
-	for _, row := range adopt {
-		if _, err := w.Exec("UPDATE files SET library_id=? WHERE id=?", commit.root.ID, row["id"].JS()); err != nil {
+	if len(adopt) > 0 {
+		ids := make([]string, 0, len(adopt))
+		for _, row := range adopt {
+			ids = append(ids, scanText(row, "id"))
+		}
+		if _, err := w.Exec("UPDATE files SET library_id=? WHERE id IN (SELECT value FROM json_each(?))", commit.root.ID, scanStrings(ids)); err != nil {
 			return err
 		}
 	}
-	found := map[string]bool{}
-	for _, item := range commit.items {
-		found[item.id] = true
-	}
-	for _, kept := range commit.kept {
-		found[kept.id] = true
-		if _, err := w.Exec("UPDATE files SET present=1 WHERE id=? AND path=?", kept.id, kept.located.verified); err != nil {
-			return err
-		}
-		if err := scanWriteSubtitles(w, kept.id, kept.subs); err != nil {
+	if len(commit.kept) > 0 {
+		if _, err := w.Exec(`UPDATE files SET present=1 WHERE (id,path) IN
+			(SELECT file_id,path FROM temp.lantern_scan_stage WHERE scan_id=? AND kept=1)`, scanID); err != nil {
 			return err
 		}
 	}
-	members, err := scanRows(w, "SELECT id FROM files WHERE source='library' AND present=1 AND library_id=?", commit.root.ID)
+	missing, err := w.Exec(`UPDATE files SET present=0 WHERE source='library' AND present=1 AND library_id=?
+		AND id NOT IN (SELECT file_id FROM temp.lantern_scan_stage WHERE scan_id=?)`, commit.root.ID, scanID)
 	if err != nil {
 		return err
 	}
-	for _, member := range members {
-		id := scanText(member, "id")
-		if !found[id] {
-			if _, err := w.Exec("UPDATE files SET present=0 WHERE id=?", id); err != nil {
-				return err
-			}
-			commit.outcome.Missing++
-		}
+	missingCount, err := missing.RowsAffected()
+	if err != nil {
+		return err
 	}
-	for _, item := range commit.items {
-		if err := item.write(w, commit.root); err != nil {
-			return err
-		}
+	commit.outcome.Missing = int(missingCount)
+
+	if err := commit.pruneProbes(w, scanID); err != nil {
+		return err
 	}
-	if err := commit.pruneProbes(w); err != nil {
+	if err := commit.applyRows(w, scanID); err != nil {
 		return err
 	}
 	if _, err := w.Exec("INSERT INTO settings VALUES ('last_scan',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", scanISO(w.Now())); err != nil {
@@ -337,11 +308,62 @@ func (commit *scanCommit) apply(w scanWriter) error {
 	return writeScanOutcome(w, commit.root, commit.outcome)
 }
 
-func (commit *scanCommit) pruneProbes(w scanWriter) error {
-	kept := map[string]bool{}
-	for _, item := range commit.items {
-		kept[item.verified] = true
+func (commit *scanCommit) applyRows(w scanWriter, scanID string) error {
+	const overview = "Discovered in your media library. Metadata and age classification can be added by the administrator."
+	for _, step := range []struct {
+		query string
+		args  []any
+	}{
+		{`INSERT OR IGNORE INTO titles (id,name,kind,year,duration,overview)
+			SELECT title_id,title_name,kind,year,duration,? FROM temp.lantern_scan_stage WHERE scan_id=? AND synthesize=1 ORDER BY seq`, []any{overview, scanID}},
+		{`INSERT OR IGNORE INTO episodes
+			SELECT episode_id,title_id,season,episode_number,episode_name FROM temp.lantern_scan_stage WHERE scan_id=? AND synthesize=1 AND season IS NOT NULL ORDER BY seq`, []any{scanID}},
+		{`INSERT INTO files (id,title_id,episode_id,path,mime,duration,resolution,present,source,library_id)
+			SELECT file_id,title_id,episode_id,path,mime,duration,resolution,1,'library',? FROM temp.lantern_scan_stage WHERE scan_id=? AND kept=0 ORDER BY seq
+			ON CONFLICT(id) DO UPDATE SET present=1,duration=excluded.duration,resolution=excluded.resolution,library_id=excluded.library_id`, []any{commit.root.ID, scanID}},
+		{`INSERT OR IGNORE INTO catalogued_file_identities (file_id,path,device,inode,size,mtime)
+			SELECT file_id,path,device,inode,size,mtime FROM temp.lantern_scan_stage WHERE scan_id=? AND kept=0 ORDER BY seq`, []any{scanID}},
+	} {
+		if _, err := w.Exec(step.query, step.args...); err != nil {
+			return err
+		}
 	}
+	for _, item := range commit.items {
+		if err := item.carryBinding(w, commit.root); err != nil {
+			return err
+		}
+		if item.renamedFrom != "" || (item.numbering != nil && item.numbering.coordinate != nil) {
+			if err := item.writeNumbering(w); err != nil {
+				return err
+			}
+		}
+	}
+	for _, step := range []struct {
+		query string
+		args  []any
+	}{
+		{`INSERT OR IGNORE INTO file_episode_sources (file_id,source_id,source_revision,source_season,source_episode,episode_id,evidence,origin)
+			SELECT file_id,numbering_source,numbering_revision,numbering_season,numbering_episode,episode_id,numbering_evidence,'library'
+			FROM temp.lantern_scan_stage WHERE scan_id=? AND plain_numbering=1 ORDER BY seq`, []any{scanID}},
+		{`DELETE FROM subtitles WHERE file_id IN (SELECT file_id FROM temp.lantern_scan_stage WHERE scan_id=?)`, []any{scanID}},
+		{`INSERT INTO subtitles (id,file_id,path,language,label)
+			SELECT sub.value->>0,s.file_id,sub.value->>1,sub.value->>2,sub.value->>3
+			FROM temp.lantern_scan_stage s, json_each(s.subtitles) sub
+			WHERE s.scan_id=? AND s.subtitles<>'[]' ORDER BY s.seq,sub.key`, []any{scanID}},
+		{`INSERT INTO library_probes (path,library_id,device,inode,size,mtime,ok,duration,resolution,probed_at)
+			SELECT path,?,device,inode,size,mtime,probe_ok,duration,resolution,probed_at FROM temp.lantern_scan_stage WHERE scan_id=? AND kept=0 ORDER BY seq
+			ON CONFLICT(path) DO UPDATE SET library_id=excluded.library_id,device=excluded.device,inode=excluded.inode,size=excluded.size,
+			mtime=excluded.mtime,ok=excluded.ok,duration=excluded.duration,resolution=excluded.resolution,probed_at=excluded.probed_at`, []any{commit.root.ID, scanID}},
+	} {
+		if _, err := w.Exec(step.query, step.args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (commit *scanCommit) pruneProbes(w scanWriter, scanID string) error {
+	kept := map[string]bool{}
 	claimed, err := scanRows(w, "SELECT path FROM combined_episode_sets WHERE library_id=?", commit.root.ID)
 	if err != nil {
 		return err
@@ -362,17 +384,21 @@ func (commit *scanCommit) pruneProbes(w scanWriter) error {
 			kept[scanText(row, "path")] = true
 		}
 	}
-	rows, err := scanRows(w, "SELECT path,library_id FROM library_probes")
+	rows, err := scanRows(w, `SELECT path,library_id FROM library_probes WHERE path NOT IN
+		(SELECT path FROM temp.lantern_scan_stage WHERE scan_id=? AND kept=0)`, scanID)
 	if err != nil {
 		return err
 	}
+	var expired []string
 	for _, row := range rows {
 		path := scanText(row, "path")
 		if !kept[path] && (scanText(row, "library_id") == commit.root.ID || commit.root.contains(path)) {
-			if _, err := w.Exec("DELETE FROM library_probes WHERE path=?", path); err != nil {
-				return err
-			}
+			expired = append(expired, path)
 		}
 	}
-	return nil
+	if len(expired) == 0 {
+		return nil
+	}
+	_, err = w.Exec("DELETE FROM library_probes WHERE path IN (SELECT value FROM json_each(?))", scanStrings(expired))
+	return err
 }

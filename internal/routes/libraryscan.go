@@ -339,18 +339,19 @@ func (s *libraryScanner) scan(ctx context.Context, access scanAccess, root scanR
 	if err != nil {
 		return nil, err
 	}
-	if err := guard(); err != nil {
-		return nil, err
-	}
-	if !root.stable() {
-		return nil, scanFail(503, "offline", fmt.Sprintf("%s became unavailable during the scan. %s", root.name(), scanKept))
-	}
-	if err := access.write(func(w scanWriter) error {
-		if err := scanCheckClaim(w, claim); err != nil {
+	beforePublish := func() error {
+		if err := guard(); err != nil {
 			return err
 		}
-		return commit.apply(w)
-	}); err != nil {
+		if !root.stable() {
+			return scanFail(503, "offline", fmt.Sprintf("%s became unavailable during the scan. %s", root.name(), scanKept))
+		}
+		return nil
+	}
+	if err := beforePublish(); err != nil {
+		return nil, err
+	}
+	if err := commit.publish(access, func(w scanWriter) error { return scanCheckClaim(w, claim) }, beforePublish); err != nil {
 		return nil, err
 	}
 	return commit, nil

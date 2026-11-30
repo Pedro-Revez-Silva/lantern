@@ -245,6 +245,10 @@ func newDriver(readOnly bool) *sqlite.Driver {
 				return err
 			}
 		}
+		if !readOnly {
+			_, err := conn.ExecContext(context.Background(), scanStageTable, nil)
+			return err
+		}
 		return nil
 	})
 	return d
