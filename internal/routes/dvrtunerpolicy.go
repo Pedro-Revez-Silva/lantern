@@ -182,8 +182,8 @@ func (l *liveRoutes) eligibleTunerCapture(s *api.Scope, catalog tvCatalog, now i
 		}
 	} else {
 		entry, err := firstRow(act, "SELECT * FROM tv_channels WHERE id=? AND present=1", channel)
-		model := tvGuideModel{tvGuideSnapshot: tvGuideSnapshot{Configured: l.env.tv.Playlist != ""},
-			queries: l.env, scope: act}
+		model := tvGuideModel{tvGuideSnapshot: tvGuideSnapshot{Configured: l.env.tv.Playlist != "",
+			Bindings: map[string]string{channel: l.catalog.selection.binding(channel)}}, queries: l.env, scope: act}
 		_, visible, visibilityErr := model.visible(entry)
 		if err != nil || visibilityErr != nil || !visible || entry["sample"].Truthy() {
 			return dvrForecast{}, false
@@ -201,7 +201,7 @@ func (l *liveRoutes) eligibleTunerCapture(s *api.Scope, catalog tvCatalog, now i
 			return dvrForecast{}, false
 		}
 	}
-	return dvrForecast{id: id, channel: channel, source: source.key, group: source.group.ID,
+	return dvrForecast{id: id, channel: channel, source: tunerSource(source), group: source.group.ID,
 		start: start, end: end, active: active, created: tunerRowInt(row, "created_at"), priority: tunerRowInt(row, "priority")}, true
 }
 

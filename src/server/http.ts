@@ -2500,7 +2500,7 @@ export function getStore() {
           store.one("SELECT 1 FROM dvr_recordings WHERE state IN ('scheduled','recording') LIMIT 1")
         )
           throw new Error(
-            'TV ownership conflict: native TV ownership requires no pending recordings until DVR capture is ported.',
+            'TV ownership conflict: native TV ownership with pending recordings requires explicit dvr-hls-capture selection.',
           )
         if (fileOwner === 'lanternd')
           checkNodeFileBackgroundStartup(store, automationSettings(store))

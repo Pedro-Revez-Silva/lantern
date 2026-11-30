@@ -87,7 +87,7 @@ func (m *liveRegistry) tunerSnapshotLocked(now int64, ignoreHold bool) tunerSnap
 	for source, slot := range m.slots {
 		held := !ignoreHold && m.hold != nil && *m.hold == source
 		occupancy := tunerOccupancy{
-			key: tunerKey(source), channel: source.channel, source: source.key, group: source.group.ID,
+			key: tunerKey(source), channel: source.channel, source: tunerSource(source), group: source.group.ID,
 			viewers: count[slot], created: slot.created, closing: slot.ctx.Err() != nil,
 			protected: held || len(slot.captures) > 0,
 		}
@@ -102,7 +102,7 @@ func (m *liveRegistry) tunerSnapshotLocked(now int64, ignoreHold bool) tunerSnap
 	}
 	if !ignoreHold && m.hold != nil && m.slots[*m.hold] == nil {
 		out.slots = append(out.slots, tunerOccupancy{
-			key: "\x01hold:" + tunerKey(*m.hold), channel: m.hold.channel, source: m.hold.key, group: m.hold.group.ID,
+			key: "\x01hold:" + tunerKey(*m.hold), channel: m.hold.channel, source: tunerSource(*m.hold), group: m.hold.group.ID,
 			created: now, protected: true,
 		})
 	}

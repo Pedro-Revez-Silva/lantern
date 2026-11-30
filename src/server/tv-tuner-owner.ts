@@ -31,11 +31,7 @@ export function tvOwnership(env: NodeJS.ProcessEnv) {
     throw new Error(`${conflict} dvr-hls-capture requires a configured recordings root.`)
   if (tuner === 'lanternd' && env.LANTERN_RECORDINGS_ROOT && !capture)
     throw new Error(
-      `${conflict} native TV ownership requires recordings to be unconfigured until DVR capture is ported.`,
-    )
-  if (capture && env.LANTERN_IPTV_PROGRAM_SELECTIONS?.trim())
-    throw new Error(
-      `${conflict} dvr-hls-capture requires an empty LANTERN_IPTV_PROGRAM_SELECTIONS.`,
+      `${conflict} native TV ownership with recording storage requires explicit dvr-hls-capture selection.`,
     )
   return { tuner, guide, ...(capture ? { capture } : {}) }
 }

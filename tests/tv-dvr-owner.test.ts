@@ -145,6 +145,15 @@ test('an HLS capture follower does not accept DVR mutations or compete for captu
     LANTERN_RECORDINGS_ROOT: 'fixture-recordings',
   }
   assert.deepEqual(tvOwnership(env), { tuner: 'lanternd', guide: true, capture: true })
+  assert.deepEqual(
+    tvOwnership({
+      ...env,
+      LANTERN_IPTV_PROGRAM_SELECTIONS:
+        '[{"channelId":"tv-000000000000000000000001","sourceRevision":"23000000000000000000000000000000","programmeId":7}]',
+    }),
+    { tuner: 'lanternd', guide: true, capture: true },
+  )
+
   assert.throws(
     () => tvOwnership({ ...env, LANTERN_TV_TUNER_OWNER: 'node' }),
     /TV ownership conflict/,

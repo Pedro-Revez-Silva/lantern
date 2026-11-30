@@ -29,11 +29,18 @@ const (
 	tunerPreemptedMessage = "A scheduled recording needed this channel’s tuner, so live TV stopped. Choose Retry when you want to try again; it may still be busy."
 )
 
-func tunerKey(s liveSource) string { return s.key + ":" + s.channel }
+func tunerSource(s liveSource) string {
+	if s.policyKey != "" {
+		return s.policyKey
+	}
+	return s.key
+}
+
+func tunerKey(s liveSource) string { return tunerSource(s) + ":" + s.channel }
 
 func (s tunerSnapshot) valid(candidate liveSource) bool {
 	if !tunerInstant(s.now) || s.limit < 1 || s.limit > 16 || len(s.slots) > 64 || len(s.groups) > 16 ||
-		!tunerText(candidate.channel) || !tunerText(candidate.key) || !s.validGroup(candidate.group.ID) {
+		!tunerText(candidate.channel) || !tunerText(tunerSource(candidate)) || !s.validGroup(candidate.group.ID) {
 		return false
 	}
 	for id, limit := range s.groups {
@@ -49,7 +56,7 @@ func (s tunerSnapshot) valid(candidate liveSource) bool {
 			keys[slot.key] || sources[identity] || !s.validGroup(slot.group) ||
 			slot.viewers < 0 || slot.viewers > 256 || !tunerInstant(slot.created) ||
 			slot.release != 0 && (!tunerInstant(slot.release) || slot.release <= s.now || slot.closing) ||
-			slot.channel == candidate.channel && slot.source == candidate.key && slot.group != candidate.group.ID {
+			slot.channel == candidate.channel && slot.source == tunerSource(candidate) && slot.group != candidate.group.ID {
 			return false
 		}
 		keys[slot.key], sources[identity] = true, true
@@ -89,7 +96,7 @@ func tunerReservation(s tunerSnapshot, captures []dvrForecast, candidate liveSou
 		ids[row.id], groups[identity] = true, row.group
 		end = max(end, row.end)
 	}
-	if group, assigned := groups[[2]string{candidate.channel, candidate.key}]; assigned && group != candidate.group.ID {
+	if group, assigned := groups[[2]string{candidate.channel, tunerSource(candidate)}]; assigned && group != candidate.group.ID {
 		return tunerIncomplete
 	}
 	if len(captures) == 0 {
@@ -97,7 +104,7 @@ func tunerReservation(s tunerSnapshot, captures []dvrForecast, candidate liveSou
 	}
 	occupied := slices.Clone(captures)
 	for index, slot := range s.slots {
-		if slot.channel == candidate.channel && slot.source == candidate.key {
+		if slot.channel == candidate.channel && slot.source == tunerSource(candidate) {
 			return tunerAllowed
 		}
 		release := slot.release
@@ -111,7 +118,7 @@ func tunerReservation(s tunerSnapshot, captures []dvrForecast, candidate liveSou
 	}
 	original := forecastDVR(occupied, s.limit, s.groups, s.now)
 	occupied = append(occupied, dvrForecast{
-		id: "\x00candidate", channel: candidate.channel, source: candidate.key, group: candidate.group.ID,
+		id: "\x00candidate", channel: candidate.channel, source: tunerSource(candidate), group: candidate.group.ID,
 		start: s.now, end: end, created: s.now, priority: 100, active: true,
 	})
 	proposed := forecastDVR(occupied, s.limit, s.groups, s.now)
@@ -137,7 +144,7 @@ func tunerCapturePlan(s tunerSnapshot, candidate liveSource) tunerPreemption {
 	group := candidate.group.ID
 	groupUsed := 0
 	for _, slot := range s.slots {
-		if slot.channel == candidate.channel && slot.source == candidate.key {
+		if slot.channel == candidate.channel && slot.source == tunerSource(candidate) {
 			if slot.closing {
 				return tunerPreemption{kind: "wait", keys: []string{slot.key}}
 			}

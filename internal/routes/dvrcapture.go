@@ -121,6 +121,15 @@ func (r *captureRun) authority(b *api.Background) (api.Profile, error) {
 	if err == nil && (sample || revision != r.source.revision) {
 		err = api.Fail(409, captureSourceChanged)
 	}
+	if err == nil && r.source.programme != 0 {
+		err = r.live.verifyRecordingProgramme(b, r.source)
+		if err != nil {
+			var unavailable *api.Error
+			if errors.As(err, &unavailable) && unavailable.Status == 409 {
+				err = api.Fail(409, captureSourceChanged)
+			}
+		}
+	}
 	return actor, err
 }
 
@@ -136,6 +145,10 @@ func (r *captureRun) check(ctx context.Context) error {
 
 func (l *liveRoutes) recordingBinding(item tvLoadedChannel, source liveSource) string {
 	origin := item.URL.Scheme + "://" + item.URL.Host
+	return digestText(l.catalog.signature + ":" + source.channel + ":" + origin + l.providerBinding(source.channel, source.group.ID))
+}
+
+func (l *liveRoutes) providerBinding(channel, group string) string {
 	suffix := ""
 	switch mode := jsstring.Trim(l.env.tv.VideoMode); mode {
 	case "", "adaptive":
@@ -144,10 +157,20 @@ func (l *liveRoutes) recordingBinding(item tvLoadedChannel, source liveSource) s
 	default:
 		suffix += ":video-mode=invalid-" + digestText(l.env.tv.VideoMode)
 	}
-	if source.group.ID != "" {
-		suffix += ":tuner-group=" + source.group.ID
+	if group != "" {
+		suffix += ":tuner-group=" + group
 	}
-	return digestText(l.catalog.signature + ":" + source.channel + ":" + origin + suffix)
+	return suffix + l.catalog.selection.binding(channel)
+}
+
+func (l *liveRoutes) verifyRecordingProgramme(q recordingQueries, source liveSource) error {
+	if l.catalog.selection.problem != "" {
+		return api.Fail(503, tvInvalidProgrammeSelection)
+	}
+	if entry, found := l.catalog.selection.entries[source.channel]; found {
+		return verifyTVProgramme(q, source.channel, source.address, entry)
+	}
+	return nil
 }
 
 func (r *captureRun) resolveSource(ctx context.Context) error {
@@ -157,6 +180,9 @@ func (r *captureRun) resolveSource(ctx context.Context) error {
 	}
 	if l.viewers.policyErr != nil {
 		return api.Fail(503, tvInvalidGroups)
+	}
+	if l.catalog.selection.problem != "" {
+		return api.Fail(503, tvInvalidProgrammeSelection)
 	}
 	if l.catalog.publishesGuide {
 		err := l.catalog.refresh(ctx, false, func(work func(*api.Writing) error) error {
@@ -395,6 +421,10 @@ func (p *captureProvider) openProvider(ctx context.Context) (*url.URL, string, e
 	if result.Status < 200 || result.Status >= 300 {
 		done()
 		return nil, "", api.Fail(502, "The recording source is unavailable.")
+	}
+	if r.source.programme != 0 && (result.Manifest() || !nativeStreamType.MatchString(result.Type())) {
+		done()
+		return nil, "", api.Fail(409, tvProgrammeProvider)
 	}
 	if nativeStreamType.MatchString(result.Type()) {
 		stop()

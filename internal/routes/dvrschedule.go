@@ -65,7 +65,8 @@ func (d *DVRCapture) schedule(r *api.Request) (api.Response, error) {
 	if item.URL == nil {
 		return api.Response{}, api.Fail(409, "Refresh the IPTV source before scheduling this channel.")
 	}
-	binding := d.live.recordingBinding(item, d.live.providerSource(item, revision))
+	source := d.live.providerSource(item, revision)
+	binding := d.live.recordingBinding(item, source)
 	d.worker.serial.Lock()
 	defer d.worker.serial.Unlock()
 	outcome, status := "", http.StatusCreated
@@ -86,6 +87,9 @@ func (d *DVRCapture) schedule(r *api.Request) (api.Response, error) {
 		}
 		if current != revision {
 			return api.Fail(409, captureSourceChanged)
+		}
+		if err := d.live.verifyRecordingProgramme(w, source); err != nil {
+			return err
 		}
 		if receipt != nil {
 			existing, err := receipt.replay(w)
@@ -118,7 +122,14 @@ func (d *DVRCapture) schedule(r *api.Request) (api.Response, error) {
 }
 
 func (d *DVRCapture) schedulingChannel(s *api.Scope, channel string) (media.Row, any, error) {
-	model := tvGuideModel{tvGuideSnapshot: tvGuideSnapshot{Demo: s.DemoFlag() != 0, Configured: d.live.env.tv.Playlist != ""},
+	if d.live.viewers.policyErr != nil {
+		return nil, nil, api.Fail(503, tvInvalidGroups)
+	}
+	if d.live.catalog.selection.problem != "" {
+		return nil, nil, api.Fail(503, tvInvalidProgrammeSelection)
+	}
+	model := tvGuideModel{tvGuideSnapshot: tvGuideSnapshot{Demo: s.DemoFlag() != 0, Configured: d.live.env.tv.Playlist != "",
+		Bindings: map[string]string{channel: d.live.catalog.selection.binding(channel)}},
 		queries: d.live.env, scope: s}
 	row, err := firstRow(s, "SELECT * FROM tv_channels WHERE id=? AND present=1", channel)
 	if err != nil {
@@ -210,7 +221,7 @@ func (d *DVRCapture) schedulingProgramme(w *api.Writing, channel media.Row, id s
 	if id == "" {
 		return nil, floor, nil
 	}
-	guide, err := d.live.env.tvGuideState(w, channel, "")
+	guide, err := d.live.env.tvGuideState(w, channel, d.live.catalog.selection.binding(tunerRowText(channel, "id")))
 	if err != nil {
 		return nil, nil, err
 	}

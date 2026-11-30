@@ -213,7 +213,15 @@ func (d *DVRCapture) currentRuleBinding(q recordingQueries, channel string) (str
 	if err != nil || item.URL == nil || catalogue.revision != revision {
 		return "", err
 	}
-	return l.recordingBinding(item, l.providerSource(item, revision)), nil
+	source := l.providerSource(item, revision)
+	if err := l.verifyRecordingProgramme(q, source); err != nil {
+		var refusal *api.Error
+		if errors.As(err, &refusal) {
+			return "", nil
+		}
+		return "", err
+	}
+	return l.recordingBinding(item, source), nil
 }
 
 func rulePolicy(rule media.Row) string {

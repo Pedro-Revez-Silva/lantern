@@ -147,15 +147,22 @@ type liveSource struct {
 	channel   string
 	address   string
 	key       string
+	policyKey string
 	group     tvsource.TunerGroup
 	revision  string
 	programme int
 }
 
 func (l *liveRoutes) checkScope(s *api.Scope, channel string) (bool, error) {
+	binding := ""
+	invalid := false
+	if l.catalog != nil {
+		binding, invalid = l.catalog.selection.binding(channel), l.catalog.selection.problem != ""
+	}
 	model := tvGuideModel{
-		tvGuideSnapshot: tvGuideSnapshot{Demo: s.DemoFlag() != 0, Configured: l.env.tv.Playlist != ""},
-		queries:         l.env, scope: s,
+		tvGuideSnapshot: tvGuideSnapshot{Demo: s.DemoFlag() != 0, Configured: l.env.tv.Playlist != "",
+			InvalidSelection: invalid, Bindings: map[string]string{channel: binding}},
+		queries: l.env, scope: s,
 	}
 	row, err := firstRow(s, "SELECT * FROM tv_channels WHERE id=? AND present=1", channel)
 	if err != nil {
@@ -168,7 +175,7 @@ func (l *liveRoutes) checkScope(s *api.Scope, channel string) (bool, error) {
 	if !visible {
 		return false, api.Fail(404, liveChannelGone)
 	}
-	guide, err := model.queries.tvGuideState(s, row, "")
+	guide, err := model.queries.tvGuideState(s, row, binding)
 	if err != nil {
 		return false, err
 	}
@@ -238,9 +245,11 @@ func (l *liveRoutes) source(r *api.Request, channel string) (liveSource, error) 
 
 func (l *liveRoutes) providerSource(item tvLoadedChannel, revision string) liveSource {
 	address := item.URL.String()
+	group := l.viewers.policy.Group(item.URL)
 	return liveSource{
 		channel: item.id, address: address, key: digestText(address + l.catalog.selection.binding(item.id)),
-		group: l.viewers.policy.Group(item.URL), revision: revision, programme: l.catalog.selection.entries[item.id].programme,
+		policyKey: digestText(l.catalog.signature + ":" + address + l.providerBinding(item.id, group.ID)),
+		group:     group, revision: revision, programme: l.catalog.selection.entries[item.id].programme,
 	}
 }
 

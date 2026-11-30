@@ -98,7 +98,7 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 		return nil, nil, err
 	}
 	if tvHere && env.RecordingsConfigured && !tv.capture {
-		return nil, nil, errors.New("TV ownership conflict: native TV ownership requires recordings to be unconfigured until DVR capture is ported")
+		return nil, nil, errors.New("TV ownership conflict: native TV ownership with recording storage requires explicit dvr-hls-capture selection")
 	}
 	metadataHere := slices.Contains(chosen.Groups, routes.MetadataGroup)
 	releaseMetadata, err := lockMetadataMode(cfg.Database, metadataHere)

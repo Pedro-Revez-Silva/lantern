@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -22,8 +23,15 @@ func TestCaptureSharesNativeTransportWithLivePlayback(t *testing.T) {
 		t.Skip("ffmpeg and ffprobe are required for raw TV capture")
 	}
 	_, segments := loadArchiveFixture(t, "node-provider-ts.json.gz", 0)
-	for _, variant := range []struct{ path, mode string }{{"/record.ts", "copy"}, {"/extensionless", "adaptive"}} {
+	for _, variant := range []struct{ path, mode string }{{"/record.ts", "copy"}, {"/extensionless", "adaptive"}, {"/selected.ts", "copy"}} {
 		t.Run(strings.TrimPrefix(variant.path, "/"), func(t *testing.T) {
+			selected := variant.path == "/selected.ts"
+			media := segments
+			if selected {
+				var corpus struct{ Input []byte }
+				loadArchiveCorpus(t, "node-programme-filter.json.gz", &corpus)
+				media = []archiveFixtureSegment{{Input: corpus.Input}}
+			}
 			var reads atomic.Int32
 			sourceStarted := make(chan struct{})
 			f := newCaptureFixtureWithSource(t, variant.path, variant.mode, func(w http.ResponseWriter, r *http.Request) {
@@ -35,7 +43,7 @@ func TestCaptureSharesNativeTransportWithLivePlayback(t *testing.T) {
 					close(sourceStarted)
 				}
 				w.Header().Set("Content-Type", "video/mp2t")
-				for _, segment := range segments {
+				for _, segment := range media {
 					if _, err := w.Write(segment.Input); err != nil {
 						return
 					}
@@ -60,6 +68,19 @@ func TestCaptureSharesNativeTransportWithLivePlayback(t *testing.T) {
 			storetest.Exec(t, f.raw, "UPDATE accounts SET age_limit=NULL WHERE id='home'")
 			storetest.Exec(t, f.raw, "UPDATE devices SET expires_at=?", at+86400000)
 			storetest.Exec(t, f.raw, "UPDATE account_sessions SET expires_at=?", at+86400000)
+			if selected {
+				catalogue := f.live.catalog.currentCatalog()
+				item := catalogue.channels[f.channel]
+				salt := []byte(strings.Repeat("s", 32))
+				revision := *tvProgrammeSourceRevision(f.channel, item.URL.String(), salt)
+				storetest.Exec(t, f.raw, "INSERT INTO settings VALUES ('tv_programme_source_salt',?)", fmt.Sprintf("%x", salt))
+				f.live.catalog.selection = tvSelection{entries: map[string]tvSelectionEntry{f.channel: {programme: 7, revision: revision}}}
+				f.binding = f.live.recordingBinding(item, f.live.providerSource(item, catalogue.revision))
+				nodeBinding := digestText(f.live.catalog.signature + ":" + f.channel + ":" + item.URL.Scheme + "://" + item.URL.Host + ":video-mode=copy:programme=7:" + revision)
+				if f.binding != nodeBinding {
+					t.Fatal(f.binding, nodeBinding)
+				}
+			}
 			f.seedRecording(dvrTestRecording, "scheduled", at-2000, at+45000, 0, "")
 			worker := newCaptureWorker(f.kernel, f.live)
 			if ok, err := worker.Dispatch(t.Context(), dvrTestRecording); !ok || err != nil {
@@ -71,8 +92,12 @@ func TestCaptureSharesNativeTransportWithLivePlayback(t *testing.T) {
 				t.Fatal("recording did not open its provider")
 			}
 			viewer := startLive(t, f.fixture, f.channel, ownerToken)
-			if status, playlist := f.send(http.MethodGet, viewer.StreamURL, ownerToken, ""); status != 200 || !strings.Contains(playlist, "native=stream0.m3u8") {
+			status, playlist := f.send(http.MethodGet, viewer.StreamURL, ownerToken, "")
+			if status != 200 || !strings.Contains(playlist, "native=stream0.m3u8") {
 				t.Fatal(status, playlist)
+			}
+			if selected && (!strings.Contains(playlist, "RESOLUTION=320x240") || strings.Contains(playlist, "640x360")) {
+				t.Fatal(playlist)
 			}
 			deadline := time.Now().Add(12 * time.Second)
 			for f.fragmentCount() == 0 && time.Now().Before(deadline) {

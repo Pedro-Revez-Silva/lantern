@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 
 	"lantern/internal/api"
 	"lantern/internal/nodeenv"
@@ -37,9 +36,6 @@ func tvOwnership(env nodeenv.Options, selection api.Selection) (tvSelection, err
 	if tv.capture && !tv.guide {
 		return tv, errors.New("TV ownership conflict: dvr-hls-capture requires explicit tv-dvr selection")
 	}
-	if tv.capture && strings.TrimSpace(env.TV.ProgramSelections) != "" {
-		return tv, errors.New("TV ownership conflict: dvr-hls-capture requires an empty LANTERN_IPTV_PROGRAM_SELECTIONS")
-	}
 	return tv, nil
 }
 
@@ -53,7 +49,7 @@ func refusePendingCaptures(ctx context.Context, kernel *api.Kernel) error {
 			return err
 		}
 		if pending {
-			return errors.New("TV ownership conflict: native TV ownership requires no pending recordings until DVR capture is ported")
+			return errors.New("TV ownership conflict: native TV ownership with pending recordings requires explicit dvr-hls-capture selection")
 		}
 		return nil
 	})

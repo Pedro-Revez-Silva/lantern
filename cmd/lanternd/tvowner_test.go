@@ -11,11 +11,12 @@ import (
 
 func TestTVGroupsUseOneTunerOwner(t *testing.T) {
 	for _, test := range []struct {
-		name   string
-		owner  string
-		groups []string
-		want   tvSelection
-		refuse string
+		name              string
+		owner             string
+		groups            []string
+		programSelections string
+		want              tvSelection
+		refuse            string
 	}{
 		{name: "Node default"},
 		{name: "Node and bridged guide", owner: "node", groups: []string{"tv-guide"}},
@@ -23,6 +24,9 @@ func TestTVGroupsUseOneTunerOwner(t *testing.T) {
 		{name: "refresh", owner: "lanternd", groups: []string{routes.TVRefreshGroup}, want: tvSelection{guide: true}},
 		{name: "both", owner: "lanternd", groups: []string{routes.TVPlaybackGroup, routes.TVRefreshGroup}, want: tvSelection{playback: true, guide: true}},
 		{name: "capture and guide", owner: "lanternd", groups: []string{routes.TVRefreshGroup, routes.DVRCaptureGroup}, want: tvSelection{guide: true, capture: true}},
+		{name: "capture with selected MPEG programme", owner: "lanternd", groups: []string{routes.TVRefreshGroup, routes.DVRCaptureGroup},
+			programSelections: `[{"channelId":"tv-000000000000000000000001","sourceRevision":"23000000000000000000000000000000","programmeId":7}]`,
+			want:              tvSelection{guide: true, capture: true}},
 		{name: "capture without native guide", owner: "lanternd", groups: []string{routes.TVPlaybackGroup, routes.DVRCaptureGroup}, refuse: "requires explicit tv-dvr"},
 		{name: "Node owner with capture", owner: "node", groups: []string{routes.TVRefreshGroup, routes.DVRCaptureGroup}, refuse: "requires explicit tv-playback or tv-dvr"},
 		{name: "native owner without groups", owner: "lanternd", refuse: "requires explicit tv-playback or tv-dvr"},
@@ -32,7 +36,7 @@ func TestTVGroupsUseOneTunerOwner(t *testing.T) {
 		{name: "unknown owner", owner: "invalid", refuse: "must be node or lanternd"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			env := nodeenv.Options{TV: nodeenv.TV{TunerOwner: test.owner}}
+			env := nodeenv.Options{TV: nodeenv.TV{TunerOwner: test.owner, ProgramSelections: test.programSelections}}
 			got, err := tvOwnership(env, api.Selection{All: true, Groups: test.groups})
 			if test.refuse != "" {
 				if err == nil || !strings.Contains(err.Error(), test.refuse) {
