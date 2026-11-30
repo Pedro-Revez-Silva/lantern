@@ -128,7 +128,7 @@ func TestSchemaMigrationCompletesNodeBootAndPreservesFirstUseState(t *testing.T)
 	}
 }
 
-func TestSchemaMigrationRefusesAnOldDatabase(t *testing.T) {
+func TestSchemaMigrationRollsBackAnUnsupportedDatabase(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "lantern.sqlite")
 	db, err := sql.Open("sqlite", path)
@@ -141,54 +141,58 @@ func TestSchemaMigrationRefusesAnOldDatabase(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	_, release, err := PrepareSchema(ctx, path, true)
 	if err == nil {
 		release()
 		t.Fatal("an old database was adopted")
 	}
-	if !strings.Contains(err.Error(), upgradeWithNode) {
-		t.Fatalf("error lacks upgrade instructions: %s", err)
+	if !strings.Contains(err.Error(), "can_request") {
+		t.Fatalf("unrecognized schema did not fail closed: %s", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("the failed upgrade changed the original database")
 	}
 }
 
-func TestSchemaAdoptionRecognizesTheReviewedMediaMigration(t *testing.T) {
+func TestSchemaAdoptionUpgradesAnEarlierGoBoot(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "lantern.sqlite")
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
 	if _, err := db.Exec("PRAGMA journal_mode=WAL;" + migration001); err != nil {
 		t.Fatal(err)
 	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
 	_, release, err := PrepareSchema(ctx, path, true)
-	if err == nil {
-		release()
-		t.Fatal("adopted a database missing the reviewed media schema")
-	}
-	if !strings.Contains(err.Error(), upgradeWithNode) {
-		t.Fatalf("error lacks upgrade instructions: %s", err)
-	}
-	if _, err := db.Exec(migration002); err != nil {
-		t.Fatal(err)
-	}
-	_, release, err = PrepareSchema(ctx, path, true)
-	if err == nil {
-		release()
-		t.Fatal("adopted a database missing the DVR review schema")
-	}
-	if !strings.Contains(err.Error(), upgradeWithNode) {
-		t.Fatalf("error lacks upgrade instructions: %s", err)
-	}
-	if _, err := db.Exec(migration003); err != nil {
-		t.Fatal(err)
-	}
-	_, release, err = PrepareSchema(ctx, path, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	release()
+	db, err = sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var count int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN
+		('combined_episode_conversions','dvr_tuner_policy_previews','jellyfin_compat_devices')`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 3 {
+		t.Fatalf("upgrade created %d of the three tested tables", count)
+	}
 }
 
 func TestSchemaOwnersCannotOverlap(t *testing.T) {
@@ -225,6 +229,7 @@ func TestSchemaOwnersCannotOverlap(t *testing.T) {
 
 var nodeLiterals = regexp.MustCompile("(?s)/\\*.*?\\*/|//[^\\r\\n]*|`(?:\\\\.|[^`\\\\])*`|'(?:\\\\.|[^'\\\\\\r\\n])*'|\"(?:\\\\.|[^\"\\\\\\r\\n])*\"")
 var nodeDDL = regexp.MustCompile(`(?i)\b(?:CREATE\s+(?:(?:TEMP|TEMPORARY|UNIQUE|VIRTUAL)\s+)?|(?:ALTER|DROP)\s+)(?:TABLE|INDEX|TRIGGER|VIEW)\b`)
+var nodeSeeds = regexp.MustCompile(`(?i)\b(?:INSERT\s+(?:OR\s+IGNORE\s+)?INTO\s+(?:settings|account_sessions|request_events)\b|UPDATE\s+\$\{table\}\s+SET\s+can_record\b)`)
 
 func TestBootMigrationsPinNodeSchemaSources(t *testing.T) {
 	root := filepath.Join("..", "..", "src", "server")
@@ -240,7 +245,7 @@ func TestBootMigrationsPinNodeSchemaSources(t *testing.T) {
 		}
 		included := false
 		for _, literal := range nodeLiterals.FindAll(content, -1) {
-			if literal[0] == '/' || !nodeDDL.Match(literal) {
+			if literal[0] == '/' || (!nodeDDL.Match(literal) && !nodeSeeds.Match(literal)) {
 				continue
 			}
 			fmt.Fprintf(hash, "%s\x00%s\x00", filepath.ToSlash(path), literal)
@@ -255,7 +260,7 @@ func TestBootMigrationsPinNodeSchemaSources(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := fmt.Sprintf("%x", hash.Sum(nil))
-	pinned, err := os.ReadFile(filepath.Join("migrations", "003-node-sources.sha256"))
+	pinned, err := os.ReadFile(filepath.Join("migrations", "005-node-sources.sha256"))
 	if err != nil {
 		t.Fatal(err)
 	}

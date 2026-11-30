@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -25,9 +26,7 @@ var migration003 string
 //go:embed migrations/004-first-use.sql
 var migration004 string
 
-const upgradeWithNode = "start the Node deployment from this Lantern release with LANTERN_SCHEMA_OWNER=node to upgrade the database, then stop it before starting lanternd"
-
-func migrate(ctx context.Context, path string) error {
+func migrate(ctx context.Context, path string) (result error) {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err == nil {
 		if err := file.Close(); err != nil {
@@ -47,6 +46,9 @@ func migrate(ctx context.Context, path string) error {
 	}
 	defer conn.Close()
 
+	if _, err := conn.ExecContext(ctx, "PRAGMA locking_mode=EXCLUSIVE"); err != nil {
+		return err
+	}
 	actual, err := schemaObjects(ctx, conn)
 	if err != nil {
 		return err
@@ -62,25 +64,43 @@ func migrate(ctx context.Context, path string) error {
 	if version != 0 {
 		return fmt.Errorf("unsupported database user_version %d", version)
 	}
-	if len(actual) > 0 {
-		if mode != "wal" {
-			return fmt.Errorf("database journal mode is %s, expected WAL; %s", mode, upgradeWithNode)
-		}
-		if err := adoptSchema(ctx, actual); err != nil {
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if original := info.Mode().Perm(); original != 0o600 {
+		if err := os.Chmod(path, 0o600); err != nil {
 			return err
 		}
-	} else {
+		defer func() {
+			if result != nil {
+				result = errors.Join(result, os.Chmod(path, original))
+			}
+		}()
+	}
+	if original := mode; original != "wal" {
 		if err := conn.QueryRowContext(ctx, "PRAGMA journal_mode=WAL").Scan(&mode); err != nil {
 			return err
 		}
+		if mode != "wal" {
+			return fmt.Errorf("could not initialize WAL journal mode (SQLite selected %s)", mode)
+		}
+		defer func() {
+			if result != nil {
+				var restored string
+				err := conn.QueryRowContext(context.WithoutCancel(ctx), "PRAGMA journal_mode="+original).Scan(&restored)
+				if err == nil && restored != original {
+					err = fmt.Errorf("could not restore SQLite journal mode %s (SQLite selected %s)", original, restored)
+				}
+				result = errors.Join(result, err)
+			}
+		}()
 	}
-	if mode != "wal" {
-		return fmt.Errorf("could not initialize WAL journal mode (SQLite selected %s)", mode)
+	var foreignKeys = "PRAGMA foreign_keys=ON"
+	if needsLegacyRebuild(actual) {
+		foreignKeys = "PRAGMA foreign_keys=OFF"
 	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		return err
-	}
-	for _, statement := range []string{"PRAGMA foreign_keys=ON", "PRAGMA synchronous=FULL"} {
+	for _, statement := range []string{foreignKeys, "PRAGMA synchronous=FULL"} {
 		if _, err := conn.ExecContext(ctx, statement); err != nil {
 			return err
 		}
@@ -90,12 +110,20 @@ func migrate(ctx context.Context, path string) error {
 		return err
 	}
 	defer tx.Rollback()
-	if len(actual) == 0 {
-		if err := applyBootMigrations(ctx, tx); err != nil {
-			return err
-		}
+	expected, err := completeSchema(ctx)
+	if err != nil {
+		return err
+	}
+	if err := upgradeSchema(ctx, tx, actual, expected); err != nil {
+		return err
+	}
+	if err := validateSchemaMarkers(ctx, tx); err != nil {
+		return err
 	}
 	if err := applyFirstUseMigration(ctx, tx); err != nil {
+		return err
+	}
+	if err := validateSchema(ctx, tx, expected); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -126,10 +154,36 @@ type migrationExecutor interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }
 
+type migrationQuerier interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+var columnAddition = regexp.MustCompile(`(?m)^ALTER TABLE ([a-z_]+) ADD COLUMN ([a-z_]+) [^\n]+;`)
+
+func validateSchemaMarkers(ctx context.Context, tx *sql.Tx) error {
+	var key string
+	err := tx.QueryRowContext(ctx, `SELECT key FROM settings WHERE value <> '1' AND key IN (
+		'recording_orphan_purge_schema','recording_orphan_schema','recording_purge_return_schema','recording_purge_schema'
+	) ORDER BY key LIMIT 1`).Scan(&key)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("unsupported schema marker %s", key)
+}
+
 func applyBootMigrations(ctx context.Context, db migrationExecutor) error {
-	for _, migration := range []struct{ id, script string }{
+	return applyMigrations(ctx, db, []numberedMigration{
 		{"001", migration001}, {"002", migration002}, {"003", migration003},
-	} {
+	})
+}
+
+type numberedMigration struct{ id, script string }
+
+func applyMigrations(ctx context.Context, db migrationExecutor, migrations []numberedMigration) error {
+	for _, migration := range migrations {
 		if _, err := db.ExecContext(ctx, migration.script); err != nil {
 			return fmt.Errorf("migration %s: %w", migration.id, err)
 		}
@@ -144,8 +198,8 @@ type schemaObject struct {
 	definition string
 }
 
-func schemaObjects(ctx context.Context, conn *sql.Conn) ([]schemaObject, error) {
-	rows, err := conn.QueryContext(ctx, "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY type, name")
+func schemaObjects(ctx context.Context, db migrationQuerier) ([]schemaObject, error) {
+	rows, err := db.QueryContext(ctx, "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY rowid")
 	if err != nil {
 		return nil, err
 	}
@@ -161,21 +215,28 @@ func schemaObjects(ctx context.Context, conn *sql.Conn) ([]schemaObject, error) 
 	return objects, rows.Err()
 }
 
-func adoptSchema(ctx context.Context, actual []schemaObject) error {
+func completeSchema(ctx context.Context) ([]schemaObject, error) {
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer db.Close()
 	conn, err := db.Conn(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer conn.Close()
 	if err := applyBootMigrations(ctx, conn); err != nil {
-		return err
+		return nil, err
 	}
-	expected, err := schemaObjects(ctx, conn)
+	if err := applyMigrations(ctx, conn, []numberedMigration{{"004", migration004}}); err != nil {
+		return nil, err
+	}
+	return schemaObjects(ctx, conn)
+}
+
+func validateSchema(ctx context.Context, db migrationQuerier, expected []schemaObject) error {
+	actual, err := schemaObjects(ctx, db)
 	if err != nil {
 		return err
 	}
@@ -192,7 +253,7 @@ func adoptSchema(ctx context.Context, actual []schemaObject) error {
 			slices.Equal(tableDefinition(candidate.definition), tableDefinition(object.definition)) {
 			continue
 		}
-		return fmt.Errorf("database is missing or has a different definition for %s %s; %s", object.kind, object.name, upgradeWithNode)
+		return fmt.Errorf("database has an unsupported definition for %s %s", object.kind, object.name)
 	}
 	return nil
 }
