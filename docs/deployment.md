@@ -184,6 +184,25 @@ same database path. Go adds missing feature schema and applies supported legacy 
 startup. It keeps existing feature data and identifiers. The schema ownership lock is stored
 beside the SQLite file.
 
+Set `LANTERN_NATIVE_ROUTES=standalone` to enable the full standalone profile. It selects
+the Go route groups including API fallback and the native TV guide. It implies
+`LANTERN_UPSTREAM=none`, `LANTERN_DEMO=false`, and Go ownership of the SQLite schema,
+file records, notification delivery, background work, TV tuners and subtitle requests.
+Keep `LANTERN_NATIVE_ROUTES=all` for the existing ready-groups selection.
+
+Run this profile with the standalone image or binary after stopping Node. Keep the database
+and media mounts from the previous deployment and supply a writable `LANTERN_RECORDINGS_ROOT`
+for the native DVR. Configure the static client path when running the binary directly.
+Disable acquisition automation and settle queued acquire and upgrade jobs before the switch.
+Downloading, automatic upgrades, permanent media protection, library and recording lifecycle,
+new Jellyfin and Seerr migrations, and viewing history import require the Node deployment.
+Lantern reports their availability to the client through bootstrap and server status.
+
+Go can create a fresh non-demo database or adopt one already on the current boot schema. If
+adoption reports an older layout, start the same release's Node deployment with
+`LANTERN_SCHEMA_OWNER=node` to apply its upgrades. Stop that deployment before starting the Go
+owner with the same volume. The schema ownership lock is stored beside the SQLite file.
+
 To run the Go background worker, explicitly include `background-work` in
 `LANTERN_NATIVE_ROUTES` and set `LANTERN_BACKGROUND_WORK_OWNER=lanternd` on both processes
 when deploying with a Node upstream. Disable acquisition automation and settle outstanding

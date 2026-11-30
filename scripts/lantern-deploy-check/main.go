@@ -47,7 +47,14 @@ func checkSettings(env nodeenv.Options) error {
 		return fmt.Errorf("lanternd configuration would prevent startup:\n%w", err)
 	}
 	selection := api.Selection{All: cfg.NativeRoutes.All, Groups: cfg.NativeRoutes.Groups}
+	if cfg.NativeRoutes.Standalone {
+		env = nodeenv.Load(nodeenv.StandaloneLookup(os.LookupEnv))
+		env.Standalone, env.NativeSingleSignOn = true, true
+	}
 	available := append(routes.NewMetadataService(os.LookupEnv, env.Media).Routes(), routes.All(env)...)
+	if cfg.NativeRoutes.Standalone {
+		selection = api.Selection{Groups: routes.StandaloneGroups(available)}
+	}
 	if err := selection.Validate(available, cfg.Upstream == nil); err != nil {
 		return fmt.Errorf("LANTERN_NATIVE_ROUTES would prevent startup: %w", err)
 	}

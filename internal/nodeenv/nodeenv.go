@@ -15,6 +15,19 @@ import (
 const FileRecordOwnerVariable = "LANTERN_FILE_RECORD_OWNER"
 const SubtitleRequestOwnerVariable = "LANTERN_SUBTITLE_REQUEST_OWNER"
 
+func StandaloneLookup(lookup func(string) (string, bool)) func(string) (string, bool) {
+	return func(name string) (string, bool) {
+		switch name {
+		case FileRecordOwnerVariable, SubtitleRequestOwnerVariable, backgroundjobs.OwnerVariable, delivery.OwnerVariable, "LANTERN_TV_TUNER_OWNER":
+			return "lanternd", true
+		case "LANTERN_DEMO":
+			return "false", true
+		default:
+			return lookup(name)
+		}
+	}
+}
+
 func (o Options) LanterndOwnsFileRecords() bool { return o.FileRecordOwner == "lanternd" }
 
 type Options struct {

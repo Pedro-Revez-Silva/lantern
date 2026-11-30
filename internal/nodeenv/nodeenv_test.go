@@ -12,6 +12,21 @@ type nodeCase struct {
 	Acquisition  *bool             `json:"acquisition"`
 }
 
+func TestStandaloneSuppliesEveryProcessOwner(t *testing.T) {
+	lookup := StandaloneLookup(func(name string) (string, bool) {
+		if name == "LANTERN_ALLOW_SIGNUP" {
+			return "true", true
+		}
+		return "", false
+	})
+	env := Load(lookup)
+	if !env.LanterndOwnsFileRecords() || !env.Notification.LanterndOwns() ||
+		env.BackgroundWorkOwner != "lanternd" || env.SubtitleOwner.Owner != "lanternd" ||
+		env.TV.TunerOwner != "lanternd" || env.Demo || !env.AllowSignup {
+		t.Fatal("standalone ownership or signup settings were not loaded")
+	}
+}
+
 func TestOptionsMatchNode(t *testing.T) {
 	raw, err := os.ReadFile("testdata/node-env.json")
 	if err != nil {

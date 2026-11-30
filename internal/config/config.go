@@ -60,12 +60,15 @@ type Config struct {
 }
 
 type NativeRoutes struct {
-	All    bool
-	Groups []string
+	All        bool
+	Groups     []string
+	Standalone bool
 }
 
 func (n NativeRoutes) String() string {
 	switch {
+	case n.Standalone:
+		return "standalone"
 	case n.All && len(n.Groups) == 0:
 		return "all"
 	case n.All:
@@ -98,9 +101,20 @@ func LoadWith(lookup func(string) string, resolve Resolver) (Config, error) {
 		cfg.Listen, err = listenAddress(v)
 		return err
 	})
-	read(SchemaOwnerVariable, SchemaOwnerNode, func(v string) error {
+	read("LANTERN_NATIVE_ROUTES", "all", func(v string) (err error) {
+		cfg.NativeRoutes, err = nativeRoutes(v)
+		return err
+	})
+	schemaDefault := SchemaOwnerNode
+	if cfg.NativeRoutes.Standalone {
+		schemaDefault = SchemaOwnerGo
+	}
+	read(SchemaOwnerVariable, schemaDefault, func(v string) error {
 		if v != SchemaOwnerGo && v != SchemaOwnerNode {
 			return errors.New("must be node or lanternd")
+		}
+		if cfg.NativeRoutes.Standalone && v != SchemaOwnerGo {
+			return errors.New("LANTERN_NATIVE_ROUTES=standalone requires lanternd schema ownership")
 		}
 		cfg.SchemaOwner = v
 		return nil
@@ -162,15 +176,12 @@ func LoadWith(lookup func(string) string, resolve Resolver) (Config, error) {
 		cfg.Hashes, err = boundedCount(v, "concurrent password checks", 1, 64)
 		return err
 	})
-	read("LANTERN_NATIVE_ROUTES", "all", func(v string) (err error) {
-		cfg.NativeRoutes, err = nativeRoutes(v)
-		return err
-	})
 	cfg.Database = lookup("LANTERN_DB")
 	if cfg.Database == "" {
 		cfg.Database = DefaultDatabase
 	}
-	cfg.Demo = lookup("LANTERN_DEMO") != "false"
+	demo := lookup("LANTERN_DEMO")
+	cfg.Demo = demo != "false" && (!cfg.NativeRoutes.Standalone || demo != "")
 	cfg.StaticClient = lookup("LANTERN_STATIC_CLIENT_DIR")
 	if cfg.SchemaOwner == SchemaOwnerGo && cfg.Demo {
 		problems = append(problems, errors.New("LANTERN_SCHEMA_OWNER=lanternd requires LANTERN_DEMO=false"))
@@ -199,6 +210,8 @@ func nativeRoutes(value string) (NativeRoutes, error) {
 		return NativeRoutes{All: true}, nil
 	case "none":
 		return NativeRoutes{}, nil
+	case "standalone":
+		return NativeRoutes{Standalone: true}, nil
 	}
 	var groups []string
 	all := false
@@ -208,8 +221,8 @@ func nativeRoutes(value string) (NativeRoutes, error) {
 			all = true
 			continue
 		}
-		if !groupName.MatchString(entry) || entry == "all" || entry == "none" {
-			return NativeRoutes{}, fmt.Errorf("%q must be all, none, or a comma-separated list of route group names such as preferences,household, optionally with all to add groups that are not ready to the ready ones", value)
+		if !groupName.MatchString(entry) || entry == "all" || entry == "none" || entry == "standalone" {
+			return NativeRoutes{}, fmt.Errorf("%q must be all, none, standalone, or a comma-separated list of route group names such as preferences,household, optionally with all to add groups that are not ready to the ready ones", value)
 		}
 		if slices.Contains(groups, entry) {
 			return NativeRoutes{}, fmt.Errorf("%q names %s twice", value, entry)

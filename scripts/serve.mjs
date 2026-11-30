@@ -6,12 +6,14 @@ import { pathToFileURL } from 'node:url'
 
 if (existsSync('.env')) process.loadEnvFile('.env')
 
+const nativeRoutes = (process.env.LANTERN_NATIVE_ROUTES ?? '').split(',').map((name) => name.trim())
+if (nativeRoutes.includes('standalone'))
+  throw new Error('LANTERN_NATIVE_ROUTES=standalone requires Node to be stopped.')
 const entry = existsSync('dist/server/server.js') ? 'dist/server/server.js' : 'dist/server/index.js'
 const handler = (await import(pathToFileURL(resolve(entry)).href)).default
 // Initialize SQLite and restart durable work without waiting for a browser visit.
 const startup = await handler.fetch(new Request('http://localhost/api/health'))
 if (!startup.ok) throw new Error('Lantern could not initialize its native services.')
-const nativeRoutes = (process.env.LANTERN_NATIVE_ROUTES ?? '').split(',').map((name) => name.trim())
 if (nativeRoutes.includes('jellyfin'))
   await handler.fetch(new Request('http://localhost/jellyfin/System/Ping'))
 const publicRoot = resolve('dist/client')

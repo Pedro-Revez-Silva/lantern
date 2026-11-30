@@ -262,3 +262,28 @@ func TestNativeRoutesCanAddNotReadyGroupsToAll(t *testing.T) {
 		}
 	}
 }
+func TestStandaloneProfileImpliesGoSchemaAndNoUpstream(t *testing.T) {
+	for _, options := range []map[string]string{
+		{"LANTERN_NATIVE_ROUTES": "standalone"},
+		{"LANTERN_NATIVE_ROUTES": "standalone", SchemaOwnerVariable: SchemaOwnerGo, "LANTERN_UPSTREAM": "none", "LANTERN_DEMO": "false"},
+	} {
+		cfg, err := Load(func(name string) string { return options[name] })
+		if err != nil || cfg.Upstream != nil || cfg.SchemaOwner != SchemaOwnerGo || cfg.Demo ||
+			!cfg.NativeRoutes.Standalone || cfg.NativeRoutes.All || cfg.NativeRoutes.String() != "standalone" {
+			t.Fatalf("standalone config = %+v, %v", cfg, err)
+		}
+	}
+	for name, value := range map[string]string{
+		SchemaOwnerVariable: SchemaOwnerNode,
+		"LANTERN_UPSTREAM":  "http://127.0.0.1:47988",
+		"LANTERN_DEMO":      "true",
+	} {
+		options := map[string]string{"LANTERN_NATIVE_ROUTES": "standalone", name: value}
+		if _, err := Load(func(name string) string { return options[name] }); err == nil {
+			t.Fatalf("standalone accepted %s=%s", name, value)
+		}
+	}
+	if _, err := nativeRoutes("standalone,preferences"); err == nil {
+		t.Fatal("standalone was accepted as one of several groups")
+	}
+}

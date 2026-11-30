@@ -66,16 +66,23 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 }
 
 func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger, prepareBackground func(*routes.Services, *api.Kernel, *slog.Logger) *backgroundjobs.Worker) (frontdoor.Native, func(), error) {
-	env := nodeenv.Load(os.LookupEnv)
+	lookup := os.LookupEnv
+	if cfg.NativeRoutes.Standalone {
+		lookup = nodeenv.StandaloneLookup(lookup)
+	}
+	env := nodeenv.Load(lookup)
 	env.Standalone = cfg.Upstream == nil
 	chosen := selection(cfg)
-	env.NativeSingleSignOn = slices.Contains(chosen.Groups, routes.OIDCGroup)
+	env.NativeSingleSignOn = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.OIDCGroup)
 	if env.NativeSingleSignOn && env.SingleSignOn.Config != nil && !chosen.All && !slices.Contains(chosen.Groups, "household-management") {
 		chosen.Groups = append(slices.Clone(chosen.Groups), "household-management")
 	}
 	services := routes.NewServices(env)
-	metadataRoutes := routes.NewMetadataService(os.LookupEnv, env.Media).Routes()
+	metadataRoutes := routes.NewMetadataService(lookup, env.Media).Routes()
 	all := slices.Concat(metadataRoutes, services.Routes(env))
+	if cfg.NativeRoutes.Standalone {
+		chosen = api.Selection{Groups: routes.StandaloneGroups(all)}
+	}
 	if err := chosen.Validate(all, env.Standalone); err != nil {
 		return nil, nil, err
 	}
