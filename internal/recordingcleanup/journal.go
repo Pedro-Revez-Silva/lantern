@@ -140,6 +140,8 @@ type JournalState struct {
 	Begin           any
 	PurgeItems      map[string]PurgeItem
 	ReturnItems     map[string]ReturnItem
+	PurgeOrder      []string
+	ReturnOrder     []string
 	Intents         map[string]bool
 	Receipts        map[string]string
 	Outcome         []Observation
@@ -285,7 +287,7 @@ func (s *JournalState) advance(payload any, at int64) (func(), error) {
 }
 
 func (s *JournalState) purgeIntent(value *PurgeIntent) func() {
-	if value.Batch < 0 || len(value.Items) == 0 || len(value.Items) > 64 {
+	if value.Batch < 0 || value.Batch > 9007199254740991 || len(value.Items) == 0 || len(value.Items) > 64 {
 		return nil
 	}
 	seen := map[string]bool{}
@@ -298,12 +300,13 @@ func (s *JournalState) purgeIntent(value *PurgeIntent) func() {
 	return func() {
 		for _, item := range value.Items {
 			s.PurgeItems[item.Hash] = item
+			s.PurgeOrder = append(s.PurgeOrder, item.Hash)
 		}
 	}
 }
 
 func (s *JournalState) returnIntent(value *ReturnIntent) func() {
-	if value.Batch < 0 || len(value.Items) == 0 || len(value.Items) > 64 {
+	if value.Batch < 0 || value.Batch > 9007199254740991 || len(value.Items) == 0 || len(value.Items) > 64 {
 		return nil
 	}
 	seenSlots, seenReceipts, seenHashes := map[string]bool{}, map[string]bool{}, map[string]bool{}
@@ -319,7 +322,9 @@ func (s *JournalState) returnIntent(value *ReturnIntent) func() {
 	}
 	return func() {
 		for _, item := range value.Items {
-			s.ReturnItems[item.Owner+"/"+item.Item] = item
+			key := item.Owner + "/" + item.Item
+			s.ReturnItems[key] = item
+			s.ReturnOrder = append(s.ReturnOrder, key)
 			s.returnByReceipt[item.Hash+"/"+item.Item] = item
 			s.returnHashes[item.Hash] = true
 		}
