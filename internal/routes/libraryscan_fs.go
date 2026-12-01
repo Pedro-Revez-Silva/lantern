@@ -248,12 +248,66 @@ func (cache scanSidecars) find(root scanRoot, resolver *media.Resolver, path str
 		if err != nil {
 			return nil, refusal(err)
 		}
-		if root.contains(canonical) {
-			sidecar.path = canonical
+		if canonical == sidecar.path && root.contains(canonical) {
 			resolved = append(resolved, sidecar)
 		}
 	}
 	return resolved, nil
+}
+
+func (commit *scanCommit) readSidecars(resolver *media.Resolver, guard func() error) error {
+	cache := scanSidecars{}
+	read := func(path string) ([]scanSidecar, error) {
+		if err := guard(); err != nil {
+			return nil, err
+		}
+		return cache.find(commit.root, resolver, path)
+	}
+	for _, item := range commit.items {
+		subs, err := read(item.path)
+		if err != nil {
+			return err
+		}
+		item.subs = subs
+	}
+	for i := range commit.kept {
+		kept := &commit.kept[i]
+		subs, err := read(kept.located.path)
+		if err != nil {
+			return err
+		}
+		kept.subs = subs
+	}
+	return nil
+}
+
+func (commit *scanCommit) validateSidecars() error {
+	checked := map[string]bool{}
+	check := func(subtitles []scanSidecar) error {
+		for _, sub := range subtitles {
+			if checked[sub.path] {
+				continue
+			}
+			actual, err := media.Realpath(sub.path)
+			info, statErr := os.Lstat(sub.path)
+			if err != nil || actual != sub.path || statErr != nil || !info.Mode().IsRegular() || syscall.Access(sub.path, 4) != nil {
+				return scanFail(409, "failed", fmt.Sprintf("A caption changed during the scan of %s. Scan it again. %s", commit.root.label(), scanKept))
+			}
+			checked[sub.path] = true
+		}
+		return nil
+	}
+	for _, item := range commit.items {
+		if err := check(item.subs); err != nil {
+			return err
+		}
+	}
+	for _, kept := range commit.kept {
+		if err := check(kept.subs); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type scanProbe struct {

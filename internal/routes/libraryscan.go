@@ -385,7 +385,7 @@ func (s *libraryScanner) prepare(ctx context.Context, access scanAccess, root sc
 		index.counts[file.identity]++
 		index.paths[file.verified] = true
 	}
-	cache, titles := scanSidecars{}, map[string]bool{}
+	titles := map[string]bool{}
 	var relocated, deferred int
 	for _, file := range located {
 		if err := scanCheck(ctx, claim); err != nil {
@@ -415,11 +415,8 @@ func (s *libraryScanner) prepare(ctx context.Context, access scanAccess, root sc
 					relocated++
 					return nil
 				}
-				subs, err := cache.find(root, resolver, file.path)
-				if err == nil {
-					commit.kept = append(commit.kept, scanKeptSource{file, scanText(combined, "file_id"), subs})
-				}
-				return err
+				commit.kept = append(commit.kept, scanKeptSource{located: file, id: scanText(combined, "file_id")})
+				return nil
 			}
 			var postponed bool
 			item, postponed, err = scanClassify(q, catalog, root, file, index)
@@ -433,9 +430,8 @@ func (s *libraryScanner) prepare(ctx context.Context, access scanAccess, root sc
 				}
 				return nil
 			}
-			item.subs, err = cache.find(root, resolver, file.path)
-			if err != nil || item.probe.ok {
-				return err
+			if item.probe.ok {
+				return nil
 			}
 			descriptor, err = media.OpenForServing(s.media, q, media.LibraryFile(file.path))
 			if err != nil {
@@ -465,6 +461,14 @@ func (s *libraryScanner) prepare(ctx context.Context, access scanAccess, root sc
 		}
 		titles[item.title] = true
 		commit.items = append(commit.items, item)
+	}
+	if err := access.read(func(q recordingQueries) error {
+		if err := scanCheckClaim(q, claim); err != nil {
+			return err
+		}
+		return commit.readSidecars(media.NewPointResolver(s.media, q), func() error { return scanCheck(ctx, claim) })
+	}); err != nil {
+		return nil, err
 	}
 	for _, item := range commit.items {
 		if err := scanVerifyPath(item.scanLocated); err != nil {

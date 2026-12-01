@@ -424,6 +424,81 @@ func TestLibraryScannerRetainsLabelledSidecarsForEveryMatchingVideo(t *testing.T
 	}
 }
 
+func TestLibraryScannerFindsCaptionRenamedDuringProbe(t *testing.T) {
+	installPausedScanProbe(t)
+	f, library, _ := newScanFixture(t, "", false)
+	film := scanWriteFixture(t, library, "Film with captions.mp4")
+	caption := scanWriteFixture(t, library, "Film with captions.en.srt")
+	scanWriteFixture(t, library, "resume")
+	scanPost(t, f, "{}", 200)
+	title := scanFileTitle(t, f, film)
+	seedScanPersonalState(t, f, film)
+	scanAssertCount(t, f, "SELECT count(*) FROM subtitles WHERE path=?", 1, caption)
+	storetest.Exec(t, f.raw, "UPDATE library_probes SET ok=0 WHERE path=?", film)
+	for _, name := range []string{"ready", "resume"} {
+		if err := os.Remove(filepath.Join(library, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	resume := pauseScanProbe(t, f, library)
+	renamed := filepath.Join(library, "Film with captions.eng.srt")
+	if err := os.Rename(caption, renamed); err != nil {
+		t.Fatal(err)
+	}
+	if result := resume(); !strings.HasPrefix(result, "200 ") {
+		t.Fatal(result)
+	}
+	scanAssertCount(t, f, "SELECT count(*) FROM subtitles WHERE path=?", 0, caption)
+	scanAssertCount(t, f, "SELECT count(*) FROM subtitles WHERE path=? AND language='en' AND label='English'", 1, renamed)
+	assertScanPersonalState(t, f, film, title)
+	scanPost(t, f, "{}", 200)
+	scanAssertCount(t, f, "SELECT count(*) FROM subtitles WHERE path=? AND language='en' AND label='English'", 1, renamed)
+	assertScanPersonalState(t, f, film, title)
+}
+
+func TestLibraryScannerRefusesCaptionRemovedBeforePublication(t *testing.T) {
+	installPausedScanProbe(t)
+	f, library, scanner := newScanFixture(t, "", false)
+	film := scanWriteFixture(t, library, "Film.mp4")
+	caption := scanWriteFixture(t, library, "Film.en.srt")
+	scanWriteFixture(t, library, "resume")
+	scanPost(t, f, "{}", 200)
+	title := scanFileTitle(t, f, film)
+	seedScanPersonalState(t, f, film)
+	newCaption := scanWriteFixture(t, library, "Film.pt-PT.srt")
+
+	ctx := t.Context()
+	removed := false
+	access := scanAccess{
+		ctx: ctx, kernel: f.kernel,
+		read: func(work func(recordingQueries) error) error {
+			return f.kernel.BackgroundRead(ctx, func(b *api.Background) error { return work(b) })
+		},
+		write: func(work func(scanWriter) error) error {
+			if !removed {
+				if err := os.Remove(newCaption); err != nil {
+					return err
+				}
+				removed = true
+			}
+			return f.kernel.BackgroundWrite(ctx, func(b *api.Background) error { return work(b) })
+		},
+		claim: func(ctx context.Context, resources []api.ClaimResource) (*api.Claim, error) {
+			return f.kernel.AcquireIOClaim(ctx, "scan", resources)
+		},
+	}
+	root := scanRoot{Library: scanner.media.Resolve().Libraries[0]}
+	_, err := scanner.scan(ctx, access, root, map[string]bool{"films": true}, scanDefaultFiles)
+	var failure *scanFailure
+	if !errors.As(err, &failure) || failure.status != 409 || !strings.Contains(failure.message, "caption changed") {
+		t.Fatalf("scan published a vanished caption: %v", err)
+	}
+	scanAssertCount(t, f, "SELECT count(*) FROM subtitles", 1)
+	scanAssertCount(t, f, "SELECT count(*) FROM subtitles WHERE path=?", 1, caption)
+	assertScanPersonalState(t, f, film, title)
+}
+
 func TestLibraryScannerUsesNodeJobLeaseAndSchedule(t *testing.T) {
 	f, root, scanner := newScanFixture(t, "", false)
 	scanWriteFixture(t, root, "Film.mp4")

@@ -154,7 +154,7 @@ func (commit *scanCommit) validate(w scanWriter) error {
 			return scanFail(409, "failed", fmt.Sprintf("Episode numbering for a series in %s changed during the scan. Nothing in this library was changed; scan it again. %s", commit.root.label(), scanKept))
 		}
 	}
-	return nil
+	return commit.validateSidecars()
 }
 
 func scanWriteSubtitles(w scanWriter, fileID string, subtitles []scanSidecar) error {
