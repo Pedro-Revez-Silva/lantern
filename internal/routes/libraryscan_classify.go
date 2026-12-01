@@ -157,20 +157,26 @@ func scanLoadCatalogue(q recordingQueries) (scanCatalogue, error) {
 	if err != nil {
 		return scanCatalogue{}, err
 	}
-	catalog := scanCatalogue{titles: map[string][]media.Row{}, redirects: map[string]string{}}
+	catalog := scanCatalogue{titles: map[string][]media.Row{}}
 	for _, row := range titles {
 		key := catalogue.LibraryNameKey(scanText(row, "name"))
 		catalog.titles[key] = append(catalog.titles[key], row)
 	}
+	catalog.redirects, err = scanLoadRedirects(q)
+	return catalog, err
+}
+
+func scanLoadRedirects(q recordingQueries) (map[string]string, error) {
 	table, err := firstRow(q, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='title_redirects'")
 	if err != nil || table == nil {
-		return catalog, err
+		return nil, err
 	}
 	rows, err := scanRows(q, "SELECT old_id,title_id FROM title_redirects")
+	redirects := make(map[string]string, len(rows))
 	for _, row := range rows {
-		catalog.redirects[scanText(row, "old_id")] = scanText(row, "title_id")
+		redirects[scanText(row, "old_id")] = scanText(row, "title_id")
 	}
-	return catalog, err
+	return redirects, err
 }
 
 func scanMissingPath(index scanIndex, path string) bool {

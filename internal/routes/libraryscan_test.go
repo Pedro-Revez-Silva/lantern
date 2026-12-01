@@ -227,7 +227,8 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func TestLibraryScannerRefusesFileChangedDuringProbe(t *testing.T) {
+func installPausedScanProbe(t *testing.T) {
+	t.Helper()
 	root := t.TempDir()
 	exe, err := os.Executable()
 	if err != nil {
@@ -241,12 +242,17 @@ func TestLibraryScannerRefusesFileChangedDuringProbe(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", root+":"+os.Getenv("PATH"))
-	f, library, _ := newScanFixture(t, "", false)
+}
+
+func pauseScanProbe(t *testing.T, f *fixture, library string) func() string {
+	t.Helper()
 	ready, resume := filepath.Join(library, "ready"), filepath.Join(library, "resume")
-	target := scanWriteFixture(t, library, "Replace.mp4")
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	t.Cleanup(cancel)
+	t.Cleanup(func() { _ = os.WriteFile(resume, nil, 0o600) })
 	done := make(chan string, 1)
 	go func() {
-		request, _ := http.NewRequest(http.MethodPost, f.server.URL+"/api/library/scan", strings.NewReader("{}"))
+		request, _ := http.NewRequestWithContext(ctx, http.MethodPost, f.server.URL+"/api/library/scan", strings.NewReader("{}"))
 		request.Header.Set("Cookie", "lantern_device="+ownerToken)
 		request.Header.Set("X-Lantern-Request", "1")
 		resp, err := http.DefaultClient.Do(request)
@@ -258,9 +264,6 @@ func TestLibraryScannerRefusesFileChangedDuringProbe(t *testing.T) {
 		body, _ := io.ReadAll(resp.Body)
 		done <- fmt.Sprintf("%d %s", resp.StatusCode, body)
 	}()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	defer func() { _ = os.WriteFile(resume, nil, 0o600) }()
 	ticker := time.NewTicker(5 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -275,23 +278,114 @@ func TestLibraryScannerRefusesFileChangedDuringProbe(t *testing.T) {
 			t.Fatal("ffprobe did not open the original descriptor")
 		}
 	}
+	return func() string {
+		t.Helper()
+		if err := os.WriteFile(resume, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case result := <-done:
+			return result
+		case <-ctx.Done():
+			t.Fatal("scan did not finish")
+			return ""
+		}
+	}
+}
+
+func TestLibraryScannerRefusesFileChangedDuringProbe(t *testing.T) {
+	installPausedScanProbe(t)
+	f, library, _ := newScanFixture(t, "", false)
+	target := scanWriteFixture(t, library, "Replace.mp4")
+	resume := pauseScanProbe(t, f, library)
 	replacement := scanWriteFixture(t, library, "replacement")
 	if err := os.Rename(replacement, target); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(resume, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case result := <-done:
-		if !strings.HasPrefix(result, "409 ") || !strings.Contains(result, messageFileChanged) {
-			t.Fatal(result)
-		}
-	case <-ctx.Done():
-		t.Fatal("scan did not finish")
+	if result := resume(); !strings.HasPrefix(result, "409 ") || !strings.Contains(result, messageFileChanged) {
+		t.Fatal(result)
 	}
 	scanAssertCount(t, f, "SELECT count(*) FROM files", 0)
 	scanAssertCount(t, f, "SELECT count(*) FROM media_claims", 0)
+}
+
+func seedScanPersonalState(t *testing.T, f *fixture, path string) {
+	t.Helper()
+	storetest.Exec(t, f.raw, "INSERT INTO watchlist SELECT 'owner',title_id FROM files WHERE path=?", path)
+	storetest.Exec(t, f.raw, `INSERT INTO progress (profile_id,item_id,title_id,position,duration,completed)
+		SELECT 'owner',COALESCE(episode_id,title_id),title_id,30,30,1 FROM files WHERE path=?`, path)
+	storetest.Exec(t, f.raw, `INSERT INTO media_version_progress (profile_id,file_id,title_id,item_id,position,duration,completed,progress_order,updated_at)
+		SELECT 'owner',id,title_id,COALESCE(episode_id,title_id),12,30,0,1,1 FROM files WHERE path=?`, path)
+	storetest.Exec(t, f.raw, `INSERT INTO media_version_labels (file_id,label,edition,note,revision,actor_id,updated_at)
+		SELECT id,'Extended cut','extended','Original archive',1,'owner',1 FROM files WHERE path=?`, path)
+	storetest.Exec(t, f.raw, `INSERT INTO file_binding_corrections
+		(id,file_id,action,revision,base_revision,from_title_id,from_episode_id,to_title_id,to_episode_id,device,inode,size,mtime,origin,library_id,provenance,note,at)
+		SELECT 'manual-correction',f.id,'correct',1,0,f.title_id,f.episode_id,f.title_id,f.episode_id,p.device,p.inode,p.size,p.mtime,'library','films','{}','Verified binding',1
+		FROM files f JOIN library_probes p ON p.path=f.path WHERE f.path=?`, path)
+	storetest.Exec(t, f.raw, `INSERT INTO file_binding_current
+		SELECT id,1,title_id,episode_id,'manual-correction',1 FROM files WHERE path=?`, path)
+}
+
+func assertScanPersonalState(t *testing.T, f *fixture, path, title string) {
+	t.Helper()
+	scanAssertCount(t, f, "SELECT count(*) FROM watchlist WHERE profile_id='owner' AND title_id=?", 1, title)
+	scanAssertCount(t, f, `SELECT count(*) FROM progress p JOIN files f ON p.item_id=COALESCE(f.episode_id,f.title_id)
+		WHERE f.path=? AND p.profile_id='owner' AND p.title_id=? AND p.position=30 AND p.duration=30 AND p.completed=1`, 1, path, title)
+	scanAssertCount(t, f, `SELECT count(*) FROM media_version_progress p JOIN files f ON p.file_id=f.id
+		WHERE f.path=? AND p.profile_id='owner' AND p.title_id=? AND p.item_id=COALESCE(f.episode_id,f.title_id) AND p.position=12 AND p.duration=30 AND p.completed=0`, 1, path, title)
+	scanAssertCount(t, f, `SELECT count(*) FROM media_version_labels l JOIN files f ON l.file_id=f.id
+		WHERE f.path=? AND l.label='Extended cut' AND l.note='Original archive' AND l.edition='extended' AND l.revision=1`, 1, path)
+	scanAssertCount(t, f, `SELECT count(*) FROM file_binding_current b JOIN files f ON b.file_id=f.id
+		JOIN file_binding_corrections c ON c.id=b.correction_id
+		WHERE f.path=? AND f.title_id=? AND b.title_id=f.title_id AND b.episode_id IS f.episode_id
+		AND b.revision=1 AND c.note='Verified binding'`, 1, path, title)
+}
+
+func scanFileTitle(t *testing.T, f *fixture, path string) string {
+	t.Helper()
+	var title string
+	if err := f.raw.QueryRow("SELECT title_id FROM files WHERE path=?", path).Scan(&title); err != nil {
+		t.Fatal(err)
+	}
+	return title
+}
+
+func TestLibraryScannerRefusesPublicationAfterConsolidation(t *testing.T) {
+	installPausedScanProbe(t)
+	f, library, _ := newScanFixture(t, "", false)
+	storetest.Exec(t, f.raw, "UPDATE accounts SET age_limit=NULL WHERE id='home'")
+	original := scanWriteFixture(t, library, "Pioneers - S01E01.mp4")
+	scanWriteFixture(t, library, "resume")
+	scanPost(t, f, "{}", 200)
+	absorbed := scanFileTitle(t, f, original)
+	seedScanPersonalState(t, f, original)
+	storetest.Exec(t, f.raw, "INSERT INTO titles (id,name,kind) VALUES ('survivor','Surviving series','series')")
+	for _, path := range []string{original, filepath.Join(library, "ready"), filepath.Join(library, "resume")} {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	newEpisode := scanWriteFixture(t, library, "Pioneers - S01E02.mp4")
+	resume := pauseScanProbe(t, f, library)
+	const endpoint = "/api/manage/title-consolidations"
+	input := fmt.Sprintf(`{"survivorId":"survivor","absorbedIds":[%q]}`, absorbed)
+	var plan consolidationPlan
+	if err := json.Unmarshal([]byte(numberingPost(t, f, endpoint+"/preview", input, 200)), &plan); err != nil || !plan.CanConfirm {
+		t.Fatal(plan, err)
+	}
+	numberingPost(t, f, endpoint, strings.TrimSuffix(input, "}")+fmt.Sprintf(`,"digest":%q,"acknowledge":true}`, plan.Digest), 200)
+	if result := resume(); !strings.HasPrefix(result, "409 ") || !strings.Contains(result, "consolidated during the scan") {
+		t.Fatal(result)
+	}
+	scanAssertCount(t, f, "SELECT count(*) FROM files WHERE path=?", 0, newEpisode)
+	scanAssertCount(t, f, "SELECT count(*) FROM files WHERE path=? AND present=1", 1, original)
+	assertScanPersonalState(t, f, original, "survivor")
+	scanPost(t, f, "{}", 200)
+	scanAssertCount(t, f, `SELECT count(*) FROM files f JOIN episodes e ON e.id=f.episode_id
+		WHERE f.path=? AND f.title_id='survivor' AND e.title_id=f.title_id AND e.season=1 AND e.number=2`, 1, newEpisode)
+	scanAssertCount(t, f, "SELECT count(*) FROM episodes WHERE title_id=?", 0, absorbed)
+	scanAssertCount(t, f, "SELECT count(*) FROM files WHERE path=? AND present=0", 1, original)
+	assertScanPersonalState(t, f, original, "survivor")
 }
 
 func TestLibraryScannerUsesNodeJobLeaseAndSchedule(t *testing.T) {

@@ -95,8 +95,15 @@ func scanCombined(q recordingQueries, file scanLocated) (media.Row, error) {
 }
 
 func (commit *scanCommit) validate(w scanWriter) error {
+	redirects, err := scanLoadRedirects(w)
+	if err != nil {
+		return err
+	}
 	var catalog *scanCatalogue
 	for _, item := range commit.items {
+		if _, absorbed := redirects[item.title]; absorbed {
+			return scanFail(409, "failed", fmt.Sprintf("A title in %s was consolidated during the scan. Nothing in this library was changed; scan it again. %s", commit.root.label(), scanKept))
+		}
 		combined, err := scanCombined(w, item.scanLocated)
 		if err != nil {
 			return err
