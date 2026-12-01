@@ -304,7 +304,7 @@ func (a *upgradeRoutes) reviewDTO(s *api.Scope, id, digest string, now, expires 
 		kind, nameSuffix = "episode", " and episode"
 	}
 	i := c.intent
-	target := versionEditions[api.JSString(nil)]
+	target := ""
 	if i.TargetEdition != nil {
 		target = versionEditions[*i.TargetEdition]
 	}
@@ -411,5 +411,7 @@ func (a *upgradeRoutes) cancel(r *api.Request, id string) (api.Response, error) 
 		}
 		return err
 	})
-	return api.JSON(map[string]bool{"cancelled": count > 0}), err
+	return api.JSON(struct {
+		Cancelled bool `json:"cancelled"`
+	}{count > 0}), err
 }

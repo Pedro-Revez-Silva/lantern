@@ -347,7 +347,7 @@ func (a *acquisitionRoutes) searchReleases(access acquisitionAccess, id, query s
 				}
 				candidate.Series = jsjson.Some(&match)
 				if match.Automatic {
-					candidate.Warnings = []string{}
+					candidate.Warnings = slices.DeleteFunc(candidate.Warnings, func(w string) bool { return w == seriesAcquisitionWarning })
 					candidate.Evidence = append(candidate.Evidence, match.Message)
 				} else {
 					candidate.Warnings = append(candidate.Warnings, match.Message)
