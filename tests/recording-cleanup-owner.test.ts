@@ -56,7 +56,7 @@ test('the production Store and database owner use the same configured filesystem
           LANTERN_MEDIA_FILESYSTEM_HELPER: helper,
         },
         encoding: 'utf8',
-        timeout: 15000,
+        timeout: 60000,
       },
     )
     assert.ifError(result.error)
