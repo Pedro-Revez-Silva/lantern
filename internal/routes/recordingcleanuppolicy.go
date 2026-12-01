@@ -135,12 +135,13 @@ func (c *recordingCleanup) pauseLifecycle(ctx context.Context, k *api.Kernel) er
 
 func (c *recordingCleanup) beginCutover(k *api.Kernel) <-chan struct{} {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.cutover != nil {
-		return c.cutover
+	if existing := c.cutover; existing != nil {
+		c.mu.Unlock()
+		return existing
 	}
 	ready := make(chan struct{})
 	c.cutover = ready
+	c.mu.Unlock()
 	pending := c.viewers.beginStrict()
 	if len(pending) == 0 {
 		close(ready)
