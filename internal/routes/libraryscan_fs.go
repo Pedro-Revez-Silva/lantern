@@ -230,8 +230,13 @@ func (cache scanSidecars) find(root scanRoot, resolver *media.Resolver, path str
 			if strings.HasPrefix(strings.ToLower(name[match[2]:match[3]]), "en") {
 				language, label = "en", "English"
 			}
-			stem := name[:match[0]]
-			byStem[stem] = append(byStem[stem], scanSidecar{filepath.Join(dir, name), language, label})
+			sidecar := scanSidecar{filepath.Join(dir, name), language, label}
+			for index, character := range name {
+				if character == '.' {
+					stem := name[:index]
+					byStem[stem] = append(byStem[stem], sidecar)
+				}
+			}
 		}
 		cache[dir] = byStem
 	}

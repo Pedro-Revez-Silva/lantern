@@ -388,6 +388,42 @@ func TestLibraryScannerRefusesPublicationAfterConsolidation(t *testing.T) {
 	assertScanPersonalState(t, f, original, "survivor")
 }
 
+func TestLibraryScannerRetainsLabelledSidecarsForEveryMatchingVideo(t *testing.T) {
+	installPausedScanProbe(t)
+	f, library, _ := newScanFixture(t, "", false)
+	film := scanWriteFixture(t, library, "Film.mp4")
+	commentary := scanWriteFixture(t, library, "Film.commentary.mp4")
+	english := scanWriteFixture(t, library, "Film.commentary.en.mp4")
+	scanWriteFixture(t, library, "resume")
+	scanPost(t, f, "{}", 200)
+	title := scanFileTitle(t, f, film)
+	seedScanPersonalState(t, f, film)
+
+	caption := scanWriteFixture(t, library, "Film.commentary.en.srt")
+	scanWriteFixture(t, library, "film.commentary.eng.srt")
+	scanWriteFixture(t, library, "Film.commentary.pt-BR.srt")
+	videos := []string{film, commentary, english}
+	for _, path := range videos {
+		fileID := "file-" + digestText(path)[:24]
+		storetest.Exec(t, f.raw, "INSERT INTO subtitles VALUES (?,?,?,?,?)",
+			digestText(fileID + ":" + caption)[:32], fileID, caption, "en", "English")
+	}
+
+	for range 2 {
+		result := scanGetResult(t, scanPost(t, f, "{}", 200))
+		if result.Files != 3 || result.Libraries[0].Reused != 3 || result.Libraries[0].Missing != 0 {
+			t.Fatal(result)
+		}
+		scanAssertCount(t, f, "SELECT count(*) FROM subtitles", len(videos))
+		for _, path := range videos {
+			fileID := "file-" + digestText(path)[:24]
+			scanAssertCount(t, f, `SELECT count(*) FROM subtitles WHERE id=? AND file_id=? AND path=? AND language='en' AND label='English'`,
+				1, digestText(fileID + ":" + caption)[:32], fileID, caption)
+		}
+		assertScanPersonalState(t, f, film, title)
+	}
+}
+
 func TestLibraryScannerUsesNodeJobLeaseAndSchedule(t *testing.T) {
 	f, root, scanner := newScanFixture(t, "", false)
 	scanWriteFixture(t, root, "Film.mp4")
