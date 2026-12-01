@@ -247,7 +247,15 @@ test('impossible provider calendar dates are refused while real leap dates and o
 })
 
 test('an unrepresentable child archive interval refuses before provider or tuner admission', async (t) => {
-  const f = await catchupFixture(t)
+  const f = await catchupFixture(t, {
+    programmes: (now) => {
+      const hour = now - (now % 3_600_000)
+      return (
+        listing(now - 60_000, now + 3_600_000, 'Family now') +
+        listing(hour - 600_000, hour - 300_000, 'Family past')
+      )
+    },
+  })
   f.state.playlist = f.playlist(
     `catchup="default" catchup-days="2" catchup-source="${f.providerOrigin}/coarse/{utc:Y-m-d-H}.m3u8"`,
   )
