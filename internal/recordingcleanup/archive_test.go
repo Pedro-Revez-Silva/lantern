@@ -113,8 +113,8 @@ func TestArchiveRefusesChangedAndLinkedAssets(t *testing.T) {
 				t.Fatalf("unsafe asset accepted: %+v %v", found, err)
 			}
 			result, err := a.Stage(context.Background(), item, EffectOptions{Authorize: func(context.Context) error { return nil }})
-			if !errors.Is(err, mediaproc.ErrEffectNotStarted) || result.Attempted {
-				t.Fatalf("unsafe move accepted: %+v %v", result, err)
+			if !errors.Is(err, mediaproc.ErrEffectNotStarted) || !errors.Is(err, ErrLayout) || result.Attempted {
+				t.Fatalf("unsafe file check did not refuse the move: %+v %v", result, err)
 			}
 			requireContent(t, outside, data)
 		})
