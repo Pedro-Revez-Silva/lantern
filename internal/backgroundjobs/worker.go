@@ -196,10 +196,12 @@ func (w *Worker) Start(ctx context.Context) error {
 	if err := w.Validate(ctx); err != nil {
 		return err
 	}
+	work, stop := context.WithCancel(ctx)
+	w.Kernel.OnClose(stop)
 	for _, timer := range w.Timers {
-		w.Kernel.Go(timer.Run)
+		w.Kernel.Go(func(context.Context) { timer.Run(work) })
 	}
-	w.Kernel.Go(w.run)
+	w.Kernel.Go(func(context.Context) { w.run(work) })
 	return nil
 }
 

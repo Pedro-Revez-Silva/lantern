@@ -216,6 +216,9 @@ func (a *Attempt) finish(ctx context.Context, result completion) (string, error)
 func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 	w.serial.Lock()
 	defer w.serial.Unlock()
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	job, err := w.claim(ctx)
 	if err != nil || job == nil {
 		return false, err

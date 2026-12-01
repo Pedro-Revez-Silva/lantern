@@ -128,7 +128,9 @@ func TestBackgroundTVSharesPublicationAndDrainsBeforeReleasingOwners(t *testing.
 	draining, drained := make(chan struct{}), make(chan struct{})
 	finishDrain := sync.OnceFunc(func() { close(drained) })
 	var worker *backgroundjobs.Worker
-	native, closeRoutes, err := startNativeRoutes(t.Context(), cfg, slog.New(slog.DiscardHandler), func(s *routes.Services, k *api.Kernel, logger *slog.Logger) *backgroundjobs.Worker {
+	life, stop := context.WithCancel(t.Context())
+	defer stop()
+	native, closeRoutes, err := startNativeRoutes(life, cfg, slog.New(slog.DiscardHandler), func(s *routes.Services, k *api.Kernel, logger *slog.Logger) *backgroundjobs.Worker {
 		worker = completeTestBackground(s, k, logger)
 		observe := worker.Observe
 		worker.Observe = func(kind string, recovered bool) func(string) {
@@ -193,11 +195,7 @@ func TestBackgroundTVSharesPublicationAndDrainsBeforeReleasingOwners(t *testing.
 	case <-time.After(10 * time.Second):
 		t.Fatal("second scheduled refresh did not reach the provider")
 	}
-	stopped := make(chan struct{})
-	go func() {
-		closeRoutes()
-		close(stopped)
-	}()
+	stop()
 	select {
 	case <-draining:
 	case <-time.After(10 * time.Second):
@@ -216,6 +214,11 @@ func TestBackgroundTVSharesPublicationAndDrainsBeforeReleasingOwners(t *testing.
 	if err := worker.Kernel.BackgroundRead(t.Context(), read); err != nil {
 		t.Fatal("SQLite closed before background work drained:", err)
 	}
+	stopped := make(chan struct{})
+	go func() {
+		closeRoutes()
+		close(stopped)
+	}()
 	finishDrain()
 	select {
 	case <-stopped:
