@@ -453,6 +453,40 @@
       }
     },
     {
+      "name": "read hold before approval",
+      "method": "GET",
+      "path": "/api/requests/approval-hold",
+      "headers": {
+        "Cookie": "{{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200
+    },
+    {
+      "name": "approve a standard imported request",
+      "method": "POST",
+      "path": "/api/manage/review/{{approval_hold}}",
+      "headers": {
+        "Cookie": "{{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "json": {
+        "state": "approved",
+        "note": "Approved for acquisition."
+      }
+    },
+    {
+      "name": "read released approval hold",
+      "method": "GET",
+      "path": "/api/requests/approval-hold",
+      "headers": {
+        "Cookie": "{{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200
+    },
+    {
       "name": "list imported request holds",
       "method": "GET",
       "path": "/api/manage/seerr-migration/holds",
