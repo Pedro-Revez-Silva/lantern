@@ -208,7 +208,8 @@ owner with the same volume. The schema ownership lock is stored beside the SQLit
 To run the Go background worker, explicitly include `background-work` in
 `LANTERN_NATIVE_ROUTES` and set `LANTERN_BACKGROUND_WORK_OWNER=lanternd` on both processes
 when deploying with a Node upstream. For native downloading, also include
-`acquisition,library-scanning` and set `LANTERN_FILE_RECORD_OWNER=lanternd` on both processes.
+`acquisition,library-scanning,request-review` and set `LANTERN_FILE_RECORD_OWNER=lanternd`
+on both processes. Include `metadata` when TMDB is configured.
 Startup reports unsupported Radarr and Sonarr configuration and outstanding upgrade work.
 Library and IPTV scheduling require their corresponding native owners. Include `operator-status,job-event-export` to enable the overview and export.
 

@@ -206,8 +206,14 @@ func readDownloadIdentity(s *api.Scope, job media.Row) (downloadIdentity, media.
 	if err != nil {
 		return downloadIdentity{}, nil, api.ErrUnproven
 	}
-	if _, ok := claims.(*jsjson.Object); !ok {
+	object, ok := claims.(*jsjson.Object)
+	if !ok {
 		return downloadIdentity{}, nil, api.ErrUnproven
+	}
+	for _, key := range object.Keys() {
+		if key != "v1" && key != "v2" {
+			return downloadIdentity{}, nil, api.ErrUnproven
+		}
 	}
 	return downloadIdentity{
 		v1: scanText(row, "v1"), v2: scanText(row, "v2"), complete: row["complete"].Truthy(),

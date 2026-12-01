@@ -277,7 +277,8 @@ func validateDispatchSeasons(s *api.Scope, id string, plan acquisitionDispatchPl
 		return api.Fail(400, "Choose seasons covered by an active approved request.")
 	}
 	for _, season := range plan.seasons {
-		known, err := present(s.QueryRow("SELECT 1 FROM title_seasons WHERE title_id=? AND number=?", id, season))
+		known, err := present(s.QueryRow(`SELECT 1 FROM title_seasons WHERE title_id=?1 AND number=?2
+			UNION ALL SELECT 1 FROM episodes WHERE title_id=?1 AND season=?2 LIMIT 1`, id, season))
 		if err != nil {
 			return err
 		}

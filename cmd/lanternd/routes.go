@@ -103,8 +103,14 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 	if err := validateFileRecords(env, chosen); err != nil {
 		return nil, nil, err
 	}
-	if env.NativeAcquisition && (!env.LanterndOwnsFileRecords() || !slices.Contains(chosen.Groups, routes.BackgroundWorkGroup)) {
-		return nil, nil, errors.New("acquisition requires library-scanning and background-work with lanternd ownership")
+	if env.NativeAcquisition {
+		if !env.LanterndOwnsFileRecords() || !slices.Contains(chosen.Groups, routes.BackgroundWorkGroup) ||
+			!slices.Contains(chosen.Groups, "request-review") {
+			return nil, nil, errors.New("acquisition requires library-scanning, background-work and request-review with lanternd ownership")
+		}
+		if env.MetadataConfigured && !slices.Contains(chosen.Groups, routes.MetadataGroup) {
+			return nil, nil, errors.New("acquisition requires the native metadata group when TMDB is configured")
+		}
 	}
 	if err := validateSubtitleOwner(env, chosen); err != nil {
 		return nil, nil, err

@@ -507,7 +507,7 @@ func (a *acquisitionRoutes) downloadDetails(access acquisitionAccess, id string)
 				continue
 			}
 			data := jsjson.NewObject()
-			data.Set("index", file.Index)
+			data.Set("index", float64(file.Index))
 			data.Set("name", acquisitionSubstring(file.Name, 500))
 			data.Set("size", file.Size)
 			data.Set("complete", file.Complete)
