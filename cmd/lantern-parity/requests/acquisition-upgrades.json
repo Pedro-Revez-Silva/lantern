@@ -482,5 +482,61 @@
         "rowid"
       ]
     }
+  ],
+  "afterPromotion": [
+    {
+      "name": "promoted film status",
+      "path": "/api/manage/acquisition-upgrades/titles/film",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "json"
+    },
+    {
+      "name": "new start selects the promoted file",
+      "path": "/api/media-versions/film",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "json"
+    },
+    {
+      "name": "saved place remains on the former file",
+      "path": "/api/media-versions/film",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{member}}"
+      },
+      "compare": "json"
+    },
+    {
+      "name": "old playback client cannot rewrite saved places",
+      "method": "POST",
+      "path": "/api/progress/film",
+      "status": 409,
+      "headers": {
+        "Cookie": "lantern_device={{member}}"
+      },
+      "compare": "json",
+      "json": {
+        "itemId": "film",
+        "position": 0.25,
+        "duration": 1,
+        "completed": false
+      }
+    },
+    {
+      "name": "reconcile the promoted download",
+      "method": "POST",
+      "path": "/api/manage/acquisition-upgrades/attempts/{{attempt}}/reconcile",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "json",
+      "json": {}
+    }
   ]
 }
