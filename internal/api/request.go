@@ -161,6 +161,15 @@ func (s *Scope) TableInfo(table string) ([]store.Column, error) {
 	return nil, errReadOnly
 }
 
+func (s *Scope) IndexColumns(index string) ([]string, error) {
+	if tx, ok := s.q.(interface {
+		IndexColumns(context.Context, string) ([]string, error)
+	}); ok {
+		return tx.IndexColumns(s.ctx, index)
+	}
+	return nil, errReadOnly
+}
+
 type Writing struct {
 	Scope
 	tx *store.Tx

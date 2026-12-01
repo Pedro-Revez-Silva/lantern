@@ -214,6 +214,18 @@ func referenceIndexes(q Queries) error {
 }
 
 func checkIndex(q Queries, name string, expected ...string) error {
+	if view, ok := q.(interface {
+		IndexColumns(string) ([]string, error)
+	}); ok {
+		found, err := view.IndexColumns(name)
+		if err != nil {
+			return err
+		}
+		if !slices.Equal(found, expected) {
+			return ErrIndexes
+		}
+		return nil
+	}
 	rows, err := q.Query("SELECT name FROM pragma_index_info(?) ORDER BY seqno", name)
 	if err != nil {
 		return err

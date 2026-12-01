@@ -95,6 +95,25 @@ func (t *ReadTx) TableInfo(ctx context.Context, table string) ([]Column, error) 
 	return columns, nil
 }
 
+func (t *ReadTx) IndexColumns(ctx context.Context, index string) ([]string, error) {
+	if leadingWord(index) != index || index == "" {
+		return nil, fmt.Errorf("store: %q is not a plain index name", index)
+	}
+	rows, err := t.store.controlRows(ctx, t.conn, "PRAGMA index_info("+index+")")
+	if err != nil {
+		return nil, err
+	}
+	columns := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if len(row) != 3 {
+			return nil, fmt.Errorf("store: invalid column metadata for %s", index)
+		}
+		name, _ := row[2].(string)
+		columns = append(columns, name)
+	}
+	return columns, nil
+}
+
 type DatabaseStats struct {
 	Healthy   bool  `json:"healthy"`
 	Bytes     int64 `json:"bytes"`

@@ -281,6 +281,37 @@ func TestReadConnectionsCannotWrite(t *testing.T) {
 	}
 }
 
+func TestIndexColumnsUsesControlledSchemaInspection(t *testing.T) {
+	path := storetest.NewDatabase(t)
+	raw := storetest.Raw(t, path)
+	ctx := t.Context()
+	if _, err := raw.Exec("CREATE INDEX test_settings_index ON settings(value,key)"); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	err = s.Read(ctx, func(tx *ReadTx) error {
+		got, err := tx.IndexColumns(ctx, "test_settings_index")
+		if err != nil || !slices.Equal(got, []string{"value", "key"}) {
+			t.Fatalf("index metadata %v: %v", got, err)
+		}
+		if _, err := tx.IndexColumns(ctx, "test_settings_index); PRAGMA query_only=0"); err == nil {
+			t.Fatal("index name accepted a second statement")
+		}
+		var number int
+		if err := tx.QueryRow(ctx, "SELECT seqno FROM pragma_index_info('test_settings_index')").Scan(&number); err == nil {
+			t.Fatal("a normal query ran an index pragma")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestWriteHoldsTheWriteLockForTheWholeTransaction(t *testing.T) {
 	s, raw := openTest(t)
 	ctx := context.Background()

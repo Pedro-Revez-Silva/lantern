@@ -143,6 +143,7 @@ var controlPragmas = map[string]func(argument string) bool{
 	"query_only":   func(argument string) bool { return argument == "" },
 	"journal_mode": func(argument string) bool { return argument == "" },
 	"table_info":   func(string) bool { return true },
+	"index_info":   func(string) bool { return true },
 	"synchronous":  func(argument string) bool { return argument == "" || argument == "NORMAL" || argument == "FULL" },
 	"quick_check":  func(argument string) bool { return argument == "1" },
 	"page_count":   func(argument string) bool { return argument == "" },
