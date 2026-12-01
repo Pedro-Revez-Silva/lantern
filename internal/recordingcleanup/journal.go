@@ -217,6 +217,10 @@ func (item JournalItem) valid() bool {
 		decimalPattern.MatchString(id.Size) && timestampPattern.MatchString(id.Mtime) && id.Links == 1
 }
 
+func (item JournalItem) Valid() bool {
+	return item.valid()
+}
+
 func validOrphanItems(items []JournalItem, claim ClaimIdentity, owner string) bool {
 	if len(items) == 0 || len(items) > 8 || !validIDs([]string{claim.ID, claim.Owner}, 2) {
 		return false

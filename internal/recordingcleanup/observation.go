@@ -106,7 +106,7 @@ func identityMatches(stat unix.Stat_t, expected fileeffects.Identity) bool {
 }
 
 type itemEvidence struct {
-	hasHold, foreign, hasSlot, hasAsset, exactSlot, exactAsset bool
+	hasHold, foreign, hasItemDir, hasSlot, hasAsset, exactSlot, exactAsset bool
 }
 
 func (a *Archive) observe(item JournalItem) (itemEvidence, error) {
@@ -116,6 +116,7 @@ func (a *Archive) observe(item JournalItem) (itemEvidence, error) {
 		return seen, err
 	}
 	if dir != nil {
+		seen.hasItemDir = true
 		defer dir.Close()
 		names, err := directoryNames(dir, 2)
 		if err != nil {

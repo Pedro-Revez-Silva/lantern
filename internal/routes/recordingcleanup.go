@@ -60,6 +60,8 @@ func (c *recordingCleanup) routes() []api.Route {
 		c.orphanRoute(http.MethodGet, orphanOperationsPath+"/:operation", c.orphanOperations),
 		c.orphanRoute(http.MethodPost, orphanPolicyPath, c.previewOrphanPolicy),
 		c.orphanRoute(http.MethodPost, orphanPolicyPath+"/:review/confirm", c.confirmOrphanPolicy),
+		c.orphanRoute(http.MethodPost, orphanReconcilePath, c.previewOrphanReconcile),
+		c.orphanRoute(http.MethodPost, orphanReconcilePath+"/:review/confirm", c.confirmOrphanReconcile),
 	}
 }
 

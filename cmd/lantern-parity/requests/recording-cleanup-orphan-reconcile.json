@@ -1,0 +1,45 @@
+{
+  "requests": [
+    {
+      "name": "reconcile status",
+      "path": "/api/manage/recording-orphans/status",
+      "status": 200
+    },
+    {
+      "name": "reconcile preview",
+      "method": "POST",
+      "path": "/api/manage/recording-orphans/reconcile-previews",
+      "json": { "note": " Observe both journals " },
+      "status": 201
+    },
+    {
+      "name": "reconcile confirmation",
+      "method": "POST",
+      "path": "/api/manage/recording-orphans/reconcile-previews/{{reconcile_preview_id}}/confirm",
+      "json": { "digest": "{{reconcile_preview_digest}}", "acknowledge": true },
+      "status": 200
+    },
+    {
+      "name": "reconcile replay",
+      "method": "POST",
+      "path": "/api/manage/recording-orphans/reconcile-previews/{{reconcile_preview_id}}/confirm",
+      "json": { "digest": "{{reconcile_preview_digest}}", "acknowledge": true },
+      "status": 200
+    },
+    {
+      "name": "adopted operation",
+      "path": "/api/manage/recording-orphans/operations/{{stage}}",
+      "status": 200
+    },
+    {
+      "name": "settled operation",
+      "path": "/api/manage/recording-orphans/operations/{{returned}}",
+      "status": 200
+    },
+    {
+      "name": "status after reconciliation",
+      "path": "/api/manage/recording-orphans/status",
+      "status": 200
+    }
+  ]
+}
