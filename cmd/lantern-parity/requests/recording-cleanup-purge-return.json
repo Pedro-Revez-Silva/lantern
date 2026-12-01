@@ -1,0 +1,66 @@
+{
+  "requests": [
+    {
+      "name": "reconcile preview",
+      "method": "POST",
+      "path": "/api/manage/recording-purge/reconcile-previews",
+      "json": {},
+      "status": 201
+    },
+    {
+      "name": "reconcile confirmation",
+      "method": "POST",
+      "path": "/api/manage/recording-purge/reconcile-previews/{{reconcile_preview_id}}/confirm",
+      "json": { "digest": "{{reconcile_preview_digest}}", "acknowledge": true },
+      "status": 200
+    },
+    {
+      "name": "reconcile replay",
+      "method": "POST",
+      "path": "/api/manage/recording-purge/reconcile-previews/{{reconcile_preview_id}}/confirm",
+      "json": { "digest": "{{reconcile_preview_digest}}", "acknowledge": true },
+      "status": 200
+    },
+    {
+      "name": "adopted staged operation",
+      "path": "/api/manage/recording-purge/operations/{{staged}}",
+      "status": 200
+    },
+    {
+      "name": "can return recording",
+      "path": "/api/manage/recording-purge/recordings/{{recording}}",
+      "status": 200
+    },
+    {
+      "name": "return preview",
+      "method": "POST",
+      "path": "/api/manage/recording-purge/return-previews",
+      "json": { "operationId": "{{staged}}", "note": " Put back " },
+      "status": 201
+    },
+    {
+      "name": "return confirmation",
+      "method": "POST",
+      "path": "/api/manage/recording-purge/return-previews/{{return_preview_id}}/confirm",
+      "json": { "digest": "{{return_preview_digest}}", "acknowledge": true },
+      "status": 200
+    },
+    {
+      "name": "return replay",
+      "method": "POST",
+      "path": "/api/manage/recording-purge/return-previews/{{return_preview_id}}/confirm",
+      "json": { "digest": "{{return_preview_digest}}", "acknowledge": true },
+      "status": 200
+    },
+    {
+      "name": "return detail",
+      "path": "/api/manage/recording-purge/returns/{{return_confirmation_return_id}}",
+      "status": 200
+    },
+    {
+      "name": "restored prior hide",
+      "path": "/api/manage/recording-purge/recordings/{{recording}}",
+      "status": 200
+    }
+  ]
+}
