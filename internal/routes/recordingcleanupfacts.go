@@ -58,11 +58,15 @@ func lifecycleAvailability(q recordingQueries, recording string) (lifecycleMedia
 		return lifecycleMedia{State: "available"}, nil
 	}
 	state := scanText(row, "state")
+	operation := row["operation_id"].JS()
+	if _, ok := operation.(string); operation != nil && !ok {
+		return media, api.Fail(503, "Recording media availability is unreadable. Nothing was changed.")
+	}
 	revision, ok := cleanupRevision(row["revision"].JS())
 	if !ok || revision < 1 || (state != "available" && state != "hidden" && state != "purged") {
 		return media, api.Fail(503, "Recording media availability is unreadable. Nothing was changed.")
 	}
-	return lifecycleMedia{state, row["operation_id"].JS(), revision, row["updated_at"].JS()}, nil
+	return lifecycleMedia{state, operation, revision, row["updated_at"].JS()}, nil
 }
 
 func lifecycleRecordingRow(q recordingQueries, recording string) (media.Row, error) {

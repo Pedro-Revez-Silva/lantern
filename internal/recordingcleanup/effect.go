@@ -42,11 +42,11 @@ func (a *Archive) move(ctx context.Context, item JournalItem, returning bool, op
 		return mediaproc.FileEffectReport{}, errors.Join(mediaproc.ErrEffectNotStarted, err)
 	}
 	defer dir.Close()
-	publishedName, slotName := item.Hash+".bin", itemRelative(item)+"/main"
-	src, dest := a.assets, a.layout
+	publishedName, slotName := "assets/"+item.Hash+".bin", itemRelative(item)+"/main"
+	src, dest := a.root, a.layout
 	sourceName, targetName := publishedName, slotName
 	sourceDir, targetDir := a.assets, dir
-	sourceLeaf, targetLeaf := publishedName, "main"
+	sourceLeaf, targetLeaf := item.Hash+".bin", "main"
 	if returning {
 		src, dest = dest, src
 		sourceName, targetName = targetName, sourceName
@@ -61,8 +61,12 @@ func (a *Archive) move(ctx context.Context, item JournalItem, returning bool, op
 	if err != nil {
 		return mediaproc.FileEffectReport{}, err
 	}
+	sourceRoot, destRoot := a.path, filepath.Join(a.path, "lifecycle")
+	if returning {
+		sourceRoot, destRoot = destRoot, sourceRoot
+	}
 	args := []string{
-		filepath.Join(a.path, src.Name()), filepath.Join(a.path, dest.Name()), sourceName, targetName,
+		sourceRoot, destRoot, sourceName, targetName,
 		decimal(source.Dev), decimal(source.Ino), decimal(target.Dev), decimal(target.Ino),
 	}
 	expected, err := readAsset(sourceDir, sourceLeaf, item.Hash, &item.Identity)

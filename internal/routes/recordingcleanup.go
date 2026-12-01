@@ -64,7 +64,12 @@ func recordingAdmin(s *api.Scope) error {
 	return err
 }
 
-func (c *recordingCleanup) lifecycle(r *api.Request) (api.Response, error) {
+func (c *recordingCleanup) lifecycle(r *api.Request) (response api.Response, err error) {
+	defer func() {
+		if err == nil {
+			response.CacheControl = "private, no-store"
+		}
+	}()
 	path, _ := nodepath.APIPath(nodepath.Pathname(r.HTTP))
 	method := r.HTTP.Method
 	key, limit := "recording-lifecycle:write:", 20
