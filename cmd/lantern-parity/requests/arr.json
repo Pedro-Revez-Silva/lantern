@@ -1,0 +1,1084 @@
+{
+  "headers": [
+    {
+      "name": "Cache-Control"
+    },
+    {
+      "name": "Content-Type"
+    }
+  ],
+  "requests": [
+    {
+      "case": "setup",
+      "name": "manager sees configured targets",
+      "method": "GET",
+      "path": "/api/manage/arr",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      }
+    },
+    {
+      "case": "setup",
+      "name": "member cannot view Arr",
+      "method": "GET",
+      "path": "/api/manage/arr",
+      "status": 403,
+      "headers": {
+        "Cookie": "{{member}}"
+      }
+    },
+    {
+      "case": "setup",
+      "name": "unknown Arr path follows the operation namespace",
+      "method": "GET",
+      "path": "/api/manage/arr/unknown",
+      "status": 404,
+      "headers": {
+        "Cookie": "{{member}}"
+      }
+    },
+    {
+      "case": "setup",
+      "name": "empty Radarr submission id",
+      "method": "POST",
+      "path": "/api/manage/arr/submissions//release",
+      "status": 404,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": {
+        "acknowledge": true,
+        "updatedAt": 0
+      }
+    },
+    {
+      "case": "setup",
+      "name": "empty Sonarr submission id",
+      "method": "POST",
+      "path": "/api/manage/arr/series-submissions//release",
+      "status": 404,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": {
+        "acknowledge": true,
+        "updatedAt": 0
+      }
+    },
+    {
+      "case": "setup",
+      "name": "read setup before refresh",
+      "method": "GET",
+      "path": "/api/manage/arr/setup",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      }
+    },
+    {
+      "case": "setup",
+      "name": "strict route input is rejected",
+      "method": "POST",
+      "path": "/api/manage/arr/routes/review",
+      "status": 400,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": {
+        "translation": {}
+      }
+    },
+    {
+      "case": "setup",
+      "name": "wrong key",
+      "method": "POST",
+      "path": "/api/manage/arr/routes/review",
+      "status": 502,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": "{{movie}}",
+      "before": "wrong-key"
+    },
+    {
+      "case": "setup",
+      "name": "unsupported Radarr version",
+      "method": "POST",
+      "path": "/api/manage/arr/routes/review",
+      "status": 409,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": "{{movie}}",
+      "before": "old-radarr"
+    },
+    {
+      "case": "setup",
+      "name": "unsupported Sonarr version",
+      "method": "POST",
+      "path": "/api/manage/arr/routes/review",
+      "status": 409,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": "{{series}}",
+      "before": "old-sonarr"
+    },
+    {
+      "case": "setup",
+      "name": "malformed upstream answer",
+      "method": "POST",
+      "path": "/api/manage/arr/routes/review",
+      "status": 502,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": "{{movie}}",
+      "before": "malformed"
+    },
+    {
+      "case": "setup",
+      "name": "oversized upstream answer",
+      "method": "POST",
+      "path": "/api/manage/arr/routes/review",
+      "status": 502,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": "{{series}}",
+      "before": "oversized"
+    },
+    {
+      "case": "setup",
+      "name": "timed-out upstream",
+      "method": "POST",
+      "path": "/api/manage/arr/routes/review",
+      "status": 502,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": "{{series}}",
+      "before": "timeout"
+    },
+    {
+      "case": "setup",
+      "name": "unreachable target",
+      "method": "POST",
+      "path": "/api/manage/arr/routes/review",
+      "status": 502,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": "{{dead}}",
+      "before": "reset"
+    },
+    {
+      "case": "setup",
+      "name": "mismatched application",
+      "method": "POST",
+      "path": "/api/manage/arr/routes/review",
+      "status": 409,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": "{{movie-on-sonarr}}"
+    },
+    {
+      "case": "setup",
+      "name": "unknown root folder",
+      "method": "POST",
+      "path": "/api/manage/arr/routes/review",
+      "status": 409,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": "{{missing-root}}"
+    },
+    {
+      "case": "setup",
+      "name": "reject replacement profiles",
+      "method": "POST",
+      "path": "/api/manage/arr/routes/review",
+      "status": 409,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": "{{upgrade-profile}}"
+    },
+    {
+      "case": "setup",
+      "name": "review Radarr settings",
+      "method": "POST",
+      "path": "/api/manage/arr/routes/review",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": "{{movie}}",
+      "capture": {
+        "movie-digest": "review.digest"
+      }
+    },
+    {
+      "case": "setup",
+      "name": "review Sonarr settings",
+      "method": "POST",
+      "path": "/api/manage/arr/routes/review",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": "{{series}}",
+      "capture": {
+        "series-digest": "review.digest"
+      }
+    },
+    {
+      "case": "setup",
+      "name": "stale route digest",
+      "method": "POST",
+      "path": "/api/manage/arr/routes/confirm",
+      "status": 409,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": {
+        "translation": "{{movie-translation}}",
+        "digest": "00000000000000000000000000000000",
+        "acknowledge": true
+      }
+    },
+    {
+      "case": "setup",
+      "name": "refresh Seerr routes",
+      "method": "POST",
+      "path": "/api/manage/arr/setup/refresh",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": {},
+      "capture": {
+        "snapshot": "snapshot.sha"
+      }
+    },
+    {
+      "case": "setup",
+      "name": "reject a stale snapshot link",
+      "method": "POST",
+      "path": "/api/manage/arr/setup/link",
+      "status": 409,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": {
+        "app": "radarr",
+        "serverId": 1,
+        "targetId": "movie",
+        "snapshotSha": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "case": "setup",
+      "name": "reject an unrepresented 4K server",
+      "method": "POST",
+      "path": "/api/manage/arr/setup/link",
+      "status": 409,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": {
+        "app": "radarr",
+        "serverId": 3,
+        "targetId": "movie",
+        "snapshotSha": "{{snapshot}}"
+      }
+    },
+    {
+      "case": "setup",
+      "name": "reject address with credentials",
+      "method": "POST",
+      "path": "/api/manage/arr/setup/link",
+      "status": 409,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": {
+        "app": "sonarr",
+        "serverId": 4,
+        "targetId": "series",
+        "snapshotSha": "{{snapshot}}"
+      }
+    },
+    {
+      "case": "setup",
+      "name": "link Radarr setup",
+      "method": "POST",
+      "path": "/api/manage/arr/setup/link",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": {
+        "app": "radarr",
+        "serverId": 1,
+        "targetId": "movie",
+        "snapshotSha": "{{snapshot}}"
+      }
+    },
+    {
+      "case": "setup",
+      "name": "link Sonarr setup",
+      "method": "POST",
+      "path": "/api/manage/arr/setup/link",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": {
+        "app": "sonarr",
+        "serverId": 2,
+        "targetId": "series",
+        "snapshotSha": "{{snapshot}}"
+      }
+    },
+    {
+      "case": "setup",
+      "name": "Sonarr does not accept a Radarr language choice",
+      "method": "POST",
+      "path": "/api/manage/arr/setup/review",
+      "status": 409,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": {
+        "app": "sonarr",
+        "serverId": 2,
+        "choice": "{{movie-choice}}"
+      }
+    },
+    {
+      "case": "setup",
+      "name": "revise Radarr setup",
+      "method": "POST",
+      "path": "/api/manage/arr/setup/review",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": {
+        "app": "radarr",
+        "serverId": 1,
+        "choice": "{{movie-choice}}"
+      },
+      "capture": {
+        "movie-pinned": "review.digest",
+        "movie-pinned-translation": "review.translation"
+      }
+    },
+    {
+      "case": "setup",
+      "name": "revise Sonarr setup",
+      "method": "POST",
+      "path": "/api/manage/arr/setup/review",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": {
+        "app": "sonarr",
+        "serverId": 2,
+        "choice": "{{series-choice}}"
+      },
+      "capture": {
+        "series-pinned": "review.digest",
+        "series-pinned-translation": "review.translation"
+      }
+    },
+    {
+      "case": "setup",
+      "name": "decline changed source at confirmation",
+      "method": "POST",
+      "path": "/api/manage/arr/routes/confirm",
+      "status": 409,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": {
+        "translation": "{{movie-pinned-translation}}",
+        "digest": "{{movie-pinned}}",
+        "acknowledge": true
+      },
+      "before": "changed-seerr"
+    },
+    {
+      "case": "setup",
+      "name": "confirm reviewed Radarr setup",
+      "method": "POST",
+      "path": "/api/manage/arr/routes/confirm",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": {
+        "translation": "{{movie-pinned-translation}}",
+        "digest": "{{movie-pinned}}",
+        "acknowledge": true
+      },
+      "before": "reset"
+    },
+    {
+      "case": "setup",
+      "name": "confirm reviewed Sonarr setup",
+      "method": "POST",
+      "path": "/api/manage/arr/routes/confirm",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": {
+        "translation": "{{series-pinned-translation}}",
+        "digest": "{{series-pinned}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "case": "setup",
+      "name": "unlink original Seerr server",
+      "method": "POST",
+      "path": "/api/manage/arr/setup/unlink",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": {
+        "app": "radarr",
+        "serverId": 1
+      }
+    },
+    {
+      "case": "setup",
+      "name": "read persisted setup and disclosures",
+      "method": "GET",
+      "path": "/api/manage/arr/setup",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      }
+    },
+    {
+      "case": "setup",
+      "name": "read active routes and observations",
+      "method": "GET",
+      "path": "/api/manage/arr",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      }
+    },
+    {
+      "case": "setup",
+      "name": "turn off film routing",
+      "method": "POST",
+      "path": "/api/manage/arr/routes/movie/standard/disable",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": {}
+    },
+    {
+      "case": "setup",
+      "name": "turn off series routing",
+      "method": "POST",
+      "path": "/api/manage/arr/routes/series/standard/disable",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": {}
+    },
+    {
+      "case": "setup",
+      "name": "series disable is idempotent",
+      "method": "POST",
+      "path": "/api/manage/arr/routes/series/standard/disable",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": {}
+    },
+    {
+      "case": "setup",
+      "name": "confirm direct Radarr route",
+      "method": "POST",
+      "path": "/api/manage/arr/routes/confirm",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": {
+        "translation": "{{movie-translation}}",
+        "digest": "{{movie-digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "case": "setup",
+      "name": "confirm direct Sonarr route",
+      "method": "POST",
+      "path": "/api/manage/arr/routes/confirm",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": {
+        "translation": "{{series-translation}}",
+        "digest": "{{series-digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "case": "setup",
+      "name": "inspect movie routing in acquisition",
+      "method": "GET",
+      "path": "/api/acquisition/film",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "checks": {
+        "arr.route.targetId": "movie"
+      }
+    },
+    {
+      "case": "setup",
+      "name": "inspect series routing in acquisition",
+      "method": "GET",
+      "path": "/api/acquisition/show",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "checks": {
+        "arr.series.route.targetId": "series"
+      }
+    },
+    {
+      "case": "setup",
+      "name": "native dispatch cannot own the film",
+      "method": "POST",
+      "path": "/api/acquisition/film/dispatch",
+      "status": 409,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": {
+        "candidateId": "fixture"
+      }
+    },
+    {
+      "case": "setup",
+      "name": "native dispatch cannot own the series",
+      "method": "POST",
+      "path": "/api/acquisition/show/dispatch",
+      "status": 409,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": {
+        "candidateId": "fixture"
+      }
+    },
+    {
+      "case": "movie",
+      "name": "enable acquisition worker",
+      "method": "POST",
+      "path": "/api/manage/automation",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": "{{enabled}}"
+    },
+    {
+      "case": "movie",
+      "name": "request reports external download",
+      "method": "GET",
+      "path": "/api/requests/film",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "before": "await-download",
+      "checks": {
+        "status": "downloading",
+        "progress": 50
+      }
+    },
+    {
+      "case": "movie",
+      "name": "acquisition exposes the assigned target and state",
+      "method": "GET",
+      "path": "/api/acquisition/film",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      }
+    },
+    {
+      "case": "movie",
+      "name": "administration exposes the open submission",
+      "method": "GET",
+      "path": "/api/manage/arr",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "capture": {
+        "submission": "submissions.0.id",
+        "updated": "submissions.0.updatedAt"
+      }
+    },
+    {
+      "case": "movie",
+      "name": "active submission rejects a stale release",
+      "method": "POST",
+      "path": "/api/manage/arr/submissions/{{submission}}/release",
+      "status": 409,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": {
+        "acknowledge": true,
+        "updatedAt": 0
+      }
+    },
+    {
+      "case": "movie",
+      "name": "completed import makes the request ready",
+      "method": "GET",
+      "path": "/api/requests/film",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "before": "await-import",
+      "checks": {
+        "status": "ready",
+        "availability": "ready"
+      }
+    },
+    {
+      "case": "movie",
+      "name": "request becomes eligible for notification",
+      "method": "GET",
+      "path": "/api/notifications",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      }
+    },
+    {
+      "case": "movie",
+      "name": "removed external item is reported",
+      "method": "GET",
+      "path": "/api/requests/film",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "before": "await-removed",
+      "checks": {
+        "status": "failed"
+      }
+    },
+    {
+      "case": "movie",
+      "name": "released submission id and revision",
+      "method": "GET",
+      "path": "/api/manage/arr",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "capture": {
+        "submission": "submissions.0.id",
+        "updated": "submissions.0.updatedAt"
+      }
+    },
+    {
+      "case": "movie",
+      "name": "disable acquisition worker",
+      "method": "POST",
+      "path": "/api/manage/automation",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": "{{disabled}}"
+    },
+    {
+      "case": "movie",
+      "name": "disable Arr route",
+      "method": "POST",
+      "path": "/api/manage/arr/routes/movie/standard/disable",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": {}
+    },
+    {
+      "case": "movie",
+      "name": "release reviewed submission",
+      "method": "POST",
+      "path": "/api/manage/arr/submissions/{{submission}}/release",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": {
+        "acknowledge": true,
+        "updatedAt": "{{updated}}"
+      },
+      "checks": {
+        "released": true
+      }
+    },
+    {
+      "case": "movie",
+      "name": "release is idempotent",
+      "method": "POST",
+      "path": "/api/manage/arr/submissions/{{submission}}/release",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": {
+        "acknowledge": true,
+        "updatedAt": "{{updated}}"
+      },
+      "checks": {
+        "released": false
+      }
+    },
+    {
+      "case": "movie",
+      "name": "released submission remains visible in status",
+      "method": "GET",
+      "path": "/api/manage/arr",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      }
+    },
+    {
+      "case": "series",
+      "name": "enable acquisition worker",
+      "method": "POST",
+      "path": "/api/manage/automation",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": "{{enabled}}"
+    },
+    {
+      "case": "series",
+      "name": "request reports external download",
+      "method": "GET",
+      "path": "/api/requests/show",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{member}}"
+      },
+      "before": "await-download",
+      "checks": {
+        "status": "downloading",
+        "progress": 50
+      }
+    },
+    {
+      "case": "series",
+      "name": "acquisition exposes the assigned target and state",
+      "method": "GET",
+      "path": "/api/acquisition/show",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      }
+    },
+    {
+      "case": "series",
+      "name": "administration exposes the open submission",
+      "method": "GET",
+      "path": "/api/manage/arr",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "capture": {
+        "submission": "series.submissions.0.id",
+        "updated": "series.submissions.0.updatedAt"
+      }
+    },
+    {
+      "case": "series",
+      "name": "active submission rejects a stale release",
+      "method": "POST",
+      "path": "/api/manage/arr/series-submissions/{{submission}}/release",
+      "status": 409,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": {
+        "acknowledge": true,
+        "updatedAt": 0
+      }
+    },
+    {
+      "case": "series",
+      "name": "completed import makes the request ready",
+      "method": "GET",
+      "path": "/api/requests/show",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{member}}"
+      },
+      "before": "await-import",
+      "checks": {
+        "status": "ready",
+        "availability": "ready"
+      }
+    },
+    {
+      "case": "series",
+      "name": "request becomes eligible for notification",
+      "method": "GET",
+      "path": "/api/notifications",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{member}}"
+      }
+    },
+    {
+      "case": "series",
+      "name": "removed external item is reported",
+      "method": "GET",
+      "path": "/api/requests/show",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{member}}"
+      },
+      "before": "await-removed",
+      "checks": {
+        "status": "failed"
+      }
+    },
+    {
+      "case": "series",
+      "name": "released submission id and revision",
+      "method": "GET",
+      "path": "/api/manage/arr",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "capture": {
+        "submission": "series.submissions.0.id",
+        "updated": "series.submissions.0.updatedAt"
+      }
+    },
+    {
+      "case": "series",
+      "name": "disable acquisition worker",
+      "method": "POST",
+      "path": "/api/manage/automation",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": "{{disabled}}"
+    },
+    {
+      "case": "series",
+      "name": "disable Arr route",
+      "method": "POST",
+      "path": "/api/manage/arr/routes/series/standard/disable",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": {}
+    },
+    {
+      "case": "series",
+      "name": "release reviewed submission",
+      "method": "POST",
+      "path": "/api/manage/arr/series-submissions/{{submission}}/release",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": {
+        "acknowledge": true,
+        "updatedAt": "{{updated}}"
+      },
+      "checks": {
+        "released": true
+      }
+    },
+    {
+      "case": "series",
+      "name": "release is idempotent",
+      "method": "POST",
+      "path": "/api/manage/arr/series-submissions/{{submission}}/release",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      },
+      "json": {
+        "acknowledge": true,
+        "updatedAt": "{{updated}}"
+      },
+      "checks": {
+        "released": false
+      }
+    },
+    {
+      "case": "series",
+      "name": "released submission remains visible in status",
+      "method": "GET",
+      "path": "/api/manage/arr",
+      "status": 200,
+      "headers": {
+        "Cookie": "{{owner}}"
+      }
+    }
+  ],
+  "rows": [
+    {
+      "table": "arr_targets",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "arr_routes",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "arr_route_events",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "arr_submissions",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "arr_submission_events",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "arr_series_targets",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "arr_series_routes",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "arr_series_route_events",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "arr_series_submissions",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "arr_series_events",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "arr_series_episodes",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "arr_setup_snapshots",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "arr_setup_links",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "arr_setup_reviews",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "background_jobs",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "background_events",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "files",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "catalogued_file_identities",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "notifications",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "settings",
+      "orderBy": [
+        "rowid"
+      ]
+    }
+  ]
+}
