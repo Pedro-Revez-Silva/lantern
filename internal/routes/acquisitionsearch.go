@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"lantern/internal/api"
@@ -300,25 +301,22 @@ func (a *acquisitionRoutes) searchReleases(access acquisitionAccess, id, query s
 	if indexerID != 0 {
 		params += "&indexerIds=" + acquisitionForm(api.JSString(indexerID))
 	}
-	type result struct {
-		value any
-		err   error
-	}
-	indexerRequest := make(chan result, 1)
-	go func() {
-		value, err := a.prowlarr(access.ctx, "api/v1/indexer")
-		indexerRequest <- result{value, err}
-	}()
+	var indexers any
+	var indexerErr error
+	var requests sync.WaitGroup
+	requests.Go(func() {
+		indexers, indexerErr = a.prowlarr(access.ctx, "api/v1/indexer")
+	})
 	releases, searchErr := a.prowlarr(access.ctx, "api/v1/search?"+params)
-	indexers := <-indexerRequest
-	if indexers.err != nil {
-		return nil, nil, indexers.err
+	requests.Wait()
+	if indexerErr != nil {
+		return nil, nil, indexerErr
 	}
 	if searchErr != nil {
 		return nil, nil, searchErr
 	}
 	found, valid := releases.([]any)
-	if _, ok := indexers.value.([]any); !valid || !ok {
+	if _, ok := indexers.([]any); !valid || !ok {
 		return nil, nil, api.Fail(502, "Prowlarr returned unexpected search metadata.")
 	}
 	results := []releaseCandidate{}
@@ -340,7 +338,7 @@ func (a *acquisitionRoutes) searchReleases(access acquisitionAccess, id, query s
 			if !ok || math.IsInf(indexer, 0) || math.Trunc(indexer) != indexer {
 				continue
 			}
-			candidate := assessAcquisitionRelease(title, original, policy, release, releaseIndexer(indexers.value, indexer), ptPTIndexer)
+			candidate := assessAcquisitionRelease(title, original, policy, release, releaseIndexer(indexers, indexer), ptPTIndexer)
 			if scanText(title, "kind") == "series" {
 				match, err := matchSeriesRelease(s, title, original, release, scope.Seasons)
 				if err != nil {
