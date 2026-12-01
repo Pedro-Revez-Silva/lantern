@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -497,6 +498,63 @@ func TestLibraryScannerRefusesCaptionRemovedBeforePublication(t *testing.T) {
 	scanAssertCount(t, f, "SELECT count(*) FROM subtitles", 1)
 	scanAssertCount(t, f, "SELECT count(*) FROM subtitles WHERE path=?", 1, caption)
 	assertScanPersonalState(t, f, film, title)
+}
+
+func TestLibraryScannerUsesNameOrderForTitleDuration(t *testing.T) {
+	f, library, _ := newScanFixture(t, "", false)
+	extended := scanWriteFixture(t, library, "Z/Two editions (2020) extended.mp4")
+	theatrical := scanWriteFixture(t, library, "A/Two editions (2020) theatrical.mp4")
+	for _, file := range []struct {
+		path     string
+		duration int
+	}{{extended, 110}, {theatrical, 90}} {
+		info, err := statPath(file.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		args := append([]any{file.path}, scanIdentityOf(info).args()...)
+		storetest.Exec(t, f.raw, "INSERT INTO library_probes VALUES (?,'films',?,?,?,?,1,?,NULL,?)",
+			append(args, file.duration, now)...)
+	}
+	scanPost(t, f, "{}", 200)
+	scanAssertCount(t, f, "SELECT count(*) FROM titles WHERE name='Two editions' AND year=2020 AND duration=90", 1)
+	scanAssertCount(t, f, "SELECT count(*) FROM files WHERE path=? AND duration=110", 1, extended)
+	scanAssertCount(t, f, "SELECT count(*) FROM files WHERE path=? AND duration=90", 1, theatrical)
+	title := scanFileTitle(t, f, theatrical)
+	seedScanPersonalState(t, f, theatrical)
+
+	snapshot := func() map[string][]media.Row {
+		t.Helper()
+		tables := map[string][]media.Row{}
+		err := f.kernel.BackgroundRead(t.Context(), func(q *api.Background) error {
+			for table, order := range map[string]string{
+				"titles": "id", "episodes": "id", "files": "id", "subtitles": "id", "library_probes": "path",
+				"library_sources": "id", "catalogued_file_identities": "file_id", "settings": "key",
+				"file_episode_sources": "file_id,source_id,source_revision", "file_episode_coordinates": "file_id",
+				"progress": "profile_id,item_id", "media_version_progress": "profile_id,file_id", "watchlist": "profile_id,title_id",
+				"file_binding_current": "file_id", "file_binding_corrections": "id", "media_version_labels": "file_id",
+			} {
+				rows, err := scanRows(q, "SELECT * FROM "+table+" ORDER BY "+order)
+				if err != nil {
+					return err
+				}
+				tables[table] = rows
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tables
+	}
+	before := snapshot()
+	scanPost(t, f, "{}", 200)
+	for table, rows := range snapshot() {
+		if !reflect.DeepEqual(before[table], rows) {
+			t.Errorf("unchanged rescan changed %s: before %v, after %v", table, before[table], rows)
+		}
+	}
+	assertScanPersonalState(t, f, theatrical, title)
 }
 
 func TestLibraryScannerUsesNodeJobLeaseAndSchedule(t *testing.T) {

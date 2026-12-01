@@ -97,16 +97,11 @@ func (root scanRoot) excludes(path string) bool {
 }
 
 func (root scanRoot) readDirectory(directory string) ([]os.DirEntry, error) {
-	file, err := os.Open(directory)
-	if err == nil {
-		defer file.Close()
-		var entries []os.DirEntry
-		entries, err = file.ReadDir(-1)
-		if err == nil {
-			return entries, nil
-		}
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return nil, scanFail(409, "failed", fmt.Sprintf("A folder in %s could not be read. %s", root.label(), scanKept))
 	}
-	return nil, scanFail(409, "failed", fmt.Sprintf("A folder in %s could not be read. %s", root.label(), scanKept))
+	return entries, nil
 }
 
 func (root *scanRoot) walk(guard func() error, limit int) ([]string, error) {
