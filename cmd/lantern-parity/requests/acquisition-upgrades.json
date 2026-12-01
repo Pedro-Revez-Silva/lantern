@@ -101,7 +101,10 @@
       },
       "compare": "json",
       "method": "POST",
-      "body": {
+      "capture": {
+        "episodeReview": "id"
+      },
+      "json": {
         "titleId": "show",
         "episodeId": "episode-one",
         "intent": {
@@ -116,9 +119,6 @@
           "targetEdition": null,
           "acceptProviderEdition": false
         }
-      },
-      "capture": {
-        "episodeReview": "id"
       }
     },
     {
@@ -130,7 +130,7 @@
       },
       "compare": "json",
       "method": "POST",
-      "body": {}
+      "json": {}
     },
     {
       "name": "repeat cancellation",
@@ -141,7 +141,7 @@
       },
       "compare": "json",
       "method": "POST",
-      "body": {}
+      "json": {}
     },
     {
       "name": "film excludes episode",
@@ -152,7 +152,7 @@
       },
       "compare": "json",
       "method": "POST",
-      "body": {
+      "json": {
         "titleId": "film",
         "episodeId": "episode-one",
         "intent": {
@@ -178,7 +178,7 @@
       },
       "compare": "json",
       "method": "POST",
-      "body": {
+      "json": {
         "titleId": "film",
         "episodeId": null,
         "intent": {
@@ -205,7 +205,11 @@
       },
       "compare": "json",
       "method": "POST",
-      "body": {
+      "capture": {
+        "review": "id",
+        "digest": "digest"
+      },
+      "json": {
         "titleId": "film",
         "episodeId": null,
         "intent": {
@@ -220,10 +224,6 @@
           "targetEdition": null,
           "acceptProviderEdition": false
         }
-      },
-      "capture": {
-        "review": "id",
-        "digest": "digest"
       }
     },
     {
@@ -235,7 +235,7 @@
       },
       "compare": "json",
       "method": "POST",
-      "body": {
+      "json": {
         "digest": "0000000000000000000000000000000000000000000000000000000000000000",
         "acknowledge": true
       }
@@ -249,12 +249,12 @@
       },
       "compare": "json",
       "method": "POST",
-      "body": {
-        "digest": "{{digest}}",
-        "acknowledge": true
-      },
       "capture": {
         "policy": "policy.id"
+      },
+      "json": {
+        "digest": "{{digest}}",
+        "acknowledge": true
       }
     },
     {
@@ -266,7 +266,7 @@
       },
       "compare": "json",
       "method": "POST",
-      "body": {
+      "json": {
         "digest": "{{digest}}",
         "acknowledge": true
       }
@@ -292,7 +292,7 @@
       },
       "compare": "json",
       "method": "POST",
-      "body": {}
+      "json": {}
     },
     {
       "name": "stale policy revision",
@@ -303,7 +303,7 @@
       },
       "compare": "json",
       "method": "POST",
-      "body": {
+      "json": {
         "expectedRevision": 2
       }
     },
@@ -316,7 +316,7 @@
       },
       "compare": "json",
       "method": "POST",
-      "body": {
+      "json": {
         "expectedRevision": 1
       }
     },
@@ -329,7 +329,7 @@
       },
       "compare": "json",
       "method": "POST",
-      "body": {
+      "json": {
         "expectedRevision": 1
       }
     },
