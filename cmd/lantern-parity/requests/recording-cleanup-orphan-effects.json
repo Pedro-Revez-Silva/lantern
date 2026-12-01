@@ -1,0 +1,82 @@
+{
+  "requests": [
+    {
+      "name": "orphan removal status",
+      "path": "/api/manage/recording-orphan-purge/status",
+      "status": 200
+    },
+    {
+      "name": "staging preview",
+      "method": "POST",
+      "path": "/api/manage/recording-orphans/stage-previews",
+      "json": { "hashes": ["{{orphan}}"], "note": " Stage first " },
+      "status": 201
+    },
+    {
+      "name": "staging confirmation",
+      "method": "POST",
+      "path": "/api/manage/recording-orphans/stage-previews/{{staging_preview_id}}/confirm",
+      "json": { "digest": "{{staging_preview_digest}}", "acknowledge": true },
+      "status": 200
+    },
+    {
+      "name": "recovery preview",
+      "method": "POST",
+      "path": "/api/manage/recording-orphans/recovery-previews",
+      "json": { "operationId": "{{staging_confirmation_operation_id}}" },
+      "status": 201
+    },
+    {
+      "name": "recovery confirmation",
+      "method": "POST",
+      "path": "/api/manage/recording-orphans/recovery-previews/{{recovery_preview_id}}/confirm",
+      "json": { "digest": "{{recovery_preview_digest}}", "acknowledge": true },
+      "status": 200
+    },
+    {
+      "name": "permanent orphan policy preview",
+      "method": "POST",
+      "path": "/api/manage/recording-orphan-purge/policy-previews",
+      "json": { "action": "enable", "expectedRevision": 0, "windowDays": 1 },
+      "status": 201
+    },
+    {
+      "name": "permanent orphan policy confirmation",
+      "method": "POST",
+      "path": "/api/manage/recording-orphan-purge/policy-previews/{{permanent_orphan_policy_preview_id}}/confirm",
+      "json": { "digest": "{{permanent_orphan_policy_preview_digest}}", "acknowledge": true },
+      "status": 200
+    },
+    {
+      "name": "staged orphan candidates",
+      "path": "/api/manage/recording-orphan-purge/candidates",
+      "status": 200
+    },
+    {
+      "name": "orphan removal preview",
+      "method": "POST",
+      "path": "/api/manage/recording-orphan-purge/purge-previews",
+      "json": { "operationId": "{{known_staging}}", "hashes": ["{{staged_orphan}}"] },
+      "status": 201
+    },
+    {
+      "name": "orphan removal confirmation",
+      "method": "POST",
+      "path": "/api/manage/recording-orphan-purge/purge-previews/{{orphan_removal_preview_id}}/confirm",
+      "json": { "digest": "{{orphan_removal_preview_digest}}", "acknowledge": true },
+      "status": 200
+    },
+    {
+      "name": "orphan removal replay",
+      "method": "POST",
+      "path": "/api/manage/recording-orphan-purge/purge-previews/{{orphan_removal_preview_id}}/confirm",
+      "json": { "digest": "{{orphan_removal_preview_digest}}", "acknowledge": true },
+      "status": 200
+    },
+    {
+      "name": "retired source staging",
+      "path": "/api/manage/recording-orphans/operations/{{known_staging}}",
+      "status": 200
+    }
+  ]
+}

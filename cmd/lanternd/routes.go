@@ -80,6 +80,7 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 	env.NativeAcquisition = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.AcquisitionGroup)
 	env.NativeArr = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.ArrGroup)
 	env.NativeDownloadReview = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.CombinedReviewGroup)
+	env.NativeRecordingCleanup = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.RecordingCleanupGroup)
 	env.NativeSingleSignOn = cfg.NativeRoutes.SelectsSingleSignOn()
 	if env.NativeSingleSignOn && env.SingleSignOn.Config != nil && !chosen.All && !slices.Contains(chosen.Groups, "household-management") {
 		chosen.Groups = append(slices.Clone(chosen.Groups), "household-management")

@@ -21,7 +21,7 @@ func capabilities(env nodeenv.Options) serverCapabilities {
 		CompletedDownloadReview: available || env.NativeDownloadReview,
 		MediaProtection:         available,
 		LibraryLifecycle:        available,
-		RecordingLifecycle:      available,
+		RecordingLifecycle:      available || env.NativeRecordingCleanup,
 		JellyfinMigration:       available,
 		JellyfinOrganisation:    available,
 		SeerrMigration:          available,

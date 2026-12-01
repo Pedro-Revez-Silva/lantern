@@ -74,7 +74,8 @@ type Options struct {
 	SubtitleEvidence     SubtitleEvidence
 	SubtitleOwner        SubtitleOwner
 
-	MediaFilesystemHelper string
+	MediaFilesystemHelper  string
+	NativeRecordingCleanup bool
 
 	NativeAcquisition  bool
 	NativeArr          bool
