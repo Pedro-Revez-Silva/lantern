@@ -25,7 +25,7 @@ func TestOperatorRoutesReadAndReviewDurably(t *testing.T) {
 	})}
 	wakes := 0
 	c.worker.Timers = map[string]backgroundjobs.Timer{"job-event-retention": {Wake: func() { wakes++ }}}
-	routes := append(c.routes(env), overviewRoutes(env)...)
+	routes := append(c.routes(env), c.overviewRoutes(env)...)
 	routes = append(routes, jobEventExportRoutes()...)
 	groups := []string{BackgroundWorkGroup, OperatorStatusGroup, JobEventExportGroup}
 	router, disabled, err := api.NewRouter(t.Context(), f.kernel, routes, api.Selection{Groups: groups})
@@ -52,11 +52,14 @@ func TestOperatorRoutesReadAndReviewDurably(t *testing.T) {
 		}
 		return res.Body.String()
 	}
-	overview := send("GET", "manage/status", ownerToken, "", 200)
+	initialStatus := send("GET", "manage/status", ownerToken, "", 200)
+	if strings.Contains(initialStatus, `"backgroundWarnings":`) {
+		t.Fatal(initialStatus)
+	}
 	for _, want := range []string{`"healthy":true`, `"jobs":[{"state":"completed","count":1}]`,
 		`"lastLibraryScan":"2026-11-30 11:00:00"`, `"acquisition":false`} {
-		if !strings.Contains(overview, want) {
-			t.Fatal(overview)
+		if !strings.Contains(initialStatus, want) {
+			t.Fatal(initialStatus)
 		}
 	}
 	send("GET", "manage/status", memberToken, "", 403)
@@ -76,6 +79,24 @@ func TestOperatorRoutesReadAndReviewDurably(t *testing.T) {
 	send("POST", "manage/automation", ownerToken, `{"acquisition":false,"library":true,"iptv":false,"searchMinutes":30,"libraryMinutes":60,"iptvMinutes":360}`, 200)
 	storetest.Exec(t, f.raw, "INSERT INTO background_jobs (id,kind,target,state) VALUES ('old','upgrade','title','failed')")
 	send("POST", "manage/jobs/old", ownerToken, "", 503)
+	storetest.Exec(t, f.raw, "INSERT INTO background_jobs (id,kind,target,state) VALUES ('parked','acquire','private target','review')")
+	storetest.Exec(t, f.raw, "UPDATE settings SET value=json_set(value,'$.acquisition',json('true')) WHERE key='automation'")
+	status := send("GET", "manage/status", ownerToken, "", 200)
+	var paused struct{ BackgroundWarnings []string }
+	if err := json.Unmarshal([]byte(status), &paused); err != nil {
+		t.Fatal(err)
+	}
+	warnings := strings.Join(paused.BackgroundWarnings, " ")
+	if !strings.Contains(warnings, "settings.automation.acquisition") ||
+		!strings.Contains(warnings, `1 "acquire" ("review")`) || strings.Contains(status, "private target") {
+		t.Fatal(status)
+	}
+	send("POST", "manage/jobs/parked", ownerToken, "", 503)
+	var stateAfterRetry string
+	if err := f.raw.QueryRow("SELECT state FROM background_jobs WHERE id='parked'").Scan(&stateAfterRetry); err != nil || stateAfterRetry != "review" {
+		t.Fatal(stateAfterRetry, err)
+	}
+
 	send("GET", jobRetentionPath, memberToken, "", 403)
 	send("POST", jobRetentionPath+"/previews", ownerToken, `{"retentionDays":7,"keepPerJob":10,"expectedRevision":1}`, 409)
 	var preview retentionPreview

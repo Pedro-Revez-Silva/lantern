@@ -6,6 +6,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"lantern/internal/api"
+	"lantern/internal/jsjson"
 	"lantern/internal/nodeenv"
 	"lantern/internal/store"
 )
@@ -31,20 +32,21 @@ type overviewCount struct {
 }
 
 type overview struct {
-	CheckedAt              int64               `json:"checkedAt"`
-	Database               store.DatabaseStats `json:"database"`
-	Jobs                   []overviewCount     `json:"jobs"`
-	Recordings             []overviewCount     `json:"recordings"`
-	OverdueJobs            int64               `json:"overdueJobs"`
-	ExpiredRecordingLeases int64               `json:"expiredRecordingLeases"`
-	LastJobUpdate          any                 `json:"lastJobUpdate"`
-	LastLibraryScan        any                 `json:"lastLibraryScan"`
-	Archive                overviewArchive     `json:"archive"`
-	Sources                overviewSources     `json:"sources"`
-	Capabilities           serverCapabilities  `json:"capabilities"`
+	CheckedAt              int64                     `json:"checkedAt"`
+	Database               store.DatabaseStats       `json:"database"`
+	Jobs                   []overviewCount           `json:"jobs"`
+	Recordings             []overviewCount           `json:"recordings"`
+	OverdueJobs            int64                     `json:"overdueJobs"`
+	ExpiredRecordingLeases int64                     `json:"expiredRecordingLeases"`
+	LastJobUpdate          any                       `json:"lastJobUpdate"`
+	LastLibraryScan        any                       `json:"lastLibraryScan"`
+	Archive                overviewArchive           `json:"archive"`
+	Sources                overviewSources           `json:"sources"`
+	Capabilities           serverCapabilities        `json:"capabilities"`
+	BackgroundWarnings     jsjson.Optional[[]string] `json:"backgroundWarnings"`
 }
 
-func overviewRoutes(env nodeenv.Options) []api.Route {
+func (c *backgroundControl) overviewRoutes(env nodeenv.Options) []api.Route {
 	return []api.Route{operatorPreflight(OperatorStatusGroup, "manage/status", false), {
 		Group: OperatorStatusGroup, Method: http.MethodGet, Path: "manage/status",
 		NotReady: "server overview awaits parity review",
@@ -82,6 +84,15 @@ func overviewRoutes(env nodeenv.Options) []api.Route {
 			err := r.Read(func(s *api.Scope) error {
 				if _, err := s.RequireAdministrator(); err != nil {
 					return err
+				}
+				if c.worker != nil {
+					warnings, err := c.worker.QueueWarnings(s)
+					if err != nil {
+						return err
+					}
+					if len(warnings) != 0 {
+						out.BackgroundWarnings = jsjson.Some(warnings)
+					}
 				}
 				return out.load(s)
 			})

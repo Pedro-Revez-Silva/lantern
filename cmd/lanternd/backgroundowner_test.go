@@ -3,6 +3,8 @@ package main
 import (
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -45,6 +47,11 @@ func TestNativeBackgroundRunsWithUnconfiguredAcquisitionAndChecksPendingWork(t *
 	native, closeNative, err := nativeRoutes(t.Context(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if native == nil || closeNative == nil || err != nil {
 		t.Fatal(native, err)
+	}
+	status := httptest.NewRequest(http.MethodGet, "/api/manage/status", nil)
+	if _, ok := native.Claim(status); !ok {
+		closeNative()
+		t.Fatal("the native background owner did not claim server status")
 	}
 	if release, err := store.LockBackgroundWork(t.Context(), path); err == nil {
 		release()

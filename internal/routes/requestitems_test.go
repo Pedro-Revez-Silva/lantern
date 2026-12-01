@@ -121,3 +121,16 @@ func TestStandaloneReviewRefusesOnlyCurrentSeerrHolds(t *testing.T) {
 		})
 	}
 }
+
+func TestStandaloneRequestSubmissionDoesNotScheduleAcquisition(t *testing.T) {
+	f := newFixtureWith(t, nodeenv.Options{Standalone: true, BackgroundWorkOwner: "lanternd"})
+	seedTVGuide(t, f, "INSERT INTO titles (id,name,kind,age_rating) VALUES ('film','Film','movie',10)")
+	status, body := f.send(http.MethodPost, "/api/requests/film", ownerToken, "{}")
+	if status != http.StatusCreated || !strings.Contains(body, `"status":"requested"`) || !strings.Contains(body, `"availability":"unavailable"`) {
+		t.Fatalf("submission: %d %s", status, body)
+	}
+	var jobs int
+	if err := f.raw.QueryRow("SELECT COUNT(*) FROM background_jobs").Scan(&jobs); err != nil || jobs != 0 {
+		t.Fatal(jobs, err)
+	}
+}

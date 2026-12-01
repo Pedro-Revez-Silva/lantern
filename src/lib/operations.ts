@@ -4,6 +4,7 @@ export type ServerOverview = {
   checkedAt: number
   database: { healthy: boolean; bytes: number; freePages: number }
   jobs: { state: string; count: number }[]
+  backgroundWarnings?: string[]
   recordings: { state: string; count: number }[]
   overdueJobs: number
   expiredRecordingLeases: number

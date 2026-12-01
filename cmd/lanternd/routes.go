@@ -110,6 +110,9 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 	if err != nil {
 		return nil, nil, err
 	}
+	if backgroundHere && !slices.Contains(chosen.Groups, routes.OperatorStatusGroup) {
+		chosen.Groups = append(slices.Clone(chosen.Groups), routes.OperatorStatusGroup)
+	}
 	if tvHere && env.RecordingsConfigured && !tv.capture {
 		return nil, nil, errors.New("TV ownership conflict: native TV ownership with recording storage requires explicit dvr-hls-capture selection")
 	}
@@ -231,9 +234,6 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 		}
 		worker = prepareBackground(services, kernel, logger)
 		worker.Parked = map[string]bool{"library": !env.LanterndOwnsFileRecords(), "iptv": !tv.guide}
-		if err := kernel.BackgroundRead(ctx, backgroundjobs.CheckAcquisitionState); err != nil {
-			return nil, nil, err
-		}
 		if err := worker.Validate(ctx); err != nil {
 			return nil, nil, err
 		}

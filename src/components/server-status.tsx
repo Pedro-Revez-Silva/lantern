@@ -57,6 +57,9 @@ function ServerHealth() {
                 ? data.jobs.map((job) => `${job.count} ${job.state}`).join(' · ')
                 : 'No jobs yet.'}
             </p>
+            {data.backgroundWarnings?.map((warning) => (
+              <p key={warning}>{warning}</p>
+            ))}
           </div>
         </div>
         <div className="setting-row">
