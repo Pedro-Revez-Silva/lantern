@@ -49,6 +49,10 @@ func (a *arrRoutes) RouteFor(s *api.Scope, id string) (bool, error) {
 }
 
 func (a *arrRoutes) NativeScope(s *api.Scope, id string) error {
+	return nativeArrScope(s, id)
+}
+
+func nativeArrScope(s *api.Scope, id string) error {
 	ownership, err := findArrOwnership(s, id)
 	if err != nil || !ownership.active() {
 		return err
@@ -122,6 +126,10 @@ func (t arrTables) titleStatus(s *api.Scope, titleID, titleKind string) (*jsjson
 }
 
 func (a *arrRoutes) TitleStatus(s *api.Scope, id string) (any, error) {
+	return arrTitleStatus(s, id)
+}
+
+func arrTitleStatus(s *api.Scope, id string) (any, error) {
 	title, err := firstRow(s, "SELECT kind FROM titles WHERE id=?", id)
 	if err != nil {
 		return nil, err

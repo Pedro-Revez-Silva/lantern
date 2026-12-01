@@ -42,14 +42,18 @@ var (
 func requestRoutes(env nodeenv.Options, acquisition *acquisitionRoutes) []api.Route {
 	var reviewInspect func(*api.Request) (bool, error)
 	if !env.NativeAcquisition {
-		reviewInspect = reviewHeld
 		acquisition = nil
+		if !env.Standalone {
+			reviewInspect = reviewHeld
+		}
 	}
 	return append([]api.Route{
 		{Group: "request-review", Method: "GET", Path: "requests/allowance", Tables: requestTables, Inspect: inspectAllowance, Handle: requestAllowance},
 		{Group: "request-review", Method: "GET", Path: "manage/households", Tables: requestTables, Handle: requestHouseholds},
 		{Group: "request-review", Method: "POST", Path: "manage/policy/...target", Tables: requestTables, Handle: setRequestPolicy},
-		{Group: "request-review", Method: "POST", Path: "manage/review/...target", Tables: requestTables, Inspect: reviewInspect, Handle: func(r *api.Request) (api.Response, error) { return reviewRequest(r, env.NativeAcquisition) }},
+		{Group: "request-review", Method: "POST", Path: "manage/review/...target", Tables: requestTables, Inspect: reviewInspect, Handle: func(r *api.Request) (api.Response, error) {
+			return reviewRequest(r, env.NativeAcquisition || env.Standalone)
+		}},
 	}, requestItemsRoutes(env, acquisition)...)
 }
 
@@ -295,9 +299,6 @@ func reviewRequest(r *api.Request, nativeAcquisition bool) (api.Response, error)
 				return err
 			}
 			if held {
-				if r.Standalone() {
-					return api.Fail(409, "This request is still held by a Seerr import. Standalone Lantern cannot release the hold.")
-				}
 				return api.Busy()
 			}
 		}

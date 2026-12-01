@@ -77,13 +77,16 @@ type Options struct {
 	MediaFilesystemHelper  string
 	NativeRecordingCleanup bool
 
-	NativeAcquisition  bool
-	NativeUpgrades     bool
-	NativeArr          bool
-	AcquisitionMissing []string
-	ProwlarrURL        string
-	ProwlarrKey        string
-	PTPTIndexerID      string
+	NativeAcquisition         bool
+	NativeUpgrades            bool
+	NativeArr                 bool
+	AcquisitionMissing        []string
+	ProwlarrURLDefined        bool
+	DownloadRootDefined       bool
+	DownloadClientPathDefined bool
+	ProwlarrURL               string
+	ProwlarrKey               string
+	PTPTIndexerID             string
 }
 
 type SeerrImport struct {
@@ -155,6 +158,9 @@ func Load(lookup func(string) (string, bool)) Options {
 	enabled, compat := lookup("LANTERN_JELLYFIN_COMPAT")
 	quick, quickDefined := lookup("LANTERN_JELLYFIN_COMPAT_QUICK_CONNECT")
 	missing := acquisitionMissing(text)
+	_, prowlarrURLDefined := lookup("LANTERN_PROWLARR_URL")
+	_, downloadRootDefined := lookup("LANTERN_DOWNLOAD_ROOT")
+	_, downloadClientPathDefined := lookup("LANTERN_DOWNLOAD_CLIENT_PATH")
 	return Options{
 		SubtitleOwner: SubtitleOwner{
 			Owner:   text(SubtitleRequestOwnerVariable),
@@ -171,10 +177,13 @@ func Load(lookup func(string) (string, bool)) Options {
 		},
 		MediaFilesystemHelper: text("LANTERN_MEDIA_FILESYSTEM_HELPER"),
 
-		AcquisitionMissing: missing,
-		ProwlarrURL:        text("LANTERN_PROWLARR_URL"),
-		ProwlarrKey:        text("LANTERN_PROWLARR_KEY"),
-		PTPTIndexerID:      text("LANTERN_PT_PT_INDEXER_ID"),
+		AcquisitionMissing:        missing,
+		ProwlarrURLDefined:        prowlarrURLDefined,
+		DownloadRootDefined:       downloadRootDefined,
+		DownloadClientPathDefined: downloadClientPathDefined,
+		ProwlarrURL:               text("LANTERN_PROWLARR_URL"),
+		ProwlarrKey:               text("LANTERN_PROWLARR_KEY"),
+		PTPTIndexerID:             text("LANTERN_PT_PT_INDEXER_ID"),
 
 		BackgroundWorkOwner:  text(backgroundjobs.OwnerVariable),
 		FileRecordOwner:      text(FileRecordOwnerVariable),

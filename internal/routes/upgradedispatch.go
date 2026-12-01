@@ -27,7 +27,10 @@ func (a *upgradeRoutes) planDestination(record media.Row) (upgradeDestinationPla
 	var plan upgradeDestinationPlan
 	path, info, err := acquisitionTempRoot(a.acquisition.env.Media.DownloadRoot)
 	if err != nil {
-		return plan, err
+		if err.Error() == "The download root must be a directory." {
+			return plan, err
+		}
+		return plan, api.Fail(409, "The local download root is unavailable. Nothing was submitted.")
 	}
 	plan.root, plan.rootStat = path, info
 	root, err := os.OpenRoot(path)

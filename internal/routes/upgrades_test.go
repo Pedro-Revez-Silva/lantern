@@ -2,7 +2,12 @@ package routes
 
 import (
 	"fmt"
+	"io"
+	"lantern/internal/backgroundjobs"
+	"lantern/internal/nodeenv"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -199,5 +204,119 @@ func TestUpgradeProbeRequiresActualVideoRangeAndAudio(t *testing.T) {
 		} else if err == nil || !strings.Contains(err.Error(), case_.want) {
 			t.Fatalf("want %q, got %v", case_.want, err)
 		}
+	}
+}
+
+func TestUpgradeRejectsUnprovenPayloadAndKeepsTheFormerVersion(t *testing.T) {
+	for _, test := range []struct {
+		name, filename, placement, message string
+		complete                           bool
+	}{
+		{"downloader has not finished", "Feature.2024.720p.WEB.mp4", "plain", "Tracking the upgrade download.", false},
+		{"outside payload symlink", "Feature.2024.720p.WEB.mp4", "symlink", "The downloaded file is outside the configured root.", true},
+		{"hard link to lower quality source", "Feature.2024.720p.WEB.mp4", "hardlink", "below the release’s 720p label", true},
+		{"conflicting edition", "Feature.2024.Extended.720p.WEB.mp4", "plain", "declares a conflicting edition", true},
+		{"unreadable video data", "Feature.2024.720p.WEB.mp4", "invalid", "FFprobe could not validate this media file.", true},
+		{"downloader ignored destination", "Feature.2024.720p.WEB.mp4", "moved", "did not keep this upgrade in its reviewed destination", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f, router, upgrades, former := upgradeReviewFixture(t)
+			var destination string
+			const hash = "cccccccccccccccccccccccccccccccccccccccc"
+			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v2/auth/login":
+					w.Header().Set("Set-Cookie", "SID=fixture; Path=/")
+					fmt.Fprint(w, "Ok.")
+				case "/api/v2/torrents/info":
+					state, progress, left := "uploading", 1, 0
+					if !test.complete {
+						state, progress, left = "downloading", 0, 1
+					}
+					path := destination
+					if test.placement == "moved" {
+						path = filepath.Dir(path)
+					}
+					fmt.Fprintf(w, `[{"hash":%q,"infohash_v1":%q,"infohash_v2":"","state":%q,"progress":%d,"amount_left":%d,"save_path":%q}]`, hash, hash, state, progress, left, path)
+				case "/api/v2/torrents/files":
+					fmt.Fprintf(w, `[{"index":0,"name":%q,"size":1,"progress":1,"priority":1}]`, test.filename)
+				default:
+					t.Errorf("unexpected downloader call %s", r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(backend.Close)
+			acquisition := upgrades.acquisition
+			acquisition.env.CompletedDownloader = nodeenv.CompletedDownloader{Kind: "qbittorrent", QBURL: backend.URL, QBUser: "fixture", QBPassword: "fixture"}
+			acquisition.client = newCompletedDownloader(acquisition.env.CompletedDownloader)
+			endpoint, err := acquisition.client.endpoint()
+			if err != nil {
+				t.Fatal(err)
+			}
+			result := metadataCall(t, router, http.MethodPost, upgradeTestPrefix+"/reviews", ownerToken, upgradeTestIntent, 201)
+			ack := fmt.Sprintf(`{"digest":%q,"acknowledge":true}`, downloaderValue(result, "digest"))
+			receipt := metadataCall(t, router, http.MethodPost, upgradeTestPrefix+"/reviews/"+downloaderValue(result, "id")+"/confirm", ownerToken, ack, 200)
+			policy := downloaderValue(vod.Optional(receipt, "policy"), "id")
+			var attempt, body string
+			if err := f.raw.QueryRow("SELECT a.id,p.binding FROM acquisition_upgrade_attempts a JOIN acquisition_upgrade_policies p ON p.id=a.policy_id").Scan(&attempt, &body); err != nil {
+				t.Fatal(err)
+			}
+			bound, err := jsjson.Parse(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan, err := upgrades.planDestination(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			destination = plan.LocalPath
+			payload := filepath.Join(destination, test.filename)
+			original, err := os.ReadFile(former)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch test.placement {
+			case "symlink":
+				err = os.Symlink(former, payload)
+			case "hardlink":
+				err = os.Link(former, payload)
+			case "invalid":
+				err = os.WriteFile(payload, []byte("not a video"), 0600)
+			default:
+				err = os.WriteFile(payload, original, 0600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			storetest.Exec(t, f.raw, `INSERT INTO download_jobs
+				(id,title_id,info_hash,release_title,indexer_id,indexer_name,policy,scope,state,selected_by)
+				VALUES ('download','film',?,'Feature.2024.720p.WEB.English',7,'Fixture',?,'null','downloading','owner')`, hash,
+				fmt.Sprintf(`{"signature":%q,"release":{"indexerId":7}}`, downloaderValue(bound, "policySignature")))
+			storetest.Exec(t, f.raw, "INSERT INTO acquisition_downloader_bindings (job_id,backend,endpoint,origin) VALUES ('download','qbittorrent',?,'dispatch')", endpoint.digest)
+			storetest.Exec(t, f.raw, "INSERT INTO acquisition_torrent_identities (job_id,title_id,v1,complete) VALUES ('download','film',?,1)", hash)
+			storetest.Exec(t, f.raw, "UPDATE acquisition_upgrade_attempts SET state='tracking',job_id='download',candidate_height=720 WHERE id=?", attempt)
+			storetest.Exec(t, f.raw, `INSERT INTO acquisition_upgrade_destinations (job_id,attempt_id,relative,client_path,local_path,device,inode,created_at)
+				VALUES ('download',?,?,?,?,?,?,?)`, attempt, plan.relative, plan.ClientPath, plan.LocalPath, plan.Device, plan.Inode, now)
+			storetest.Exec(t, f.raw, `INSERT INTO settings (key,value) VALUES ('automation','{"acquisition":true,"actorId":"owner","revision":"revision"}')`)
+			storetest.Exec(t, f.raw, "INSERT INTO background_jobs (id,kind,target,title_id) VALUES ('upgrade','upgrade',?,'film')", policy)
+			worker := backgroundjobs.New(f.kernel, slog.New(slog.NewTextHandler(io.Discard, nil)), map[string]backgroundjobs.Handler{"upgrade": upgrades.background(f.kernel)})
+			if ran, err := worker.RunOnce(t.Context()); err != nil || !ran {
+				t.Fatal(ran, err)
+			}
+			var message string
+			if err := f.raw.QueryRow("SELECT message FROM background_jobs WHERE id='upgrade'").Scan(&message); err != nil || !strings.Contains(message, test.message) {
+				t.Fatalf("want %q, got %q (%v)", test.message, message, err)
+			}
+			scanAssertCount(t, f, "SELECT count(*) FROM files WHERE id='former' AND present=1", 1)
+			scanAssertCount(t, f, "SELECT count(*) FROM files", 1)
+			scanAssertCount(t, f, "SELECT count(*) FROM media_default_promotions", 0)
+			after, err := os.ReadFile(former)
+			if err != nil || string(after) != string(original) {
+				t.Fatalf("former bytes were lost: %v", err)
+			}
+			if _, err := os.Lstat(payload); err != nil {
+				t.Fatalf("payload was removed: %v", err)
+			}
+		})
 	}
 }

@@ -2,7 +2,6 @@ package routes
 
 import (
 	"fmt"
-	"lantern/internal/jsstring"
 	"math"
 	"strconv"
 	"syscall"
@@ -10,6 +9,7 @@ import (
 	"lantern/internal/api"
 	"lantern/internal/catalogue"
 	"lantern/internal/jsjson"
+	"lantern/internal/jsstring"
 	"lantern/internal/media"
 )
 
@@ -192,8 +192,14 @@ func (a *upgradeRoutes) settings() (string, *upgradeDownloader, error) {
 			indexer = n
 		}
 	}
-	raw, err := jsjson.Marshal([]any{"upgrade-settings-v1", kind, endpoint, downloadNullable(opts.Media.DownloadRoot),
-		downloadNullable(opts.Media.DownloadClientPath), downloadNullable(opts.ProwlarrURL), indexer})
+	option := func(value string, defined bool) any {
+		if defined || value != "" {
+			return value
+		}
+		return nil
+	}
+	raw, err := jsjson.Marshal([]any{"upgrade-settings-v1", kind, endpoint, option(opts.Media.DownloadRoot, opts.DownloadRootDefined),
+		option(opts.Media.DownloadClientPath, opts.DownloadClientPathDefined), option(opts.ProwlarrURL, opts.ProwlarrURLDefined), indexer})
 	return digestText(string(raw)), d, err
 }
 

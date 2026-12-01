@@ -351,50 +351,14 @@ func (a *acquisitionRoutes) arrStatus(s *api.Scope, id string) (any, error) {
 	if a.arr != nil {
 		return a.arr.TitleStatus(s, id)
 	}
-	for _, table := range []string{"arr_series_submissions", "arr_submissions"} {
-		exists, err := tableExists(s, table)
-		if err != nil {
-			return nil, err
-		}
-		if exists {
-			found, err := present(s.QueryRow("SELECT 1 FROM "+table+" WHERE title_id=? LIMIT 1", id))
-			if err != nil {
-				return nil, err
-			}
-			if found {
-				return nil, api.Fail(503, "This title has a Radarr or Sonarr submission, which needs its native hand-off service.")
-			}
-		}
-	}
-	return nil, a.nativeScope(s, id)
+	return arrTitleStatus(s, id)
 }
 
 func (a *acquisitionRoutes) nativeScope(s *api.Scope, id string) error {
 	if a.arr != nil {
 		return a.arr.NativeScope(s, id)
 	}
-	for _, row := range []struct{ table, match string }{
-		{"arr_routes", "kind='movie' AND tier='standard' AND EXISTS (SELECT 1 FROM titles WHERE id=? AND kind='movie')"},
-		{"arr_series_routes", "kind='series' AND tier='standard' AND EXISTS (SELECT 1 FROM titles WHERE id=? AND kind='series')"},
-		{"arr_submissions", "title_id=? AND tier='standard' AND resolved_at IS NULL"},
-		{"arr_series_submissions", "title_id=? AND tier='standard' AND resolved_at IS NULL"},
-	} {
-		exists, err := tableExists(s, row.table)
-		if err != nil {
-			return err
-		}
-		if !exists {
-			continue
-		}
-		found, err := present(s.QueryRow("SELECT 1 FROM "+row.table+" WHERE "+row.match+" LIMIT 1", id))
-		if err != nil {
-			return err
-		}
-		if found {
-			return api.Fail(503, "This title needs the native Radarr or Sonarr acquisition service.")
-		}
-	}
-	return nil
+	return nativeArrScope(s, id)
 }
 
 func acquisitionSeasons(seasons []int) any {

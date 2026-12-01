@@ -94,9 +94,11 @@ func TestStandaloneRequestDemoUsesTheDisabledPreviewContract(t *testing.T) {
 	}
 }
 
-func TestStandaloneReviewRefusesOnlyCurrentSeerrHolds(t *testing.T) {
+func TestStandaloneReviewReleasesEligibleSeerrHolds(t *testing.T) {
 	f := newFixtureWith(t, nodeenv.Options{Standalone: true})
 	seedTVGuide(t, f,
+		"CREATE TABLE seerr_request_imports (interest_id TEXT, instance_id TEXT, source_request_id TEXT, migration_id TEXT, source_updated_at TEXT, fingerprint TEXT, route TEXT, route_state TEXT, route_version INTEGER, route_digest TEXT)",
+		"UPDATE profiles SET can_request=1 WHERE id='member'",
 		"INSERT INTO titles (id,name,kind,age_rating) VALUES ('film','Film','movie',10),('other','Other','movie',10),('third','Third','movie',10)",
 		"INSERT INTO interests (id,profile_id,title_id,requested_at) VALUES ('current','member','film','2020-01-01'),('superseded','member','other','2020-01-02'),('without-decision','member','third','2020-01-01')",
 		"INSERT INTO request_decisions (interest_id,state) VALUES ('current','pending'),('superseded','pending')",
@@ -108,7 +110,7 @@ func TestStandaloneReviewRefusesOnlyCurrentSeerrHolds(t *testing.T) {
 		status          int
 	}{
 		{"superseded", `{"ok":true}`, "approved", 200},
-		{"current", `{"error":"This request is still held by a Seerr import. Standalone Lantern cannot release the hold."}`, "pending", 409},
+		{"current", `{"ok":true}`, "approved", 200},
 		{"without-decision", `{"ok":true}`, "approved", 200},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
@@ -117,6 +119,9 @@ func TestStandaloneReviewRefusesOnlyCurrentSeerrHolds(t *testing.T) {
 			var state string
 			if err := f.raw.QueryRow("SELECT state FROM request_decisions WHERE interest_id=?", tc.id).Scan(&state); err != nil || state != tc.state {
 				t.Fatalf("stored decision %q, %v", state, err)
+			}
+			if tc.id == "current" {
+				scanAssertCount(t, f, "SELECT COUNT(*) FROM request_import_holds WHERE interest_id='current' AND allowed_at IS NOT NULL", 1)
 			}
 		})
 	}
