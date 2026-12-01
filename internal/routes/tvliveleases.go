@@ -68,7 +68,9 @@ func newLiveRegistry(opt nodeenv.TV) *liveRegistry {
 
 func (m *liveRegistry) start(k *api.Kernel, check func(context.Context, *liveSession) error) {
 	m.started.Do(func() {
+		m.mu.Lock()
 		m.kernel, m.life = k, k.Context()
+		m.mu.Unlock()
 		k.Go(func(ctx context.Context) {
 			ticker := time.NewTicker(time.Second)
 			defer ticker.Stop()

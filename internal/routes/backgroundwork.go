@@ -69,7 +69,7 @@ func NewServices(env nodeenv.Options) *Services {
 		tv:      tv,
 		live:    live,
 		vod:     vod,
-		metrics: operationalRegistry(env, vod),
+		metrics: operationalRegistry(env, vod, live),
 	}
 }
 

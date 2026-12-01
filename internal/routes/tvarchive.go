@@ -60,12 +60,13 @@ func (l *liveRoutes) openLiveCache(k *api.Kernel) {
 		limit = 512 * 1048576
 	}
 	limit = min(float64(math.MaxInt64/2), max(limit, 8*1048576))
-	l.archiveCache = &liveArchiveCache{dir: cache, limit: int64(limit)}
+	archive := &liveArchiveCache{dir: cache, limit: int64(limit)}
 	l.archiveRunner = mediaproc.New(mediaproc.Config{Slots: l.viewers.policy.Limit})
 	l.transportRunner = mediaproc.New(mediaproc.Config{Slots: l.viewers.policy.Limit, Live: true})
-	k.OnClose(l.archiveCache.Close)
+	k.OnClose(archive.Close)
 	k.OnClose(l.archiveRunner.Close)
 	k.OnClose(l.transportRunner.Close)
+	l.archiveCache.Store(archive)
 }
 
 func cleanTVArchiveCache(dir *cacheDirectory) error {
@@ -227,7 +228,8 @@ func (l *liveRoutes) checkArchive(ctx context.Context, slot *liveSlot) error {
 
 func (l *liveRoutes) startArchive(session *liveSession, profile api.Profile, result livetv.Result, manifest string) {
 	minutes := tvTimeshiftMinutes(l.env.tv.TimeshiftMinutes)
-	if minutes <= 0 || session.implicit || profile.AgeLimit != nil || l.archiveCache == nil {
+	cache := l.archiveCache.Load()
+	if minutes <= 0 || session.implicit || profile.AgeLimit != nil || cache == nil {
 		return
 	}
 	slot := session.slot
@@ -252,7 +254,7 @@ func (l *liveRoutes) startArchive(session *liveSession, profile api.Profile, res
 		Seconds: seconds, Address: session.source.address, Final: result.Address, Manifest: manifest,
 		Read: open, Check: func(ctx context.Context) error { return l.checkArchive(ctx, slot) }, Probe: l.archiveRunner.ProbeProvider,
 	}, func(count int) []livetv.ArchiveStorage {
-		storages = l.archiveCache.reserve(slot.id, livetv.ProviderReservation(seconds), count)
+		storages = cache.reserve(slot.id, livetv.ProviderReservation(seconds), count)
 		return storages
 	})
 	slot.shift = &liveArchive{ShiftArchive: archive, seconds: seconds}

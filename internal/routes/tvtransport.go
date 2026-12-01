@@ -107,18 +107,22 @@ func (t *liveTransport) Facts() livetv.ShiftFacts {
 	return livetv.ShiftFacts{State: state}
 }
 
-func (t *liveTransport) status() (string, int64) {
-	t.mu.Lock()
-	dir := t.dir
-	state := "starting"
+func (t *liveTransport) stateLocked() string {
 	switch {
 	case t.err != nil:
-		state = "failed"
+		return "failed"
 	case t.ended:
-		state = "ended"
-	case dir != nil:
-		state = "live"
+		return "ended"
+	case t.dir != nil:
+		return "live"
+	default:
+		return "starting"
 	}
+}
+
+func (t *liveTransport) status() (string, int64) {
+	t.mu.Lock()
+	dir, state := t.dir, t.stateLocked()
 	t.mu.Unlock()
 	if dir == nil {
 		return state, 0
@@ -542,7 +546,8 @@ func (l *liveRoutes) beginTransport(slot *liveSlot, fetch liveTransportFetch) (*
 	}
 	m := l.viewers
 	l.ensureLiveCache(m.kernel)
-	if l.archiveCache == nil {
+	cache := l.archiveCache.Load()
+	if cache == nil {
 		return nil, false, api.Fail(503, "Live cache ownership could not be verified.")
 	}
 	m.mu.Lock()
@@ -564,7 +569,7 @@ func (l *liveRoutes) beginTransport(slot *liveSlot, fetch liveTransportFetch) (*
 	m.mu.Unlock()
 	if !m.kernel.Go(func(context.Context) {
 		defer m.finishSlotRead(slot)
-		l.runTransport(slot, t, fetch)
+		l.runTransport(slot, t, cache, fetch)
 	}) {
 		m.finishSlotRead(slot)
 		err := api.Fail(503, "Live playback is unavailable.")
@@ -574,7 +579,7 @@ func (l *liveRoutes) beginTransport(slot *liveSlot, fetch liveTransportFetch) (*
 	return t, true, nil
 }
 
-func (l *liveRoutes) runTransport(slot *liveSlot, t *liveTransport, fetch liveTransportFetch) {
+func (l *liveRoutes) runTransport(slot *liveSlot, t *liveTransport, cache *liveArchiveCache, fetch liveTransportFetch) {
 	ctx, cancel := context.WithCancel(slot.ctx)
 	defer cancel()
 	upstream, done, err := fetch(ctx)
@@ -621,7 +626,7 @@ func (l *liveRoutes) runTransport(slot *liveSlot, t *liveTransport, fetch liveTr
 	var index *livetv.NativeShiftIndex
 	if seconds > 0 {
 		extended := plan.RetainedAllowance(seconds)
-		storage = l.archiveCache.reserve(slot.id, extended, 1)
+		storage = cache.reserve(slot.id, extended, 1)
 		if len(storage) == 0 && extended != plan.Allowance {
 			t.mu.Lock()
 			t.shiftReason = "capacity"
@@ -635,7 +640,7 @@ func (l *liveRoutes) runTransport(slot *liveSlot, t *liveTransport, fetch liveTr
 		}
 	}
 	if len(storage) == 0 {
-		storage = l.archiveCache.reserve(slot.id, plan.Allowance, 1)
+		storage = cache.reserve(slot.id, plan.Allowance, 1)
 	}
 	if len(storage) == 0 {
 		t.prepared(nil, nil, api.Fail(503, "The live cache is full. Stop another channel or increase the allowance."))

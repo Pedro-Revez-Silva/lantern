@@ -14,7 +14,7 @@ import (
 
 const OperationalMetricsGroup = "operational-metrics"
 
-func operationalRegistry(env nodeenv.Options, vod vodRoutes) *opsmetrics.Registry {
+func operationalRegistry(env nodeenv.Options, vod vodRoutes, live *liveRoutes) *opsmetrics.Registry {
 	tuners := api.Number(env.TV.Tuners)
 	if tuners == 0 || math.IsNaN(tuners) {
 		tuners = 2
@@ -24,7 +24,7 @@ func operationalRegistry(env nodeenv.Options, vod vodRoutes) *opsmetrics.Registr
 		slotLimit = mediaproc.DefaultSlots
 	}
 	return opsmetrics.New(time.Now, int(max(1, min(16, math.Floor(tuners)))), slotLimit,
-		mediaproc.QueueLimit, nil, vod.operationalAggregate)
+		mediaproc.QueueLimit, live.operationalAggregate, vod.operationalAggregate)
 }
 
 func (s *Services) operationalMetricsRoutes() []api.Route {
@@ -84,4 +84,38 @@ func (v vodRoutes) operationalAggregate() *opsmetrics.VOD {
 		Active: active, Queued: queued, Files: stats.Entries, Hits: stats.Hits, Renders: stats.Renders,
 		Allocated: stats.Used, Reserved: stats.Reserved, Maximum: stats.Maximum,
 	}
+}
+
+func (l *liveRoutes) operationalAggregate() *opsmetrics.Live {
+	m := l.viewers
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.life == nil {
+		return nil
+	}
+	out := &opsmetrics.Live{
+		Used: len(m.slots), Limit: m.policy.Limit, Viewers: len(m.sessions),
+		Transports: map[string]int{"awaiting": 0, "starting": 0, "live": 0, "ended": 0, "failed": 0, "stopping": 0},
+		Modes:      map[string]int{"adaptive": 0, "copy": 0},
+	}
+	for _, slot := range m.slots {
+		state := "awaiting"
+		if transport := slot.transport; transport != nil {
+			transport.mu.Lock()
+			state = transport.stateLocked()
+			out.Modes[transport.mode]++
+			transport.mu.Unlock()
+		}
+		if slot.ctx.Err() != nil {
+			state = "stopping"
+		}
+		out.Transports[state]++
+	}
+	if cache := l.archiveCache.Load(); cache != nil {
+		cache.mu.Lock()
+		reserved, limit := cache.reserved, cache.limit
+		cache.mu.Unlock()
+		out.Reserved, out.Maximum = &reserved, &limit
+	}
+	return out
 }

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"lantern/internal/api"
 	"lantern/internal/jsdate"
@@ -40,7 +41,7 @@ type liveRoutes struct {
 	provider        *livetv.Provider
 	tokens          *livetv.Tokens
 	viewers         *liveRegistry
-	archiveCache    *liveArchiveCache
+	archiveCache    atomic.Pointer[liveArchiveCache]
 	archiveRunner   *mediaproc.Runner
 	liveCacheOnce   sync.Once
 	transportRunner *mediaproc.Runner
