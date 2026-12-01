@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"errors"
 	"regexp"
 	"slices"
 	"strconv"
@@ -77,22 +76,12 @@ func (a activityRoutes) routes(env nodeenv.Options) []api.Route {
 	route := func(method, path string, handle func(*api.Request) (api.Response, error)) api.Route {
 		return api.Route{Group: "activity", Method: method, Path: path, Tables: activityTables, Withheld: withheld, Handle: handle, FallbackOnError: catalogue.ErrUnprovenDate}
 	}
-	inspected := func(method, path string, handle func(*api.Request) (api.Response, error), inspect func(*api.Request) (bool, error)) api.Route {
-		r := route(method, path, handle)
-		r.Inspect = inspect
-		return r
-	}
 	return []api.Route{
-		inspected("GET", "activity/notifications", a.notificationPage, func(r *api.Request) (bool, error) {
-			if _, paged := r.SearchParam("cursor"); paged {
-				return false, nil
-			}
-			return inspectOpenSubmissions(r)
-		}),
+		route("GET", "activity/notifications", a.notificationPage),
 		route("GET", "activity/history", a.historyPage),
 		route("GET", "activity/issues", a.issuePage),
 		route("GET", "activity/issues/:issue", a.issueDetail),
-		inspected("GET", "notifications", a.inbox, inspectOpenSubmissions),
+		route("GET", "notifications", a.inbox),
 		route("POST", "notifications/read", a.read),
 		route("GET", "feed", a.feed),
 	}
@@ -442,44 +431,13 @@ func materializeThenRead(r *api.Request, options media.Options, read func(*api.S
 		}
 		return read(s)
 	})
-	if errors.Is(err, catalogue.ErrArrSubmission) {
-		return api.Busy()
-	}
 	if err != nil || !pending {
 		return err
 	}
 	if err := r.Write(func(w *api.Writing) error { return materialize(w, options) }); err != nil {
-		if errors.Is(err, catalogue.ErrArrSubmission) {
-			return api.Busy()
-		}
 		return err
 	}
 	return r.Read(read)
-}
-
-func inspectOpenSubmissions(r *api.Request) (bool, error) {
-	open := false
-	err := r.Read(func(s *api.Scope) error {
-		for _, table := range []string{"arr_submissions", "arr_series_submissions"} {
-			present, err := scanAll(s, "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", table)
-			if err != nil || len(present) == 0 {
-				if err != nil {
-					return err
-				}
-				continue
-			}
-			rows, err := scanAll(s, "SELECT 1 FROM "+table+" a JOIN interests i ON i.title_id=a.title_id WHERE i.profile_id=? AND i.withdrawn=0 AND a.tier='standard' AND a.resolved_at IS NULL LIMIT 1", s.Profile.ID)
-			if err != nil {
-				return err
-			}
-			open = open || len(rows) > 0
-		}
-		return nil
-	})
-	if err != nil {
-		return false, err
-	}
-	return r.HandBack(open, api.Fail(409, "Notifications cannot be updated until the outstanding Radarr or Sonarr request is reconciled in Lantern with Node."))
 }
 
 func (a activityRoutes) inbox(r *api.Request) (api.Response, error) {

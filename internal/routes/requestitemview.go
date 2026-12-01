@@ -55,20 +55,27 @@ func requestItemView(s *api.Scope, resolver *media.Resolver, interest media.Row,
 	if note := interest["review_note"].JS(); note != nil {
 		out.Review.Note = note
 	}
-	job, err := requestDownloadStage(s, title.ID, title.Kind, seasons)
+	job, arr, err := requestDownloadStage(s, title.ID, title.Kind, seasons)
 	if err != nil {
 		return requestItem{}, err
 	}
-	state := job["state"].JS()
-	var stage any
+	var stage, previewStage any
 	var preview media.Row
 	if job == nil {
 		preview, err = firstRow(s, "SELECT status,progress FROM acquisition_previews WHERE title_id=?", title.ID)
 		if err != nil {
 			return requestItem{}, err
 		}
-		stage = preview["status"].JS()
-	} else {
+		previewStage = preview["status"].JS()
+	}
+	state := job["state"].JS()
+	native := arr == nil && job != nil
+	if arr != nil {
+		if arr.name != "" {
+			stage = arr.name
+		}
+		out.Acquisition = &requestAcquisition{Message: arr.message, Connected: true}
+	} else if native {
 		stage = state
 		message := job["message"].JS()
 		switch state {
@@ -93,11 +100,14 @@ func requestItemView(s *api.Scope, resolver *media.Resolver, interest media.Row,
 		out.Acquisition = &requestAcquisition{Message: message, Connected: true}
 	}
 
+	if stage == nil {
+		stage = previewStage
+	}
 	withdrawn := interest["withdrawn"].Truthy()
 	switch {
 	case withdrawn:
 		out.Status = "withdrawn"
-	case out.Availability == "ready":
+	case out.Availability == "ready" && (arr == nil || !arr.unfulfilled):
 		out.Status = "ready"
 	case out.Review.State == "pending":
 		out.Status = "pending-approval"
@@ -111,10 +121,13 @@ func requestItemView(s *api.Scope, resolver *media.Resolver, interest media.Row,
 		out.Status = "requested"
 	}
 	approved := out.Review.State == "approved"
-	if !withdrawn && out.Availability != "ready" && approved && stage == "downloading" {
-		if job != nil {
+	if !withdrawn && out.Availability != "ready" && approved && (stage == "downloading" || previewStage == "downloading") {
+		switch {
+		case native:
 			out.Progress = math.Floor(api.Number(job["progress"].JS())*100 + 0.5)
-		} else {
+		case arr != nil:
+			out.Progress = arr.progress
+		default:
 			out.Progress = preview["progress"].JS()
 		}
 	}
@@ -144,18 +157,17 @@ func requestItemView(s *api.Scope, resolver *media.Resolver, interest media.Row,
 	return out, err
 }
 
-func requestDownloadStage(s *api.Scope, id, kind any, seasons []any) (media.Row, error) {
+func requestDownloadStage(s *api.Scope, id, kind any, seasons []any) (media.Row, *arrStage, error) {
 	job, err := currentRequestDownload(s, id, kind, seasons)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	state := job["state"].JS()
 	if job == nil || state == "failed" || state == "imported" {
-		if err := checkRequestArr(s, id); err != nil {
-			return nil, err
-		}
+		arr, err := readArrStage(s, id)
+		return job, arr, err
 	}
-	return job, nil
+	return job, nil, nil
 }
 
 func currentRequestDownload(s *api.Scope, id, kind any, seasons []any) (media.Row, error) {
@@ -182,26 +194,6 @@ func currentRequestDownload(s *api.Scope, id, kind any, seasons []any) (media.Ro
 		}
 	}
 	return current, nil
-}
-
-func checkRequestArr(s *api.Scope, id any) error {
-	for _, table := range []string{"arr_series_submissions", "arr_submissions"} {
-		presentTable, err := tableExists(s, table)
-		if err != nil {
-			return err
-		}
-		if !presentTable {
-			continue
-		}
-		found, err := present(s.QueryRow("SELECT 1 FROM "+table+" WHERE title_id=? AND tier='standard' AND resolved_at IS NULL", id))
-		if err != nil {
-			return err
-		}
-		if found {
-			return api.ErrUnproven
-		}
-	}
-	return nil
 }
 
 const liveImportHold = "i.withdrawn=0 AND i.requested_at=h.requested_at AND d.interest_id IS NOT NULL"

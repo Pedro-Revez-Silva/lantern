@@ -102,7 +102,7 @@ func (h requestItems) inspectSubmit(r *api.Request) (bool, error) {
 		if err != nil {
 			return err
 		}
-		_, err = requestDownloadStage(s, id, title.Kind, seasonJSONValues(seasons))
+		_, _, err = requestDownloadStage(s, id, title.Kind, seasonJSONValues(seasons))
 		return err
 	})
 	return requestHandback(err)
@@ -153,7 +153,7 @@ func prewriteRequestStage(w *api.Writing, id string, seasons []any) error {
 	if err := w.QueryRow("SELECT kind FROM titles WHERE id=?", id).Scan(&kind); err != nil {
 		return err
 	}
-	_, err := requestDownloadStage(&w.Scope, id, kind.JS(), seasons)
+	_, _, err := requestDownloadStage(&w.Scope, id, kind.JS(), seasons)
 	return err
 }
 

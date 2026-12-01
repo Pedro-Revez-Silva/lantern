@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"lantern/internal/api"
 	"lantern/internal/jsjson"
@@ -16,10 +15,12 @@ import (
 )
 
 type arrRoutes struct {
-	http     arrHTTP
-	env      nodeenv.Options
-	targets  []arrTarget
-	problems []arrProblem
+	kernel      *api.Kernel
+	acquisition *acquisitionRoutes
+	http        arrHTTP
+	env         nodeenv.Options
+	targets     []arrTarget
+	problems    []arrProblem
 }
 
 func newArrRoutes(env nodeenv.Options) *arrRoutes {
@@ -226,7 +227,7 @@ func saveArrObservation(w *api.Writing, observation arrObservation) error {
 		return err
 	}
 	target := observation.target
-	args := []any{target.id, target.revision, observation.fingerprint, observation.facts.Version, string(facts), w.Profile.ID, time.Now().UnixMilli()}
+	args := []any{target.id, target.revision, observation.fingerprint, observation.facts.Version, string(facts), w.Profile.ID, w.Now()}
 	if target.app == "sonarr" {
 		_, err = w.Exec(`INSERT INTO arr_series_targets (id,config_revision,fingerprint,version,facts,verified_by,verified_at)
 			VALUES (?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET config_revision=excluded.config_revision,

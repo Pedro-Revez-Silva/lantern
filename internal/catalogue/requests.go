@@ -8,8 +8,6 @@ import (
 	"lantern/internal/media"
 )
 
-var ErrArrSubmission = errors.New("catalogue: an open Radarr or Sonarr submission makes Node's request mapper consult proofs Go has not ported")
-
 var errScopeNotList = errors.New("catalogue: a download job's season scope is not a list")
 
 type OpenRequest struct {
@@ -129,22 +127,6 @@ func (m *Model) validateRequestRows(interests, titles []media.Row) error {
 	titleIDs, err := jsjson.Marshal(columnValues(titles, "id"))
 	if err != nil {
 		return err
-	}
-	for _, table := range []string{"arr_submissions", "arr_series_submissions"} {
-		present, err := m.table(table)
-		if err != nil {
-			return err
-		}
-		if !present {
-			continue
-		}
-		open, err := m.all("SELECT 1 FROM "+table+" WHERE title_id IN (SELECT value FROM json_each(?)) AND tier='standard' AND resolved_at IS NULL LIMIT 1", string(titleIDs))
-		if err != nil {
-			return err
-		}
-		if len(open) > 0 {
-			return ErrArrSubmission
-		}
 	}
 	decisions, err := m.keyed("SELECT * FROM request_decisions WHERE interest_id IN (SELECT value FROM json_each(?))", "interest_id", columnValues(interests, "id"))
 	if err != nil {
