@@ -33,6 +33,7 @@ type recordingCleanup struct {
 	cutover           <-chan struct{}
 	observed          int64
 	retentionPause    retentionPause
+	orphanPurgePause  retentionPause
 	orphanPause       retentionPause
 	purgeRuns         map[string]bool
 	purgeHelper       string
@@ -63,14 +64,23 @@ func (c *recordingCleanup) routes() []api.Route {
 		c.retentionRoute(),
 		{Group: RecordingCleanupGroup, Method: "*", Path: recordingPurgePath + "/*",
 			NotReady: "recording cleanup awaits review", StartupOnly: true, Handle: c.purgeHTTP},
+		{Group: RecordingCleanupGroup, Method: "*", Path: orphanPurgePath + "/*",
+			NotReady: "recording cleanup awaits review", StartupOnly: true, Handle: c.orphanPurgeHTTP},
 		c.orphanRoute(http.MethodGet, orphanCandidatesPath, c.orphanCandidates),
 		c.orphanRoute(http.MethodGet, "manage/recording-orphans/status", c.orphanStatus),
 		c.orphanRoute(http.MethodGet, orphanOperationsPath, c.orphanOperations),
 		c.orphanRoute(http.MethodGet, orphanOperationsPath+"/:operation", c.orphanOperations),
 		c.orphanRoute(http.MethodPost, orphanPolicyPath, c.previewOrphanPolicy),
 		c.orphanRoute(http.MethodPost, orphanPolicyPath+"/:review/confirm", c.confirmOrphanPolicy),
+		c.orphanRoute(http.MethodPost, orphanStagePath, c.previewOrphanStage),
+		c.orphanRoute(http.MethodPost, orphanStagePath+"/:review/confirm", c.confirmOrphanStage),
+		c.orphanRoute(http.MethodPost, orphanRecoveryPath, c.previewOrphanRecover),
+		c.orphanRoute(http.MethodPost, orphanRecoveryPath+"/:review/confirm", c.confirmOrphanRecover),
 		c.orphanRoute(http.MethodPost, orphanReconcilePath, c.previewOrphanReconcile),
 		c.orphanRoute(http.MethodPost, orphanReconcilePath+"/:review/confirm", c.confirmOrphanReconcile),
+		c.orphanRoute("*", "manage/recording-orphans/*", func(*api.Request) (api.Response, error) {
+			return api.Response{}, api.Fail(http.StatusNotFound, "Unknown orphan media endpoint.")
+		}),
 	}
 }
 

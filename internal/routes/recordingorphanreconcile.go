@@ -281,32 +281,9 @@ func (c *recordingCleanup) previewOrphanReconcile(r *api.Request) (api.Response,
 		if err := recordingAdmin(&w.Scope); err != nil {
 			return err
 		}
-		if err := orphanReviewLimit(w); err != nil {
-			return err
-		}
-		body, err := jsjson.Marshal(snapshot)
-		if err != nil {
-			return err
-		}
-		key, now := newID(), w.Now()
-		digest, err := cleanupDigest(struct {
-			Key      string  `json:"key"`
-			Action   string  `json:"action"`
-			Actor    string  `json:"actor"`
-			Account  string  `json:"account"`
-			From     *string `json:"from"`
-			Snapshot string  `json:"snapshot"`
-			Note     string  `json:"note"`
-			At       int64   `json:"at"`
-		}{key, "reconcile", w.Profile.ID, w.Profile.AccountID, nil, string(body), note, now})
-		if err != nil {
-			return err
-		}
-		view = orphanReconcilePreview{key, "reconcile", nil, digest, now + recordingCleanupReviewMs,
-			[]any{}, []any{}, snapshot.findings(), snapshot.More, note, orphanReconcileExplanation}
-		_, err = w.Exec("INSERT INTO recording_orphan_reviews VALUES (?,'reconcile',?,?,NULL,?,?,?,?,?,NULL,NULL)",
-			key, w.Profile.ID, w.Profile.AccountID, string(body), digest, note, now, view.ExpiresAt)
-		return err
+		view = orphanReconcilePreview{Action: "reconcile", Items: []any{}, Skipped: []any{}, Findings: snapshot.findings(),
+			More: snapshot.More, Note: note, Explanation: orphanReconcileExplanation}
+		return saveOrphanReview(w, &view, snapshot)
 	})
 	return api.Response{Status: http.StatusCreated, Body: view}, err
 }

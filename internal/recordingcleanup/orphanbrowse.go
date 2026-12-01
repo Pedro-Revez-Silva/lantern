@@ -107,7 +107,11 @@ func (d *AssetDirectory) Observe(hash string) (OrphanAssetClock, OrphanDecision,
 }
 
 func OrphanCandidateFence(q Queries, hash string, clock OrphanAssetClock, at int64) (OrphanDecision, error) {
-	facts, err := orphanCandidateFacts(q, hash, clock, at)
+	return OrphanStageFence(q, hash, clock, at, nil, nil)
+}
+
+func OrphanStageFence(q Queries, hash string, clock OrphanAssetClock, at int64, owner *OrphanMetadataOwner, except any) (OrphanDecision, error) {
+	facts, err := orphanCandidateFacts(q, hash, clock, at, owner, except)
 	if errors.Is(err, ErrOrphanSchema) {
 		return OrphanDecision{}, err
 	}
@@ -117,7 +121,7 @@ func OrphanCandidateFence(q Queries, hash string, clock OrphanAssetClock, at int
 	return facts, nil
 }
 
-func orphanCandidateFacts(q Queries, hash string, clock OrphanAssetClock, at int64) (OrphanDecision, error) {
+func orphanCandidateFacts(q Queries, hash string, clock OrphanAssetClock, at int64, owner *OrphanMetadataOwner, except any) (OrphanDecision, error) {
 	pending, err := schemaTable(q, "recording_orphan_operation_items")
 	if err != nil {
 		return OrphanDecision{}, err
@@ -151,8 +155,8 @@ func orphanCandidateFacts(q Queries, hash string, clock OrphanAssetClock, at int
 		err := referenceRow(q, `SELECT 1 FROM recording_orphan_operation_items i INDEXED BY recording_orphan_items_hash
 			JOIN recording_orphan_progress p ON p.operation_id=i.operation_id
 			JOIN recording_orphan_outcomes o ON o.operation_id=i.operation_id AND o.hash=i.hash
-			WHERE i.hash=? AND i.operation_id IS NOT NULL AND (p.state IN ('running','interrupted') OR p.verified=0
-			  OR o.outcome IN ('pending','unknown') OR o.location IN ('private','both','unknown')) LIMIT 1`, hash).Scan(&found)
+			WHERE i.hash=? AND i.operation_id IS NOT ? AND (p.state IN ('running','interrupted') OR p.verified=0
+			  OR o.outcome IN ('pending','unknown') OR o.location IN ('private','both','unknown')) LIMIT 1`, hash, except).Scan(&found)
 		if err == nil {
 			return protectedOrphan("orphan-pending"), nil
 		}
@@ -177,5 +181,5 @@ func orphanCandidateFacts(q Queries, hash string, clock OrphanAssetClock, at int
 			return OrphanDecision{}, err
 		}
 	}
-	return OrphanMetadata(q, hash, clock, at, nil), nil
+	return OrphanMetadata(q, hash, clock, at, owner), nil
 }

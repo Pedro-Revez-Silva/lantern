@@ -53,7 +53,7 @@ func (c *recordingCleanup) orphanPolicyPrerequisites(q recordingQueries, action,
 	} else if current != "active" || c.cutoverState() != "complete" {
 		reasons = append(reasons, "This server is still closing older recording players. Try again shortly.")
 	}
-	reconcile, err := orphanReconcileStatus(q)
+	reconcile, err := c.orphanReconcileStatus(q)
 	if err != nil {
 		return err
 	}

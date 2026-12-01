@@ -146,22 +146,32 @@ func (c *recordingCleanup) pauseOrphanPolicy(ctx context.Context, k *api.Kernel)
 	return err
 }
 
-func orphanReconcileStatus(q recordingQueries) (orphanReconciliation, error) {
+func (c *recordingCleanup) orphanReconcileStatus(q recordingQueries) (orphanReconciliation, error) {
 	out := orphanReconciliation{Reasons: []string{}}
 	for _, check := range []struct{ reason, table, query string }{
-		{"restored", "settings", "SELECT 1 FROM settings WHERE key='recording_orphan_restored'"},
-		{"interrupted", "recording_orphan_progress", "SELECT 1 FROM recording_orphan_progress WHERE state IN ('running','interrupted') LIMIT 1"},
-		{"unverified", "recording_orphan_progress", "SELECT 1 FROM recording_orphan_progress WHERE verified=0 AND state NOT IN ('running','interrupted') LIMIT 1"},
-		{"owners", "recording_orphan_claims", `SELECT 1 FROM recording_orphan_claims k JOIN media_claims c
+		{"restored", "settings", "SELECT '' AS operation FROM settings WHERE key='recording_orphan_restored'"},
+		{"interrupted", "recording_orphan_progress", "SELECT operation_id AS operation FROM recording_orphan_progress WHERE state IN ('running','interrupted') LIMIT 2"},
+		{"unverified", "recording_orphan_progress", "SELECT operation_id AS operation FROM recording_orphan_progress WHERE verified=0 AND state NOT IN ('running','interrupted') LIMIT 2"},
+		{"owners", "recording_orphan_claims", `SELECT k.operation FROM recording_orphan_claims k JOIN media_claims c
 			ON c.id=k.claim_id AND c.owner=k.owner
-			WHERE (CASE WHEN json_valid(k.plan) THEN json_extract(k.plan,'$.action') END) IS NOT 'purge' LIMIT 1`},
+			WHERE (CASE WHEN json_valid(k.plan) THEN json_extract(k.plan,'$.action') END) IS NOT 'purge' LIMIT 2`},
 	} {
-		row, err := orphanOptionalRow(q, check.table, check.query)
+		present, err := cleanupHas(q, check.table)
 		if err != nil {
 			return out, err
 		}
-		if row != nil {
-			out.Reasons = append(out.Reasons, check.reason)
+		if !present {
+			continue
+		}
+		rows, err := scanRows(q, check.query)
+		if err != nil {
+			return out, err
+		}
+		for _, row := range rows {
+			if !c.activePurge(scanText(row, "operation")) {
+				out.Reasons = append(out.Reasons, check.reason)
+				break
+			}
 		}
 	}
 	out.Required = len(out.Reasons) != 0
@@ -227,7 +237,7 @@ func (c *recordingCleanup) orphanStatus(r *api.Request) (api.Response, error) {
 		} else if !dto.LifecycleActive {
 			dto.Reasons = append(dto.Reasons, "server-draining")
 		}
-		dto.Reconcile, err = orphanReconcileStatus(s)
+		dto.Reconcile, err = c.orphanReconcileStatus(s)
 		if err != nil {
 			return err
 		}
@@ -242,7 +252,7 @@ func (c *recordingCleanup) orphanRoute(method, path string, handle func(*api.Req
 	return api.Route{Group: RecordingCleanupGroup, Method: method, Path: path,
 		NotReady: "recording cleanup awaits review", StartupOnly: true, Handle: func(r *api.Request) (api.Response, error) {
 			bucket, limit := "write:", 20
-			if method == http.MethodGet {
+			if r.HTTP.Method == http.MethodGet {
 				bucket, limit = "read:", 120
 			}
 			if err := r.RateLimit("recording-orphans:"+bucket+r.Device, limit); err != nil {

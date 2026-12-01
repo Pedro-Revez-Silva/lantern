@@ -80,6 +80,10 @@ func (a *Archive) RecoverOrphanMoves(operation, action string, from *string, ite
 }
 
 func (a *Archive) UnknownOrphanJournals(known func(string) (bool, error)) ([]*JournalState, bool, error) {
+	return a.UnknownOrphanJournalStates(OrphanFormat, known)
+}
+
+func (a *Archive) UnknownOrphanJournalStates(wanted JournalFormat, known func(string) (bool, error)) ([]*JournalState, bool, error) {
 	out := []*JournalState{}
 	if err := a.Check(); err != nil || a.journal == nil {
 		return out, false, err
@@ -105,21 +109,24 @@ func (a *Archive) UnknownOrphanJournals(known func(string) (bool, error)) ([]*Jo
 		if err != nil {
 			return nil, false, err
 		}
-		if format != OrphanFormat {
+		if format != wanted {
 			continue
 		}
 		if len(out) == 32 {
 			more = true
 			continue
 		}
-		state, err := a.ReadJournal(operation, OrphanFormat)
+		state, err := a.ReadJournal(operation, wanted)
 		if err != nil {
 			return nil, false, err
 		}
 		out = append(out, state)
 	}
 	slices.SortFunc(out, func(x, y *JournalState) int {
-		stageX, stageY := x.Begin.(*OrphanBegin).Action == "stage", y.Begin.(*OrphanBegin).Action == "stage"
+		var stageX, stageY bool
+		if wanted == OrphanFormat {
+			stageX, stageY = x.Begin.(*OrphanBegin).Action == "stage", y.Begin.(*OrphanBegin).Action == "stage"
+		}
 		switch {
 		case stageX != stageY:
 			if stageX {

@@ -126,6 +126,7 @@ func (c *recordingCleanup) orphanOperationView(q recordingQueries, row media.Row
 		FromOperationID: row["from_operation_id"].JS(), CreatedAt: row["created_at"].JS(), Note: row["note"].JS(),
 		State: "interrupted", Items: []orphanOperationItem{},
 	}
+	dto.Active = c.activePurge(dto.ID)
 	progress, err := firstRow(q, "SELECT state,verified FROM recording_orphan_progress WHERE operation_id=?", dto.ID)
 	if err != nil {
 		return dto, err
@@ -135,7 +136,7 @@ func (c *recordingCleanup) orphanOperationView(q recordingQueries, row media.Row
 	}
 	stage := dto.Action == "stage"
 	sourceSettled := false
-	if stage && archiveReady {
+	if stage && archiveReady && !dto.Active {
 		sourceSettled, err = orphanSourceSettled(q, progress, dto.ID)
 		if err != nil {
 			return dto, err
@@ -209,7 +210,7 @@ func (c *recordingCleanup) orphanOperations(r *api.Request) (api.Response, error
 		}
 		page := orphanOperationsView{Operations: []orphanOperationView{}, More: len(rows) > 20}
 		if len(rows) > 0 {
-			reconcile, err := orphanReconcileStatus(s)
+			reconcile, err := c.orphanReconcileStatus(s)
 			if err != nil {
 				return err
 			}

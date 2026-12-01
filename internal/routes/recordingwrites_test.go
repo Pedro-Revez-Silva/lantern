@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"lantern/internal/media"
 	"lantern/internal/nodeenv"
@@ -21,6 +22,12 @@ const (
 )
 
 func recordingFixture(t *testing.T) *fixture {
+	t.Helper()
+	return recordingFixtureWithClock(t, func() time.Time { return time.UnixMilli(now) })
+}
+
+func recordingFixtureWithClock(t *testing.T, clock func() time.Time) *fixture {
+	t.Helper()
 	root := t.TempDir()
 	archive := filepath.Join(root, "recordings")
 	for _, dir := range []string{filepath.Join(archive, "assets"), filepath.Join(archive, "staging"), filepath.Join(root, "films")} {
@@ -35,7 +42,7 @@ func recordingFixture(t *testing.T) *fixture {
 	if err := os.WriteFile(filepath.Join(archive, "assets", writeAsset+".bin"), append([]byte{0x47}, make([]byte, 1000)...), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f := newFixtureWith(t, nodeenv.Options{Media: media.Options{Libraries: `[{"id":"films","name":"Films","path":"` + filepath.Join(root, "films") + `","kind":"movies"}]`, RecordingsRoot: archive, PlaybackCacheRoot: filepath.Join(root, "cache", "vod"), LiveCacheRoot: filepath.Join(root, "cache", "live")}})
+	f := newFixtureWithClock(t, nodeenv.Options{Media: media.Options{Libraries: `[{"id":"films","name":"Films","path":"` + filepath.Join(root, "films") + `","kind":"movies"}]`, RecordingsRoot: archive, PlaybackCacheRoot: filepath.Join(root, "cache", "vod"), LiveCacheRoot: filepath.Join(root, "cache", "live")}}, clock)
 	for _, statement := range []string{
 		"INSERT INTO settings VALUES ('recording_storage_id','" + identity + "')",
 		"INSERT INTO tv_channels (id,guide_id,name,number,age_rating) VALUES ('ch','g','Channel',1,10)",

@@ -77,6 +77,10 @@ func orphanClaimFromRow(row media.Row, expected recordingcleanup.OrphanArchiveBi
 }
 
 func (w orphanClaimWitness) matches(q recordingQueries, now int64) (bool, error) {
+	return w.matchesLease(q, now, false)
+}
+
+func (w orphanClaimWitness) matchesLease(q recordingQueries, now int64, live bool) (bool, error) {
 	owner, err := firstRow(q, "SELECT * FROM recording_orphan_claims WHERE claim_id=?", w.claim.ID)
 	if err != nil || !reflect.DeepEqual(owner, w.row) {
 		return false, err
@@ -87,7 +91,7 @@ func (w orphanClaimWitness) matches(q recordingQueries, now int64) (bool, error)
 	}
 	at, valid := cleanupRevision(owner["at"].JS())
 	lease, validLease := cleanupRevision(claim["lease_until"].JS())
-	if !valid || !validLease || lease < at || lease > now || owner["at"].JS() != claim["created_at"].JS() ||
+	if !valid || !validLease || lease < at || (lease > now) != live || owner["at"].JS() != claim["created_at"].JS() ||
 		scanText(claim, "owner") != w.claim.Owner || scanText(claim, "kind") != "lifecycle" {
 		return false, nil
 	}

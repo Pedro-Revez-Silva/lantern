@@ -16,6 +16,7 @@ import (
 
 type AssetEvidence struct {
 	State    string
+	Reason   string
 	Identity fileeffects.Identity
 	Bytes    int64
 	Changed  unix.Timespec
@@ -35,6 +36,16 @@ func (a *Archive) PublishedBytes(hash string) (int64, error) {
 	return info.Blocks * 512, nil
 }
 
+func (a *Archive) PublishedClock(hash string) (OrphanAssetClock, error) {
+	if !fileeffects.ValidHash(hash) || a.assets == nil {
+		return OrphanAssetClock{}, ErrLayout
+	}
+	if err := a.Check(); err != nil {
+		return OrphanAssetClock{}, err
+	}
+	return namedClock(a.assets, hash+".bin")
+}
+
 func (a *Archive) PublishedIdentity(hash string) (*fileeffects.Identity, error) {
 	if !fileeffects.ValidHash(hash) || a.assets == nil {
 		return nil, ErrLayout
@@ -51,6 +62,19 @@ func (a *Archive) PublishedIdentity(hash string) (*fileeffects.Identity, error) 
 		return nil, ErrLayout
 	}
 	return &identity, nil
+}
+
+func (a *Archive) SlotClock(item JournalItem) (OrphanAssetClock, error) {
+	dir, err := a.openItem(item, false)
+	if err != nil {
+		return OrphanAssetClock{}, err
+	}
+	defer dir.Close()
+	clock, err := namedClock(dir, "main")
+	if err == nil && clock.Identity != item.Identity {
+		err = ErrLayout
+	}
+	return clock, err
 }
 
 func (a *Archive) SlotBytes(item JournalItem) (int64, error) {
@@ -121,8 +145,11 @@ func readAsset(dir *os.File, name, hash string, expected *fileeffects.Identity) 
 		return AssetEvidence{}, err
 	}
 	identity, ok := fileeffects.IdentityOf(before)
-	if !ok || before.Size > assetLimit || expected != nil && *expected != identity {
+	if !ok || expected != nil && *expected != identity {
 		return AssetEvidence{State: "foreign"}, nil
+	}
+	if before.Size > assetLimit {
+		return AssetEvidence{State: "foreign", Reason: "oversized"}, nil
 	}
 	digest := sha256.New()
 	encoder := base64.NewEncoder(base64.StdEncoding, digest)
@@ -136,14 +163,17 @@ func readAsset(dir *os.File, name, hash string, expected *fileeffects.Identity) 
 	}
 	named, err := fileeffects.Entry(dir, name)
 	if errors.Is(err, os.ErrNotExist) {
-		return AssetEvidence{State: "foreign"}, nil
+		return AssetEvidence{State: "foreign", Reason: "changed"}, nil
 	}
 	if err != nil {
 		return AssetEvidence{}, err
 	}
 	if n != before.Size || !identityMatches(after, identity) || !identityMatches(named, identity) ||
-		before.Ctim != after.Ctim || before.Ctim != named.Ctim || hex.EncodeToString(digest.Sum(nil)) != hash {
-		return AssetEvidence{State: "foreign"}, nil
+		before.Ctim != after.Ctim || before.Ctim != named.Ctim {
+		return AssetEvidence{State: "foreign", Reason: "changed"}, nil
+	}
+	if hex.EncodeToString(digest.Sum(nil)) != hash {
+		return AssetEvidence{State: "foreign", Reason: "content-mismatch"}, nil
 	}
 	return AssetEvidence{State: "ok", Identity: identity, Bytes: before.Blocks * 512, Changed: before.Ctim}, nil
 }

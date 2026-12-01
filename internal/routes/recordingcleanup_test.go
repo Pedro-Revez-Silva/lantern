@@ -17,7 +17,11 @@ import (
 
 func cleanupFixture(t *testing.T) (*fixture, *Services, func(string, string, string, string) (int, string)) {
 	t.Helper()
-	f := recordingFixture(t)
+	return cleanupFixtureFrom(t, recordingFixture(t))
+}
+
+func cleanupFixtureFrom(t *testing.T, f *fixture) (*fixture, *Services, func(string, string, string, string) (int, string)) {
+	t.Helper()
 	storetest.Exec(t, f.raw, "UPDATE accounts SET age_limit=NULL WHERE id='home'")
 	schema, err := os.ReadFile("../store/migrations/004-first-use.sql")
 	if err != nil {
