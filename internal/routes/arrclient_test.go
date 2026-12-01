@@ -53,6 +53,7 @@ func TestArrTransportClassifiesResponses(t *testing.T) {
 	}
 	target := arrTarget{app: "radarr", keyFile: keyFile, base: targetBase}
 	client := arrHTTP{acquisitionHTTPClient()}
+	defer client.client.CloseIdleConnections()
 	client.client.Timeout = 500 * time.Millisecond
 	for _, test := range []struct{ path, message string }{
 		{"system/status", ""},
@@ -84,7 +85,9 @@ func TestArrTransportClassifiesResponses(t *testing.T) {
 		}
 	}
 	server.Close()
-	if out := client.write(t.Context(), target, key, "movie", http.MethodPost, []int{1}, arrWriteCheck{status: 201}); out.kind != "not-sent" {
+	refused := arrHTTP{acquisitionHTTPClient()}
+	defer refused.client.CloseIdleConnections()
+	if out := refused.write(t.Context(), target, key, "movie", http.MethodPost, []int{1}, arrWriteCheck{status: 201}); out.kind != "not-sent" {
 		t.Fatalf("connection refusal classified as %q", out.kind)
 	}
 }
