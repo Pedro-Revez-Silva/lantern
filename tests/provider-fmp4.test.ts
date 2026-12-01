@@ -205,10 +205,10 @@ test(
   'a one-variant fMP4 master with B-frames: ready, pause, seek, continuation, oldest, expiry and return to live serve every source picture and AAC unit in sync',
   { timeout: 240000 },
   async (t) => {
+    const source = await sourceAudio(reordered)
     const s = await setup(t, { master: true })
     const dir = await tmp('provider-fmp4-')
     t.after(() => rm(dir, { recursive: true, force: true }))
-    const source = await sourceAudio(s.media)
     const fps = 25
     await wait(async () => {
       const status = await s.status()
