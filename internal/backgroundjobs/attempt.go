@@ -39,13 +39,20 @@ func (a *Attempt) Write(ctx context.Context, work func(*api.Background) error) e
 func (a *Attempt) LinkDownload(ctx context.Context, downloadID string) error {
 	return a.Write(ctx, func(b *api.Background) error {
 		a.Data.Set("downloadId", downloadID)
-		body, err := jsjson.Marshal(a.Data)
+		body, err := a.encodeData()
 		if err != nil {
 			return err
 		}
 		_, err = b.Exec("UPDATE background_jobs SET data=? WHERE id=?", string(body), a.ID)
 		return err
 	})
+}
+
+func (a *Attempt) encodeData() ([]byte, error) {
+	if a.legacyArray != nil {
+		return jsjson.Marshal(a.legacyArray)
+	}
+	return jsjson.Marshal(a.Data)
 }
 
 const activeLease = "id=? AND owner=? AND state='running' AND lease_until>?"
@@ -179,7 +186,7 @@ func (a *Attempt) completion(outcome Outcome, err error, interrupted bool) compl
 func (a *Attempt) finish(ctx context.Context, result completion) (string, error) {
 	observed := "lost"
 	a.Data.Set("failures", result.failures)
-	data, err := jsjson.Marshal(a.Data)
+	data, err := a.encodeData()
 	if err != nil {
 		return observed, err
 	}
@@ -219,9 +226,12 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	job, err := w.claim(ctx)
-	if err != nil || job == nil {
+	job, setAside, err := w.claim(ctx)
+	if err != nil {
 		return false, err
+	}
+	if job == nil {
+		return setAside, nil
 	}
 	a := &Attempt{Job: *job, worker: w}
 	observed := "lost"

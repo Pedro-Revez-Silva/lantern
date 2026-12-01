@@ -53,6 +53,7 @@ type Job struct {
 	PreviousState, PreviousMessage     string
 	Config                             Config
 	Data                               *jsjson.Object
+	legacyArray                        []any
 }
 
 type Outcome struct {
@@ -385,19 +386,20 @@ func syncTarget(b *api.Background, kind string, target Target, config Config) er
 	return err
 }
 
-func (w *Worker) claim(ctx context.Context) (*Job, error) {
+func (w *Worker) claim(ctx context.Context) (*Job, bool, error) {
 	var config Config
 	if err := w.Kernel.BackgroundRead(ctx, func(b *api.Background) error {
 		var err error
 		config, err = ReadConfig(b)
 		return err
 	}); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if err := w.synchronize(ctx, config); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var job *Job
+	var setAside bool
 	err := w.Kernel.BackgroundWrite(ctx, func(b *api.Background) error {
 		current, err := ReadConfig(b)
 		if err != nil {
@@ -428,12 +430,14 @@ func (w *Worker) claim(ctx context.Context) (*Job, error) {
 			return fmt.Errorf("due %q job has no native owner", candidate.Kind)
 		}
 		raw, err := jsjson.Parse(data)
-		if err != nil {
-			return api.ErrUnproven
-		}
 		candidate.Data, _ = raw.(*jsjson.Object)
-		if candidate.Data == nil {
-			return api.ErrUnproven
+		if array, ok := raw.([]any); ok && (candidate.Kind == "library" || candidate.Kind == "iptv") {
+			candidate.Data = jsjson.NewObject()
+			candidate.legacyArray = array
+		}
+		if err != nil || candidate.Data == nil {
+			setAside = true
+			return reviewUnreadablePayload(b, candidate.ID, now)
 		}
 		candidate.Owner = id()
 		if _, err := b.Exec(`UPDATE background_jobs SET state='running',owner=?,lease_until=?,
@@ -450,5 +454,14 @@ func (w *Worker) claim(ctx context.Context) (*Job, error) {
 		job = &candidate
 		return err
 	})
-	return job, err
+	return job, setAside, err
+}
+
+func reviewUnreadablePayload(b *api.Background, id string, now int64) error {
+	const message = "Stored background job payload is unreadable. Review or repair it before retrying."
+	if _, err := b.Exec(`UPDATE background_jobs SET state='review',message=?,next_at=?,owner=NULL,lease_until=0,updated_at=?
+		WHERE id=?`, message, now+initialRetryDelay.Milliseconds(), now, id); err != nil {
+		return err
+	}
+	return addEvent(b, id, "review", message, now, Config{})
 }
