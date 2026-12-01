@@ -144,6 +144,7 @@ type record struct {
 	payload journalPayload
 	raw     []byte
 	head    Head
+	at      int64
 }
 
 func validKey(key ItemKey) bool {
@@ -304,9 +305,11 @@ func parsePayload(kind string, value json.RawMessage) (record, error) {
 }
 
 type Item struct {
-	Intent  Intent
-	Outcome *Outcome
-	Removed []string
+	Intent   Intent
+	Outcome  *Outcome
+	Removed  []string
+	At       int64
+	Sequence int
 }
 
 type journalItem struct {
@@ -467,7 +470,7 @@ func (h *history) read(data []byte, instance, library string) error {
 		if replay, err := h.validate(next); err != nil || replay.kind != "" {
 			return errInvalidHistory
 		}
-		next.head = Head{sequence, wire.Hash}
+		next.head, next.at = Head{sequence, wire.Hash}, wire.At
 		h.accept(next)
 		return nil
 	})

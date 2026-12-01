@@ -1,0 +1,197 @@
+{
+  "requests": [
+    {
+      "name": "initial status",
+      "path": "/api/manage/media-lifecycle/status",
+      "status": 200
+    },
+    {
+      "name": "candidate page",
+      "path": "/api/manage/media-lifecycle/candidates?library=films",
+      "status": 200
+    },
+    {
+      "name": "candidate page after alias",
+      "path": "/api/manage/media-lifecycle/candidates?library=films&cursor=alias",
+      "status": 200
+    },
+    {
+      "name": "empty candidate cursor",
+      "path": "/api/manage/media-lifecycle/candidates?library=films&cursor=",
+      "status": 400
+    },
+    {
+      "name": "bad operation cursor",
+      "path": "/api/manage/media-lifecycle/operations?library=films&cursor=bad",
+      "status": 400
+    },
+    {
+      "name": "unknown library",
+      "path": "/api/manage/media-lifecycle/candidates?library=unknown",
+      "status": 404
+    },
+    {
+      "name": "off quarantine",
+      "path": "/api/manage/media-lifecycle/quarantine-previews",
+      "status": 409,
+      "method": "POST",
+      "json": {
+        "fileIds": [
+          "source"
+        ]
+      }
+    },
+    {
+      "name": "enable preview",
+      "path": "/api/manage/media-lifecycle/policy-previews",
+      "status": 201,
+      "method": "POST",
+      "json": {
+        "action": "enable",
+        "expectedRevision": 0
+      }
+    },
+    {
+      "name": "enable activation",
+      "path": "/api/manage/media-lifecycle/policy-previews/{{enable_preview_id}}/confirm",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "digest": "{{enable_preview_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "duplicate selection",
+      "path": "/api/manage/media-lifecycle/quarantine-previews",
+      "status": 400,
+      "method": "POST",
+      "json": {
+        "fileIds": [
+          "source",
+          "source"
+        ]
+      }
+    },
+    {
+      "name": "unknown link protects media",
+      "path": "/api/manage/media-lifecycle/quarantine-previews",
+      "status": 409,
+      "method": "POST",
+      "json": {
+        "fileIds": [
+          "source"
+        ]
+      }
+    },
+    {
+      "name": "quarantine preview",
+      "path": "/api/manage/media-lifecycle/quarantine-previews",
+      "status": 201,
+      "method": "POST",
+      "json": {
+        "fileIds": [
+          "source"
+        ],
+        "note": "Reviewed with captions"
+      }
+    },
+    {
+      "name": "quarantine confirmation",
+      "path": "/api/manage/media-lifecycle/quarantine-previews/{{quarantine_preview_id}}/confirm",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "digest": "{{quarantine_preview_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "held status",
+      "path": "/api/manage/media-lifecycle/status",
+      "status": 200
+    },
+    {
+      "name": "no available candidates",
+      "path": "/api/manage/media-lifecycle/candidates?library=films",
+      "status": 200
+    },
+    {
+      "name": "operation view",
+      "path": "/api/manage/media-lifecycle/operations/{{quarantine_confirmation_operation}}",
+      "status": 200
+    },
+    {
+      "name": "operations page",
+      "path": "/api/manage/media-lifecycle/operations?library=films",
+      "status": 200
+    },
+    {
+      "name": "occupied recovery",
+      "path": "/api/manage/media-lifecycle/recovery-previews",
+      "status": 409,
+      "method": "POST",
+      "json": {
+        "operationId": "{{quarantine_confirmation_operation}}"
+      }
+    },
+    {
+      "name": "recovery preview",
+      "path": "/api/manage/media-lifecycle/recovery-previews",
+      "status": 201,
+      "method": "POST",
+      "json": {
+        "operationId": "{{quarantine_confirmation_operation}}"
+      }
+    },
+    {
+      "name": "recovery confirmation",
+      "path": "/api/manage/media-lifecycle/recovery-previews/{{recovery_preview_id}}/confirm",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "digest": "{{recovery_preview_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "quarantine replay",
+      "path": "/api/manage/media-lifecycle/quarantine-previews/{{quarantine_preview_id}}/confirm",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "digest": "{{quarantine_preview_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "recovery replay",
+      "path": "/api/manage/media-lifecycle/recovery-previews/{{recovery_preview_id}}/confirm",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "digest": "{{recovery_preview_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "originals status",
+      "path": "/api/manage/media-lifecycle/status",
+      "status": 200
+    },
+    {
+      "name": "original operation after return",
+      "path": "/api/manage/media-lifecycle/operations/{{quarantine_confirmation_operation}}",
+      "status": 200
+    },
+    {
+      "name": "clean reconciliation request",
+      "path": "/api/manage/media-lifecycle/reconciliation-previews",
+      "status": 409,
+      "method": "POST",
+      "json": {
+        "libraryId": "films"
+      }
+    }
+  ]
+}

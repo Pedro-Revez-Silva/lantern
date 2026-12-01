@@ -11,6 +11,7 @@ import (
 	"lantern/internal/fileeffects"
 	"lantern/internal/jsjson"
 	"lantern/internal/media"
+	"lantern/internal/mediaproc"
 	"lantern/internal/nodepath"
 	"lantern/internal/store"
 )
@@ -27,10 +28,18 @@ const (
 )
 
 type libraryCleanup struct {
-	viewers *viewerRegistry
-	vod     *vodOwnership
-	mu      sync.Mutex
-	drained chan struct{}
+	viewers       *viewerRegistry
+	vod           *vodOwnership
+	media         media.Options
+	helper        string
+	editsRoot     string
+	optionHash    string
+	effects       *mediaproc.Runner
+	mu            sync.Mutex
+	drained       chan struct{}
+	libraries     map[string]bool
+	operations    map[string]bool
+	confirmations map[string]*quarantineConfirmation
 }
 
 func (c *libraryCleanup) policyRoute() api.Route {
@@ -41,6 +50,12 @@ func (c *libraryCleanup) policyRoute() api.Route {
 			{Name: "media_lifecycle_policy", Columns: []string{"state", "revision", "profile_id", "account_id", "reason", "updated_at"}},
 			{Name: "media_lifecycle_policy_events", Columns: []string{"id", "revision", "state"}},
 			{Name: "media_lifecycle_policy_previews", Columns: []string{"id", "action", "revision", "expires_at", "confirmed_at"}},
+			{Name: "media_quarantine_previews", Columns: []string{"id", "snapshot", "confirmed_at", "operation_id"}},
+			{Name: "media_quarantine_operations", Columns: []string{"id", "state", "snapshot", "result", "claim_id"}},
+			{Name: "media_quarantine_journals", Columns: []string{"library_id", "configuration", "sequence", "hash", "restore_token"}},
+			{Name: "media_file_availability", Columns: []string{"file_id", "state", "operation_id"}},
+			{Name: "media_purge_policy", Columns: []string{"id", "revision", "state", "dwell_ms"}},
+			{Name: "media_purge_tombstones", Columns: []string{"operation_id", "slot", "file_id", "kind", "at"}},
 		},
 		Handle: c.lifecycleHTTP,
 	}
@@ -64,15 +79,33 @@ func (c *libraryCleanup) lifecycleHTTP(r *api.Request) (api.Response, error) {
 		return api.Response{}, err
 	}
 	missing := api.Fail(404, "Unknown library recovery endpoint.")
+	parts := strings.Split(strings.TrimPrefix(path, libraryLifecyclePath+"/"), "/")
+	if method == http.MethodGet {
+		switch {
+		case len(parts) == 1 && parts[0] == "status":
+			return c.quarantineStatus(r)
+		case len(parts) == 1 && parts[0] == "operations":
+			return c.quarantineOperations(r)
+		case len(parts) == 1 && parts[0] == "candidates":
+			return c.quarantineCandidates(r)
+		case len(parts) == 2 && parts[0] == "operations" && fileeffects.ValidID(parts[1]):
+			return c.quarantineOperationRead(r, parts[1])
+		default:
+			return api.Response{}, missing
+		}
+	}
 	if method != http.MethodPost {
 		return api.Response{}, missing
 	}
 	if r.SearchSize() != 0 {
 		return api.Response{}, api.Fail(400, "Library recovery writes take no query parameters.")
 	}
-	parts := strings.Split(strings.TrimPrefix(path, libraryLifecyclePath+"/"), "/")
-	if parts[0] != "policy-previews" ||
-		(len(parts) != 1 && (len(parts) != 3 || !fileeffects.ValidID(parts[1]) || parts[2] != "confirm")) {
+	if len(parts) != 1 && (len(parts) != 3 || !fileeffects.ValidID(parts[1]) || parts[2] != "confirm") {
+		return api.Response{}, missing
+	}
+	switch parts[0] {
+	case "policy-previews", "quarantine-previews", "recovery-previews", "reconciliation-previews":
+	default:
 		return api.Response{}, missing
 	}
 	input, err := r.ReadStrictJSON(libraryLifecycleFields)
@@ -82,16 +115,47 @@ func (c *libraryCleanup) lifecycleHTTP(r *api.Request) (api.Response, error) {
 	if err := r.Read(libraryLifecycleAdmin); err != nil {
 		return api.Response{}, err
 	}
-	if len(parts) == 1 {
-		return c.previewPolicy(r, input)
+	action := "quarantine"
+	if parts[0] == "recovery-previews" {
+		action = "recover"
 	}
-	obj, ok := input.(*jsjson.Object)
-	if ok && obj.Len() == 2 && cleanupField(obj, "acknowledge") == true {
-		if digest, ok := cleanupField(obj, "digest").(string); ok && fileeffects.ValidHash(digest) {
-			return c.confirmPolicy(r, parts[1], digest)
+	if len(parts) == 1 {
+		switch parts[0] {
+		case "policy-previews":
+			return c.previewPolicy(r, input)
+		case "reconciliation-previews":
+			return c.previewQuarantineReconcile(r, input)
+		default:
+			ids, note, err := quarantineInput(input, action)
+			if err != nil {
+				return api.Response{}, err
+			}
+			if action == "recover" {
+				return c.previewRecovery(r, ids[0], note)
+			}
+			return c.previewQuarantine(r, ids, note)
 		}
 	}
-	return api.Response{}, api.Fail(400, libraryPolicyFields)
+	fields := quarantineReviewFields
+	if parts[0] == "policy-previews" {
+		fields = libraryPolicyFields
+	}
+	obj, ok := input.(*jsjson.Object)
+	if !ok || obj.Len() != 2 || cleanupField(obj, "acknowledge") != true {
+		return api.Response{}, api.Fail(400, fields)
+	}
+	digest, ok := cleanupField(obj, "digest").(string)
+	if !ok || !fileeffects.ValidHash(digest) {
+		return api.Response{}, api.Fail(400, fields)
+	}
+	switch parts[0] {
+	case "policy-previews":
+		return c.confirmPolicy(r, parts[1], digest)
+	case "reconciliation-previews":
+		return c.confirmQuarantineReconcile(r, parts[1], digest)
+	default:
+		return c.confirmQuarantine(r, action, parts[1], digest)
+	}
 }
 
 func libraryPolicyRow(q recordingQueries) (media.Row, error) {
@@ -257,6 +321,8 @@ func (c *libraryCleanup) requireLifecycleActive(k *api.Kernel, q recordingQuerie
 
 func (s *Services) StartLibraryCleanup(ctx context.Context, k *api.Kernel) error {
 	c := &s.libraryCleanup
+	c.effects = mediaproc.New(mediaproc.Config{Slots: 1})
+	k.OnClose(c.effects.Close)
 	if err := c.refreshPolicy(ctx, k); err != nil || c.cutoverState() == "none" {
 		return err
 	}

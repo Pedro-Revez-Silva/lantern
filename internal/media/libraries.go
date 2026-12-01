@@ -308,6 +308,21 @@ func (o Options) quarantinePaths() []string {
 	return paths
 }
 
+func (o Options) ConfiguredStoragePaths() (libraries, quarantines []string) {
+	if o.MediaRoot != "" {
+		libraries = append(libraries, o.MediaRoot)
+	}
+	parsed := parseDescriptors(o.Libraries)
+	if parsed.err != nil {
+		libraries = append(libraries, parsed.paths...)
+	} else {
+		for _, descriptor := range parsed.descriptors {
+			libraries = append(libraries, descriptor.Path)
+		}
+	}
+	return libraries, o.quarantinePaths()
+}
+
 func directory(path string, fs walker) string {
 	real, err := realpath(path, fs)
 	if err != nil {

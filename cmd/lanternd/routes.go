@@ -87,6 +87,11 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 		chosen.Groups = append(slices.Clone(chosen.Groups), "household-management")
 	}
 	services := routes.NewServices(env)
+	if cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.LibraryCleanupGroup) {
+		if err := services.ConfigureLibraryCleanup(lookup); err != nil {
+			return nil, nil, err
+		}
+	}
 	metadata := routes.NewMetadataService(lookup, env.Media)
 	services.SetAcquisitionMetadata(&metadata)
 	all := slices.Concat(metadata.Routes(), services.Routes(env))

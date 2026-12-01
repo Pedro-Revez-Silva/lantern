@@ -115,7 +115,25 @@ func (j *Journal) Observe(key ItemKey, check Guard) ([]Observation, error) {
 	if item == nil || item.intent.intent.Action != "quarantine" {
 		return nil, errors.New("Quarantine intent unavailable.")
 	}
-	entries := item.intent.intent.Entries
+	return j.observe(key, item.intent.intent.Entries, check)
+}
+
+func (j *Journal) ObservePlan(key ItemKey, entries []Entry, check Guard) ([]Observation, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if err := check(); err != nil {
+		return nil, err
+	}
+	if err := j.assertCurrent(); err != nil {
+		return nil, err
+	}
+	if !validKey(key) || !validStage(entries) {
+		return nil, ErrEvidence
+	}
+	return j.observe(key, entries, check)
+}
+
+func (j *Journal) observe(key ItemKey, entries []Entry, check Guard) ([]Observation, error) {
 	observations := make([]Observation, 0, len(entries))
 	for _, entry := range entries {
 		if err := check(); err != nil {

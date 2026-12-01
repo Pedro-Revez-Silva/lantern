@@ -387,6 +387,12 @@ func (j *Journal) Head() (Head, error) {
 	return j.history.head(), nil
 }
 
+func (j *Journal) Verify() error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.assertCurrent()
+}
+
 func (j *Journal) AcceptReconciledHead(expected Head, check Guard) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -494,7 +500,7 @@ func (j *Journal) append(next record, expected Head, at int64, check Guard) (Hea
 	if err != nil {
 		return Head{}, false, err
 	}
-	next.head = Head{body.Sequence, fileeffects.Digest(encoded)}
+	next.head, next.at = Head{body.Sequence, fileeffects.Digest(encoded)}, at
 	line, err := jsjson.Marshal(journalRecord{body, next.head.Hash})
 	if err != nil {
 		return Head{}, false, err
@@ -533,15 +539,17 @@ func (j *Journal) Items() ([]Item, error) {
 	entries := make([]Item, 0, len(j.history.keys))
 	for _, key := range j.history.keys {
 		item := j.history.items[key]
-		view := Item{Intent: item.intent.intent, Removed: []string{}}
+		view := Item{Intent: item.intent.intent, Removed: []string{}, At: item.intent.at, Sequence: item.intent.head.Sequence}
 		view.Intent.Entries = slices.Clone(view.Intent.Entries)
 		view.Intent.PurgeEntries = slices.Clone(view.Intent.PurgeEntries)
 		if item.outcome != nil {
 			outcome := item.outcome.outcome
 			view.Outcome = &outcome
+			view.Sequence = max(view.Sequence, item.outcome.head.Sequence)
 		}
-		for slot := range item.receipts {
+		for slot, receipt := range item.receipts {
 			view.Removed = append(view.Removed, slot)
+			view.Sequence = max(view.Sequence, receipt.head.Sequence)
 		}
 		slices.Sort(view.Removed)
 		entries = append(entries, view)
