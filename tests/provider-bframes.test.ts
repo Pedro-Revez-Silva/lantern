@@ -191,24 +191,24 @@ test(
   'reordered provider media keeps every source picture and AAC frame across seeks, continuations, pruning and recovery',
   { timeout: 240000 },
   async (t) => {
-    const s = await setup(t)
-    const dir = await mkdtemp(join(resolve('.data/test-tmp'), 'provider-bframes-'))
+    const root = resolve('.data/test-tmp')
+    await mkdir(root, { recursive: true })
+    const dir = await mkdtemp(join(root, 'provider-bframes-'))
     t.after(() => rm(dir, { recursive: true, force: true }))
     // Source truth: per-segment picture numbers and every AAC packet's bytes.
     const sourceAudio = new Map<number, string>()
-    await Promise.all(
-      bframes.segments.map(async (bytes, n) => {
-        const file = join(dir, `source-${n}.ts`)
-        await writeFile(file, bytes)
-        if (n < 3)
-          assert.deepEqual(
-            await frameIds(file),
-            Array.from({ length: 25 }, (_, i) => 25 * n + i),
-          )
-        for (const p of await aacPackets(file)) sourceAudio.set(p.pts, p.hash)
-        await rm(file)
-      }),
-    )
+    for (const [n, bytes] of bframes.segments.entries()) {
+      const file = join(dir, `source-${n}.ts`)
+      await writeFile(file, bytes)
+      if (n < 3)
+        assert.deepEqual(
+          await frameIds(file),
+          Array.from({ length: 25 }, (_, i) => 25 * n + i),
+        )
+      for (const p of await aacPackets(file)) sourceAudio.set(p.pts, p.hash)
+      await rm(file)
+    }
+    const s = await setup(t)
     await wait(async () => {
       const status = await s.status()
       return status.available && status.window.live - status.window.oldest >= 24
