@@ -58,6 +58,7 @@ type Options struct {
 	ArrConfigured        bool
 	ArrTargets           string
 	ArrPathMaps          string
+	SeerrImport          SeerrImport
 	MetadataConfigured   bool
 	Standalone           bool
 	SecureCookies        bool
@@ -74,10 +75,15 @@ type Options struct {
 	SubtitleOwner        SubtitleOwner
 
 	NativeAcquisition  bool
+	NativeArr          bool
 	AcquisitionMissing []string
 	ProwlarrURL        string
 	ProwlarrKey        string
 	PTPTIndexerID      string
+}
+
+type SeerrImport struct {
+	URL, APIKey, Instance, JellyfinServer string
 }
 
 type SubtitleOwner struct {
@@ -175,14 +181,18 @@ func Load(lookup func(string) (string, bool)) Options {
 		ArrConfigured:        arrConfigured(text("LANTERN_ARR_TARGETS")),
 		ArrTargets:           text("LANTERN_ARR_TARGETS"),
 		ArrPathMaps:          text("LANTERN_ARR_PATH_MAPS"),
-		MetadataConfigured:   set("LANTERN_TMDB_TOKEN"),
-		SecureCookies:        text("LANTERN_SECURE_COOKIES") == "true",
-		SingleSignOnDefined:  singleSignOn,
-		SingleSignOn:         identityprovider.Load(lookup),
-		Media:                media.LoadOptions(lookup),
-		Notification:         delivery.LoadEnv(lookup),
-		TV:                   loadTV(lookup),
-		Playback:             Playback{Concurrency: text("LANTERN_PLAYBACK_CONCURRENCY"), CacheMB: text("LANTERN_PLAYBACK_CACHE_MB"), Encoder: text("LANTERN_VOD_ENCODER"), VAAPIDevice: text("LANTERN_VAAPI_DEVICE"), InvolvementSocket: text("LANTERN_VOD_INVOLVEMENT_SOCKET")},
+		SeerrImport: SeerrImport{
+			URL: text("LANTERN_SEERR_IMPORT_URL"), APIKey: text("LANTERN_SEERR_IMPORT_API_KEY"),
+			Instance: text("LANTERN_SEERR_IMPORT_INSTANCE"), JellyfinServer: text("LANTERN_SEERR_IMPORT_JELLYFIN_SERVER"),
+		},
+		MetadataConfigured:  set("LANTERN_TMDB_TOKEN"),
+		SecureCookies:       text("LANTERN_SECURE_COOKIES") == "true",
+		SingleSignOnDefined: singleSignOn,
+		SingleSignOn:        identityprovider.Load(lookup),
+		Media:               media.LoadOptions(lookup),
+		Notification:        delivery.LoadEnv(lookup),
+		TV:                  loadTV(lookup),
+		Playback:            Playback{Concurrency: text("LANTERN_PLAYBACK_CONCURRENCY"), CacheMB: text("LANTERN_PLAYBACK_CACHE_MB"), Encoder: text("LANTERN_VOD_ENCODER"), VAAPIDevice: text("LANTERN_VAAPI_DEVICE"), InvolvementSocket: text("LANTERN_VOD_INVOLVEMENT_SOCKET")},
 		Compat: Compat{
 			Defined:        compat,
 			Enabled:        enabled,

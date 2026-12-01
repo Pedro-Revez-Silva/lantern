@@ -1,4 +1,5 @@
 import {
+  arrOwnedByGo,
   checkLanterndBackgroundStartup,
   checkNodeFileBackgroundStartup,
   lockNodeBackgroundWork,
@@ -85,6 +86,9 @@ import { routePlaylists } from './playlists.ts'
 import { seerrMigrationOptionsFromEnv } from './seerr-migration-source.ts'
 import { arrOptionsFromEnv } from './arr-config.ts'
 import { routeArr } from './arr-http.ts'
+import { ensureSeriesSchema } from './arr-series-store.ts'
+import { ensureSetupSchema } from './arr-setup.ts'
+import { ensureArrSchema } from './arr-store.ts'
 import { routeSubtitleEvidence, subtitleEvidenceOptionsFromEnv } from './subtitle-evidence.ts'
 // subtitle-owner island import (docs/subtitle-owner.md)
 import { routeSubtitleOwner } from './subtitle-owner-http.ts'
@@ -2404,9 +2408,11 @@ export function getStore() {
       const subtitleOwner = subtitleRequestOwner(process.env)
       const database = process.env.LANTERN_DB || resolve('.data/lantern.sqlite')
       const nativeMetadata = metadataOwnedByGo(process.env.LANTERN_NATIVE_ROUTES)
+      const nativeArr = arrOwnedByGo(process.env)
       const options: StoreOptions = {
         demo,
         backgroundWorkOwner,
+        nativeArr,
         fileRecordOwner: fileOwner,
         tvTunerOwner: tunerOwner.tuner,
         nativeTVCatchup:
@@ -2520,6 +2526,11 @@ export function getStore() {
           ensureAttachmentSchema(store)
           ensureExtensionSchema(store)
           ensureMetadataSourcesSchema(store)
+        }
+        if (nativeArr) {
+          ensureArrSchema(store)
+          ensureSeriesSchema(store)
+          ensureSetupSchema(store)
         }
       } catch (error) {
         store?.close()

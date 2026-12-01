@@ -85,6 +85,7 @@ type Worker struct {
 	Handlers   map[string]Handler
 	Timers     map[string]Timer
 	DVREnabled bool
+	ArrEnabled bool
 	Parked     map[string]bool
 	Observe    func(kind string, recovered bool) func(outcome string)
 

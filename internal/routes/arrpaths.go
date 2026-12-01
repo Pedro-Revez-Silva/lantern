@@ -3,7 +3,6 @@ package routes
 import (
 	"fmt"
 	"path"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -179,9 +178,6 @@ func arrObserveRoot(libraries []media.Library, mapping arrLibraryMapping, target
 				root.Mapping = jsjson.Some(explicit)
 			}
 		}
-		return root
-	}
-	if !filepath.IsAbs(root.Path) {
 		return root
 	}
 	_, device, inode, err := arrStat(root.Path)

@@ -124,7 +124,7 @@ func TestManualCutoversRefusePendingJobsThatWouldHaveNoWorker(t *testing.T) {
 	}
 }
 
-func TestStandaloneAcquisitionAdmitsAcquisitionButRefusesOutstandingUpgradeAndArrWork(t *testing.T) {
+func TestStandaloneAcquisitionAdmitsArrButRefusesOutstandingUpgradeWork(t *testing.T) {
 	cfg := backgroundTVConfig(t)
 	cfg.NativeRoutes.Standalone = true
 	cfg.SchemaOwner = config.SchemaOwnerGo
@@ -134,7 +134,7 @@ func TestStandaloneAcquisitionAdmitsAcquisitionButRefusesOutstandingUpgradeAndAr
 	t.Setenv("LANTERN_PROWLARR_KEY", "fixture")
 	t.Setenv("LANTERN_DOWNLOADER", "transmission")
 	t.Setenv("LANTERN_TRANSMISSION_URL", "http://127.0.0.1:2/rpc")
-	t.Setenv("LANTERN_ARR_TARGETS", "")
+	t.Setenv("LANTERN_ARR_TARGETS", `[{"id":"movies","app":"radarr","url":"http://127.0.0.1:3","apiKeyFile":"/unused"}]`)
 	path, releaseSchema, err := store.PrepareSchema(t.Context(), filepath.Join(t.TempDir(), "standalone.sqlite"), true)
 	if err != nil {
 		t.Fatal(err)
@@ -144,6 +144,9 @@ func TestStandaloneAcquisitionAdmitsAcquisitionButRefusesOutstandingUpgradeAndAr
 	db := storetest.Raw(t, cfg.Database)
 	storetest.Exec(t, db, `INSERT INTO settings (key,value) VALUES ('automation','{"acquisition":true}')`)
 	storetest.Exec(t, db, "INSERT INTO background_jobs (id,kind,target,next_at) VALUES ('acquire','acquire','pending',9999999999999)")
+	storetest.Exec(t, db, `INSERT INTO accounts (id,username,name,password) VALUES ('home','operator','Home','')`)
+	storetest.Exec(t, db, `INSERT INTO profiles (id,account_id,name,avatar) VALUES ('operator','home','Operator','amber')`)
+	storetest.Exec(t, db, `INSERT INTO arr_routes VALUES ('movie','standard','movies','revision','fingerprint','{}','digest',0,'operator',1)`)
 	start := func() (frontdoor.Native, func(), error) {
 		return nativeRoutes(t.Context(), cfg, slog.New(slog.DiscardHandler))
 	}
@@ -154,6 +157,10 @@ func TestStandaloneAcquisitionAdmitsAcquisitionButRefusesOutstandingUpgradeAndAr
 	if _, ok := native.Claim(httptest.NewRequest(http.MethodGet, "/api/acquisition/pending", nil)); !ok {
 		closeNative()
 		t.Fatal("standalone did not claim acquisition")
+	}
+	if _, ok := native.Claim(httptest.NewRequest(http.MethodGet, "/api/manage/arr/setup", nil)); !ok {
+		closeNative()
+		t.Fatal("standalone did not claim Arr setup")
 	}
 	closeNative()
 
@@ -170,6 +177,4 @@ func TestStandaloneAcquisitionAdmitsAcquisitionButRefusesOutstandingUpgradeAndAr
 	storetest.Exec(t, db, "INSERT INTO background_jobs (id,kind,target,state) VALUES ('upgrade','upgrade','pending','review')")
 	checkRefused(`outstanding background_jobs rows have no native owner: 1 "upgrade" ("review")`)
 	storetest.Exec(t, db, "DELETE FROM background_jobs WHERE kind='upgrade'")
-	t.Setenv("LANTERN_ARR_TARGETS", "[{}]")
-	checkRefused("downloading is configured through LANTERN_ARR_TARGETS")
 }

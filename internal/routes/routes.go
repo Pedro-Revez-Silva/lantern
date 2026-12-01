@@ -71,6 +71,7 @@ func (s *Services) Routes(env nodeenv.Options) []api.Route {
 	registered = append(registered, s.scanner.routes(env, &s.vod, s.acquisition.client)...)
 	registered = append(registered, s.jobs.routes(env)...)
 	registered = append(registered, s.acquisition.routes()...)
+	registered = append(registered, s.arr.administration()...)
 	registered = append(registered, s.jobs.overviewRoutes(env)...)
 	registered = append(registered, jobEventExportRoutes()...)
 	registered = append(registered, jellyfinRouteWithVOD(env, &s.vod), jellyfinRetiredPlayRoute())

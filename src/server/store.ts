@@ -59,6 +59,7 @@ export type StoreOptions = {
   jellyfinCompat?: JellyfinCompatOptions
   seerrMigration?: SeerrMigrationOptions
   arr?: ArrOptions
+  nativeArr?: boolean
   identityProvider?: IdentityProviderOptions
   demo?: boolean
   playbackCacheRoot?: string

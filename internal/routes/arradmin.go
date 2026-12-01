@@ -37,6 +37,7 @@ func (a *arrRoutes) administration() []api.Route {
 		{Method: http.MethodPost, Path: "manage/arr/submissions/:id/release", Handle: func(r *api.Request) (api.Response, error) { return a.release(r, radarrTables) }},
 		{Method: http.MethodPost, Path: "manage/arr/series-submissions/:id/release", Handle: func(r *api.Request) (api.Response, error) { return a.release(r, sonarrTables) }},
 	}
+	routes = append(routes, a.setupRoutes()...)
 	for i := range routes {
 		routes[i].Group = ArrGroup
 		routes[i].NotReady = "Radarr and Sonarr hand-off awaits independent review"
@@ -256,8 +257,15 @@ func (a *arrRoutes) reviewRoute(r *api.Request, confirm bool) (api.Response, err
 		}{review}), nil
 	}
 	tables := arrTableGroup(series)
-	if review.Digest != arrText(body, "digest") {
-		return api.Response{}, api.Fail(409, fmt.Sprintf("%s or this route changed since it was reviewed. Review the route again.", tables.app))
+	var check func(*api.Writing) error
+	if given := arrText(body, "digest"); review.Digest != given {
+		check, err = a.setupConfirmation(r, observation.target, given, review)
+		if err != nil {
+			return api.Response{}, err
+		}
+		if check == nil {
+			return api.Response{}, api.Fail(409, fmt.Sprintf("%s or this route changed since it was reviewed. Review the route again.", tables.app))
+		}
 	}
 	var current arrRouteView
 	encoded, err := review.stored()
@@ -267,6 +275,11 @@ func (a *arrRoutes) reviewRoute(r *api.Request, confirm bool) (api.Response, err
 	err = r.Write(func(w *api.Writing) error {
 		if err := metadataAdministrator(&w.Scope); err != nil {
 			return err
+		}
+		if check != nil {
+			if err := check(w); err != nil {
+				return err
+			}
 		}
 		if err := tables.refuseNativeWork(&w.Scope); err != nil {
 			return err

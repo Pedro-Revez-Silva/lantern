@@ -69,19 +69,23 @@ func arrReviewInput(raw any, confirm bool) (*jsjson.Object, bool, error) {
 
 func arrNormalizeTranslation(raw *jsjson.Object) *jsjson.Object {
 	translation := jsjson.NewObject()
-	jsjson.Spread(translation, raw)
-	tags := arrList(translation, "tags")
-	numbers := make([]float64, len(tags))
-	for i, tag := range tags {
-		numbers[i] = tag.(float64)
+	for _, key := range []string{"targetId", "kind", "tier", "qualityProfileId", "rootFolderPath"} {
+		translation.Set(key, arrValue(raw, key))
 	}
-	slices.Sort(numbers)
-	numbers = slices.Compact(numbers)
+	numbers := arrSortedNumbers(arrList(raw, "tags"))
 	normalized := make([]any, len(numbers))
 	for i, tag := range numbers {
 		normalized[i] = tag
 	}
 	translation.Set("tags", normalized)
+	if arrText(raw, "kind") == "series" {
+		translation.Set("seasonFolder", arrValue(raw, "seasonFolder"))
+		translation.Set("searchMissing", arrValue(raw, "searchMissing"))
+	} else {
+		translation.Set("minimumAvailability", arrValue(raw, "minimumAvailability"))
+		translation.Set("searchOnAdd", arrValue(raw, "searchOnAdd"))
+	}
+	translation.Set("audio", arrValue(raw, "audio"))
 	return translation
 }
 

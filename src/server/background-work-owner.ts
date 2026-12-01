@@ -6,6 +6,22 @@ import { acquisitionMissing } from './acquisition-config.ts'
 const setting = 'LANTERN_BACKGROUND_WORK_OWNER'
 const group = 'background-work'
 
+export function arrOwnedByGo(env: NodeJS.ProcessEnv) {
+  const groups = new Set((env.LANTERN_NATIVE_ROUTES ?? '').split(',').map((name) => name.trim()))
+  if (!groups.has('arr')) return false
+  if (
+    !['acquisition', group, 'library-scanning', 'request-review'].every((name) =>
+      groups.has(name),
+    ) ||
+    env[setting] !== 'lanternd' ||
+    env.LANTERN_FILE_RECORD_OWNER !== 'lanternd'
+  )
+    throw new Error(
+      'arr requires acquisition, library-scanning, background-work and request-review with lanternd ownership.',
+    )
+  return true
+}
+
 export function requireNodeBackgroundWork(env: NodeJS.ProcessEnv) {
   const owner = env[setting] || 'node'
   if (owner !== 'node' && owner !== 'lanternd')
@@ -45,11 +61,12 @@ export function checkLanterndBackgroundStartup(
   store: Store,
   config: Pick<AutomationSettings, 'library' | 'iptv' | 'acquisition'>,
 ) {
-  if (!acquisitionMissing(store.options).length)
+  const nativeArr = store.options.nativeArr
+  if (!nativeArr && !acquisitionMissing(store.options).length)
     throw new Error(
       'Downloading is configured through LANTERN_PROWLARR_URL, LANTERN_PROWLARR_KEY and the selected downloader.',
     )
-  if (arrConfigured(store.options.arr?.targets))
+  if (!nativeArr && arrConfigured(store.options.arr?.targets))
     throw new Error('Downloading is configured through LANTERN_ARR_TARGETS.')
   for (const [table, filter] of [
     ['arr_routes', "kind='movie' AND tier='standard'"],
@@ -58,28 +75,36 @@ export function checkLanterndBackgroundStartup(
     ['arr_series_submissions', "tier='standard' AND resolved_at IS NULL"],
   ]) {
     if (
+      !nativeArr &&
       store.one("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", table) &&
       store.one(`SELECT 1 FROM ${table} WHERE ${filter} LIMIT 1`)
     )
       throw new Error(`Downloading is configured in ${table}.`)
   }
-  const unsupported = ['acquire', 'upgrade']
-  if (config.acquisition) throw new Error('settings.automation.acquisition is enabled.')
+  const supported = nativeArr ? ['acquire', 'library', 'iptv'] : ['library', 'iptv']
+  if (config.acquisition && !nativeArr)
+    throw new Error('settings.automation.acquisition is enabled.')
+  if (
+    config.acquisition &&
+    store.one(
+      "SELECT 1 FROM sqlite_master WHERE type='table' AND name='acquisition_upgrade_policies'",
+    ) &&
+    store.one("SELECT 1 FROM acquisition_upgrade_policies WHERE state='active' LIMIT 1")
+  )
+    throw new Error('Active acquisition_upgrade_policies require a native upgrade job owner.')
   if (store.options.fileRecordOwner !== 'lanternd') {
     if (config.library) throw new Error('settings.automation.library has no native owner.')
-    unsupported.push('library')
+    supported.splice(supported.indexOf('library'), 1)
   }
   if (!store.options.nativeTVGuide) {
     if (config.iptv) throw new Error('settings.automation.iptv has no native owner.')
-    unsupported.push('iptv')
+    supported.splice(supported.indexOf('iptv'), 1)
   }
   const pending = store.all<{ kind: string; state: string; count: number }>(
     `SELECT kind,state,COUNT(*) count FROM background_jobs
      WHERE state NOT IN ('completed','failed','cancelled') GROUP BY kind,state ORDER BY kind,state`,
   )
-  const blocked = pending.filter(
-    ({ kind }) => unsupported.includes(kind) || (kind !== 'library' && kind !== 'iptv'),
-  )
+  const blocked = pending.filter(({ kind }) => !supported.includes(kind))
   if (blocked.length)
     throw new Error(
       'Outstanding background_jobs rows have no native owner: ' +

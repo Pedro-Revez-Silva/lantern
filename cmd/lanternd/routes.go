@@ -78,6 +78,7 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 	env.Standalone = cfg.Upstream == nil
 	chosen := selection(cfg)
 	env.NativeAcquisition = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.AcquisitionGroup)
+	env.NativeArr = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.ArrGroup)
 	env.NativeDownloadReview = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.CombinedReviewGroup)
 	env.NativeSingleSignOn = cfg.NativeRoutes.SelectsSingleSignOn()
 	if env.NativeSingleSignOn && env.SingleSignOn.Config != nil && !chosen.All && !slices.Contains(chosen.Groups, "household-management") {
@@ -111,6 +112,9 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 		if env.MetadataConfigured && !slices.Contains(chosen.Groups, routes.MetadataGroup) {
 			return nil, nil, errors.New("acquisition requires the native metadata group when TMDB is configured")
 		}
+	}
+	if env.NativeArr && !env.NativeAcquisition {
+		return nil, nil, errors.New("arr requires the native acquisition group")
 	}
 	if err := validateSubtitleOwner(env, chosen); err != nil {
 		return nil, nil, err
@@ -293,6 +297,9 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 	}
 	if env.NativeAcquisition && !slices.Contains(router.Enabled(), routes.AcquisitionGroup) {
 		return nil, nil, errors.New("native acquisition schema is unavailable")
+	}
+	if env.NativeArr && !slices.Contains(router.Enabled(), routes.ArrGroup) {
+		return nil, nil, errors.New("native Arr schema is unavailable")
 	}
 	if subtitleHere && !slices.Contains(router.Enabled(), routes.SubtitleOwnerGroup) {
 		return nil, nil, errors.New("subtitle owner schema is unavailable")

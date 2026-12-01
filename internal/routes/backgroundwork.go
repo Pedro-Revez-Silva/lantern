@@ -50,6 +50,7 @@ type backgroundControl struct {
 
 type Services struct {
 	acquisition *acquisitionRoutes
+	arr         *arrRoutes
 	scanner     *libraryScanner
 	tv          *tvRefresh
 	live        *liveRoutes
@@ -65,8 +66,15 @@ func NewServices(env nodeenv.Options) *Services {
 	tv := newTVRefresh(env)
 	live := tv.newPlayback(nil)
 	live.standalone = env.Standalone
+	acquisition := newAcquisition(env)
+	arr := newArrRoutes(env)
+	arr.acquisition = acquisition
+	if env.NativeArr {
+		acquisition.arr = arr
+	}
 	return &Services{
-		acquisition: newAcquisition(env),
+		acquisition: acquisition,
+		arr:         arr,
 		scanner:     &libraryScanner{media: env.Media, budget: env.LibraryScanMaxFiles},
 		tv:          tv,
 		live:        live,
@@ -106,6 +114,10 @@ func (s *Services) PrepareBackground(k *api.Kernel, logger *slog.Logger) *backgr
 	})
 	if s.acquisition.env.NativeAcquisition {
 		w.Handlers["acquire"] = s.acquisition.background(k)
+	}
+	if s.acquisition.env.NativeArr {
+		s.arr.kernel = k
+		w.ArrEnabled = true
 	}
 	w.Timers = map[string]backgroundjobs.Timer{"job-event-retention": backgroundjobs.RetentionTimer(k, logger)}
 	w.DVREnabled = s.live.env.recordsConfig && s.live.env.tv.TunerOwner == "lanternd"

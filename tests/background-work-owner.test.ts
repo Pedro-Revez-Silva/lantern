@@ -4,12 +4,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import {
+  arrOwnedByGo,
   checkLanterndBackgroundStartup,
   checkNodeFileBackgroundStartup,
   lockNodeBackgroundWork,
   requireNodeBackgroundWork,
   requireNodeFileBackgroundWork,
 } from '../src/server/background-work-owner.ts'
+import { routeArr } from '../src/server/arr-http.ts'
 import { BackgroundWorker, startBackgroundJobs } from '../src/server/jobs.ts'
 import { Store } from '../src/server/store.ts'
 
@@ -100,6 +102,43 @@ test('the Node follower checks acquisition configuration and stops before enqueu
     store.one("SELECT COUNT(*) n FROM background_jobs WHERE kind IN ('library','iptv')")?.n,
     0,
   )
+})
+
+test('the Arr cutover parks Node management and keeps upgrade work out of the acquire worker', async (t) => {
+  const env = {
+    LANTERN_NATIVE_ROUTES: 'arr,acquisition,request-review,library-scanning,background-work',
+    LANTERN_BACKGROUND_WORK_OWNER: 'lanternd',
+    LANTERN_FILE_RECORD_OWNER: 'lanternd',
+  }
+  assert.equal(arrOwnedByGo({}), false)
+  assert.throws(() => arrOwnedByGo({ ...env, LANTERN_FILE_RECORD_OWNER: 'node' }), /arr requires/)
+  assert.equal(arrOwnedByGo(env), true)
+  const store = new Store(':memory:', {
+    demo: false,
+    nativeArr: true,
+    backgroundWorkOwner: 'lanternd',
+    fileRecordOwner: 'lanternd',
+    arr: { targets: '[{}]' },
+  })
+  t.after(() => store.close())
+  const config = { acquisition: true, library: false, iptv: false }
+  store.run(
+    "INSERT INTO background_jobs (id,kind,target,state) VALUES ('arr','acquire','title','queued')",
+  )
+  checkLanterndBackgroundStartup(store, config)
+  assert.equal(await new BackgroundWorker(store).runOnce(), false)
+  await assert.rejects(
+    routeArr({
+      store,
+      method: 'POST',
+      path: 'manage/arr/routes/movie/standard/disable',
+      fresh: () => assert.fail('Node should not authorize an Arr write'),
+      parse: async () => assert.fail('Node should not parse an Arr write'),
+    }),
+    /Radarr and Sonarr hand-off is owned by lanternd/,
+  )
+  store.run("UPDATE background_jobs SET kind='upgrade' WHERE id='arr'")
+  assert.throws(() => checkLanterndBackgroundStartup(store, config), /upgrade.*queued/)
 })
 
 test('a second background owner cannot take over through a database path alias', () => {

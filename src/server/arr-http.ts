@@ -140,6 +140,7 @@ export async function routeArr(context: {
 }): Promise<{ status: number; body: unknown } | null> {
   const { store, fresh, method, path, parse } = context
   if (path !== PATH && !path.startsWith(`${PATH}/`)) return null
+  if (store.options.nativeArr) fail(503, 'Radarr and Sonarr hand-off is owned by lanternd.')
   const admin = () => metadataAdministrator(store, fresh)
   const parts = path === PATH ? [] : path.slice(PATH.length + 1).split('/')
   const ok = (body: unknown, status = 200) => ({ status, body })
