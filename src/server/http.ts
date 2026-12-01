@@ -1418,6 +1418,7 @@ async function handleApiRequest(
     }
     const acquisitionMatch = /^acquisition\/([^/]+)(?:\/(search|dispatch|policy))?$/.exec(path)
     if (acquisitionMatch) {
+      if (store.options.nativeArr) fail(503, 'Acquisition is owned by lanternd.')
       const [, titleId, action] = acquisitionMatch
       if (!action && method === 'GET') {
         acquisitionContext(store, current, titleId)
@@ -1473,6 +1474,7 @@ async function handleApiRequest(
     }
     const downloadMatch = /^downloads\/([^/]+)(?:\/(refresh|import|policy))?$/.exec(path)
     if (downloadMatch) {
+      if (store.options.nativeArr) fail(503, 'Acquisition is owned by lanternd.')
       const [, jobId, action] = downloadMatch
       if (!action && method === 'GET') return json(await downloadDetails(store, current, jobId))
       if (action === 'policy' && method === 'POST') {
