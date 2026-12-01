@@ -2470,6 +2470,7 @@ export function getStore() {
         metadataCountry: process.env.LANTERN_METADATA_COUNTRY,
         iptvPlaylist: process.env.LANTERN_IPTV_PLAYLIST,
         recordingsRoot: process.env.LANTERN_RECORDINGS_ROOT,
+        mediaFilesystemHelper: process.env.LANTERN_MEDIA_FILESYSTEM_HELPER,
         recordingsBytes:
           Number(process.env.LANTERN_RECORDINGS_MB) > 0
             ? Number(process.env.LANTERN_RECORDINGS_MB) * 1048576
