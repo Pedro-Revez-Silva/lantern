@@ -1,0 +1,323 @@
+{
+  "requests": [
+    {
+      "name": "retention disabled",
+      "path": "/api/manage/recording-retention/status",
+      "status": 200
+    },
+    {
+      "name": "owner list",
+      "path": "/api/manage/recording-retention/owners",
+      "status": 200
+    },
+    {
+      "name": "malformed proposal cursor",
+      "path": "/api/manage/recording-retention/proposals?cursor=owner",
+      "status": 400
+    },
+    {
+      "name": "unknown proposal",
+      "path": "/api/manage/recording-retention/proposals/{{recording}}",
+      "status": 404
+    },
+    {
+      "name": "age auto hide refused",
+      "path": "/api/manage/recording-retention/policy-previews",
+      "status": 400,
+      "method": "POST",
+      "json": {
+        "action": "configure",
+        "expectedRevision": 0,
+        "basis": "age",
+        "days": 14,
+        "mode": "hide",
+        "owners": ["owner"]
+      }
+    },
+    {
+      "name": "enable hide preview",
+      "path": "/api/manage/recording-lifecycle/policy-previews",
+      "status": 201,
+      "method": "POST",
+      "json": {
+        "action": "enable",
+        "expectedRevision": 0
+      },
+      "fields": [
+        {
+          "path": "id",
+          "match": "^[a-f0-9]{32}$"
+        },
+        {
+          "path": "digest",
+          "match": "^[a-f0-9]{64}$"
+        }
+      ]
+    },
+    {
+      "name": "enable hide confirmation",
+      "path": "/api/manage/recording-lifecycle/policy-previews/{{enable_hide_preview_id}}/confirm",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "digest": "{{enable_hide_preview_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "proposal policy preview",
+      "path": "/api/manage/recording-retention/policy-previews",
+      "status": 201,
+      "method": "POST",
+      "json": {
+        "action": "configure",
+        "expectedRevision": 0,
+        "basis": "completion",
+        "days": 14,
+        "mode": "propose",
+        "owners": ["owner"]
+      },
+      "fields": [
+        {
+          "path": "id",
+          "match": "^[a-f0-9]{32}$"
+        },
+        {
+          "path": "digest",
+          "match": "^[a-f0-9]{64}$"
+        }
+      ]
+    },
+    {
+      "name": "proposal policy settings review",
+      "path": "/api/manage/recording-retention/policy-previews/{{proposal_policy_preview_id}}",
+      "status": 200
+    },
+    {
+      "name": "proposal policy confirmation",
+      "path": "/api/manage/recording-retention/policy-previews/{{proposal_policy_preview_id}}/confirm",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "digest": "{{proposal_policy_preview_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "proposal pass wait-proposed",
+      "path": "/api/manage/recording-retention/status",
+      "status": 200
+    },
+    {
+      "name": "listed proposals",
+      "path": "/api/manage/recording-retention/proposals",
+      "status": 200
+    },
+    {
+      "name": "proposal detail",
+      "path": "/api/manage/recording-retention/proposals/{{proposal_id}}",
+      "status": 200
+    },
+    {
+      "name": "proposal hide preview",
+      "path": "/api/manage/recording-retention/review-previews",
+      "status": 201,
+      "method": "POST",
+      "json": {
+        "proposalId": "{{proposal_id}}",
+        "items": [
+          {
+            "id": "{{recording}}",
+            "revision": 0
+          }
+        ]
+      },
+      "fields": [
+        {
+          "path": "id",
+          "match": "^[a-f0-9]{32}$"
+        },
+        {
+          "path": "digest",
+          "match": "^[a-f0-9]{64}$"
+        }
+      ]
+    },
+    {
+      "name": "proposal pending review",
+      "path": "/api/manage/recording-retention/reviews/{{proposal_hide_preview_id}}",
+      "status": 200
+    },
+    {
+      "name": "proposal hide confirmation",
+      "path": "/api/manage/recording-retention/review-previews/{{proposal_hide_preview_id}}/confirm",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "digest": "{{proposal_hide_preview_digest}}",
+        "acknowledge": true
+      },
+      "fields": [
+        {
+          "path": "operation.id",
+          "match": "^[a-f0-9]{32}$"
+        }
+      ]
+    },
+    {
+      "name": "proposal confirmed review",
+      "path": "/api/manage/recording-retention/reviews/{{proposal_hide_preview_id}}",
+      "status": 200
+    },
+    {
+      "name": "proposal hide replay",
+      "path": "/api/manage/recording-retention/review-previews/{{proposal_hide_preview_id}}/confirm",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "digest": "{{proposal_hide_preview_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "closed proposal dismissal replay",
+      "path": "/api/manage/recording-retention/proposals/{{proposal_id}}/dismiss",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "retention recovery preview",
+      "path": "/api/manage/recording-lifecycle/recovery-previews",
+      "status": 201,
+      "method": "POST",
+      "json": {
+        "operationId": "{{proposal_hide_confirmation_operation_id}}",
+        "items": [
+          {
+            "id": "{{recording}}",
+            "revision": 1
+          }
+        ]
+      },
+      "fields": [
+        {
+          "path": "id",
+          "match": "^[a-f0-9]{32}$"
+        },
+        {
+          "path": "digest",
+          "match": "^[a-f0-9]{64}$"
+        }
+      ]
+    },
+    {
+      "name": "retention recovery confirmation",
+      "path": "/api/manage/recording-lifecycle/recovery-previews/{{retention_recovery_preview_id}}/confirm",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "digest": "{{retention_recovery_preview_digest}}",
+        "acknowledge": true
+      },
+      "fields": [
+        {
+          "path": "operation.id",
+          "match": "^[a-f0-9]{32}$"
+        }
+      ]
+    },
+    {
+      "name": "automatic policy preview",
+      "path": "/api/manage/recording-retention/policy-previews",
+      "status": 201,
+      "method": "POST",
+      "json": {
+        "action": "configure",
+        "expectedRevision": 1,
+        "basis": "completion",
+        "days": 14,
+        "mode": "hide",
+        "owners": ["owner"]
+      },
+      "fields": [
+        {
+          "path": "id",
+          "match": "^[a-f0-9]{32}$"
+        },
+        {
+          "path": "digest",
+          "match": "^[a-f0-9]{64}$"
+        }
+      ]
+    },
+    {
+      "name": "automatic consent refused",
+      "path": "/api/manage/recording-retention/policy-previews/{{automatic_policy_preview_id}}/confirm",
+      "status": 400,
+      "method": "POST",
+      "json": {
+        "digest": "{{automatic_policy_preview_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "automatic policy confirmation",
+      "path": "/api/manage/recording-retention/policy-previews/{{automatic_policy_preview_id}}/confirm",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "digest": "{{automatic_policy_preview_digest}}",
+        "acknowledge": true,
+        "automaticHide": true
+      }
+    },
+    {
+      "name": "automatic pass wait-hidden",
+      "path": "/api/manage/recording-retention/status",
+      "status": 200
+    },
+    {
+      "name": "automatically hidden recording",
+      "path": "/api/manage/recording-lifecycle/recordings/{{recording}}",
+      "status": 200
+    },
+    {
+      "name": "retention disable preview",
+      "path": "/api/manage/recording-retention/policy-previews",
+      "status": 201,
+      "method": "POST",
+      "json": {
+        "action": "disable",
+        "expectedRevision": 2
+      },
+      "fields": [
+        {
+          "path": "id",
+          "match": "^[a-f0-9]{32}$"
+        },
+        {
+          "path": "digest",
+          "match": "^[a-f0-9]{64}$"
+        }
+      ]
+    },
+    {
+      "name": "retention disable confirmation",
+      "path": "/api/manage/recording-retention/policy-previews/{{retention_disable_preview_id}}/confirm",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "digest": "{{retention_disable_preview_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "disabled status after pass",
+      "path": "/api/manage/recording-retention/status",
+      "status": 200
+    }
+  ]
+}

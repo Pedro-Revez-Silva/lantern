@@ -15,7 +15,7 @@ import (
 	"lantern/internal/store/storetest"
 )
 
-func cleanupFixture(t *testing.T) (*fixture, func(string, string, string, string) (int, string)) {
+func cleanupFixture(t *testing.T) (*fixture, *Services, func(string, string, string, string) (int, string)) {
 	t.Helper()
 	f := recordingFixture(t)
 	storetest.Exec(t, f.raw, "UPDATE accounts SET age_limit=NULL WHERE id='home'")
@@ -25,9 +25,14 @@ func cleanupFixture(t *testing.T) (*fixture, func(string, string, string, string
 	}
 	section := string(schema)
 	begin := strings.Index(section, "CREATE TABLE IF NOT EXISTS recording_lifecycle_policy (")
-	end := strings.Index(section, "CREATE TABLE IF NOT EXISTS recording_retention_policy (")
+	end := strings.Index(section, "CREATE TABLE IF NOT EXISTS recording_purge_policy (")
 	storetest.Exec(t, f.raw, section[begin:end])
 	storetest.Exec(t, f.raw, "INSERT INTO recording_lifecycle_policy(id,state,revision) VALUES ('recordings','off',0)")
+	storetest.Exec(t, f.raw, "INSERT INTO recording_retention_policy(id,state,revision) VALUES ('recordings','off',0)")
+	storetest.Exec(t, f.raw, "INSERT INTO recording_retention_worker(id) VALUES ('recordings')")
+	storetest.Exec(t, f.raw, "CREATE TABLE recording_purge_progress (state TEXT)")
+	storetest.Exec(t, f.raw, "CREATE TABLE recording_purge_return_progress (state TEXT)")
+	storetest.Exec(t, f.raw, "CREATE TABLE recording_purge_claims (claim_id TEXT,owner TEXT)")
 	services := NewServices(f.env)
 	router, disabled, err := api.NewRouter(t.Context(), f.kernel, services.Routes(f.env), api.Selection{Groups: []string{RecordingCleanupGroup, "recordings"}})
 	if err != nil || len(disabled) != 0 {
@@ -43,7 +48,7 @@ func cleanupFixture(t *testing.T) (*fixture, func(string, string, string, string
 	}))
 	t.Cleanup(server.Close)
 	f.server = server
-	return f, func(method, path, token, body string) (int, string) {
+	return f, services, func(method, path, token, body string) (int, string) {
 		return f.send(method, "/api/"+recordingLifecyclePath+"/"+path, token, body)
 	}
 }
@@ -73,7 +78,7 @@ func cleanupReview(t *testing.T, request func(string, string, string, string) (i
 }
 
 func TestRecordingLifecyclePolicyHideRecoveryAndReplay(t *testing.T) {
-	f, req := cleanupFixture(t)
+	f, _, req := cleanupFixture(t)
 	status, body := req("GET", "status", ownerToken, "")
 	obj := cleanupObject(t, status, body, 200)
 	if policy := obj["policy"].(map[string]any); policy["state"] != "off" || policy["revision"] != float64(0) || policy["strictAdmission"] != false {
@@ -144,7 +149,7 @@ func TestRecordingLifecyclePolicyHideRecoveryAndReplay(t *testing.T) {
 }
 
 func TestRecordingLifecycleBlockedByClaimAndLostAdministrator(t *testing.T) {
-	f, req := cleanupFixture(t)
+	f, _, req := cleanupFixture(t)
 	policy, confirm := cleanupReview(t, req, "policy-previews", `{"action":"enable","expectedRevision":0}`)
 	status, body := req("POST", "policy-previews/"+policy+"/confirm", ownerToken, confirm)
 	_ = cleanupObject(t, status, body, 200)

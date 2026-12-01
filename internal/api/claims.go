@@ -430,3 +430,15 @@ func (c *Claim) ReleaseIn(w *Writing) error {
 	}
 	return nil
 }
+
+func (k *Kernel) AcquireRecordedBackgroundClaim(ctx context.Context, kind string, resources []ClaimResource, scope func(*Background) (*Writing, error), record func(*Writing, ClaimReference) error) (*Claim, error) {
+	return k.acquireClaim(ctx, kind, resources, false, record, func(work func(*Writing) error) error {
+		return k.BackgroundWrite(ctx, func(b *Background) error {
+			writer, err := scope(b)
+			if err != nil {
+				return err
+			}
+			return work(writer)
+		})
+	})
+}

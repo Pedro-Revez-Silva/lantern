@@ -24,18 +24,20 @@ const (
 )
 
 type recordingCleanup struct {
-	root     string
-	viewers  *viewerRegistry
-	mu       sync.Mutex
-	cutover  <-chan struct{}
-	observed int64
+	root           string
+	viewers        *viewerRegistry
+	mu             sync.Mutex
+	cutover        <-chan struct{}
+	observed       int64
+	retentionPause retentionPause
+	retentionWake  chan struct{}
 }
 
 func (c *recordingCleanup) routes() []api.Route {
 	return []api.Route{
 		{
 			Group: RecordingCleanupGroup, Method: "*", Path: recordingLifecyclePath + "/*",
-			NotReady: "recording lifecycle administration awaits review", StartupOnly: true,
+			NotReady: "recording cleanup awaits review", StartupOnly: true,
 			Tables: append([]store.Table{
 				{Name: "recording_lifecycle_policy", Columns: []string{"state", "revision", "profile_id", "account_id", "reason", "updated_at"}},
 				{Name: "recording_lifecycle_policy_events", Columns: []string{"id", "revision", "state"}},
@@ -49,17 +51,22 @@ func (c *recordingCleanup) routes() []api.Route {
 			}, api.ClaimTables...),
 			Handle: c.lifecycle,
 		},
+		c.retentionRoute(),
 	}
 }
 
 func recordingAdmin(s *api.Scope) error {
+	return cleanupAdministrator(s, recordingCleanupRefusal)
+}
+
+func cleanupAdministrator(s *api.Scope, refusal string) error {
 	if s.Profile.AgeLimit != nil || s.Profile.AccountID == api.DemoHousehold {
-		return api.Fail(403, recordingCleanupRefusal)
+		return api.Fail(403, refusal)
 	}
 	_, err := s.RequireNonDemoAdministrator()
 	var denied *api.Error
 	if errors.As(err, &denied) && denied.Status == 403 {
-		return api.Fail(403, recordingCleanupRefusal)
+		return api.Fail(403, refusal)
 	}
 	return err
 }

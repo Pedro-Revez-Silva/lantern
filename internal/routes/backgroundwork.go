@@ -81,7 +81,7 @@ func NewServices(env nodeenv.Options) *Services {
 		live:        live,
 		vod:         vod,
 		metrics:     operationalRegistry(env, vod, live),
-		cleanup:     recordingCleanup{root: env.Media.RecordingsRoot, viewers: newViewerRegistry()},
+		cleanup:     recordingCleanup{root: env.Media.RecordingsRoot, viewers: newViewerRegistry(), retentionWake: make(chan struct{}, 1)},
 	}
 }
 

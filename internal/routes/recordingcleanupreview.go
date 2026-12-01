@@ -88,41 +88,7 @@ func (c *recordingCleanup) previewLifecycleReview(r *api.Request, action string,
 		if err := recordingAdmin(&w.Scope); err != nil {
 			return err
 		}
-		if err := c.checkLifecycleAction(&w.Scope, action, parsed.Operation); err != nil {
-			return err
-		}
-		items := make([]lifecycleEvidence, 0, len(parsed.Items))
-		for _, item := range parsed.Items {
-			current, err := c.reviewEvidence(&w.Scope, item.ID, action, parsed.Operation, &item.Revision, true)
-			if err != nil {
-				return err
-			}
-			items = append(items, current)
-		}
-		if err := lifecycleReviewLimit(w); err != nil {
-			return err
-		}
-		snapshot, err := jsjson.Marshal(items)
-		if err != nil {
-			return err
-		}
-		now := w.Now()
-		digest, err := cleanupDigest(struct {
-			Key       string `json:"key"`
-			Action    string `json:"action"`
-			Actor     string `json:"actor"`
-			Account   string `json:"account"`
-			Operation any    `json:"operation"`
-			Snapshot  string `json:"snapshot"`
-			Note      string `json:"note"`
-			At        int64  `json:"at"`
-		}{key, action, w.Profile.ID, w.Profile.AccountID, parsed.Operation, string(snapshot), parsed.Note, now})
-		if err != nil {
-			return err
-		}
-		_, err = w.Exec("INSERT INTO recording_lifecycle_reviews VALUES (?,?,?,?,?,?,?,?,?,?,NULL,NULL)", key, action,
-			w.Profile.ID, w.Profile.AccountID, parsed.Operation, string(snapshot), digest, jsstring.WellFormed(parsed.Note), now, now+recordingCleanupReviewMs)
-		return err
+		return c.writeLifecycleReview(w, key, action, parsed)
 	})
 	if err != nil {
 		return api.Response{}, err
@@ -140,6 +106,44 @@ func (c *recordingCleanup) previewLifecycleReview(r *api.Request, action string,
 		return err
 	})
 	return api.Response{Status: 201, Body: result}, err
+}
+
+func (c *recordingCleanup) writeLifecycleReview(w *api.Writing, key, action string, parsed lifecycleReviewInput) error {
+	if err := c.checkLifecycleAction(&w.Scope, action, parsed.Operation); err != nil {
+		return err
+	}
+	items := make([]lifecycleEvidence, 0, len(parsed.Items))
+	for _, item := range parsed.Items {
+		current, err := c.reviewEvidence(&w.Scope, item.ID, action, parsed.Operation, &item.Revision, true)
+		if err != nil {
+			return err
+		}
+		items = append(items, current)
+	}
+	if err := lifecycleReviewLimit(w); err != nil {
+		return err
+	}
+	snapshot, err := jsjson.Marshal(items)
+	if err != nil {
+		return err
+	}
+	now := w.Now()
+	digest, err := cleanupDigest(struct {
+		Key       string `json:"key"`
+		Action    string `json:"action"`
+		Actor     string `json:"actor"`
+		Account   string `json:"account"`
+		Operation any    `json:"operation"`
+		Snapshot  string `json:"snapshot"`
+		Note      string `json:"note"`
+		At        int64  `json:"at"`
+	}{key, action, w.Profile.ID, w.Profile.AccountID, parsed.Operation, string(snapshot), parsed.Note, now})
+	if err != nil {
+		return err
+	}
+	_, err = w.Exec("INSERT INTO recording_lifecycle_reviews VALUES (?,?,?,?,?,?,?,?,?,?,NULL,NULL)", key, action,
+		w.Profile.ID, w.Profile.AccountID, parsed.Operation, string(snapshot), digest, jsstring.WellFormed(parsed.Note), now, now+recordingCleanupReviewMs)
+	return err
 }
 
 func (c *recordingCleanup) checkLifecycleAction(s *api.Scope, action string, operation any) error {
@@ -258,6 +262,10 @@ func loadLifecycleReview(s *api.Scope, action, id, digest string) (media.Row, er
 }
 
 func (c *recordingCleanup) confirmLifecycleReview(r *api.Request, action, id, digest string) (api.Response, error) {
+	return c.confirmLifecycleReviewWith(r, action, id, digest, nil)
+}
+
+func (c *recordingCleanup) confirmLifecycleReviewWith(r *api.Request, action, id, digest string, extra func(*api.Scope) error) (api.Response, error) {
 	if err := c.prepareLifecycle(r); err != nil {
 		return api.Response{}, err
 	}
@@ -296,6 +304,11 @@ func (c *recordingCleanup) confirmLifecycleReview(r *api.Request, action, id, di
 		if serial != scanText(row, "snapshot") {
 			return nil, api.Fail(409, "This review changed. Review the current state again.")
 		}
+		if extra != nil {
+			if err := extra(s); err != nil {
+				return nil, err
+			}
+		}
 		from := row["from_operation_id"].JS()
 		if err := c.checkLifecycleAction(s, action, from); err != nil {
 			return nil, err
@@ -319,15 +332,7 @@ func (c *recordingCleanup) confirmLifecycleReview(r *api.Request, action, id, di
 		_, err := fence(s, false)
 		return err
 	}, func(w *api.Writing, ref api.ClaimReference) error {
-		serial, valid, err := lifecycleClaimResources(w, ref.ID)
-		if err != nil {
-			return err
-		}
-		if !valid {
-			return api.Fail(503, "Recording media protection is unavailable.")
-		}
-		_, err = w.Exec("INSERT INTO recording_lifecycle_metadata_claims VALUES (?,?,?,?,?)", ref.ID, ref.Owner, id, serial, w.Now())
-		return err
+		return recordLifecycleClaim(w, ref, id)
 	})
 	if errors.Is(err, errLifecycleReplay) && earlier != "" {
 		return lifecycleReceipt(r, earlier, true)
@@ -373,6 +378,18 @@ func (c *recordingCleanup) confirmLifecycleReview(r *api.Request, action, id, di
 		return api.Response{}, err
 	}
 	return lifecycleReceipt(r, operation, false)
+}
+
+func recordLifecycleClaim(w *api.Writing, ref api.ClaimReference, id string) error {
+	serial, valid, err := lifecycleClaimResources(w, ref.ID)
+	if err != nil {
+		return err
+	}
+	if !valid {
+		return api.Fail(503, "Recording media protection is unavailable.")
+	}
+	_, err = w.Exec("INSERT INTO recording_lifecycle_metadata_claims VALUES (?,?,?,?,?)", ref.ID, ref.Owner, id, serial, w.Now())
+	return err
 }
 
 func applyLifecycleReview(w *api.Writing, row media.Row, items []lifecycleEvidence, operation string) error {
