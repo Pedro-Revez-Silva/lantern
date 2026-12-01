@@ -1,0 +1,51 @@
+{
+  "requests": [
+    {
+      "name": "unknown cursor",
+      "path": "/api/manage/recording-orphans/candidates?cursor=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "status": 410
+    },
+    {
+      "name": "invalid query",
+      "path": "/api/manage/recording-orphans/candidates?assets=all",
+      "status": 400
+    },
+    {
+      "name": "first page",
+      "path": "/api/manage/recording-orphans/candidates",
+      "status": 200,
+      "fields": [{ "path": "next", "match": "^[A-Za-z0-9_-]{43}$" }]
+    },
+    {
+      "name": "second page",
+      "path": "/api/manage/recording-orphans/candidates?cursor={{first_page_next}}",
+      "status": 200,
+      "fields": [{ "path": "next", "match": "^[A-Za-z0-9_-]{43}$" }]
+    },
+    {
+      "name": "second page replay",
+      "path": "/api/manage/recording-orphans/candidates?cursor={{first_page_next}}",
+      "status": 200
+    },
+    {
+      "name": "last page",
+      "path": "/api/manage/recording-orphans/candidates?cursor={{second_page_next}}",
+      "status": 200
+    },
+    {
+      "name": "last page replay",
+      "path": "/api/manage/recording-orphans/candidates?cursor={{second_page_next}}",
+      "status": 200
+    },
+    {
+      "name": "obsolete cursor",
+      "path": "/api/manage/recording-orphans/candidates?cursor={{first_page_next}}",
+      "status": 410
+    },
+    {
+      "name": "duplicate query parameter",
+      "path": "/api/manage/recording-orphans/candidates?cursor={{second_page_next}}&cursor={{second_page_next}}",
+      "status": 400
+    }
+  ]
+}

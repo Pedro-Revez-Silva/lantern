@@ -31,6 +31,7 @@ type recordingCleanup struct {
 	observed       int64
 	retentionPause retentionPause
 	retentionWake  chan struct{}
+	browses        orphanBrowses
 }
 
 func (c *recordingCleanup) routes() []api.Route {
@@ -52,6 +53,7 @@ func (c *recordingCleanup) routes() []api.Route {
 			Handle: c.lifecycle,
 		},
 		c.retentionRoute(),
+		c.orphanCandidateRoute(),
 	}
 }
 

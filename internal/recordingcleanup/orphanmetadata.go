@@ -29,6 +29,11 @@ type OrphanAssetClock struct {
 	Changed, Born int64
 }
 
+func (f OrphanAssetClock) Bytes() int64 {
+	bytes, _ := strconv.ParseInt(f.Size, 10, 64)
+	return bytes
+}
+
 func (f OrphanAssetClock) Latest() int64 {
 	mtime, _ := strconv.ParseInt(f.Mtime, 10, 64)
 	return max(f.Born, f.Changed, mtime)

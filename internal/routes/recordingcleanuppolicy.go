@@ -216,6 +216,7 @@ func (c *recordingCleanup) resumeLifecycle(ctx context.Context, k *api.Kernel) e
 }
 
 func (s *Services) StartRecordingCleanup(ctx context.Context, k *api.Kernel) error {
+	k.OnClose(s.cleanup.browses.close)
 	if err := s.cleanup.pauseLifecycle(ctx, k); err != nil {
 		return err
 	}
