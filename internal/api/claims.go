@@ -408,3 +408,25 @@ func (c *Claim) releasePastTheLocalQueue(ctx context.Context) {
 		wait = min(2*wait, queueRetryLongest)
 	}
 }
+
+func (s *Scope) ClaimConflict(kind string, resource ClaimResource) (bool, error) {
+	return claimConflict(s.ctx, s.q, kind, resource)
+}
+
+func (c *Claim) ReleaseIn(w *Writing) error {
+	if err := c.Check(&w.Scope); err != nil {
+		return err
+	}
+	result, err := w.Exec("DELETE FROM media_claims WHERE id=? AND owner=?", c.id, c.owner)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return Fail(409, messageClaimLost)
+	}
+	return nil
+}

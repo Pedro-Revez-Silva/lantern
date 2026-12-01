@@ -167,6 +167,7 @@ import {
   checkNodeFileRecordRoute,
   fileRecordOwner,
   lockNodeFileRecords,
+  lockNodeRecordingCleanup,
   lockNodeSubtitleOwner,
   protectFileRecords,
 } from './file-record-owner.ts'
@@ -2499,11 +2500,13 @@ export function getStore() {
       let unlock: (() => void) | undefined
       let unlockJobs: (() => void) | undefined
       let unlockSubtitle: (() => void) | undefined
+      let unlockRecordingCleanup: (() => void) | undefined
       try {
         tvLocks = configureTVTunerOwner(database, tunerOwner)
         if (fileOwner === 'node') unlock = lockNodeFileRecords(database)
         if (subtitleOwner === 'node') unlockSubtitle = lockNodeSubtitleOwner(database)
         if (backgroundWorkOwner === 'node') unlockJobs = lockNodeBackgroundWork(database)
+        unlockRecordingCleanup = lockNodeRecordingCleanup(database)
         store = new Store(database, {
           ...options,
           tvTunerLock: tvLocks.tuner,
@@ -2535,6 +2538,7 @@ export function getStore() {
       } catch (error) {
         store?.close()
         unlockJobs?.()
+        unlockRecordingCleanup?.()
         unlockSubtitle?.()
         unlock?.()
         tvLocks.guide?.close()
@@ -2542,6 +2546,7 @@ export function getStore() {
         throw error
       }
       if (unlockJobs) process.once('exit', unlockJobs)
+      if (unlockRecordingCleanup) store.disposers.add(unlockRecordingCleanup)
       if (unlock) store.disposers.add(unlock)
       if (unlockSubtitle) store.disposers.add(unlockSubtitle)
       if (demo) {

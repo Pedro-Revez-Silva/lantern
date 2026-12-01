@@ -58,6 +58,7 @@ type Services struct {
 	vod         vodRoutes
 	metrics     *opsmetrics.Registry
 	jobs        backgroundControl
+	cleanup     recordingCleanup
 }
 
 func NewServices(env nodeenv.Options) *Services {
@@ -80,6 +81,7 @@ func NewServices(env nodeenv.Options) *Services {
 		live:        live,
 		vod:         vod,
 		metrics:     operationalRegistry(env, vod, live),
+		cleanup:     recordingCleanup{root: env.Media.RecordingsRoot, viewers: newViewerRegistry()},
 	}
 }
 

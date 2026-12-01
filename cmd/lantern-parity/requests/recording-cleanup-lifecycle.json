@@ -1,0 +1,158 @@
+{
+  "requests": [
+    {
+      "name": "disabled status",
+      "path": "/api/manage/recording-lifecycle/status",
+      "status": 200
+    },
+    {
+      "name": "disabled recording details",
+      "path": "/api/manage/recording-lifecycle/recordings/{{recording}}",
+      "status": 200
+    },
+    {
+      "name": "unknown operation",
+      "path": "/api/manage/recording-lifecycle/operations/{{recording}}",
+      "status": 404
+    },
+    {
+      "name": "query refused",
+      "path": "/api/manage/recording-lifecycle/status?foo",
+      "status": 400
+    },
+    {
+      "name": "legacy player",
+      "path": "/api/recordings/{{recording}}/master.m3u8",
+      "status": 200
+    },
+    {
+      "name": "enable preview",
+      "method": "POST",
+      "path": "/api/manage/recording-lifecycle/policy-previews",
+      "json": { "action": "enable", "expectedRevision": 0 },
+      "status": 201,
+      "fields": [
+        { "path": "id", "match": "^[a-f0-9]{32}$" },
+        { "path": "digest", "match": "^[a-f0-9]{64}$" },
+        { "path": "expiresAt" }
+      ]
+    },
+    {
+      "name": "enable confirmation",
+      "method": "POST",
+      "path": "/api/manage/recording-lifecycle/policy-previews/{{enable_preview_id}}/confirm",
+      "json": { "digest": "{{enable_preview_digest}}", "acknowledge": true },
+      "status": 200,
+      "fields": [{ "path": "policy.changedAt" }]
+    },
+    {
+      "name": "enable confirmation replay",
+      "method": "POST",
+      "path": "/api/manage/recording-lifecycle/policy-previews/{{enable_preview_id}}/confirm",
+      "json": { "digest": "{{enable_preview_digest}}", "acknowledge": true },
+      "status": 200,
+      "fields": [{ "path": "policy.changedAt" }]
+    },
+    {
+      "name": "legacy player refused after cutover",
+      "path": "/api/recordings/{{recording}}/master.m3u8",
+      "status": 409
+    },
+    {
+      "name": "hide preview",
+      "method": "POST",
+      "path": "/api/manage/recording-lifecycle/hide-previews",
+      "json": { "items": [{ "id": "{{recording}}", "revision": 0 }], "note": " Later " },
+      "status": 201,
+      "fields": [
+        { "path": "id", "match": "^[a-f0-9]{32}$" },
+        { "path": "digest", "match": "^[a-f0-9]{64}$" },
+        { "path": "expiresAt" }
+      ]
+    },
+    {
+      "name": "wrong hide digest",
+      "method": "POST",
+      "path": "/api/manage/recording-lifecycle/hide-previews/{{hide_preview_id}}/confirm",
+      "json": {
+        "digest": "0000000000000000000000000000000000000000000000000000000000000000",
+        "acknowledge": true
+      },
+      "status": 409
+    },
+    {
+      "name": "hide confirmation",
+      "method": "POST",
+      "path": "/api/manage/recording-lifecycle/hide-previews/{{hide_preview_id}}/confirm",
+      "json": { "digest": "{{hide_preview_digest}}", "acknowledge": true },
+      "status": 200,
+      "fields": [
+        { "path": "operation.id", "match": "^[a-f0-9]{32}$" },
+        { "path": "operation.createdAt" }
+      ]
+    },
+    {
+      "name": "hidden recording details",
+      "path": "/api/manage/recording-lifecycle/recordings/{{recording}}",
+      "status": 200,
+      "fields": [{ "path": "changedAt" }]
+    },
+    {
+      "name": "recovery preview",
+      "method": "POST",
+      "path": "/api/manage/recording-lifecycle/recovery-previews",
+      "json": {
+        "items": [{ "id": "{{recording}}", "revision": 1 }],
+        "operationId": "{{hide_confirmation_operation_id}}"
+      },
+      "status": 201,
+      "fields": [
+        { "path": "id", "match": "^[a-f0-9]{32}$" },
+        { "path": "digest", "match": "^[a-f0-9]{64}$" },
+        { "path": "expiresAt" }
+      ]
+    },
+    {
+      "name": "recovery confirmation",
+      "method": "POST",
+      "path": "/api/manage/recording-lifecycle/recovery-previews/{{recovery_preview_id}}/confirm",
+      "json": { "digest": "{{recovery_preview_digest}}", "acknowledge": true },
+      "status": 200,
+      "fields": [
+        { "path": "operation.id", "match": "^[a-f0-9]{32}$" },
+        { "path": "operation.createdAt" }
+      ]
+    },
+    {
+      "name": "superseded hide receipt",
+      "path": "/api/manage/recording-lifecycle/operations/{{hide_confirmation_operation_id}}",
+      "status": 200,
+      "fields": [{ "path": "createdAt" }]
+    },
+    {
+      "name": "disable preview",
+      "method": "POST",
+      "path": "/api/manage/recording-lifecycle/policy-previews",
+      "json": { "action": "disable", "expectedRevision": 1 },
+      "status": 201,
+      "fields": [
+        { "path": "id", "match": "^[a-f0-9]{32}$" },
+        { "path": "digest", "match": "^[a-f0-9]{64}$" },
+        { "path": "expiresAt" }
+      ]
+    },
+    {
+      "name": "disable confirmation",
+      "method": "POST",
+      "path": "/api/manage/recording-lifecycle/policy-previews/{{disable_preview_id}}/confirm",
+      "json": { "digest": "{{disable_preview_digest}}", "acknowledge": true },
+      "status": 200,
+      "fields": [{ "path": "policy.changedAt" }]
+    },
+    {
+      "name": "operation root",
+      "path": "/api/manage/recording-lifecycle",
+      "status": 404
+    }
+  ]
+}

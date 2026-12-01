@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"lantern/internal/frontdoor"
 	"lantern/internal/jsjson"
@@ -398,6 +399,21 @@ func (r *Request) ReadJSON() (any, error) {
 	value, err := jsjson.Parse(text)
 	if err != nil {
 		return nil, invalidFields()
+	}
+	return value, nil
+}
+
+func (r *Request) ReadStrictJSON(message string) (any, error) {
+	raw, err := r.readBody()
+	if err != nil {
+		return nil, err
+	}
+	if !utf8.Valid(raw) {
+		return nil, Fail(400, message)
+	}
+	value, err := jsjson.Parse(jsstring.Decode(raw))
+	if err != nil {
+		return nil, Fail(400, message)
 	}
 	return value, nil
 }

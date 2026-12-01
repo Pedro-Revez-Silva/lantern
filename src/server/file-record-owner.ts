@@ -46,6 +46,10 @@ export function lockNodeSubtitleOwner(database: string): () => void {
   return lockNodeDatabaseOwner(database, '.subtitle-owner-lock', 'subtitle request')
 }
 
+export function lockNodeRecordingCleanup(database: string): () => void {
+  return lockNodeDatabaseOwner(database, '.recording-cleanup-lock', 'recording cleanup')
+}
+
 export function lockNodeDatabaseOwner(database: string, suffix: string, work: string): () => void {
   if (database === ':memory:') return () => {}
   const resolved = canonicalDatabasePath(database)

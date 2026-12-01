@@ -129,6 +129,10 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 	if err != nil {
 		return nil, nil, err
 	}
+	recordingCleanupHere := slices.Contains(chosen.Groups, routes.RecordingCleanupGroup)
+	if recordingCleanupHere && (!backgroundHere || !slices.Contains(chosen.Groups, "recordings")) {
+		return nil, nil, errors.New("recording-cleanup requires recordings and background-work with LANTERN_BACKGROUND_WORK_OWNER=lanternd")
+	}
 	if backgroundHere && !slices.Contains(chosen.Groups, routes.OperatorStatusGroup) {
 		chosen.Groups = append(slices.Clone(chosen.Groups), routes.OperatorStatusGroup)
 	}
@@ -171,7 +175,7 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 		Hashes:        api.HashLimits{Concurrent: cfg.Hashes, Queue: api.DefaultHashLimits.Queue, Wait: api.DefaultHashLimits.Wait},
 	})
 	var owner, guideWriter *livetv.OwnerLock
-	var releaseFileRecords, releaseBackground, releaseSubtitleOwner, releaseDelivery func()
+	var releaseFileRecords, releaseBackground, releaseSubtitleOwner, releaseDelivery, releaseRecordingCleanup func()
 	closeRoutes := sync.OnceFunc(func() {
 		kernel.Close()
 		if guideWriter != nil {
@@ -192,6 +196,9 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 		}
 		if releaseSubtitleOwner != nil {
 			releaseSubtitleOwner()
+		}
+		if releaseRecordingCleanup != nil {
+			releaseRecordingCleanup()
 		}
 	})
 	started := false
@@ -244,6 +251,12 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 	}
 	if !backgroundHere {
 		if err := rejectUnownedBackgroundJobs(ctx, kernel, env.LanterndOwnsFileRecords(), tv.guide); err != nil {
+			return nil, nil, err
+		}
+	}
+	if recordingCleanupHere {
+		releaseRecordingCleanup, err = store.LockRecordingCleanup(ctx, db.Path())
+		if err != nil {
 			return nil, nil, err
 		}
 	}
@@ -324,6 +337,14 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 		}
 	} else if tvHere {
 		if err := refusePendingCaptures(ctx, kernel); err != nil {
+			return nil, nil, err
+		}
+	}
+	if recordingCleanupHere {
+		if !slices.Contains(router.Enabled(), routes.RecordingCleanupGroup) || !slices.Contains(router.Enabled(), "recordings") {
+			return nil, nil, errors.New("recording cleanup schema or recording routes are unavailable")
+		}
+		if err := services.StartRecordingCleanup(ctx, kernel); err != nil {
 			return nil, nil, err
 		}
 	}

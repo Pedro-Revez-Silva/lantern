@@ -104,15 +104,22 @@ func (v *viewerRegistry) isStrict() bool {
 }
 
 func (v *viewerRegistry) goStrict() {
+	v.beginStrict()
+}
+
+func (v *viewerRegistry) beginStrict() []<-chan struct{} {
 	v.mu.Lock()
 	v.strict = true
 	var releases []func()
+	var pending []<-chan struct{}
 	for e := range v.legacyOwners {
+		pending = append(pending, e.settled)
 		e.releaseAllowed = true
 		releases = append(releases, v.end(e))
 	}
 	v.mu.Unlock()
 	run(releases)
+	return pending
 }
 
 func lifecycleCutover(ctx context.Context, kernel *api.Kernel) (bool, error) {

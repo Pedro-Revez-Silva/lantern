@@ -26,6 +26,10 @@ func LockNotificationDelivery(ctx context.Context, path string) (func(), error) 
 	return lockDatabaseOwner(ctx, path, ".notification-delivery-lock", "notification delivery")
 }
 
+func LockRecordingCleanup(ctx context.Context, path string) (func(), error) {
+	return lockDatabaseOwner(ctx, path, ".recording-cleanup-lock", "recording cleanup")
+}
+
 func lockDatabaseOwner(ctx context.Context, path, suffix, work string) (func(), error) {
 	absolute, err := filepath.Abs(path)
 	if err != nil {
