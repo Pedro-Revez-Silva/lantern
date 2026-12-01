@@ -683,11 +683,17 @@ func (c *libraryCleanup) moveQuarantine(r *api.Request, run *quarantineRun, targ
 		Helper: config.Helper, Action: mediaproc.MoveFile, Lifetime: lifetime,
 		Arguments: []string{sourceRoot, destinationRoot, sourcePath, destinationPath, source.Device, source.Inode,
 			destination.Device, destination.Inode, id.Device, id.Inode, id.Size, id.Mtime, strconv.Itoa(id.Links)},
-		Authorize: func(context.Context) error {
+		Authorize: func(ctx context.Context) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			if err := check(); err != nil {
 				return err
 			}
-			return run.journal.Verify()
+			if err := run.journal.Verify(); err != nil {
+				return err
+			}
+			return ctx.Err()
 		},
 	})
 }

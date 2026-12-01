@@ -2,8 +2,10 @@ package librarycleanup
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 
 	"golang.org/x/sys/unix"
@@ -19,6 +21,7 @@ var (
 	ErrStorageOverlap   = errors.New("Recovery storage must be separate from all library, downloader, archive and cache roots.")
 	ErrStorageHelper    = errors.New("The trusted file-move helper is unavailable.")
 	ErrStorageMissing   = errors.New("Recovery storage is unavailable. Existing media and evidence are preserved.")
+	mountLine           = regexp.MustCompile(`(?m)^mnt_id:[ \t]*([0-9]+)$`)
 )
 
 type RootIdentity struct {
@@ -111,12 +114,25 @@ func sameMount(a, b *os.File) error {
 }
 
 func mountID(file *os.File) (uint64, error) {
-	var metadata unix.Statx_t
-	if err := unix.Statx(int(file.Fd()), "", unix.AT_EMPTY_PATH|unix.AT_SYMLINK_NOFOLLOW, unix.STATX_MNT_ID, &metadata); err != nil ||
-		metadata.Mask&unix.STATX_MNT_ID == 0 {
+	path := "/proc/self/fdinfo/" + strconv.FormatUint(uint64(file.Fd()), 10)
+	info, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW, 0)
+	if err != nil {
 		return 0, ErrMountIdentity
 	}
-	return metadata.Mnt_id, nil
+	defer info.Close()
+	data, err := io.ReadAll(io.LimitReader(info, 4097))
+	if err != nil || len(data) > 4096 {
+		return 0, ErrMountIdentity
+	}
+	fields := mountLine.FindAllSubmatch(data, 2)
+	if len(fields) != 1 {
+		return 0, ErrMountIdentity
+	}
+	mount, err := strconv.ParseUint(string(fields[0][1]), 10, 64)
+	if err != nil {
+		return 0, ErrMountIdentity
+	}
+	return mount, nil
 }
 
 func inspectRelative(root *os.File, relative string) (fileeffects.Identity, error) {

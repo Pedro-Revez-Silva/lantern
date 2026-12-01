@@ -15,8 +15,11 @@ import (
 )
 
 func mediaKeepFixture(t *testing.T) *fixture {
+	return mediaKeepFixtureWith(t, newFixture(t))
+}
+
+func mediaKeepFixtureWith(t *testing.T, f *fixture) *fixture {
 	t.Helper()
-	f := newFixture(t)
 	schema, err := os.ReadFile("../store/migrations/004-first-use.sql")
 	if err != nil {
 		t.Fatal(err)
