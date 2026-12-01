@@ -50,6 +50,10 @@ type downloadEndpoint struct {
 }
 
 func (d *completedDownloader) endpoint() (downloadEndpoint, error) {
+	return d.configuredEndpoint(true)
+}
+
+func (d *completedDownloader) configuredEndpoint(checkTransmissionCredentials bool) (downloadEndpoint, error) {
 	kind := strings.ToLower(jsstring.Trim(d.config.Kind))
 	if kind == "" {
 		kind = "qbittorrent"
@@ -120,7 +124,7 @@ func (d *completedDownloader) endpoint() (downloadEndpoint, error) {
 	switch kind {
 	case "transmission":
 		user, password := d.config.TransmissionUser, d.config.TransmissionPassword
-		if (user == "") != (password == "") || strings.Contains(user, ":") || strings.IndexFunc(user+password, downloadControl) >= 0 {
+		if checkTransmissionCredentials && ((user == "") != (password == "") || strings.Contains(user, ":") || strings.IndexFunc(user+password, downloadControl) >= 0) {
 			return downloadEndpoint{}, api.Fail(503, "Check the Transmission RPC credentials configuration.")
 		}
 	case "deluge":

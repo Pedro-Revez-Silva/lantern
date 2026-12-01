@@ -193,9 +193,11 @@ Keep `LANTERN_NATIVE_ROUTES=all` for the existing ready-groups selection.
 Run this profile with the standalone image or binary after stopping Node. Keep the database
 and media mounts from the previous deployment and supply a writable `LANTERN_RECORDINGS_ROOT`
 for the native DVR. Configure the static client path when running the binary directly.
-Disable acquisition automation and settle queued acquire and upgrade jobs before the switch.
-Downloading, automatic upgrades, permanent media protection, library and recording lifecycle,
-new Jellyfin and Seerr migrations, and viewing history import require the Node deployment.
+Prowlarr search, download dispatch and import, and the acquire worker run in this profile.
+Settle outstanding upgrade jobs and disable Radarr and Sonarr acquisition before the switch.
+Automatic upgrades, Radarr and Sonarr acquisition, permanent media protection, library and
+recording lifecycle, new Jellyfin and Seerr migrations, and viewing history import require
+the Node deployment.
 Lantern reports their availability to the client through bootstrap and server status.
 
 Go can create a fresh non-demo database or adopt one already on the current boot schema. If
@@ -205,10 +207,10 @@ owner with the same volume. The schema ownership lock is stored beside the SQLit
 
 To run the Go background worker, explicitly include `background-work` in
 `LANTERN_NATIVE_ROUTES` and set `LANTERN_BACKGROUND_WORK_OWNER=lanternd` on both processes
-when deploying with a Node upstream. Disable acquisition automation and settle outstanding
-acquire and upgrade jobs before switching. Startup reports any acquisition configuration or
-outstanding jobs that prevent the switch. Library and IPTV scheduling require their corresponding
-native owners. Include `operator-status,job-event-export` to enable the overview and export.
+when deploying with a Node upstream. For native downloading, also include
+`acquisition,library-scanning` and set `LANTERN_FILE_RECORD_OWNER=lanternd` on both processes.
+Startup reports unsupported Radarr and Sonarr configuration and outstanding upgrade work.
+Library and IPTV scheduling require their corresponding native owners. Include `operator-status,job-event-export` to enable the overview and export.
 
 ## Back up and restore
 

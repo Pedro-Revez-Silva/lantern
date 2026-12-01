@@ -53,6 +53,15 @@ func (w *Worker) queueWarnings(q queueReader, config Config, runnable []any) ([]
 			warnings = append(warnings, "downloading is configured in "+source+" but acquisition work has no native owner")
 		}
 	}
+	if config.Acquisition && !w.CanRun("upgrade") {
+		required, err := ActiveUpgradePolicies(q)
+		if err != nil {
+			return nil, err
+		}
+		if required {
+			warnings = append(warnings, "active acquisition_upgrade_policies require a native upgrade job owner")
+		}
+	}
 	for _, kind := range []string{"library", "iptv"} {
 		if config.Enabled(kind) && !w.CanRun(kind) {
 			warnings = append(warnings, "settings.automation."+kind+" is enabled but "+kind+" has no native owner")
@@ -86,6 +95,16 @@ func (w *Worker) queueWarnings(q queueReader, config Config, runnable []any) ([]
 		warnings = append(warnings, "outstanding background_jobs rows have no native owner: "+strings.Join(blocked, ", "))
 	}
 	return warnings, nil
+}
+
+func ActiveUpgradePolicies(q rowReader) (bool, error) {
+	var exists bool
+	err := q.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='acquisition_upgrade_policies')").Scan(&exists)
+	if err != nil || !exists {
+		return false, err
+	}
+	err = q.QueryRow("SELECT EXISTS(SELECT 1 FROM acquisition_upgrade_policies WHERE state='active')").Scan(&exists)
+	return exists, err
 }
 
 func acquisitionSource(q rowReader) (string, error) {

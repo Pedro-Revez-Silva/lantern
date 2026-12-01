@@ -313,6 +313,15 @@ func (c *backgroundControl) configure(r *api.Request) (api.Response, error) {
 				return api.Fail(503, "settings.automation."+pair.field+" requires a native "+pair.kind+" job owner.")
 			}
 		}
+		if input.flag("acquisition") && !c.worker.CanRun("upgrade") {
+			required, err := backgroundjobs.ActiveUpgradePolicies(w)
+			if err != nil {
+				return err
+			}
+			if required {
+				return api.Fail(503, "active acquisition_upgrade_policies require a native upgrade job owner")
+			}
+		}
 		input.Set("actorId", w.Profile.ID)
 		input.Set("revision", randomID())
 		data, err := jsjson.Marshal(input.Object)

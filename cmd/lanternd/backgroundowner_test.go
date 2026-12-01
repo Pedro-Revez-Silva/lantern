@@ -5,11 +5,13 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"lantern/internal/api"
 	"lantern/internal/config"
+	"lantern/internal/frontdoor"
 	"lantern/internal/nodeenv"
 	"lantern/internal/routes"
 	"lantern/internal/store"
@@ -120,4 +122,54 @@ func TestManualCutoversRefusePendingJobsThatWouldHaveNoWorker(t *testing.T) {
 	if err := rejectUnownedBackgroundJobs(t.Context(), k, true, false); err == nil {
 		t.Fatal("manual scan cutover stranded scheduled scans")
 	}
+}
+
+func TestStandaloneAcquisitionAdmitsAcquisitionButRefusesOutstandingUpgradeAndArrWork(t *testing.T) {
+	cfg := backgroundTVConfig(t)
+	cfg.NativeRoutes.Standalone = true
+	cfg.SchemaOwner = config.SchemaOwnerGo
+	t.Setenv("LANTERN_RECORDINGS_ROOT", t.TempDir())
+	t.Setenv("LANTERN_DOWNLOAD_ROOT", t.TempDir())
+	t.Setenv("LANTERN_PROWLARR_URL", "http://127.0.0.1:1/")
+	t.Setenv("LANTERN_PROWLARR_KEY", "fixture")
+	t.Setenv("LANTERN_DOWNLOADER", "transmission")
+	t.Setenv("LANTERN_TRANSMISSION_URL", "http://127.0.0.1:2/rpc")
+	t.Setenv("LANTERN_ARR_TARGETS", "")
+	path, releaseSchema, err := store.PrepareSchema(t.Context(), filepath.Join(t.TempDir(), "standalone.sqlite"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseSchema()
+	cfg.Database = path
+	db := storetest.Raw(t, cfg.Database)
+	storetest.Exec(t, db, `INSERT INTO settings (key,value) VALUES ('automation','{"acquisition":true}')`)
+	storetest.Exec(t, db, "INSERT INTO background_jobs (id,kind,target,next_at) VALUES ('acquire','acquire','pending',9999999999999)")
+	start := func() (frontdoor.Native, func(), error) {
+		return nativeRoutes(t.Context(), cfg, slog.New(slog.DiscardHandler))
+	}
+	native, closeNative, err := start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := native.Claim(httptest.NewRequest(http.MethodGet, "/api/acquisition/pending", nil)); !ok {
+		closeNative()
+		t.Fatal("standalone did not claim acquisition")
+	}
+	closeNative()
+
+	checkRefused := func(message string) {
+		t.Helper()
+		_, release, err := start()
+		if release != nil {
+			release()
+		}
+		if err == nil || !strings.Contains(err.Error(), message) {
+			t.Fatalf("want %q, got %v", message, err)
+		}
+	}
+	storetest.Exec(t, db, "INSERT INTO background_jobs (id,kind,target,state) VALUES ('upgrade','upgrade','pending','review')")
+	checkRefused(`outstanding background_jobs rows have no native owner: 1 "upgrade" ("review")`)
+	storetest.Exec(t, db, "DELETE FROM background_jobs WHERE kind='upgrade'")
+	t.Setenv("LANTERN_ARR_TARGETS", "[{}]")
+	checkRefused("downloading is configured through LANTERN_ARR_TARGETS")
 }

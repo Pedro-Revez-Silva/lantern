@@ -180,7 +180,7 @@ func (a *acquisitionRoutes) downloaderStatus() *jsjson.Object {
 	if label == "Unsupported downloader selection" {
 		kind = ""
 	}
-	_, err := a.client.endpoint()
+	_, err := a.client.configuredEndpoint(false)
 	result := jsjson.NewObject()
 	result.Set("backend", downloadNullable(kind))
 	result.Set("label", label)
@@ -235,7 +235,7 @@ func (a *acquisitionRoutes) jobDTO(s *api.Scope, job media.Row) (*jsjson.Object,
 	} else if !identity.complete {
 		version += "-or-hybrid"
 	}
-	target, _ := a.client.endpoint()
+	target, _ := a.client.configuredEndpoint(false)
 	binding, err := readAcquisitionBinding(s, scanText(job, "id"), target)
 	if err != nil {
 		return nil, err

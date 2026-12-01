@@ -1,6 +1,8 @@
 package routes
 
 import (
+	"crypto/sha1"
+	"crypto/sha256"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -85,5 +87,55 @@ func TestAcquisitionSourceNumbering(t *testing.T) {
 	}
 	if got := classifyAcquisitionNumber("Show.S01E02.720p"); got.season != 1 || got.number != 2 || strings.Contains(got.reason, "review") {
 		t.Fatalf("wrong episode: %+v", got)
+	}
+}
+
+func TestAcquisitionParsesExactArtifactIdentity(t *testing.T) {
+	pieces := strings.Repeat("x", 20)
+	root := strings.Repeat("y", 32)
+	v1Info := "d6:lengthi80e4:name11:Feature.mp412:piece lengthi16384e6:pieces20:" + pieces + "e"
+	v2Info := "d9:file treed11:Feature.mp4d0:d6:lengthi80e11:pieces root32:" + root + "eee12:meta versioni2e4:name11:Feature.mp412:piece lengthi16384ee"
+	hybridInfo := strings.Replace(v2Info, "12:meta version", "6:lengthi80e12:meta version", 1)
+	hybridInfo = strings.TrimSuffix(hybridInfo, "e") + "6:pieces20:" + pieces + "e"
+	for _, tc := range []struct {
+		name, info string
+		v1, v2     bool
+	}{
+		{"v1", v1Info, true, false},
+		{"v2", v2Info, false, true},
+		{"hybrid", hybridInfo, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			identity, err := parseTorrentArtifact([]byte("d4:info" + tc.info + "e"))
+			if err != nil || !identity.complete || (identity.v1 != "") != tc.v1 || (identity.v2 != "") != tc.v2 {
+				t.Fatalf("identity %+v, %v", identity, err)
+			}
+			if tc.v1 && fmt.Sprintf("%x", sha1.Sum([]byte(tc.info))) != identity.v1 ||
+				tc.v2 && fmt.Sprintf("%x", sha256.Sum256([]byte(tc.info))) != identity.v2 {
+				t.Fatalf("incorrect raw info hash %+v", identity)
+			}
+			artifact := torrentArtifact{identity: identity}
+			if err := artifact.recordArtifactClaim(strings.Repeat("a", 64)); err == nil {
+				t.Fatal("an artifact/claim disagreement did not fail")
+			}
+		})
+	}
+	for body, expected := range map[string]string{
+		"d4:info" + v1Info + "e!": "Trailing data",
+		"d4:infod4:name11:Feature.mp46:lengthi80e12:piece lengthi16384e6:pieces20:" + pieces + "ee": "not canonically encoded",
+		"d4:info" + strings.Replace(v2Info, "i2e", "i3e", 1) + "e":                                  "newer BitTorrent metadata",
+	} {
+		if _, err := parseTorrentArtifact([]byte(body)); err == nil || !strings.Contains(err.Error(), expected) {
+			t.Errorf("expected %q, got %v", expected, err)
+		}
+	}
+	v1, v2 := strings.Repeat("a", 40), strings.Repeat("b", 64)
+	magnet := "magnet:?xt.1=urn:btih:" + v1 + "&xt.2=urn:btmh:1220" + v2
+	identity, err := parseAcquisitionMagnet(magnet)
+	if err != nil || identity.complete || identity.v1 != v1 || identity.v2 != v2 {
+		t.Fatalf("invalid hybrid magnet proof %+v %v", identity, err)
+	}
+	if _, err := parseAcquisitionMagnet(magnet + "&xt=urn:btih:" + strings.Repeat("c", 40)); err == nil {
+		t.Fatal("conflicting v1 magnet declarations were accepted")
 	}
 }
