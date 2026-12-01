@@ -13,7 +13,10 @@ import (
 	"lantern/internal/jsjson"
 )
 
-const cancelledMessage = "Background work was cancelled or its lease expired."
+const (
+	cancelledMessage  = "Background work was cancelled or its lease expired."
+	initialRetryDelay = 30 * time.Second
+)
 
 type Attempt struct {
 	Job
@@ -156,7 +159,7 @@ func (a *Attempt) completion(outcome Outcome, err error, interrupted bool) compl
 		case 499:
 			return completion{state: "queued", message: "Configuration changed or work was interrupted.", observed: "interrupted"}
 		case 400, 403, 404, 409:
-			return completion{state: "review", message: known.Message, observed: "review"}
+			return completion{state: "review", message: known.Message, observed: "review", delay: initialRetryDelay}
 		}
 	}
 	failures, _ := a.Data.Get("failures")
@@ -165,7 +168,7 @@ func (a *Attempt) completion(outcome Outcome, err error, interrupted bool) compl
 		n = 0
 	}
 	n++
-	backoff := 30 * math.Pow(2, min(7, max(0, n-1)))
+	backoff := initialRetryDelay.Seconds() * math.Pow(2, min(7, max(0, n-1)))
 	return completion{
 		state: "retry", observed: "retry", failures: n,
 		message: "The service could not complete this job. Last known state is retained; retry is scheduled.",

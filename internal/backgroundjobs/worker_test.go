@@ -169,7 +169,7 @@ func TestShutdownLeavesTheLeaseAndNextKernelRecoversIt(t *testing.T) {
 	run(t, recovered, false)
 	now++
 	run(t, recovered, true)
-	if j := readJob(t, raw); j.state != "review" || j.attempts != 2 || j.next != now {
+	if j := readJob(t, raw); j.state != "review" || j.attempts != 2 || j.next != now+30000 {
 		t.Fatal(j)
 	}
 	if got := readEvents(t, raw); !slices.Equal(got, []string{"started", "recovered", "review"}) {
@@ -197,5 +197,20 @@ func TestExpiredLeaseRefusesHandlerPublicationAndOutcome(t *testing.T) {
 	run(t, w, true)
 	if got := readJob(t, raw); got.state != "running" || got.data != "{}" || observed != "lost" {
 		t.Fatal(got, observed)
+	}
+}
+
+func TestReviewOutcomeRetainsNodeNextCheckTime(t *testing.T) {
+	w, db, _ := workerFixture(t, func() time.Time { return time.UnixMilli(fixtureTime) }, map[string]Handler{
+		"library": {Run: func(context.Context, *Attempt) (Outcome, error) {
+			return Outcome{}, api.Fail(400, "Configure LANTERN_LIBRARIES or LANTERN_MEDIA_ROOT before scanning your library.")
+		}},
+	})
+	configLibrary(t, db)
+	run(t, w, true)
+	got := readJob(t, db)
+	want := jobState{"review", `{"failures":0}`, 1, fixtureTime + 30*time.Second.Milliseconds()}
+	if got != want {
+		t.Fatalf("row = %+v, want Node's row %+v", got, want)
 	}
 }
