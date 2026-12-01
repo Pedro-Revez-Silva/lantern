@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"errors"
 	"net/http"
 	"regexp"
 	"strings"
@@ -22,6 +23,9 @@ func unclaimedAPI(r *api.Request) (api.Response, error) {
 	method := r.HTTP.Method
 	fail := func(message string) (api.Response, error) {
 		return api.Response{}, api.Fail(404, message)
+	}
+	if err := admitFallbackNamespace(r, path); err != nil {
+		return api.Response{}, err
 	}
 	if r.Standalone() {
 		if err := nodeOnlyAPI(r, path); err != nil {
@@ -96,6 +100,45 @@ func unclaimedAPI(r *api.Request) (api.Response, error) {
 		return fail(prefix.message)
 	}
 	return fail("Unknown endpoint.")
+}
+
+func admitFallbackNamespace(r *api.Request, path string) error {
+	if path == "tv/manage" || strings.HasPrefix(path, "tv/manage/") {
+		return r.Read(func(s *api.Scope) error {
+			_, err := s.RequireAdministrator()
+			return err
+		})
+	}
+	for prefix, refusal := range recoveryNamespaces {
+		if path != prefix && !strings.HasPrefix(path, prefix+"/") {
+			continue
+		}
+		bucket := strings.TrimPrefix(prefix, "manage/")
+		if r.HTTP.Method == http.MethodGet {
+			if err := r.RateLimit(bucket+":read:"+r.Device, 120); err != nil {
+				return err
+			}
+		} else if err := r.RateLimit(bucket+":write:"+r.Device, 20); err != nil {
+			return err
+		}
+		return r.Read(func(s *api.Scope) error {
+			if s.Profile.AgeLimit != nil || s.Profile.AccountID == api.DemoHousehold {
+				return api.Fail(403, refusal)
+			}
+			_, err := s.RequireAdministrator()
+			var denied *api.Error
+			if errors.As(err, &denied) && denied.Status == http.StatusForbidden {
+				return api.Fail(403, refusal)
+			}
+			return err
+		})
+	}
+	return nil
+}
+
+var recoveryNamespaces = map[string]string{
+	"manage/media-lifecycle":   "Library recovery actions require an unrestricted native server administrator.",
+	"manage/library-retention": "Library retention requires an unrestricted native server administrator.",
 }
 
 var unknownEndpointPrefixes = []struct {
