@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"lantern/internal/nodeenv"
 )
 
 func TestRequestSubmissionAndWithdrawalArePersonalAndDurable(t *testing.T) {
@@ -65,5 +67,29 @@ func TestRequestSubmissionHandsBackAnUnprovenNewRequestBeforeChangingRows(t *tes
 	var rows int
 	if err := f.raw.QueryRow("SELECT (SELECT COUNT(*) FROM interests)+(SELECT COUNT(*) FROM acquisitions)+(SELECT COUNT(*) FROM request_events)").Scan(&rows); err != nil || rows != 0 {
 		t.Fatalf("request rows %d, %v", rows, err)
+	}
+}
+
+func TestStandaloneRequestDemoUsesTheDisabledPreviewContract(t *testing.T) {
+	f := newFixtureWith(t, nodeenv.Options{Standalone: true})
+	seedTVGuide(t, f, "INSERT INTO titles (id,name,kind,age_rating) VALUES ('film','Film','movie',10),('other','Other','movie',10)")
+	status, body := f.send(http.MethodPost, "/api/requests/film", ownerToken, "{}")
+	if status != http.StatusCreated {
+		t.Fatalf("submit: %d %s", status, body)
+	}
+	for _, tc := range []struct {
+		path, token, input, body string
+		status                   int
+	}{
+		{"film/demo", "", `{"status":"failed"}`, `{"error":"Sign in to continue."}`, 401},
+		{"film/demo", ownerToken, `{"status":"failed","progress":100}`, `{"error":"Check the fields and try again."}`, 400},
+		{"other/demo", ownerToken, `{"status":"failed"}`, `{"error":"This profile has not requested this title."}`, 404},
+		{"film/demo", ownerToken, `{"status":"failed"}`, `{"error":"Acquisition previews are only available to the demo household owner."}`, 403},
+		{"film/demo/extra", ownerToken, `{"status":"downloading","progress":null}`, `{"error":"Acquisition previews are only available to the demo household owner."}`, 403},
+	} {
+		t.Run(tc.path+"/"+tc.input, func(t *testing.T) {
+			status, body := f.send(http.MethodPatch, "/api/requests/"+tc.path, tc.token, tc.input)
+			expect(t, status, body, tc.status, tc.body)
+		})
 	}
 }

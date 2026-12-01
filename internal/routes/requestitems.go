@@ -43,11 +43,17 @@ func requestItemsRoutes(env nodeenv.Options) []api.Route {
 	remove := route(http.MethodDelete, "requests/:title/*", h.inspectWithdraw, h.withdraw)
 	submit.Where = func(path string) bool { return requestAction(path) == "" }
 	remove.Where = submit.Where
-	return []api.Route{
+	routes := []api.Route{
 		route(http.MethodGet, "requests", h.inspectRead, h.read),
 		get, submit, remove, retry,
 		route(http.MethodGet, "manage/requests", h.inspectRead, h.read),
 	}
+	if env.Standalone {
+		preview := route(http.MethodPatch, "requests/:title/*", nil, h.disabledDemoPreview)
+		preview.Where = func(path string) bool { return requestAction(path) == "demo" }
+		routes = append(routes, preview)
+	}
+	return routes
 }
 
 var requestItemTables = []store.Table{
@@ -134,6 +140,25 @@ type requestedBy struct {
 type managedRequest struct {
 	requestItem
 	RequestedBy requestedBy `json:"requestedBy"`
+}
+
+var demoPreviewFields = []api.Field{
+	{Name: "status", Check: api.OneOf("requested", "searching", "downloading", "validating", "failed")},
+	{Name: "progress", Check: api.Nullable(api.Integer(0, 99)), Optional: true},
+}
+
+func (h requestItems) disabledDemoPreview(r *api.Request) (api.Response, error) {
+	if _, err := shaped(r, false, demoPreviewFields); err != nil {
+		return api.Response{}, err
+	}
+	err := r.Read(func(s *api.Scope) error {
+		_, err := h.details(s, r.Param("title"))
+		return err
+	})
+	if err != nil {
+		return api.Response{}, err
+	}
+	return api.Response{}, api.Fail(403, "Acquisition previews are only available to the demo household owner.")
 }
 
 func (h requestItems) inspectRead(r *api.Request) (bool, error) {
