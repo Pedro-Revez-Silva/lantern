@@ -74,6 +74,8 @@ type Options struct {
 	SubtitleEvidence     SubtitleEvidence
 	SubtitleOwner        SubtitleOwner
 
+	MediaFilesystemHelper string
+
 	NativeAcquisition  bool
 	NativeArr          bool
 	AcquisitionMissing []string
@@ -165,6 +167,8 @@ func Load(lookup func(string) (string, bool)) Options {
 			TransmissionURL: text("LANTERN_TRANSMISSION_URL"), TransmissionUser: text("LANTERN_TRANSMISSION_USERNAME"), TransmissionPassword: text("LANTERN_TRANSMISSION_PASSWORD"),
 			DelugeURL: text("LANTERN_DELUGE_URL"), DelugePassword: text("LANTERN_DELUGE_PASSWORD"), DelugeHost: text("LANTERN_DELUGE_HOST_ID"),
 		},
+		MediaFilesystemHelper: text("LANTERN_MEDIA_FILESYSTEM_HELPER"),
+
 		AcquisitionMissing: missing,
 		ProwlarrURL:        text("LANTERN_PROWLARR_URL"),
 		ProwlarrKey:        text("LANTERN_PROWLARR_KEY"),

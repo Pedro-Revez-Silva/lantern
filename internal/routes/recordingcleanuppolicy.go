@@ -10,6 +10,7 @@ import (
 	"lantern/internal/api"
 	"lantern/internal/jsjson"
 	"lantern/internal/media"
+	"lantern/internal/mediaproc"
 )
 
 const lifecycleEnable = "Turning on recording media actions lets an unrestricted native administrator hide exactly reviewed, finished recordings. Older or untracked recording players on this server are stopped and then refused, so update every app first. Hidden media stays on disk and returns only through a separate reviewed recovery. Nothing is deleted, purged or retained automatically, and permanent keeps are respected."
@@ -216,6 +217,8 @@ func (c *recordingCleanup) resumeLifecycle(ctx context.Context, k *api.Kernel) e
 }
 
 func (s *Services) StartRecordingCleanup(ctx context.Context, k *api.Kernel) error {
+	s.cleanup.purgeRunner = mediaproc.New(mediaproc.Config{Slots: 1})
+	k.OnClose(s.cleanup.purgeRunner.Close)
 	k.OnClose(s.cleanup.browses.close)
 	if err := s.cleanup.pauseLifecycle(ctx, k); err != nil {
 		return err

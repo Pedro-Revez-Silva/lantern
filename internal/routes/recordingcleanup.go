@@ -11,6 +11,8 @@ import (
 	"lantern/internal/fileeffects"
 	"lantern/internal/jsjson"
 	"lantern/internal/jsstring"
+	"lantern/internal/media"
+	"lantern/internal/mediaproc"
 	"lantern/internal/nodepath"
 	"lantern/internal/store"
 )
@@ -24,15 +26,20 @@ const (
 )
 
 type recordingCleanup struct {
-	root           string
-	viewers        *viewerRegistry
-	mu             sync.Mutex
-	cutover        <-chan struct{}
-	observed       int64
-	retentionPause retentionPause
-	orphanPause    retentionPause
-	retentionWake  chan struct{}
-	browses        orphanBrowses
+	media             media.Options
+	root              string
+	viewers           *viewerRegistry
+	mu                sync.Mutex
+	cutover           <-chan struct{}
+	observed          int64
+	retentionPause    retentionPause
+	orphanPause       retentionPause
+	purgeRuns         map[string]bool
+	purgeHelper       string
+	purgeRunner       *mediaproc.Runner
+	purgeJournalAhead bool
+	retentionWake     chan struct{}
+	browses           orphanBrowses
 }
 
 func (c *recordingCleanup) routes() []api.Route {
@@ -54,6 +61,8 @@ func (c *recordingCleanup) routes() []api.Route {
 			Handle: c.lifecycle,
 		},
 		c.retentionRoute(),
+		{Group: RecordingCleanupGroup, Method: "*", Path: recordingPurgePath + "/*",
+			NotReady: "recording cleanup awaits review", StartupOnly: true, Handle: c.purgeHTTP},
 		c.orphanRoute(http.MethodGet, orphanCandidatesPath, c.orphanCandidates),
 		c.orphanRoute(http.MethodGet, "manage/recording-orphans/status", c.orphanStatus),
 		c.orphanRoute(http.MethodGet, orphanOperationsPath, c.orphanOperations),

@@ -88,6 +88,18 @@ func archiveRoot(options Options) (string, error) {
 	return filepath.Clean(options.RecordingsRoot), nil
 }
 
+func CheckRecordingArchiveLocation(options Options) error {
+	root, err := archiveRoot(options)
+	if err != nil {
+		return err
+	}
+	actual, err := filepath.Abs(root)
+	if err != nil {
+		return err
+	}
+	return archiveSeparate(options, actual)
+}
+
 func archiveSeparate(options Options, actual string) error {
 	fs := system{}
 	for _, source := range options.archiveSeparation() {

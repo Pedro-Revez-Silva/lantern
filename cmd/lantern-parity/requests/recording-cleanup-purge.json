@@ -1,0 +1,99 @@
+{
+  "requests": [
+    {
+      "name": "removal status",
+      "path": "/api/manage/recording-purge/status",
+      "status": 200
+    },
+    {
+      "name": "query refused",
+      "path": "/api/manage/recording-purge/status?asset=bad",
+      "status": 400
+    },
+    {
+      "name": "unknown operation",
+      "path": "/api/manage/recording-purge/operations/{{recording}}",
+      "status": 404
+    },
+    {
+      "name": "policy preview",
+      "method": "POST",
+      "path": "/api/manage/recording-purge/policy-previews",
+      "json": { "action": "enable", "expectedRevision": 0, "dwellDays": 1 },
+      "status": 201
+    },
+    {
+      "name": "policy confirmation",
+      "method": "POST",
+      "path": "/api/manage/recording-purge/policy-previews/{{policy_preview_id}}/confirm",
+      "json": { "digest": "{{policy_preview_digest}}", "acknowledge": true },
+      "status": 200
+    },
+    {
+      "name": "policy replay",
+      "method": "POST",
+      "path": "/api/manage/recording-purge/policy-previews/{{policy_preview_id}}/confirm",
+      "json": { "digest": "{{policy_preview_digest}}", "acknowledge": true },
+      "status": 200
+    },
+    {
+      "name": "hidden recording",
+      "path": "/api/manage/recording-purge/recordings/{{recording}}",
+      "status": 200
+    },
+    {
+      "name": "removal preview",
+      "method": "POST",
+      "path": "/api/manage/recording-purge/purge-previews",
+      "json": { "items": [{ "id": "{{recording}}", "revision": 1, "operationId": "{{hide}}" }], "note": " Reviewed " },
+      "status": 201
+    },
+    {
+      "name": "removal confirmation",
+      "method": "POST",
+      "path": "/api/manage/recording-purge/purge-previews/{{removal_preview_id}}/confirm",
+      "json": { "digest": "{{removal_preview_digest}}", "acknowledge": true },
+      "status": 200
+    },
+    {
+      "name": "removal replay",
+      "method": "POST",
+      "path": "/api/manage/recording-purge/purge-previews/{{removal_preview_id}}/confirm",
+      "json": { "digest": "{{removal_preview_digest}}", "acknowledge": true },
+      "status": 200
+    },
+    {
+      "name": "continue preview",
+      "method": "POST",
+      "path": "/api/manage/recording-purge/continue-previews",
+      "json": { "operationId": "{{removal_confirmation_operation_id}}" },
+      "status": 201
+    },
+    {
+      "name": "continue confirmation",
+      "method": "POST",
+      "path": "/api/manage/recording-purge/continue-previews/{{continue_preview_id}}/confirm",
+      "json": { "digest": "{{continue_preview_digest}}", "acknowledge": true },
+      "status": 200
+    },
+    {
+      "name": "removed recording",
+      "path": "/api/manage/recording-purge/recordings/{{recording}}",
+      "status": 200
+    },
+    {
+      "name": "return refused",
+      "method": "POST",
+      "path": "/api/manage/recording-purge/return-previews",
+      "json": { "operationId": "{{removal_confirmation_operation_id}}" },
+      "status": 409
+    },
+    {
+      "name": "no reconciliation",
+      "method": "POST",
+      "path": "/api/manage/recording-purge/reconcile-previews",
+      "json": {},
+      "status": 409
+    }
+  ]
+}

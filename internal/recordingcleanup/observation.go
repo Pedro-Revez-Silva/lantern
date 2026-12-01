@@ -21,6 +21,54 @@ type AssetEvidence struct {
 	Changed  unix.Timespec
 }
 
+func (a *Archive) PublishedBytes(hash string) (int64, error) {
+	if !fileeffects.ValidHash(hash) || a.assets == nil {
+		return 0, ErrLayout
+	}
+	if err := a.Check(); err != nil {
+		return 0, err
+	}
+	info, err := fileeffects.Entry(a.assets, hash+".bin")
+	if err != nil {
+		return 0, err
+	}
+	return info.Blocks * 512, nil
+}
+
+func (a *Archive) PublishedIdentity(hash string) (*fileeffects.Identity, error) {
+	if !fileeffects.ValidHash(hash) || a.assets == nil {
+		return nil, ErrLayout
+	}
+	if err := a.Check(); err != nil {
+		return nil, err
+	}
+	stat, err := fileeffects.Entry(a.assets, hash+".bin")
+	if err != nil {
+		return nil, err
+	}
+	identity, ok := fileeffects.IdentityOf(stat)
+	if !ok || stat.Size < 1 || stat.Size > assetLimit {
+		return nil, ErrLayout
+	}
+	return &identity, nil
+}
+
+func (a *Archive) SlotBytes(item JournalItem) (int64, error) {
+	dir, err := a.openItem(item, false)
+	if err != nil {
+		return 0, err
+	}
+	defer dir.Close()
+	stat, err := fileeffects.Entry(dir, "main")
+	if err != nil {
+		return 0, err
+	}
+	if !identityMatches(stat, item.Identity) {
+		return 0, ErrLayout
+	}
+	return stat.Blocks * 512, nil
+}
+
 func (a *Archive) InspectAsset(hash string, expected *fileeffects.Identity) (AssetEvidence, error) {
 	if !fileeffects.ValidHash(hash) {
 		return AssetEvidence{}, ErrLayout

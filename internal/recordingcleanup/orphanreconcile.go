@@ -101,11 +101,11 @@ func (a *Archive) UnknownOrphanJournals(known func(string) (bool, error)) ([]*Jo
 		if isKnown {
 			continue
 		}
-		isOrphan, err := a.classifyJournal(name, OrphanFormat)
+		format, err := a.readJournalFormat(name)
 		if err != nil {
 			return nil, false, err
 		}
-		if !isOrphan {
+		if format != OrphanFormat {
 			continue
 		}
 		if len(out) == 32 {
@@ -138,29 +138,32 @@ func (a *Archive) UnknownOrphanJournals(known func(string) (bool, error)) ([]*Jo
 	return out, more, nil
 }
 
-func (a *Archive) classifyJournal(name string, format JournalFormat) (bool, error) {
+func (a *Archive) readJournalFormat(name string) (JournalFormat, error) {
 	file, err := fileeffects.OpenRead(a.journal, name)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	defer file.Close()
 	info, err := fileeffects.Descriptor(file)
 	if err != nil || info.Mode&unix.S_IFMT != unix.S_IFREG || info.Mode&0o077 != 0 || info.Nlink != 1 {
-		return false, errJournal
+		return "", errJournal
 	}
 	var data [65536]byte
 	length, err := file.Read(data[:])
 	if err != nil && !errors.Is(err, io.EOF) {
-		return false, err
+		return "", err
 	}
 	if length == 0 {
-		return false, nil
+		return "", nil
 	}
 	line, _, found := bytes.Cut(data[:length], []byte{'\n'})
 	var header struct {
 		Format JournalFormat `json:"format"`
 	}
-	return found && json.Unmarshal(line, &header) == nil && header.Format == format, nil
+	if !found || json.Unmarshal(line, &header) != nil {
+		return "", nil
+	}
+	return header.Format, nil
 }
 
 type OrphanArchiveBinding struct {

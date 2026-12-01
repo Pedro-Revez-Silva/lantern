@@ -194,6 +194,29 @@ func (a *Archive) purgeMarker() []byte {
 	return []byte(`{"format":"lantern-recording-purge-v1","archive":"` + a.id + "\"}\n")
 }
 
+func (a *Archive) CheckStorage() error {
+	if err := a.Check(); err != nil {
+		return err
+	}
+	names, err := directoryNames(a.root, 5)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		switch name {
+		case archiveMarkerName:
+		case "assets", "staging", "lifecycle":
+			info, err := fileeffects.Entry(a.root, name)
+			if err != nil || info.Mode&unix.S_IFMT != unix.S_IFDIR || name == "lifecycle" && info.Mode&0o077 != 0 {
+				return ErrLayout
+			}
+		default:
+			return ErrLayout
+		}
+	}
+	return nil
+}
+
 func (a *Archive) OpenAssets() error {
 	if err := a.Check(); err != nil {
 		return err
@@ -345,6 +368,28 @@ func (a *Archive) Journals() ([]string, error) {
 	}
 	slices.Sort(names)
 	return names, nil
+}
+
+func (a *Archive) JournalFormat(operation string) (JournalFormat, error) {
+	if err := a.Check(); err != nil {
+		return "", err
+	}
+	if a.journal == nil || !fileeffects.ValidID(operation) {
+		return "", ErrLayout
+	}
+	format, err := a.readJournalFormat(operation + ".jsonl")
+	if _, supported := format.bounds(); err == nil && !supported {
+		return "", errJournal
+	}
+	return format, err
+}
+
+func (a *Archive) PrepareItem(item JournalItem) error {
+	dir, err := a.openItem(item, true)
+	if err != nil {
+		return err
+	}
+	return dir.Close()
 }
 
 func (a *Archive) ReadJournal(operation string, format JournalFormat) (*JournalState, error) {
