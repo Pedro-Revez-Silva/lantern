@@ -194,6 +194,20 @@ func (a *Archive) purgeMarker() []byte {
 	return []byte(`{"format":"lantern-recording-purge-v1","archive":"` + a.id + "\"}\n")
 }
 
+func (a *Archive) OpenAssets() error {
+	if err := a.Check(); err != nil {
+		return err
+	}
+	if a.assets == nil {
+		var err error
+		a.assets, err = fileeffects.OpenDirectory(a.root, "assets")
+		if err != nil {
+			return err
+		}
+	}
+	return a.Check()
+}
+
 func (a *Archive) OpenLayout(create bool) (bool, error) {
 	if err := a.Check(); err != nil {
 		return false, err
@@ -201,12 +215,9 @@ func (a *Archive) OpenLayout(create bool) (bool, error) {
 	if create && !a.exclusive {
 		return false, ErrLayout
 	}
-	if a.assets == nil {
-		var err error
-		a.assets, err = fileeffects.OpenDirectory(a.root, "assets")
-		if err != nil {
-			return false, err
-		}
+
+	if err := a.OpenAssets(); err != nil {
+		return false, err
 	}
 	if a.layout == nil {
 		err := a.openLifecycle(create)

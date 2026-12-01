@@ -23,7 +23,7 @@ import (
 	"lantern/internal/store"
 )
 
-const operationsUsage = "Usage: lanternd ops backup --destination NEW_DIR, verify --source BACKUP, restore --source BACKUP --destination NEW_DIR, inspect --recordings ARCHIVE, or status [--source BACKUP --max-age-hours 48]. Optional: --database DB."
+const operationsUsage = "Usage: lanternd ops backup --destination NEW_DIR, verify --source BACKUP, restore --source BACKUP --destination NEW_DIR, inspect --recordings ARCHIVE, inspect-orphans --recordings ARCHIVE --asset HASH [--asset HASH...], or status [--source BACKUP --max-age-hours 48]. Optional: --database DB."
 const recoveryUsage = "Usage: lanternd reset-password --username <household-username>"
 
 func operatorCommand(args []string, in *os.File, out, problems io.Writer) int {
@@ -172,6 +172,9 @@ func parseOperatorArgs(args []string) ([]string, map[string]string, error) {
 			}
 			value, args = args[0], args[1:]
 		}
+		if previous, found := values[name]; found && name == "asset" {
+			value = previous + "\x00" + value
+		}
 		values[name] = value
 	}
 	return positionals, values, nil
@@ -215,6 +218,23 @@ func runOperations(ctx context.Context, args []string, env operatorEnv) (any, in
 	case "inspect":
 		if recordings != "" {
 			result, err := operations.InspectArchive(ctx, database, recordings)
+			return result, 0, err
+		}
+	case "inspect-orphans":
+		if recordings != "" {
+			if len(positionals) != 1 {
+				return nil, 1, errors.New("Orphan inspection accepts only --database, --recordings and 1–32 --asset hashes.")
+			}
+			for name := range values {
+				if name != "database" && name != "recordings" && name != "asset" {
+					return nil, 1, errors.New("Orphan inspection accepts only --database, --recordings and 1–32 --asset hashes.")
+				}
+			}
+			var hashes []string
+			if raw, supplied := values["asset"]; supplied {
+				hashes = strings.Split(raw, "\x00")
+			}
+			result, err := operations.InspectOrphans(ctx, database, recordings, hashes)
 			return result, 0, err
 		}
 	case "status":
