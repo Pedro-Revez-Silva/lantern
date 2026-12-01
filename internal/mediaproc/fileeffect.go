@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -103,12 +104,12 @@ func (r *Runner) RunFileEffect(ctx context.Context, job FileEffectJob) (FileEffe
 	_ = input.Close()
 	_ = report.Close()
 	pid := cmd.Process.Pid
-	exited := make(chan struct{})
-	go waitToReapEffect(pid, exited)
 	finished := make(chan struct{})
-	cancelled := make(chan struct{})
 	authorized := make(chan struct{})
-	go r.stopFileEffect(ctx, timeout, pid, output, authorized, finished, cancelled)
+	var watcher sync.WaitGroup
+	watcher.Go(func() {
+		r.stopFileEffect(ctx, timeout, pid, output, authorized, finished)
+	})
 	var sent bool
 	out, err = fileEffectExchange(deadline, job, bufio.NewReader(io.LimitReader(output, protocolOutputMax+1)), func() error {
 		close(authorized)
@@ -120,9 +121,9 @@ func (r *Runner) RunFileEffect(ctx context.Context, job FileEffectJob) (FileEffe
 		_ = syscall.Kill(-pid, syscall.SIGKILL)
 	}
 	_ = permission.Close()
-	<-exited
+	waitToReapEffect(pid)
 	close(finished)
-	<-cancelled
+	watcher.Wait()
 	_ = syscall.Kill(-pid, syscall.SIGKILL)
 	exitErr := cmd.Wait()
 	r.mu.Lock()
@@ -183,19 +184,17 @@ func (r *Runner) startFileEffect(ctx context.Context, cmd *exec.Cmd) error {
 	return nil
 }
 
-func waitToReapEffect(pid int, exited chan<- struct{}) {
+func waitToReapEffect(pid int) {
 	var info unix.Siginfo
 	for {
 		err := unix.Waitid(unix.P_PID, pid, &info, unix.WEXITED|unix.WNOWAIT, nil)
 		if !errors.Is(err, syscall.EINTR) {
-			close(exited)
 			return
 		}
 	}
 }
 
-func (r *Runner) stopFileEffect(ctx context.Context, timeout time.Duration, pid int, output *os.File, authorized, finished <-chan struct{}, settled chan<- struct{}) {
-	defer close(settled)
+func (r *Runner) stopFileEffect(ctx context.Context, timeout time.Duration, pid int, output *os.File, authorized, finished <-chan struct{}) {
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	select {
