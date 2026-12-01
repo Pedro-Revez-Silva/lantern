@@ -1,0 +1,530 @@
+{
+  "headers": [
+    {
+      "name": "Content-Type"
+    },
+    {
+      "name": "Cache-Control"
+    }
+  ],
+  "rows": [
+    {
+      "table": "acquisition_audit",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "acquisition_downloader_bindings",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "acquisition_policies",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "acquisition_torrent_identities",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "catalogued_file_identities",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "download_files",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "download_jobs",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "episode_aliases",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "file_episode_coordinates",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "file_episode_sources",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "files",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "request_decisions",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "request_events",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "request_import_holds",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "series_matching_audit",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "series_sources",
+      "orderBy": [
+        "rowid"
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "name": "read unwired title",
+      "method": "GET",
+      "path": "/api/acquisition/unknown",
+      "headers": {
+        "Cookie": "{{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 404
+    },
+    {
+      "name": "refuse acquisition to member",
+      "method": "GET",
+      "path": "/api/acquisition/film",
+      "headers": {
+        "Cookie": "{{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 403
+    },
+    {
+      "name": "read configured acquisition",
+      "method": "GET",
+      "path": "/api/acquisition/film",
+      "headers": {
+        "Cookie": "{{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200
+    },
+    {
+      "name": "reject invalid policy bounds",
+      "method": "POST",
+      "path": "/api/acquisition/film/policy",
+      "headers": {
+        "Cookie": "{{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 400,
+      "json": {
+        "audioMode": "auto",
+        "originalLanguage": " EN ",
+        "minHeight": 720,
+        "maxHeight": 480,
+        "note": ""
+      }
+    },
+    {
+      "name": "store movie acquisition policy",
+      "method": "POST",
+      "path": "/api/acquisition/film/policy",
+      "headers": {
+        "Cookie": "{{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "json": {
+        "audioMode": "auto",
+        "originalLanguage": " EN ",
+        "minHeight": 480,
+        "maxHeight": 720,
+        "note": " reviewed "
+      }
+    },
+    {
+      "name": "reject expired candidate",
+      "method": "POST",
+      "path": "/api/acquisition/film/dispatch",
+      "headers": {
+        "Cookie": "{{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 409,
+      "json": {
+        "candidateId": "expired"
+      }
+    },
+    {
+      "name": "search movie releases",
+      "method": "POST",
+      "path": "/api/acquisition/film/search",
+      "headers": {
+        "Cookie": "{{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "json": {}
+    },
+    {
+      "name": "dispatch matching candidate",
+      "method": "POST",
+      "path": "/api/acquisition/film/dispatch",
+      "headers": {
+        "Cookie": "{{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "json": {
+        "candidateId": "{{candidate}}"
+      }
+    },
+    {
+      "name": "reuse tracked candidate",
+      "method": "POST",
+      "path": "/api/acquisition/film/dispatch",
+      "headers": {
+        "Cookie": "{{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "json": {
+        "candidateId": "{{candidate}}"
+      }
+    },
+    {
+      "name": "refresh download state",
+      "method": "POST",
+      "path": "/api/downloads/{{job}}/refresh",
+      "headers": {
+        "Cookie": "{{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200
+    },
+    {
+      "name": "read proven files",
+      "method": "GET",
+      "path": "/api/downloads/{{job}}",
+      "headers": {
+        "Cookie": "{{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200
+    },
+    {
+      "name": "authority exposes request progress",
+      "method": "GET",
+      "path": "/api/requests/film",
+      "headers": {
+        "Cookie": "{{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200
+    },
+    {
+      "name": "read queued request projection",
+      "method": "GET",
+      "path": "/api/requests?history=true",
+      "headers": {
+        "Cookie": "{{member}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200
+    },
+    {
+      "name": "revise movie policy",
+      "method": "POST",
+      "path": "/api/acquisition/film/policy",
+      "headers": {
+        "Cookie": "{{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "json": {
+        "audioMode": "auto",
+        "originalLanguage": "en",
+        "minHeight": 480,
+        "maxHeight": 1080,
+        "note": " refreshed "
+      }
+    },
+    {
+      "name": "refuse stale import policy",
+      "method": "POST",
+      "path": "/api/downloads/{{job}}/import",
+      "headers": {
+        "Cookie": "{{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 409,
+      "json": {
+        "files": [
+          {
+            "index": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "review download against fresh policy",
+      "method": "POST",
+      "path": "/api/downloads/{{job}}/policy",
+      "headers": {
+        "Cookie": "{{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "json": {
+        "evidence": "Reviewed the English release."
+      }
+    },
+    {
+      "name": "refuse wrong file index",
+      "method": "POST",
+      "path": "/api/downloads/{{job}}/import",
+      "headers": {
+        "Cookie": "{{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 409,
+      "json": {
+        "files": [
+          {
+            "index": 900
+          }
+        ]
+      }
+    },
+    {
+      "name": "refuse duplicate import choices",
+      "method": "POST",
+      "path": "/api/downloads/{{job}}/import",
+      "headers": {
+        "Cookie": "{{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 400,
+      "json": {
+        "files": [
+          {
+            "index": 0
+          },
+          {
+            "index": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "reject transactional import fault",
+      "method": "POST",
+      "path": "/api/downloads/{{job}}/import",
+      "headers": {
+        "Cookie": "{{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 500,
+      "json": {
+        "files": [
+          {
+            "index": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "import completed media in place",
+      "method": "POST",
+      "path": "/api/downloads/{{job}}/import",
+      "headers": {
+        "Cookie": "{{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "json": {
+        "files": [
+          {
+            "index": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "read imported media files",
+      "method": "GET",
+      "path": "/api/downloads/{{job}}",
+      "headers": {
+        "Cookie": "{{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200
+    },
+    {
+      "name": "read imported acquisition",
+      "method": "GET",
+      "path": "/api/acquisition/film",
+      "headers": {
+        "Cookie": "{{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200
+    },
+    {
+      "name": "refuse ordinary review of imported files",
+      "method": "POST",
+      "path": "/api/downloads/{{job}}/policy",
+      "headers": {
+        "Cookie": "{{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 409,
+      "json": {
+        "evidence": "Reviewed the English release."
+      }
+    },
+    {
+      "name": "read source numbering",
+      "method": "GET",
+      "path": "/api/series/show/matching",
+      "headers": {
+        "Cookie": "{{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200
+    },
+    {
+      "name": "review native indexer numbering",
+      "method": "POST",
+      "path": "/api/series/show/matching/sources",
+      "headers": {
+        "Cookie": "{{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "json": {
+        "kind": "prowlarr",
+        "indexerId": 7,
+        "group": "",
+        "name": "Reviewed source",
+        "mode": "native",
+        "evidence": "Checked episode list."
+      }
+    },
+    {
+      "name": "search an exact reviewed episode",
+      "method": "POST",
+      "path": "/api/acquisition/show/search",
+      "headers": {
+        "Cookie": "{{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "json": {
+        "query": "Show 2024 S01"
+      }
+    },
+    {
+      "name": "list imported request holds",
+      "method": "GET",
+      "path": "/api/manage/seerr-migration/holds",
+      "headers": {
+        "Cookie": "{{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200
+    },
+    {
+      "name": "refuse hold without quality acknowledgement",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/holds/{{hold}}/allow",
+      "headers": {
+        "Cookie": "{{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 409,
+      "json": {}
+    },
+    {
+      "name": "refuse hold without route acknowledgement",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/holds/{{hold}}/allow",
+      "headers": {
+        "Cookie": "{{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 409,
+      "json": {
+        "acknowledgeQuality": true
+      }
+    },
+    {
+      "name": "refuse stale route acknowledgement",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/holds/{{hold}}/allow",
+      "headers": {
+        "Cookie": "{{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 409,
+      "json": {
+        "acknowledgeQuality": true,
+        "acknowledgeRoute": true,
+        "routeDigest": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "release acknowledged imported request hold",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/holds/{{hold}}/allow",
+      "headers": {
+        "Cookie": "{{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200,
+      "json": {
+        "acknowledgeQuality": true,
+        "acknowledgeRoute": true,
+        "routeDigest": "{{route}}"
+      }
+    },
+    {
+      "name": "read no outstanding holds",
+      "method": "GET",
+      "path": "/api/manage/seerr-migration/holds",
+      "headers": {
+        "Cookie": "{{owner}}",
+        "X-Lantern-Request": "1"
+      },
+      "status": 200
+    }
+  ]
+}
