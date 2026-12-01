@@ -135,6 +135,7 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 		return nil, nil, err
 	}
 	recordingCleanupHere := slices.Contains(chosen.Groups, routes.RecordingCleanupGroup)
+	libraryCleanupHere := slices.Contains(chosen.Groups, routes.LibraryCleanupGroup)
 	if recordingCleanupHere && (!backgroundHere || !slices.Contains(chosen.Groups, "recordings")) {
 		return nil, nil, errors.New("recording-cleanup requires recordings and background-work with LANTERN_BACKGROUND_WORK_OWNER=lanternd")
 	}
@@ -163,7 +164,7 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 		if env.LanterndOwnsFileRecords() {
 			return nil, nil, fmt.Errorf("file records cannot move to lanternd: %w", err)
 		}
-		if tvHere || backgroundHere || subtitleHere || metadataHere || deliveryHere {
+		if tvHere || backgroundHere || subtitleHere || metadataHere || deliveryHere || libraryCleanupHere {
 			return nil, nil, err
 		}
 		logger.Warn("native routes are off: the database cannot be opened, so unclaimed requests are proxied to Node", "database", cfg.Database, "error", err)
@@ -219,7 +220,7 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 		if env.LanterndOwnsFileRecords() {
 			return nil, nil, fmt.Errorf("file records cannot move to lanternd: %s", reason)
 		}
-		if tvHere || backgroundHere || deliveryHere {
+		if tvHere || backgroundHere || deliveryHere || libraryCleanupHere {
 			return nil, nil, errors.New(reason)
 		}
 		if metadataHere {
@@ -259,7 +260,7 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 			return nil, nil, err
 		}
 	}
-	if recordingCleanupHere {
+	if recordingCleanupHere || libraryCleanupHere {
 		releaseRecordingCleanup, err = store.LockRecordingCleanup(ctx, db.Path())
 		if err != nil {
 			return nil, nil, err
@@ -291,7 +292,7 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 		if env.LanterndOwnsFileRecords() {
 			return nil, nil, fmt.Errorf("file records cannot move to lanternd: %w", err)
 		}
-		if tvHere || backgroundHere || subtitleHere || metadataHere || deliveryHere {
+		if tvHere || backgroundHere || subtitleHere || metadataHere || deliveryHere || libraryCleanupHere {
 			return nil, nil, err
 		}
 		logger.Warn("native routes are off: the schema cannot be checked, so unclaimed requests are proxied to Node", "database", db.Path(), "error", err)
@@ -300,6 +301,9 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 	}
 	if env.NativeSingleSignOn && env.SingleSignOn.Config != nil && !slices.Contains(router.Enabled(), routes.OIDCGroup) {
 		return nil, nil, errors.New("Node must initialize the single sign-on tables before the native group starts")
+	}
+	if libraryCleanupHere && !slices.Contains(router.Enabled(), routes.LibraryCleanupGroup) {
+		return nil, nil, errors.New("library cleanup schema is unavailable")
 	}
 	if metadataHere && !slices.Contains(router.Enabled(), routes.MetadataGroup) {
 		return nil, nil, fmt.Errorf("metadata cutover requires the initialized metadata schema")

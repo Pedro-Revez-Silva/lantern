@@ -11,7 +11,9 @@ import (
 const routeID = "[a-f0-9]{32}"
 
 func StandaloneGroups(all []api.Route) []string {
-	return slices.DeleteFunc(api.Groups(all), func(group string) bool { return group == "tv-guide" })
+	return slices.DeleteFunc(api.Groups(all), func(group string) bool {
+		return group == "tv-guide" || group == LibraryCleanupGroup
+	})
 }
 
 type nodeOnlyFeature struct {

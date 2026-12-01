@@ -1,0 +1,252 @@
+{
+  "requests": [
+    {
+      "name": "title status",
+      "path": "/api/manage/media-keep?kind=title&id=film",
+      "status": 200
+    },
+    {
+      "name": "episode status",
+      "path": "/api/manage/media-keep?id=episode&kind=episode",
+      "status": 200
+    },
+    {
+      "name": "file status",
+      "path": "/api/manage/media-keep?kind=file&id=source",
+      "status": 200
+    },
+    {
+      "name": "recording status",
+      "path": "/api/manage/media-keep?kind=recording&id=recording",
+      "status": 200
+    },
+    {
+      "name": "no target",
+      "path": "/api/manage/media-keep?kind=title&id=missing",
+      "status": 404
+    },
+    {
+      "name": "restricted target",
+      "path": "/api/manage/media-keep?kind=title&id=hidden",
+      "status": 404
+    },
+    {
+      "name": "sample target",
+      "path": "/api/manage/media-keep?kind=title&id=sample",
+      "status": 404
+    },
+    {
+      "name": "duplicate key",
+      "path": "/api/manage/media-keep?kind=title&id=film&id=film",
+      "status": 400
+    },
+    {
+      "name": "invalid scope",
+      "path": "/api/manage/media-keep?kind=season&id=film",
+      "status": 400
+    },
+    {
+      "name": "empty namespace suffix",
+      "path": "/api/manage/media-keep//",
+      "status": 404
+    },
+    {
+      "name": "trailing slash",
+      "path": "/api/manage/media-keep/?kind=title&id=film",
+      "status": 200
+    },
+    {
+      "name": "unknown read",
+      "path": "/api/manage/media-keep/keep",
+      "status": 404
+    },
+    {
+      "name": "unknown read with query",
+      "path": "/api/manage/media-keep/keep?id=source",
+      "status": 400
+    },
+    {
+      "name": "strict fields",
+      "path": "/api/manage/media-keep/keep",
+      "status": 400,
+      "method": "POST",
+      "json": {
+        "scope": {
+          "kind": "file",
+          "id": "source"
+        },
+        "expectedRevision": 0,
+        "requestId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "note": "  Reviewed <verbatim> 🦉  ",
+        "extra": true
+      }
+    },
+    {
+      "name": "positive keep",
+      "path": "/api/manage/media-keep/keep",
+      "status": 201,
+      "method": "POST",
+      "json": {
+        "scope": {
+          "kind": "file",
+          "id": "source"
+        },
+        "expectedRevision": 0,
+        "requestId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "note": "  Reviewed <verbatim> 🦉  "
+      }
+    },
+    {
+      "name": "positive replay",
+      "path": "/api/manage/media-keep/keep",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "scope": {
+          "kind": "file",
+          "id": "source"
+        },
+        "expectedRevision": 0,
+        "requestId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "note": "  Reviewed <verbatim> 🦉  "
+      }
+    },
+    {
+      "name": "conflicting retry",
+      "path": "/api/manage/media-keep/keep",
+      "status": 409,
+      "method": "POST",
+      "json": {
+        "scope": {
+          "kind": "file",
+          "id": "source"
+        },
+        "expectedRevision": 0,
+        "requestId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "note": "changed"
+      }
+    },
+    {
+      "name": "stale revision",
+      "path": "/api/manage/media-keep/keep",
+      "status": 409,
+      "method": "POST",
+      "json": {
+        "scope": {
+          "kind": "file",
+          "id": "source"
+        },
+        "expectedRevision": 0,
+        "requestId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "note": "  Reviewed <verbatim> 🦉  "
+      }
+    },
+    {
+      "name": "file alias protected",
+      "path": "/api/manage/media-keep?kind=file&id=alias",
+      "status": 200
+    },
+    {
+      "name": "release preview",
+      "path": "/api/manage/media-keep/release-previews",
+      "status": 201,
+      "method": "POST",
+      "json": {
+        "scope": {
+          "kind": "file",
+          "id": "source"
+        },
+        "expectedRevision": 1
+      }
+    },
+    {
+      "name": "missing acknowledgement",
+      "path": "/api/manage/media-keep/release-previews/{{release_preview_id}}/confirm",
+      "status": 400,
+      "method": "POST",
+      "json": {
+        "digest": "{{release_preview_digest}}",
+        "acknowledge": false
+      }
+    },
+    {
+      "name": "changed digest",
+      "path": "/api/manage/media-keep/release-previews/{{release_preview_id}}/confirm",
+      "status": 409,
+      "method": "POST",
+      "json": {
+        "digest": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "release confirmation",
+      "path": "/api/manage/media-keep/release-previews/{{release_preview_id}}/confirm",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "digest": "{{release_preview_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "file alias released",
+      "path": "/api/manage/media-keep?kind=file&id=alias",
+      "status": 200
+    },
+    {
+      "name": "keep title",
+      "path": "/api/manage/media-keep/keep",
+      "status": 201,
+      "method": "POST",
+      "json": {
+        "scope": {
+          "kind": "title",
+          "id": "film"
+        },
+        "expectedRevision": 0,
+        "requestId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    },
+    {
+      "name": "episode inherits title",
+      "path": "/api/manage/media-keep?kind=episode&id=episode",
+      "status": 200
+    },
+    {
+      "name": "file inherits title",
+      "path": "/api/manage/media-keep?kind=file&id=source",
+      "status": 200
+    },
+    {
+      "name": "release replay",
+      "path": "/api/manage/media-keep/release-previews/{{release_preview_id}}/confirm",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "digest": "{{release_preview_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "only directly protected scopes release",
+      "path": "/api/manage/media-keep/release-previews",
+      "status": 409,
+      "method": "POST",
+      "json": {
+        "scope": {
+          "kind": "file",
+          "id": "source"
+        },
+        "expectedRevision": 2
+      }
+    },
+    {
+      "name": "uppercase review id",
+      "path": "/api/manage/media-keep/release-previews/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/confirm",
+      "status": 404,
+      "method": "POST",
+      "json": {}
+    }
+  ]
+}
