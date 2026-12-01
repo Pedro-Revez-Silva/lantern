@@ -62,10 +62,10 @@ type scanAccess struct {
 }
 
 func libraryScanRoutes(env nodeenv.Options, vod *vodRoutes) []api.Route {
-	return (&libraryScanner{media: env.Media, budget: env.LibraryScanMaxFiles}).routes(env, vod)
+	return (&libraryScanner{media: env.Media, budget: env.LibraryScanMaxFiles}).routes(env, vod, newCompletedDownloader(env.CompletedDownloader))
 }
 
-func (scanner *libraryScanner) routes(env nodeenv.Options, vod *vodRoutes) []api.Route {
+func (scanner *libraryScanner) routes(env nodeenv.Options, vod *vodRoutes, downloader *completedDownloader) []api.Route {
 	combined := &combinedRoutes{media: env.Media, vod: vod}
 	withheld := env.Media.NodeRelative()
 	if !env.LanterndOwnsFileRecords() {
@@ -95,7 +95,7 @@ func (scanner *libraryScanner) routes(env nodeenv.Options, vod *vodRoutes) []api
 	definitions = append(definitions, combined.browseRoutes(withheld)...)
 	definitions = append(definitions, combined.reviewRoutes(withheld)...)
 	definitions = append(definitions, (partsAdmin{combined}).routes()...)
-	return append(definitions, (combinedDownloadAdmin{combined, newCompletedDownloader(env.CompletedDownloader)}).routes(env.Standalone)...)
+	return append(definitions, (combinedDownloadAdmin{combined, downloader}).routes(env.Standalone)...)
 }
 
 func (s *libraryScanner) start(kernel *api.Kernel) string {

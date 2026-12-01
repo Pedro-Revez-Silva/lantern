@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"lantern/internal/api"
@@ -57,9 +58,11 @@ func TestStandaloneListsReviewableCompletedDownloadFilesWithoutWriting(t *testin
 			t.Fatal(err)
 		}
 	}
+	var logins atomic.Int32
 	download := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v2/auth/login":
+			logins.Add(1)
 			http.SetCookie(w, &http.Cookie{Name: "SID", Value: randomHex(16)})
 			fmt.Fprint(w, "Ok.")
 		case "/api/v2/torrents/info":
@@ -74,8 +77,10 @@ func TestStandaloneListsReviewableCompletedDownloadFilesWithoutWriting(t *testin
 	t.Cleanup(download.Close)
 	env := f.env
 	env.Media.DownloadRoot = root
-	d := combinedDownloadAdmin{&combinedRoutes{media: env.Media}, newCompletedDownloader(nodeenv.CompletedDownloader{QBURL: download.URL})}
-	router, _, err := api.NewRouter(t.Context(), f.kernel, d.routes(true), api.Selection{Groups: []string{CombinedReviewGroup}})
+	env.Media.NativeCacheRoot = filepath.Join(t.TempDir(), "shared-downloader-cache")
+	env.Standalone = true
+	env.CompletedDownloader = nodeenv.CompletedDownloader{QBURL: download.URL}
+	router, _, err := api.NewRouter(t.Context(), f.kernel, All(env), api.Selection{Groups: []string{AcquisitionGroup, CombinedReviewGroup, LibraryScanGroup, "vod"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,4 +105,8 @@ func TestStandaloneListsReviewableCompletedDownloadFilesWithoutWriting(t *testin
 	}
 	scanAssertCount(t, f, "SELECT COUNT(*) FROM acquisition_downloader_bindings", 0)
 	scanAssertCount(t, f, "SELECT COUNT(*) FROM combined_download_staging", 0)
+	metadataCall(t, router, http.MethodGet, "/api/downloads/job", ownerToken, "", 200)
+	if got := logins.Load(); got != 1 {
+		t.Fatalf("the acquisition and combined review routes opened %d downloader sessions", got)
+	}
 }

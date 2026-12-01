@@ -68,7 +68,7 @@ func (s *Services) Routes(env nodeenv.Options) []api.Route {
 	playbackRoutes = append(playbackRoutes, subtitleOwnerDefinitions(env)...)
 	registered := personalRoutes(env, catalogue.routes(env), s.acquisition)
 	registered = append(registered, playbackRoutes...)
-	registered = append(registered, s.scanner.routes(env, &s.vod)...)
+	registered = append(registered, s.scanner.routes(env, &s.vod, s.acquisition.client)...)
 	registered = append(registered, s.jobs.routes(env)...)
 	registered = append(registered, s.acquisition.routes()...)
 	registered = append(registered, s.jobs.overviewRoutes(env)...)
