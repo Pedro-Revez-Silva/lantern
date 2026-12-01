@@ -97,7 +97,7 @@ func (a *Archive) InspectOrphans(ctx context.Context, hashes []string, now func(
 			continue
 		}
 		name, err := namedClock(a.assets, item.Hash+".bin")
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, fileeffects.ErrUnsafe) {
 			return out, err
 		}
 		if name != observed[item.Hash] {
@@ -198,7 +198,9 @@ func (a *Archive) inspectOrphan(ctx context.Context, hash string, now func() int
 	}
 	if held != clock || named != clock {
 		item.OrphanDecision = unresolvedOrphan("changed")
-	} else if !matching {
+		return item, clock, nil
+	}
+	if !matching {
 		item.OrphanDecision = unresolvedOrphan("content-mismatch")
 	} else {
 		item.OrphanDecision = OrphanDecision{"review-candidate", "unreferenced-old-unowned"}

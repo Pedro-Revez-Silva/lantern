@@ -428,7 +428,7 @@ func (c *recordingCleanup) confirmRetentionReview(r *api.Request, id string, inp
 		return api.Response{}, err
 	}
 	if !replay {
-		_, effectErr := c.confirmLifecycleReviewWith(r, "hide", hideID, hideDigest, func(s *api.Scope) error {
+		effect, effectErr := c.confirmLifecycleReviewWith(r, "hide", hideID, hideDigest, func(s *api.Scope) error {
 			return c.checkManualRetention(s, id, proposal, serial, revision)
 		})
 		if effectErr != nil {
@@ -440,6 +440,9 @@ func (c *recordingCleanup) confirmRetentionReview(r *api.Request, id string, inp
 			}); err != nil || !committed {
 				return api.Response{}, effectErr
 			}
+			replay = true
+		}
+		if receipt, ok := effect.Body.(lifecycleReceiptView); ok && receipt.Replayed {
 			replay = true
 		}
 		if err := settleManualRetention(r, id); err != nil {

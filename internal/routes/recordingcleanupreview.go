@@ -492,6 +492,13 @@ func lifecycleOperation(r *api.Request, operation string) (api.Response, error) 
 	return api.JSON(view), err
 }
 
+type lifecycleReceiptView struct {
+	ReviewID  any                    `json:"reviewId"`
+	Digest    any                    `json:"digest"`
+	Operation lifecycleOperationView `json:"operation"`
+	Replayed  bool                   `json:"replayed"`
+}
+
 func lifecycleReceipt(r *api.Request, operation string, replay bool) (api.Response, error) {
 	var id, digest any
 	var view lifecycleOperationView
@@ -514,10 +521,5 @@ func lifecycleReceipt(r *api.Request, operation string, replay bool) (api.Respon
 		view, err = lifecycleOperationDTO(s, row)
 		return err
 	})
-	return api.JSON(struct {
-		ReviewID  any                    `json:"reviewId"`
-		Digest    any                    `json:"digest"`
-		Operation lifecycleOperationView `json:"operation"`
-		Replayed  bool                   `json:"replayed"`
-	}{id, digest, view, replay}), err
+	return api.JSON(lifecycleReceiptView{id, digest, view, replay}), err
 }
