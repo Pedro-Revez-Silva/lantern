@@ -213,6 +213,9 @@ func TestUpgradeRejectsUnprovenPayloadAndKeepsTheFormerVersion(t *testing.T) {
 		complete                           bool
 	}{
 		{"downloader has not finished", "Feature.2024.720p.WEB.mp4", "plain", "Tracking the upgrade download.", false},
+		{"two videos", "Feature.2024.720p.WEB.mp4", "multiple", "must contain exactly one complete video file", true},
+		{"unselected video", "Feature.2024.720p.WEB.mp4", "unselected", "must contain exactly one complete video file", true},
+		{"reviewer lost access", "Feature.2024.720p.WEB.mp4", "actor", "The reviewing administrator no longer has acquisition rights or access to this title.", true},
 		{"outside payload symlink", "Feature.2024.720p.WEB.mp4", "symlink", "The downloaded file is outside the configured root.", true},
 		{"hard link to lower quality source", "Feature.2024.720p.WEB.mp4", "hardlink", "below the release’s 720p label", true},
 		{"conflicting edition", "Feature.2024.Extended.720p.WEB.mp4", "plain", "declares a conflicting edition", true},
@@ -239,7 +242,15 @@ func TestUpgradeRejectsUnprovenPayloadAndKeepsTheFormerVersion(t *testing.T) {
 					}
 					fmt.Fprintf(w, `[{"hash":%q,"infohash_v1":%q,"infohash_v2":"","state":%q,"progress":%d,"amount_left":%d,"save_path":%q}]`, hash, hash, state, progress, left, path)
 				case "/api/v2/torrents/files":
-					fmt.Fprintf(w, `[{"index":0,"name":%q,"size":1,"progress":1,"priority":1}]`, test.filename)
+					priority := 1
+					if test.placement == "unselected" {
+						priority = 0
+					}
+					second := ""
+					if test.placement == "multiple" {
+						second = `,{"index":1,"name":"Extra.mp4","size":1,"progress":1,"priority":1}`
+					}
+					fmt.Fprintf(w, `[{"index":0,"name":%q,"size":1,"progress":1,"priority":%d}%s]`, test.filename, priority, second)
 				default:
 					t.Errorf("unexpected downloader call %s", r.URL.Path)
 					http.NotFound(w, r)
@@ -299,9 +310,15 @@ func TestUpgradeRejectsUnprovenPayloadAndKeepsTheFormerVersion(t *testing.T) {
 				VALUES ('download',?,?,?,?,?,?,?)`, attempt, plan.relative, plan.ClientPath, plan.LocalPath, plan.Device, plan.Inode, now)
 			storetest.Exec(t, f.raw, `INSERT INTO settings (key,value) VALUES ('automation','{"acquisition":true,"actorId":"owner","revision":"revision"}')`)
 			storetest.Exec(t, f.raw, "INSERT INTO background_jobs (id,kind,target,title_id) VALUES ('upgrade','upgrade',?,'film')", policy)
+			if test.placement == "actor" {
+				storetest.Exec(t, f.raw, "UPDATE profiles SET is_manager=0 WHERE id='owner'")
+			}
 			worker := backgroundjobs.New(f.kernel, slog.New(slog.NewTextHandler(io.Discard, nil)), map[string]backgroundjobs.Handler{"upgrade": upgrades.background(f.kernel)})
 			if ran, err := worker.RunOnce(t.Context()); err != nil || !ran {
 				t.Fatal(ran, err)
+			}
+			if test.placement == "actor" {
+				scanAssertCount(t, f, "SELECT COUNT(*) FROM acquisition_upgrade_policies WHERE state='paused' AND reason='actor'", 1)
 			}
 			var message string
 			if err := f.raw.QueryRow("SELECT message FROM background_jobs WHERE id='upgrade'").Scan(&message); err != nil || !strings.Contains(message, test.message) {
