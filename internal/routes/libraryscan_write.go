@@ -346,10 +346,14 @@ func (commit *scanCommit) applyRows(w scanWriter, scanID string) error {
 			SELECT file_id,numbering_source,numbering_revision,numbering_season,numbering_episode,episode_id,numbering_evidence,'library'
 			FROM temp.lantern_scan_stage WHERE scan_id=? AND plain_numbering=1 ORDER BY seq`, []any{scanID}},
 		{`DELETE FROM subtitles WHERE file_id IN (SELECT file_id FROM temp.lantern_scan_stage WHERE scan_id=?)`, []any{scanID}},
-		{`INSERT INTO subtitles (id,file_id,path,language,label)
+		{`WITH last_stage AS (
+			SELECT MAX(seq) seq FROM temp.lantern_scan_stage WHERE scan_id=? GROUP BY file_id
+		)
+			INSERT INTO subtitles (id,file_id,path,language,label)
 			SELECT sub.value->>0,s.file_id,sub.value->>1,sub.value->>2,sub.value->>3
-			FROM temp.lantern_scan_stage s, json_each(s.subtitles) sub
-			WHERE s.scan_id=? AND s.subtitles<>'[]' ORDER BY s.seq,sub.key`, []any{scanID}},
+			FROM last_stage l JOIN temp.lantern_scan_stage s ON s.scan_id=? AND s.seq=l.seq
+			CROSS JOIN json_each(s.subtitles) sub
+			WHERE s.subtitles<>'[]' ORDER BY s.seq,sub.key`, []any{scanID, scanID}},
 		{`INSERT INTO library_probes (path,library_id,device,inode,size,mtime,ok,duration,resolution,probed_at)
 			SELECT path,?,device,inode,size,mtime,probe_ok,duration,resolution,probed_at FROM temp.lantern_scan_stage WHERE scan_id=? AND kept=0 ORDER BY seq
 			ON CONFLICT(path) DO UPDATE SET library_id=excluded.library_id,device=excluded.device,inode=excluded.inode,size=excluded.size,

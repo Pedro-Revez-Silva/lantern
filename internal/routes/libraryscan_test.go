@@ -458,6 +458,27 @@ func TestLibraryScannerFindsCaptionRenamedDuringProbe(t *testing.T) {
 	assertScanPersonalState(t, f, film, title)
 }
 
+func TestLibraryScannerPublishesCaptionsWhenDirectoryEntriesDecodeToTheSamePath(t *testing.T) {
+	f, library, _ := newScanFixture(t, "", false)
+	path := scanWriteFixture(t, library, "Film �.mp4")
+	scanWriteFixture(t, library, "Film \xff.mp4")
+	caption := scanWriteFixture(t, library, "Film �.en.srt")
+	info, err := statPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := append([]any{path}, scanIdentityOf(info).args()...)
+	storetest.Exec(t, f.raw, "INSERT INTO library_probes VALUES (?,'films',?,?,?,?,1,90,NULL,?)", append(args, now)...)
+
+	result := scanGetResult(t, scanPost(t, f, "{}", http.StatusOK))
+	if result.Files != 2 || result.Titles != 1 {
+		t.Fatalf("scan result: %+v", result)
+	}
+	scanAssertCount(t, f, "SELECT count(*) FROM files WHERE present=1 AND path=?", 1, path)
+	scanAssertCount(t, f, `SELECT count(*) FROM subtitles s JOIN files f ON f.id=s.file_id
+		WHERE f.path=? AND s.path=? AND s.language='en'`, 1, path, caption)
+}
+
 func TestLibraryScannerRefusesCaptionRemovedBeforePublication(t *testing.T) {
 	installPausedScanProbe(t)
 	f, library, scanner := newScanFixture(t, "", false)
