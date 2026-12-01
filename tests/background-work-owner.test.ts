@@ -11,7 +11,7 @@ import {
   requireNodeBackgroundWork,
   requireNodeFileBackgroundWork,
 } from '../src/server/background-work-owner.ts'
-import { routeArr } from '../src/server/arr-http.ts'
+import { checkNodeFileRecordRoute } from '../src/server/file-record-owner.ts'
 import { BackgroundWorker, startBackgroundJobs } from '../src/server/jobs.ts'
 import { Store } from '../src/server/store.ts'
 
@@ -127,16 +127,16 @@ test('the Arr cutover parks Node management and keeps upgrade work out of the ac
   )
   checkLanterndBackgroundStartup(store, config)
   assert.equal(await new BackgroundWorker(store).runOnce(), false)
-  await assert.rejects(
-    routeArr({
-      store,
-      method: 'POST',
-      path: 'manage/arr/routes/movie/standard/disable',
-      fresh: () => assert.fail('Node should not authorize an Arr write'),
-      parse: async () => assert.fail('Node should not parse an Arr write'),
-    }),
-    /Radarr and Sonarr hand-off is owned by lanternd/,
-  )
+  for (const path of [
+    'manage/arr/routes/movie/standard/disable',
+    'acquisition/film/dispatch',
+    'downloads/fixture/refresh',
+  ]) {
+    assert.throws(
+      () => checkNodeFileRecordRoute(store, path),
+      /File record management is owned by lanternd/,
+    )
+  }
   store.run("UPDATE background_jobs SET kind='upgrade' WHERE id='arr'")
   assert.throws(() => checkLanterndBackgroundStartup(store, config), /upgrade.*queued/)
 })
