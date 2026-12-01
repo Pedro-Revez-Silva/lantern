@@ -101,32 +101,45 @@ func (c *libraryCleanup) retentionQuarantineRun(row media.Row) *quarantineConfir
 	return c.confirmations[scanText(row, "quarantine_preview_id")]
 }
 
-func (c *libraryCleanup) settleLibraryRetentionAttempt(w *api.Writing, row media.Row) error {
-	if !slices.Contains([]string{"ready", "attempting"}, scanText(row, "state")) || row["confirmed_at"].JS() != nil {
-		return nil
+func (c *libraryCleanup) readyToSettleRetention(q recordingQueries, row media.Row, now int64) (media.Row, bool, error) {
+	if row["confirmed_at"].JS() != nil || !slices.Contains([]string{"ready", "attempting"}, scanText(row, "state")) || c.retentionQuarantineRun(row) != nil {
+		return nil, false, nil
 	}
-	q, err := retentionQuarantinePreview(w, row)
+	preview, err := retentionQuarantinePreview(q, row)
 	if err != nil {
+		return nil, false, err
+	}
+	return preview, preview == nil || preview["confirmed_at"].JS() != nil || retentionNumber(preview, "expires_at") <= now, nil
+}
+
+func (c *libraryCleanup) settleLibraryRetentionAttempt(w *api.Writing, row media.Row) error {
+	preview, needed, err := c.readyToSettleRetention(w, row, w.Now())
+	if err != nil || !needed {
 		return err
 	}
-	if c.retentionQuarantineRun(row) != nil {
-		return nil
+	if preview["confirmed_at"].JS() != nil {
+		return settleLibraryRetentionReview(w, row, scanText(preview, "operation_id"))
 	}
-	if q["confirmed_at"].JS() != nil {
-		return settleLibraryRetentionReview(w, row, scanText(q, "operation_id"))
-	}
-	if q == nil || retentionNumber(q, "expires_at") <= w.Now() {
-		return retireLibraryRetentionReview(w, row, "refused", "The reviewed move expired before it was confirmed. Nothing moved.")
-	}
-	return nil
+	return retireLibraryRetentionReview(w, row, "refused", "The reviewed move expired before it was confirmed. Nothing moved.")
 }
 
 func (c *libraryCleanup) settleLibraryRetentionAttempts(ctx context.Context, k *api.Kernel) error {
-	var ids []media.Row
+	var ids []string
 	err := k.BackgroundRead(ctx, func(b *api.Background) error {
-		var err error
-		ids, err = scanRows(b, "SELECT id FROM library_retention_reviews WHERE state IN ('ready','attempting') ORDER BY created_at LIMIT 32")
-		return err
+		rows, err := scanRows(b, "SELECT * FROM library_retention_reviews WHERE state IN ('ready','attempting') ORDER BY created_at LIMIT 32")
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			_, needed, err := c.readyToSettleRetention(b, row, b.Now())
+			if err != nil {
+				return err
+			}
+			if needed {
+				ids = append(ids, scanText(row, "id"))
+			}
+		}
+		return nil
 	})
 	if err != nil || len(ids) == 0 {
 		return err
@@ -134,7 +147,7 @@ func (c *libraryCleanup) settleLibraryRetentionAttempts(ctx context.Context, k *
 	return k.BackgroundWrite(ctx, func(b *api.Background) error {
 		w := b.As(api.Profile{})
 		for _, id := range ids {
-			row, err := firstRow(w, "SELECT * FROM library_retention_reviews WHERE id=?", id["id"].JS())
+			row, err := firstRow(w, "SELECT * FROM library_retention_reviews WHERE id=?", id)
 			if err != nil {
 				return err
 			}
@@ -172,23 +185,30 @@ func (c *libraryCleanup) retentionReceipt(s *api.Scope, row media.Row, replay bo
 }
 
 func (c *libraryCleanup) retentionReview(r *api.Request, id string) (api.Response, error) {
+	var settle bool
 	if err := r.Read(func(s *api.Scope) error {
-		_, err := libraryRetentionReviewRow(s, s.Profile, id)
+		row, err := libraryRetentionReviewRow(s, s.Profile, id)
+		if err != nil {
+			return err
+		}
+		_, settle, err = c.readyToSettleRetention(s, row, s.Now())
 		return err
 	}); err != nil {
 		return api.Response{}, err
 	}
-	if err := r.Write(func(w *api.Writing) error {
-		if err := libraryRetentionAdmin(&w.Scope); err != nil {
-			return err
+	if settle {
+		if err := r.Write(func(w *api.Writing) error {
+			if err := libraryRetentionAdmin(&w.Scope); err != nil {
+				return err
+			}
+			row, err := libraryRetentionReviewRow(w, w.Profile, id)
+			if err != nil {
+				return err
+			}
+			return c.settleLibraryRetentionAttempt(w, row)
+		}); err != nil {
+			return api.Response{}, err
 		}
-		row, err := libraryRetentionReviewRow(w, w.Profile, id)
-		if err != nil {
-			return err
-		}
-		return c.settleLibraryRetentionAttempt(w, row)
-	}); err != nil {
-		return api.Response{}, err
 	}
 	var reply any
 	err := r.Read(func(s *api.Scope) error {
@@ -215,7 +235,7 @@ func (c *libraryCleanup) retentionReview(r *api.Request, id string) (api.Respons
 				refusal = "Not applied."
 			}
 		}
-		reply = retentionObject("review", review, "state", state, "confirmed", confirmed, "expired", !confirmed && retentionNumber(row, "expires_at") <= s.Now(), "receipt", receipt, "refusal", refusal)
+		reply = retentionObject("review", review, "state", state, "confirmed", confirmed, "expired", !confirmed && retentionNumber(row, "expires_at") <= s.Now(), "refusal", refusal, "receipt", receipt)
 		return nil
 	})
 	return purgeResponse(200, reply, err)
