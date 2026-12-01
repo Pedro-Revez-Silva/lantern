@@ -37,6 +37,13 @@ func (c *libraryCleanup) retentionRoute() api.Route {
 }
 
 func (c *libraryCleanup) retentionHTTP(r *api.Request) (response api.Response, err error) {
+	key, limit := "library-retention:write:", 20
+	if r.HTTP.Method == http.MethodGet {
+		key, limit = "library-retention:read:", 120
+	}
+	if err := r.RateLimit(key+r.Device, limit); err != nil {
+		return api.Response{}, err
+	}
 	defer func() {
 		_ = c.pauseLibraryRetention(r.Context(), r.Kernel())
 		if err == nil {
