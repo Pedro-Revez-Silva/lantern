@@ -20,7 +20,14 @@ type Identity struct {
 }
 
 func IdentityOf(stat unix.Stat_t) (Identity, bool) {
-	if stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Nlink != 1 {
+	if stat.Nlink != 1 {
+		return Identity{}, false
+	}
+	return RegularIdentity(stat)
+}
+
+func RegularIdentity(stat unix.Stat_t) (Identity, bool) {
+	if stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Nlink < 1 || stat.Nlink > 65535 {
 		return Identity{}, false
 	}
 	return Identity{
@@ -28,7 +35,7 @@ func IdentityOf(stat unix.Stat_t) (Identity, bool) {
 		Inode:  strconv.FormatUint(stat.Ino, 10),
 		Size:   strconv.FormatInt(stat.Size, 10),
 		Mtime:  strconv.FormatInt(stat.Mtim.Nano(), 10),
-		Links:  1,
+		Links:  int(stat.Nlink),
 	}, true
 }
 
@@ -80,6 +87,14 @@ func OpenRead(dir *os.File, name string) (*os.File, error) {
 
 func CreatePrivate(dir *os.File, name string) (*os.File, error) {
 	return openAt(dir, name, unix.O_WRONLY|unix.O_APPEND|unix.O_CREAT|unix.O_EXCL, 0o600)
+}
+
+func OpenAppendJournal(dir *os.File, name string) (*os.File, error) {
+	return openAt(dir, name, unix.O_RDWR|unix.O_APPEND|unix.O_CREAT|unix.O_NONBLOCK, 0o600)
+}
+
+func OpenGuard(dir *os.File, name string) (*os.File, error) {
+	return openAt(dir, name, unix.O_RDWR|unix.O_CREAT|unix.O_NONBLOCK, 0o600)
 }
 
 func ReadStable(dir *os.File, name string, max int64, private bool) ([]byte, error) {

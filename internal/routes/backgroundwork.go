@@ -49,17 +49,18 @@ type backgroundControl struct {
 }
 
 type Services struct {
-	acquisition *acquisitionRoutes
-	upgrades    *upgradeRoutes
-	arr         *arrRoutes
-	scanner     *libraryScanner
-	tv          *tvRefresh
-	live        *liveRoutes
-	capture     DVRCapture
-	vod         vodRoutes
-	metrics     *opsmetrics.Registry
-	jobs        backgroundControl
-	cleanup     recordingCleanup
+	acquisition    *acquisitionRoutes
+	upgrades       *upgradeRoutes
+	arr            *arrRoutes
+	scanner        *libraryScanner
+	tv             *tvRefresh
+	live           *liveRoutes
+	capture        DVRCapture
+	vod            vodRoutes
+	metrics        *opsmetrics.Registry
+	jobs           backgroundControl
+	cleanup        recordingCleanup
+	libraryCleanup libraryCleanup
 }
 
 func NewServices(env nodeenv.Options) *Services {
@@ -74,16 +75,18 @@ func NewServices(env nodeenv.Options) *Services {
 	if env.NativeArr {
 		acquisition.arr = arr
 	}
+	viewers := newViewerRegistry()
 	return &Services{
-		acquisition: acquisition,
-		upgrades:    upgrades,
-		arr:         arr,
-		scanner:     &libraryScanner{media: env.Media, budget: env.LibraryScanMaxFiles},
-		tv:          tv,
-		live:        live,
-		vod:         vod,
-		metrics:     operationalRegistry(env, vod, live),
-		cleanup:     recordingCleanup{root: env.Media.RecordingsRoot, media: env.Media, purgeHelper: env.MediaFilesystemHelper, viewers: newViewerRegistry(), retentionWake: make(chan struct{}, 1)},
+		acquisition:    acquisition,
+		upgrades:       upgrades,
+		arr:            arr,
+		scanner:        &libraryScanner{media: env.Media, budget: env.LibraryScanMaxFiles},
+		tv:             tv,
+		live:           live,
+		vod:            vod,
+		metrics:        operationalRegistry(env, vod, live),
+		cleanup:        recordingCleanup{root: env.Media.RecordingsRoot, media: env.Media, purgeHelper: env.MediaFilesystemHelper, viewers: viewers, retentionWake: make(chan struct{}, 1)},
+		libraryCleanup: libraryCleanup{viewers: viewers, vod: vod.ownership},
 	}
 }
 

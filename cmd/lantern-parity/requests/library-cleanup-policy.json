@@ -1,0 +1,144 @@
+{
+  "requests": [
+    {
+      "name": "off already",
+      "method": "POST",
+      "path": "/api/manage/media-lifecycle/policy-previews",
+      "status": 409,
+      "json": {
+        "expectedRevision": 0,
+        "action": "disable"
+      }
+    },
+    {
+      "name": "unknown action",
+      "method": "POST",
+      "path": "/api/manage/media-lifecycle/policy-previews",
+      "status": 400,
+      "json": {
+        "expectedRevision": 0,
+        "action": "on"
+      }
+    },
+    {
+      "name": "wrong revision",
+      "method": "POST",
+      "path": "/api/manage/media-lifecycle/policy-previews",
+      "status": 409,
+      "json": {
+        "expectedRevision": 4,
+        "action": "enable"
+      }
+    },
+    {
+      "name": "first enable preview",
+      "method": "POST",
+      "path": "/api/manage/media-lifecycle/policy-previews",
+      "status": 201,
+      "json": {
+        "expectedRevision": 0,
+        "action": "enable"
+      }
+    },
+    {
+      "name": "second enable preview",
+      "method": "POST",
+      "path": "/api/manage/media-lifecycle/policy-previews",
+      "status": 201,
+      "json": {
+        "expectedRevision": 0,
+        "action": "enable"
+      }
+    },
+    {
+      "name": "unchecked decision",
+      "method": "POST",
+      "path": "/api/manage/media-lifecycle/policy-previews/{{first_enable_preview_id}}/confirm",
+      "status": 400,
+      "json": {
+        "digest": "{{first_enable_preview_digest}}",
+        "acknowledge": false
+      }
+    },
+    {
+      "name": "enable activation",
+      "method": "POST",
+      "path": "/api/manage/media-lifecycle/policy-previews/{{first_enable_preview_id}}/confirm",
+      "status": 200,
+      "json": {
+        "digest": "{{first_enable_preview_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "stale competing review",
+      "method": "POST",
+      "path": "/api/manage/media-lifecycle/policy-previews/{{second_enable_preview_id}}/confirm",
+      "status": 409,
+      "json": {
+        "digest": "{{second_enable_preview_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "enable replay",
+      "method": "POST",
+      "path": "/api/manage/media-lifecycle/policy-previews/{{first_enable_preview_id}}/confirm",
+      "status": 200,
+      "json": {
+        "digest": "{{first_enable_preview_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "active already",
+      "method": "POST",
+      "path": "/api/manage/media-lifecycle/policy-previews",
+      "status": 409,
+      "json": {
+        "expectedRevision": 1,
+        "action": "enable"
+      }
+    },
+    {
+      "name": "disable preview",
+      "method": "POST",
+      "path": "/api/manage/media-lifecycle/policy-previews",
+      "status": 201,
+      "json": {
+        "expectedRevision": 1,
+        "action": "disable"
+      }
+    },
+    {
+      "name": "disable activation",
+      "method": "POST",
+      "path": "/api/manage/media-lifecycle/policy-previews/{{disable_preview_id}}/confirm",
+      "status": 200,
+      "json": {
+        "digest": "{{disable_preview_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "superseded enable replay",
+      "method": "POST",
+      "path": "/api/manage/media-lifecycle/policy-previews/{{first_enable_preview_id}}/confirm",
+      "status": 200,
+      "json": {
+        "digest": "{{first_enable_preview_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "disable replay",
+      "method": "POST",
+      "path": "/api/manage/media-lifecycle/policy-previews/{{disable_preview_id}}/confirm",
+      "status": 200,
+      "json": {
+        "digest": "{{disable_preview_digest}}",
+        "acknowledge": true
+      }
+    }
+  ]
+}

@@ -111,6 +111,9 @@ func scanCombined(q recordingQueries, file scanLocated) (media.Row, error) {
 }
 
 func (commit *scanCommit) validate(w scanWriter, scanID string) error {
+	if err := commit.validateRetention(w, scanID); err != nil {
+		return err
+	}
 	redirects, err := scanLoadRedirects(w)
 	if err != nil {
 		return err
@@ -182,6 +185,35 @@ func (commit *scanCommit) validate(w scanWriter, scanID string) error {
 		}
 	}
 	return commit.validateSidecars()
+}
+
+func (commit *scanCommit) validateRetention(w scanWriter, scanID string) error {
+	present, err := cleanupHas(w, "media_file_availability")
+	if err != nil || !present {
+		return err
+	}
+	identities, err := cleanupHas(w, "catalogued_file_identities")
+	if err != nil {
+		return err
+	}
+	retained := "SELECT 1 FROM temp.lantern_scan_stage s WHERE s.scan_id=?"
+	if identities {
+		retained += ` AND (
+			EXISTS (SELECT 1 FROM media_file_availability a WHERE a.file_id=s.file_id AND a.state<>'available')
+			OR EXISTS (SELECT 1 FROM files f JOIN media_file_availability a ON a.file_id=f.id
+				WHERE f.path=s.path AND a.state<>'available')
+			OR EXISTS (SELECT 1 FROM catalogued_file_identities i JOIN media_file_availability a ON a.file_id=i.file_id
+				WHERE i.device=s.device AND i.inode=s.inode AND a.state NOT IN ('available','purged'))
+		)`
+	}
+	blocked, err := cleanupExists(w, retained+" LIMIT 1", scanID)
+	if err != nil {
+		return err
+	}
+	if blocked {
+		return scanFail(409, "failed", fmt.Sprintf("A file in %s became unavailable during the scan. Nothing in this library was changed; scan it again. %s", commit.root.label(), scanKept))
+	}
+	return nil
 }
 
 func (item *scanItem) carryBinding(w scanWriter, root scanRoot) error {

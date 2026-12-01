@@ -15,10 +15,13 @@ import (
 )
 
 var (
-	ErrJournal  = errors.New("file effects: invalid journal")
-	idPattern   = regexp.MustCompile(`^[a-f0-9]{32}$`)
-	hashPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
-	zeroHash    = strings.Repeat("0", 64)
+	ErrJournal         = errors.New("file effects: invalid journal")
+	ErrIncomplete      = errors.New("file effects: incomplete journal line")
+	ErrJournalLimit    = errors.New("file effects: journal bound exceeded")
+	ErrJournalEncoding = errors.New("file effects: journal is not UTF-8")
+	idPattern          = regexp.MustCompile(`^[a-f0-9]{32}$`)
+	hashPattern        = regexp.MustCompile(`^[a-f0-9]{64}$`)
+	zeroHash           = strings.Repeat("0", 64)
 )
 
 func ValidID(value string) bool {
@@ -65,17 +68,39 @@ func Digest(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func ParseJournal(data []byte, archive, operation string, bounds Limits, parsePayload func(string, json.RawMessage) ([]byte, error), observe func(JournalEntry) error) error {
-	if !ValidID(archive) || !ValidID(operation) || len(data) == 0 || int64(len(data)) > bounds.Bytes || data[len(data)-1] != '\n' {
-		return ErrJournal
+func EmptyHash() string {
+	return zeroHash
+}
+
+func WalkJournal(data []byte, bounds Limits, parse func(int, []byte) error) error {
+	if int64(len(data)) > bounds.Bytes {
+		return ErrJournalLimit
 	}
-	previous, format := zeroHash, ""
+	if len(data) != 0 && data[len(data)-1] != '\n' {
+		return ErrIncomplete
+	}
 	for sequence := 1; len(data) != 0; sequence++ {
 		line, remaining, _ := bytes.Cut(data, []byte{'\n'})
 		data = remaining
-		if sequence > bounds.Records || len(line)+1 > bounds.Line || !utf8.Valid(line) {
-			return ErrJournal
+		if sequence > bounds.Records || len(line)+1 > bounds.Line {
+			return ErrJournalLimit
 		}
+		if !utf8.Valid(line) {
+			return ErrJournalEncoding
+		}
+		if err := parse(sequence, line); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func ParseJournal(data []byte, archive, operation string, bounds Limits, parsePayload func(string, json.RawMessage) ([]byte, error), observe func(JournalEntry) error) error {
+	if !ValidID(archive) || !ValidID(operation) || len(data) == 0 {
+		return ErrJournal
+	}
+	previous, format := zeroHash, ""
+	err := WalkJournal(data, bounds, func(sequence int, line []byte) error {
 		var entry JournalEntry
 		if err := json.Unmarshal(line, &entry); err != nil {
 			return ErrJournal
@@ -101,8 +126,14 @@ func ParseJournal(data []byte, archive, operation string, bounds Limits, parsePa
 			return err
 		}
 		previous, format = entry.Hash, entry.Format
+		return nil
+	})
+	switch err {
+	case ErrJournalLimit, ErrIncomplete, ErrJournalEncoding:
+		return ErrJournal
+	default:
+		return err
 	}
-	return nil
 }
 
 type Journal struct {
@@ -159,14 +190,7 @@ func (j *Journal) Append(payload any, at int64) error {
 	if len(line) > j.bounds.Line || j.bytes+int64(len(line)) > j.bounds.Bytes {
 		return ErrJournal
 	}
-	n, err := j.file.Write(line)
-	if err == nil && n != len(line) {
-		err = io.ErrShortWrite
-	}
-	if err == nil {
-		err = j.file.Sync()
-	}
-	if err != nil {
+	if err := AppendSynced(j.file, line); err != nil {
 		j.failed = true
 		return err
 	}
@@ -174,6 +198,17 @@ func (j *Journal) Append(payload any, at int64) error {
 	j.bytes += int64(len(line))
 	j.previous = entry.Hash
 	return nil
+}
+
+func AppendSynced(file *os.File, line []byte) error {
+	n, err := file.Write(line)
+	if err != nil {
+		return err
+	}
+	if n != len(line) {
+		return io.ErrShortWrite
+	}
+	return file.Sync()
 }
 
 func (j *Journal) Close() error {
