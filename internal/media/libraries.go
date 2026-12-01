@@ -308,6 +308,10 @@ func (o Options) quarantinePaths() []string {
 	return paths
 }
 
+func (o Options) ConfiguredLibraries() []Descriptor {
+	return parseDescriptors(o.Libraries).descriptors
+}
+
 func (o Options) ConfiguredStoragePaths() (libraries, quarantines []string) {
 	if o.MediaRoot != "" {
 		libraries = append(libraries, o.MediaRoot)

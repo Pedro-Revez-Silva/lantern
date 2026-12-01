@@ -295,13 +295,14 @@ func (c *libraryCleanup) operationPurgeFields(s *api.Scope, view *quarantineOper
 	return nil
 }
 
+type quarantineReceiptDTO struct {
+	Operation    quarantineOperation `json:"operation"`
+	Replayed     bool                `json:"replayed"`
+	CurrentState string              `json:"currentState"`
+}
+
 func (c *libraryCleanup) quarantineReceipt(r *api.Request, id string, replay bool) (api.Response, error) {
-	type receipt struct {
-		Operation    quarantineOperation `json:"operation"`
-		Replayed     bool                `json:"replayed"`
-		CurrentState string              `json:"currentState"`
-	}
-	var out receipt
+	var out quarantineReceiptDTO
 	err := r.Read(func(s *api.Scope) error {
 		if err := libraryLifecycleAdmin(s); err != nil {
 			return err
@@ -314,7 +315,7 @@ func (c *libraryCleanup) quarantineReceipt(r *api.Request, id string, replay boo
 			return api.Fail(404, quarantineUnavailable)
 		}
 		operation, err := c.quarantineOperationOf(s, row, false)
-		out = receipt{operation, replay, operation.State}
+		out = quarantineReceiptDTO{operation, replay, operation.State}
 		return err
 	})
 	return purgeResponse(200, out, err)

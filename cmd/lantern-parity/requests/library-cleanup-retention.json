@@ -1,0 +1,279 @@
+{
+  "requests": [
+    {
+      "name": "off",
+      "path": "/api/manage/library-retention/status",
+      "status": 200
+    },
+    {
+      "name": "libraries",
+      "path": "/api/manage/library-retention/libraries",
+      "status": 200
+    },
+    {
+      "name": "libraries cursor",
+      "path": "/api/manage/library-retention/libraries?cursor=films",
+      "status": 200
+    },
+    {
+      "name": "invalid library cursor",
+      "path": "/api/manage/library-retention/libraries?cursor=UPPER",
+      "status": 400
+    },
+    {
+      "name": "invalid query",
+      "path": "/api/manage/library-retention/status?cursor=films",
+      "status": 400
+    },
+    {
+      "name": "invalid proposal cursor",
+      "path": "/api/manage/library-retention/proposals?cursor=wrong",
+      "status": 400
+    },
+    {
+      "name": "missing review",
+      "path": "/api/manage/library-retention/reviews/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "status": 404
+    },
+    {
+      "name": "lifecycle prerequisite",
+      "path": "/api/manage/library-retention/policy-previews",
+      "status": 409,
+      "method": "POST",
+      "json": {
+        "action": "configure",
+        "expectedRevision": 0,
+        "basis": "all-visible-profiles-completed",
+        "days": 30,
+        "mode": "propose",
+        "libraries": [
+          "films"
+        ]
+      }
+    },
+    {
+      "name": "enable recovery",
+      "path": "/api/manage/media-lifecycle/policy-previews",
+      "status": 201,
+      "method": "POST",
+      "json": {
+        "action": "enable",
+        "expectedRevision": 0
+      }
+    },
+    {
+      "name": "recovery enabled",
+      "path": "/api/manage/media-lifecycle/policy-previews/{{enable_recovery_id}}/confirm",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "digest": "{{enable_recovery_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "configuration",
+      "path": "/api/manage/library-retention/policy-previews",
+      "status": 201,
+      "method": "POST",
+      "json": {
+        "action": "configure",
+        "expectedRevision": 0,
+        "basis": "all-visible-profiles-completed",
+        "days": 30,
+        "mode": "propose",
+        "libraries": [
+          "films"
+        ]
+      }
+    },
+    {
+      "name": "read policy review",
+      "path": "/api/manage/library-retention/policy-previews/{{configuration_id}}",
+      "status": 200
+    },
+    {
+      "name": "configure",
+      "path": "/api/manage/library-retention/policy-previews/{{configuration_id}}/confirm",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "digest": "{{configuration_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "replay configuration",
+      "path": "/api/manage/library-retention/policy-previews/{{configuration_id}}/confirm",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "digest": "{{configuration_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "pass complete",
+      "path": "/api/manage/library-retention/status",
+      "status": 200
+    },
+    {
+      "name": "proposals",
+      "path": "/api/manage/library-retention/proposals",
+      "status": 200
+    },
+    {
+      "name": "proposal",
+      "path": "/api/manage/library-retention/proposals/{{proposal_id}}",
+      "status": 200
+    },
+    {
+      "name": "item page",
+      "path": "/api/manage/library-retention/proposals/{{proposal_id}}?cursor=0",
+      "status": 200
+    },
+    {
+      "name": "dismiss one",
+      "path": "/api/manage/library-retention/proposals/{{proposal_id}}/dismiss",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "items": [
+          "dismiss"
+        ],
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "dismissal replay",
+      "path": "/api/manage/library-retention/proposals/{{proposal_id}}/dismiss",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "items": [
+          "dismiss"
+        ],
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "stale evidence",
+      "path": "/api/manage/library-retention/review-previews",
+      "status": 409,
+      "method": "POST",
+      "json": {
+        "proposalId": "{{proposal_id}}",
+        "items": [
+          {
+            "groupId": "alias",
+            "evidence": "0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        ]
+      }
+    },
+    {
+      "name": "preview",
+      "path": "/api/manage/library-retention/review-previews",
+      "status": 201,
+      "method": "POST",
+      "json": {
+        "proposalId": "{{proposal_id}}",
+        "items": [
+          {
+            "groupId": "alias",
+            "evidence": "{{evidence}}"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ready",
+      "path": "/api/manage/library-retention/reviews/{{preview_id}}",
+      "status": 200
+    },
+    {
+      "name": "move",
+      "path": "/api/manage/library-retention/review-previews/{{preview_id}}/confirm",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "digest": "{{preview_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "applied",
+      "path": "/api/manage/library-retention/reviews/{{preview_id}}",
+      "status": 200
+    },
+    {
+      "name": "replay move",
+      "path": "/api/manage/library-retention/review-previews/{{preview_id}}/confirm",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "digest": "{{preview_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "closed",
+      "path": "/api/manage/library-retention/proposals/{{proposal_id}}",
+      "status": 200
+    },
+    {
+      "name": "return preview",
+      "path": "/api/manage/media-lifecycle/recovery-previews",
+      "status": 201,
+      "method": "POST",
+      "json": {
+        "operationId": "{{move_operation}}"
+      }
+    },
+    {
+      "name": "return files",
+      "path": "/api/manage/media-lifecycle/recovery-previews/{{return_preview_id}}/confirm",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "digest": "{{return_preview_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "disable preview",
+      "path": "/api/manage/library-retention/policy-previews",
+      "status": 201,
+      "method": "POST",
+      "json": {
+        "action": "disable",
+        "expectedRevision": 1
+      }
+    },
+    {
+      "name": "disable policy",
+      "path": "/api/manage/library-retention/policy-previews/{{disable_preview_id}}/confirm",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "digest": "{{disable_preview_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "replay superseded configuration",
+      "path": "/api/manage/library-retention/policy-previews/{{configuration_id}}/confirm",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "digest": "{{configuration_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "disabled",
+      "path": "/api/manage/library-retention/status",
+      "status": 200
+    }
+  ]
+}

@@ -281,10 +281,13 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 			return nil, nil, err
 		}
 		worker = prepareBackground(services, kernel, logger)
+		if (recordingCleanupHere || libraryCleanupHere) && worker.Timers == nil {
+			worker.Timers = make(map[string]backgroundjobs.Timer)
+		}
+		if libraryCleanupHere {
+			worker.Timers["library-retention"] = services.LibraryRetentionTimer(kernel, logger)
+		}
 		if recordingCleanupHere {
-			if worker.Timers == nil {
-				worker.Timers = make(map[string]backgroundjobs.Timer)
-			}
 			worker.Timers["recording-retention"] = services.RecordingRetentionTimer(kernel, logger)
 		}
 		worker.Parked = map[string]bool{"library": !env.LanterndOwnsFileRecords(), "iptv": !tv.guide}

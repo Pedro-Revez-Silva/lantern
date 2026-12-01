@@ -60,7 +60,7 @@ func (s *Services) Routes(env nodeenv.Options) []api.Route {
 	recordings := recordingRoutes{env: newRecordingEnv(env), viewers: s.cleanup.viewers}
 	playbackRoutes := append(recordings.routes(recordings.env), s.vod.routes()...)
 	playbackRoutes = append(playbackRoutes, s.cleanup.routes()...)
-	playbackRoutes = append(playbackRoutes, mediaKeepRoute(recordings.env), s.libraryCleanup.policyRoute())
+	playbackRoutes = append(playbackRoutes, mediaKeepRoute(recordings.env), s.libraryCleanup.policyRoute(), s.libraryCleanup.retentionRoute())
 	playbackRoutes = append(playbackRoutes, newOIDCRoutes(env).routes()...)
 	playbackRoutes = append(playbackRoutes, s.operationalMetricsRoutes()...)
 	playbackRoutes = append(playbackRoutes, newTVGuideRoutes(env)...)

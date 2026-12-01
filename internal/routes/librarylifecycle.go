@@ -28,18 +28,20 @@ const (
 )
 
 type libraryCleanup struct {
-	viewers       *viewerRegistry
-	vod           *vodOwnership
-	media         media.Options
-	helper        string
-	editsRoot     string
-	optionHash    string
-	effects       *mediaproc.Runner
-	mu            sync.Mutex
-	drained       chan struct{}
-	libraries     map[string]bool
-	operations    map[string]bool
-	confirmations map[string]*quarantineConfirmation
+	viewers           *viewerRegistry
+	vod               *vodOwnership
+	media             media.Options
+	helper            string
+	editsRoot         string
+	optionHash        string
+	effects           *mediaproc.Runner
+	mu                sync.Mutex
+	drained           chan struct{}
+	libraries         map[string]bool
+	operations        map[string]bool
+	confirmations     map[string]*quarantineConfirmation
+	retentionObserved libraryRetentionPause
+	retentionWake     chan struct{}
 }
 
 func (c *libraryCleanup) policyRoute() api.Route {

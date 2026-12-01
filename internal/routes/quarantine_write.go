@@ -204,6 +204,10 @@ func quarantinePreviewRow(s *api.Scope, id, action string) (media.Row, error) {
 }
 
 func (c *libraryCleanup) confirmQuarantine(r *api.Request, action, id, digest string) (api.Response, error) {
+	return c.confirmQuarantineWithReceipt(r, r, action, id, digest)
+}
+
+func (c *libraryCleanup) confirmQuarantineWithReceipt(r, receipt *api.Request, action, id, digest string) (api.Response, error) {
 	var snapshot quarantineSnapshot
 	var saved string
 	err := r.Read(func(s *api.Scope) error {
@@ -238,16 +242,16 @@ func (c *libraryCleanup) confirmQuarantine(r *api.Request, action, id, digest st
 		run := c.confirmations[id]
 		c.mu.Unlock()
 		if run != nil {
-			return c.awaitQuarantine(r, run)
+			return c.awaitQuarantine(receipt, run)
 		}
-		return c.quarantineReceipt(r, saved, true)
+		return c.quarantineReceipt(receipt, saved, true)
 	}
 	if snapshot.Action != action || len(snapshot.FileIDs) == 0 || len(snapshot.Entries) == 0 {
 		return api.Response{}, quarantineChanged()
 	}
 	result, owner := c.beginConfirmation(id)
 	if !owner {
-		return c.awaitQuarantine(r, result)
+		return c.awaitQuarantine(receipt, result)
 	}
 	defer c.endConfirmation(id, result)
 	result.err = r.Read(func(s *api.Scope) error {
@@ -270,13 +274,13 @@ func (c *libraryCleanup) confirmQuarantine(r *api.Request, action, id, digest st
 		return api.Response{}, result.err
 	}
 	if result.op != "" {
-		return c.quarantineReceipt(r, result.op, true)
+		return c.quarantineReceipt(receipt, result.op, true)
 	}
 	result.op, result.err = c.executeQuarantine(r, id, digest, snapshot)
 	if result.err != nil {
 		return api.Response{}, result.err
 	}
-	return c.quarantineReceipt(r, result.op, false)
+	return c.quarantineReceipt(receipt, result.op, false)
 }
 
 func (c *libraryCleanup) awaitQuarantine(r *api.Request, run *quarantineConfirmation) (api.Response, error) {

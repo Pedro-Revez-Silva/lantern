@@ -26,8 +26,10 @@ func mediaKeepFixtureWith(t *testing.T, f *fixture) *fixture {
 	}
 	section := string(schema)
 	begin := strings.Index(section, "CREATE TABLE IF NOT EXISTS media_keep_current (")
-	end := strings.Index(section, "CREATE TABLE IF NOT EXISTS library_retention_policy (")
+	end := strings.Index(section, "CREATE TABLE IF NOT EXISTS recording_lifecycle_policy (")
 	storetest.Exec(t, f.raw, section[begin:end])
+	storetest.Exec(t, f.raw, "INSERT OR IGNORE INTO library_retention_policy (id,state,revision) VALUES ('library','off',0)")
+	storetest.Exec(t, f.raw, "INSERT OR IGNORE INTO library_retention_worker (id) VALUES ('library')")
 	storetest.Exec(t, f.raw, "INSERT INTO media_lifecycle_policy (id,state,revision) VALUES ('library','off',0)")
 	storetest.Exec(t, f.raw, "INSERT INTO media_purge_policy (id,state,revision,dwell_ms) VALUES ('library','off',0,604800000)")
 	storetest.Exec(t, f.raw, "INSERT INTO titles(id,name,kind,age_rating) VALUES ('film','Keep fixture','movie',12),('other','Other film','movie',12),('hidden','Adult film','movie',18)")
