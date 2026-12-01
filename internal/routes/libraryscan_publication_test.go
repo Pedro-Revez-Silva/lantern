@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -180,6 +181,91 @@ func TestLibraryScanRechecksBindingsAfterStaging(t *testing.T) {
 		}
 		if count != 0 {
 			return fmt.Errorf("%d staged items remained after a refused publication", count)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInterruptedLibraryScanClearsStagingAfterWriterContention(t *testing.T) {
+	f := newFixture(t)
+	db := limitedDeliveryDatabase(t, f)
+	kernel := api.NewKernel(api.Options{Store: db})
+	t.Cleanup(kernel.Close)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	commit := scanCommit{}
+	for index := range scanStageBatch + 1 {
+		id := fmt.Sprintf("file-%d", index)
+		commit.items = append(commit.items, &scanItem{
+			scanLocated: scanLocated{verified: "/media/" + id + ".mp4"},
+			id:          id,
+		})
+	}
+	write := func(work func(scanWriter) error) error {
+		return kernel.BackgroundWrite(ctx, func(w *api.Background) error { return work(w) })
+	}
+	contending, release := make(chan struct{}), make(chan struct{})
+	releaseWriter := sync.OnceFunc(func() { close(release) })
+	defer releaseWriter()
+	writerDone, scanDone := make(chan error, 1), make(chan error, 1)
+	go func() {
+		scanDone <- commit.publish(scanAccess{kernel: kernel, write: write}, func(scanWriter) error { return nil }, func() error {
+			go func() {
+				writerDone <- db.Write(t.Context(), func(tx *store.Tx) error {
+					var count int
+					if err := tx.QueryRow(t.Context(), "SELECT count(*) FROM temp.lantern_scan_stage").Scan(&count); err != nil {
+						return err
+					}
+					if count != len(commit.items) {
+						return fmt.Errorf("staged %d items before interruption, want %d", count, len(commit.items))
+					}
+					close(contending)
+					<-release
+					return nil
+				})
+			}()
+			select {
+			case <-contending:
+				cancel()
+				return ctx.Err()
+			case err := <-writerDone:
+				return err
+			}
+		})
+	}()
+	select {
+	case <-contending:
+	case err := <-scanDone:
+		t.Fatalf("scan finished before writer contention: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("writer did not reach contention")
+	}
+	var scanErr error
+	finished := false
+	select {
+	case scanErr = <-scanDone:
+		finished = true
+	case <-time.After(500 * time.Millisecond):
+	}
+	releaseWriter()
+	if err := <-writerDone; err != nil {
+		t.Fatal(err)
+	}
+	if !finished {
+		scanErr = <-scanDone
+	}
+	if !errors.Is(scanErr, context.Canceled) {
+		t.Fatalf("interrupted scan returned %v", scanErr)
+	}
+	if err := db.Write(t.Context(), func(tx *store.Tx) error {
+		var count int
+		if err := tx.QueryRow(t.Context(), "SELECT count(*) FROM temp.lantern_scan_stage").Scan(&count); err != nil {
+			return err
+		}
+		if count != 0 {
+			return fmt.Errorf("%d staged items remained after an interrupted scan", count)
 		}
 		return nil
 	}); err != nil {

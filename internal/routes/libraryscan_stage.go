@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"lantern/internal/api"
 	"lantern/internal/jsstring"
 )
 
@@ -66,15 +65,9 @@ func (item *scanItem) stage(scanID string, seq int, kept bool) []any {
 func (commit *scanCommit) publish(access scanAccess, check func(scanWriter) error, beforePublish func() error) error {
 	scanID := randomID()
 	total := len(commit.kept) + len(commit.items)
-	var staged bool
-	defer func() {
-		if staged {
-			_ = access.kernel.BackgroundWrite(access.kernel.Context(), func(w *api.Background) error {
-				_, err := w.Exec("DELETE FROM temp.lantern_scan_stage WHERE scan_id=?", scanID)
-				return err
-			})
-		}
-	}()
+	if total > 0 {
+		defer access.kernel.ClearScanStage(scanID)
+	}
 
 	for offset := 0; offset < total; offset += scanStageBatch {
 		end := min(offset+scanStageBatch, total)
@@ -100,7 +93,6 @@ func (commit *scanCommit) publish(access scanAccess, check func(scanWriter) erro
 		}); err != nil {
 			return err
 		}
-		staged = true
 	}
 	if err := beforePublish(); err != nil {
 		return err

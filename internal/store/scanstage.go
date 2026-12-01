@@ -1,5 +1,7 @@
 package store
 
+import "context"
+
 const scanStageTable = `CREATE TEMP TABLE lantern_scan_stage (
 	scan_id TEXT NOT NULL, seq INTEGER NOT NULL, file_id TEXT NOT NULL, path TEXT NOT NULL,
 	kept INTEGER NOT NULL, synthesize INTEGER NOT NULL, title_id TEXT, title_name TEXT,
@@ -12,3 +14,26 @@ const scanStageTable = `CREATE TEMP TABLE lantern_scan_stage (
 	numbering_episode, numbering_evidence TEXT, plain_numbering INTEGER,
 	PRIMARY KEY (scan_id,seq)
 ) WITHOUT ROWID`
+
+func (s *Store) ClearScanStage(scanID string) {
+	if s.admit() != nil {
+		return
+	}
+	defer s.pending.Done()
+	select {
+	case s.slot <- struct{}{}:
+	case <-s.closing:
+		return
+	}
+	defer s.release()
+
+	ctx := context.Background()
+	conn, err := s.write.Conn(ctx)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "DELETE FROM temp.lantern_scan_stage WHERE scan_id=?", scanID); err != nil {
+		s.discard(conn)
+	}
+}

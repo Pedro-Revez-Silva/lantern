@@ -25,6 +25,10 @@ func (k *Kernel) BackgroundWrite(ctx context.Context, work func(*Background) err
 	})
 }
 
+func (k *Kernel) ClearScanStage(scanID string) {
+	k.store.ClearScanStage(scanID)
+}
+
 func (k *Kernel) BackgroundRead(ctx context.Context, work func(*Background) error) error {
 	return k.store.Read(ctx, func(tx *store.ReadTx) error {
 		return work(&Background{kernel: k, ctx: ctx, q: tx})
