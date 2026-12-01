@@ -59,7 +59,7 @@ type collectionRoutes struct {
 func (c collectionRoutes) routes(env nodeenv.Options) []api.Route {
 	withheld := catalogueWithheld(env)
 	route := func(method, path string, where func(string) bool, handle func(*api.Request) (api.Response, error)) api.Route {
-		return api.Route{Group: "collections", Method: method, Path: path, Where: where, Tables: collectionTables, Withheld: withheld, Handle: handle}
+		return api.Route{Group: "collections", Method: method, Path: path, Where: where, Tables: collectionTables, Withheld: withheld, Handle: handle, FallbackOnError: catalogue.ErrUnprovenDate}
 	}
 	return []api.Route{
 		route("GET", "collections", nil, c.list),
@@ -134,16 +134,20 @@ func summaryOf(row media.Row, counts map[string]any) collectionSummary {
 	return collectionSummary{ID: row["id"].JS(), Name: row["name"].JS(), Description: row["description"].JS(), Archived: !row["archived_at"].IsNull(), Count: count, UpdatedAt: row["updated_at"].JS()}
 }
 
+func collectionTitleRows(s *api.Scope, m *catalogue.Model, id string) ([]media.Row, error) {
+	clause, params, err := scopedTitles(s)
+	if err != nil {
+		return nil, err
+	}
+	return m.Rows("SELECT t.* FROM collection_titles c JOIN titles t ON t.id=c.title_id WHERE c.collection_id=? AND "+clause+" ORDER BY c.position,t.id LIMIT 500", append([]any{id}, params...)...)
+}
+
 func collectionDetails(s *api.Scope, m *catalogue.Model, profileID, collectionID string) (*collectionSummary, error) {
 	row, err := ownedCollection(m, profileID, collectionID)
 	if err != nil {
 		return nil, err
 	}
-	clause, params, err := scopedTitles(s)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := m.Rows("SELECT t.* FROM collection_titles c JOIN titles t ON t.id=c.title_id WHERE c.collection_id=? AND "+clause+" ORDER BY c.position,t.id LIMIT 500", append([]any{collectionID}, params...)...)
+	rows, err := collectionTitleRows(s, m, collectionID)
 	if err != nil {
 		return nil, err
 	}
@@ -248,7 +252,14 @@ func (c collectionRoutes) write(r *api.Request, work func(*api.Writing, *catalog
 			return err
 		}
 		collectionID, err = work(w, m)
-		return err
+		if err != nil {
+			return err
+		}
+		titles, err := collectionTitleRows(&w.Scope, m, collectionID)
+		if err != nil {
+			return err
+		}
+		return m.CheckMetadataDates(titles)
 	})
 	if err != nil {
 		return api.Response{}, err
@@ -260,7 +271,7 @@ func (c collectionRoutes) write(r *api.Request, work func(*api.Writing, *catalog
 			return err
 		}
 		out, err = collectionDetails(s, m, s.Profile.ID, collectionID)
-		return err
+		return committedMetadataError(err)
 	})
 	if err != nil {
 		return api.Response{}, err

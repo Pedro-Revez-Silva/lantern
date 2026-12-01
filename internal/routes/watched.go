@@ -80,16 +80,6 @@ func (wr watchedRoutes) mark(r *api.Request) (api.Response, error) {
 			return api.Response{}, api.Fail(400, messageReviewedOnce)
 		}
 	}
-	if err := r.Read(func(s *api.Scope) error {
-		m, err := catalogue.NewModel(s, wr.media)
-		if err != nil {
-			return err
-		}
-		_, err = m.TitleByID(titleID)
-		return err
-	}); err != nil {
-		return api.Response{}, err
-	}
 	err = r.Write(func(w *api.Writing) error {
 		m, err := catalogue.NewModel(&w.Scope, wr.media)
 		if err != nil {

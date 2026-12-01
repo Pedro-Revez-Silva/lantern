@@ -75,7 +75,7 @@ type activityRoutes struct {
 func (a activityRoutes) routes(env nodeenv.Options) []api.Route {
 	withheld := catalogueWithheld(env)
 	route := func(method, path string, handle func(*api.Request) (api.Response, error)) api.Route {
-		return api.Route{Group: "activity", Method: method, Path: path, Tables: activityTables, Withheld: withheld, Handle: handle}
+		return api.Route{Group: "activity", Method: method, Path: path, Tables: activityTables, Withheld: withheld, Handle: handle, FallbackOnError: catalogue.ErrUnprovenDate}
 	}
 	inspected := func(method, path string, handle func(*api.Request) (api.Response, error), inspect func(*api.Request) (bool, error)) api.Route {
 		r := route(method, path, handle)

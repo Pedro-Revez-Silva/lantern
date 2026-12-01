@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -49,6 +50,7 @@ type Route struct {
 	ClaimOpen   func(*Request) (http.Handler, bool)
 
 	InspectWhenUnready bool
+	FallbackOnError    error
 }
 
 type Count struct {
@@ -145,6 +147,7 @@ type claimed struct {
 	claimOpen  func(*Request) (http.Handler, bool)
 
 	inspectWhenUnready bool
+	fallbackOnError    error
 }
 
 type gate struct {
@@ -305,7 +308,7 @@ func NewRouter(ctx context.Context, kernel *Kernel, routes []Route, selection Se
 func (r Route) claimed() claimed {
 	return claimed{group: r.Group, method: r.Method, segments: strings.Split(r.Path, "/"), except: r.Except,
 		where: r.Where, access: r.Access, reason: r.ReadyReason, count: r.Count, proxyCount: r.ProxyCount,
-		inspect: r.Inspect, inspectWhenUnready: r.InspectWhenUnready, handle: r.Handle, matchPath: r.MatchPath, claimOpen: r.ClaimOpen}
+		inspect: r.Inspect, inspectWhenUnready: r.InspectWhenUnready, fallbackOnError: r.FallbackOnError, handle: r.Handle, matchPath: r.MatchPath, claimOpen: r.ClaimOpen}
 }
 
 func requiresStartupReadiness(routes []Route, group string) bool {
@@ -427,6 +430,9 @@ func (rt *Router) Claim(r *http.Request) (http.Handler, bool) {
 			}
 			return nil, false
 		}
+		if route.fallbackOnError != nil && !rt.kernel.standalone {
+			return rt.claimWithErrorFallback(r, route, params)
+		}
 		if route.inspect != nil {
 			return rt.kernel.inspected(r, route.access, params, route.inspect, route.handle)
 		}
@@ -446,6 +452,35 @@ func (rt *Router) Claim(r *http.Request) (http.Handler, bool) {
 		return rt.kernel.fallback(r, pathname, path, rt.lastResort), true
 	}
 
+	return nil, false
+}
+
+func (rt *Router) claimWithErrorFallback(r *http.Request, route claimed, params map[string]string) (http.Handler, bool) {
+	request, err := rt.kernel.admit(r, route.access, params)
+	if err != nil {
+		return rt.kernel.refuse(err), true
+	}
+	if route.inspect != nil {
+		toNode, err := route.inspect(request)
+		if err != nil {
+			return rt.kernel.refuse(err), true
+		}
+		if toNode {
+			return unclaimRequest(request, r)
+		}
+	}
+	response, err := route.handle(request)
+	if errors.Is(err, route.fallbackOnError) {
+		return unclaimRequest(request, r)
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rt.kernel.reply(w, r, response, err)
+	}), true
+}
+
+func unclaimRequest(request *Request, r *http.Request) (http.Handler, bool) {
+	request.restoreBody()
+	frontdoor.MarkRateLimitCounted(r, request.countedFamily)
 	return nil, false
 }
 

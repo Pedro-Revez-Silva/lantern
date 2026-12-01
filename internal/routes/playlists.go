@@ -104,7 +104,7 @@ type playlistRoutes struct {
 func (p playlistRoutes) routes(env nodeenv.Options) []api.Route {
 	withheld := catalogueWithheld(env)
 	route := func(method, path string, where func(string) bool, handle func(*api.Request) (api.Response, error)) api.Route {
-		return api.Route{Group: "playlists", Method: method, Path: path, Where: where, Tables: playlistTables, Withheld: withheld, Handle: handle}
+		return api.Route{Group: "playlists", Method: method, Path: path, Where: where, Tables: playlistTables, Withheld: withheld, Handle: handle, FallbackOnError: catalogue.ErrUnprovenDate}
 	}
 	return []api.Route{
 		route("GET", "playlists", nil, p.list),
@@ -290,18 +290,14 @@ func ownedPlaylist(m *catalogue.Model, profileID, id string) (media.Row, error) 
 	return rows[0], nil
 }
 
-func (v *playlistView) details(profileID, id string) (*playlistBody, error) {
-	row, err := ownedPlaylist(v.m, profileID, id)
-	if err != nil {
-		return nil, err
-	}
+func (v *playlistView) detailsRows(id string) ([]media.Row, []media.Row, error) {
 	entries, err := v.m.Rows("SELECT * FROM playlist_entries WHERE playlist_id=? ORDER BY position,rowid", id)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	shown, err := v.visibleEntries(entries)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var titleRows []media.Row
 	seen := map[string]bool{}
@@ -311,6 +307,18 @@ func (v *playlistView) details(profileID, id string) (*playlistBody, error) {
 			seen[titleID] = true
 			titleRows = append(titleRows, v.titles[titleID])
 		}
+	}
+	return shown, titleRows, nil
+}
+
+func (v *playlistView) details(profileID, id string) (*playlistBody, error) {
+	row, err := ownedPlaylist(v.m, profileID, id)
+	if err != nil {
+		return nil, err
+	}
+	shown, titleRows, err := v.detailsRows(id)
+	if err != nil {
+		return nil, err
 	}
 	titles, err := v.m.TitlesOf(titleRows)
 	if err != nil {
@@ -437,6 +445,13 @@ func (p playlistRoutes) write(r *api.Request, spec []api.Field, status int, work
 			return err
 		}
 		out, err = work(w, newPlaylistView(&w.Scope, m), fields{input})
+		if id, needsDetails := out.(playlistDetailsAfter); err == nil && needsDetails {
+			_, titles, err := newPlaylistView(&w.Scope, m).detailsRows(string(id))
+			if err != nil {
+				return err
+			}
+			return m.CheckMetadataDates(titles)
+		}
 		return err
 	})
 	if err != nil {
@@ -449,7 +464,7 @@ func (p playlistRoutes) write(r *api.Request, spec []api.Field, status int, work
 				return err
 			}
 			out, err = newPlaylistView(s, m).details(s.Profile.ID, string(id))
-			return err
+			return committedMetadataError(err)
 		})
 		if err != nil {
 			return api.Response{}, err

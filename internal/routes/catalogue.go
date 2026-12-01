@@ -57,7 +57,7 @@ func catalogueWithheld(env nodeenv.Options) string {
 func (c catalogueRoutes) routes(env nodeenv.Options) []api.Route {
 	withheld := catalogueWithheld(env)
 	route := func(path string, handle func(*api.Request) (api.Response, error)) api.Route {
-		return api.Route{Group: "catalogue", Method: "GET", Path: path, Tables: catalogueTables, Withheld: withheld, Handle: handle}
+		return api.Route{Group: "catalogue", Method: "GET", Path: path, Tables: catalogueTables, Withheld: withheld, Handle: handle, FallbackOnError: catalogue.ErrUnprovenDate}
 	}
 	title := route("titles/:title/*", c.title)
 	title.Where = func(path string) bool { return !titlePresentationPath.MatchString(path) }

@@ -117,6 +117,23 @@ func metadataRecord(row media.Row) (any, error) {
 	return record, nil
 }
 
+func (m *Model) CheckMetadataDates(titles []media.Row) error {
+	if len(titles) == 0 {
+		return nil
+	}
+	rows, err := m.keyed(`SELECT title_id,provider_id,details FROM title_metadata
+		WHERE title_id IN (SELECT value FROM json_each(?))`, "title_id", columnValues(titles, "id"))
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if _, err := metadataRecord(row); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 var ErrUnprovenDate = fmt.Errorf("catalogue: a stored metadata refreshedAt date: %w", api.ErrUnproven)
 
 func dateParses(text string) bool {
