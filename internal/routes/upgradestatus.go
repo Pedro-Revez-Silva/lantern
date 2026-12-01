@@ -195,10 +195,10 @@ func upgradePromotionDTOs(s *api.Scope, title string, episode any) ([]upgradePro
 }
 
 type upgradeCursor struct {
-	Title  string `json:"title"`
-	Season int64  `json:"season"`
-	Number int64  `json:"number"`
-	ID     string `json:"id"`
+	Title  string  `json:"title"`
+	Season float64 `json:"season"`
+	Number float64 `json:"number"`
+	ID     string  `json:"id"`
 }
 
 func parseUpgradeCursor(raw, title string) (upgradeCursor, error) {
@@ -206,7 +206,7 @@ func parseUpgradeCursor(raw, title string) (upgradeCursor, error) {
 	if len(raw) > 300 || !jobToken.MatchString(raw) {
 		return upgradeCursor{}, refusal
 	}
-	data, err := base64.RawURLEncoding.DecodeString(raw)
+	data, err := nodeBase64URL(raw)
 	if err != nil {
 		return upgradeCursor{}, refusal
 	}
@@ -223,9 +223,9 @@ func parseUpgradeCursor(raw, title string) (upgradeCursor, error) {
 	id, validID := idValue.(string)
 	season, _ := object.Get("season")
 	number, _ := object.Get("number")
-	asInteger := func(value any) (int64, bool) {
+	asInteger := func(value any) (float64, bool) {
 		n, ok := value.(float64)
-		return int64(n), ok && n == math.Trunc(n) && math.Abs(n) < math.MaxInt64
+		return n, ok && n == math.Trunc(n) && !math.IsInf(n, 0)
 	}
 	seasonInt, seasonOK := asInteger(season)
 	numberInt, numberOK := asInteger(number)
@@ -269,7 +269,7 @@ func upgradePage(s *api.Scope, title media.Row, query url.Values) ([]media.Row, 
 		return rows, nil, err
 	}
 	last := rows[limit-1]
-	raw, err := jsjson.Marshal(upgradeCursor{titleID, int64(api.Number(last["season"].JS())), int64(api.Number(last["number"].JS())), scanText(last, "id")})
+	raw, err := jsjson.Marshal(upgradeCursor{titleID, api.Number(last["season"].JS()), api.Number(last["number"].JS()), scanText(last, "id")})
 	return rows[:limit], base64.RawURLEncoding.EncodeToString(raw), err
 }
 
