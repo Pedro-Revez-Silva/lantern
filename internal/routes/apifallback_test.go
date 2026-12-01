@@ -38,9 +38,9 @@ func TestStandaloneAPIFallbackAnswersWithoutACompleteSelection(t *testing.T) {
 		{"GET", "manage/media-lifecycle/missing", memberToken, `{"error":"Library recovery actions require an unrestricted native server administrator."}`, 403},
 		{"GET", "manage/library-retention/missing", memberToken, `{"error":"Library retention requires an unrestricted native server administrator."}`, 403},
 		{"GET", "manage/library-retention/status", ownerToken, `{"error":"Library retention requires an unrestricted native server administrator."}`, 403},
-		{"GET", "manage/arr/setup", ownerToken, `{"error":"Lantern with Node is required for Radarr and Sonarr setup.","code":"standalone-feature-unavailable"}`, 501},
+		{"GET", "manage/arr/setup", ownerToken, `{"error":"Unknown endpoint."}`, 404},
 		{"GET", "manage/arr/typo", ownerToken, `{"error":"Unknown endpoint."}`, 404},
-		{"GET", "manage/acquisition-upgrades/%74itles/film", ownerToken, `{"error":"Lantern with Node is required for automatic upgrades.","code":"standalone-feature-unavailable"}`, 501},
+		{"GET", "manage/acquisition-upgrades/%74itles/film", ownerToken, `{"error":"Unknown upgrade endpoint."}`, 404},
 		{"GET", "manage/acquisition-upgrades/titles%2Ffilm", ownerToken, `{"error":"Unknown upgrade endpoint."}`, 404},
 		{"HEAD", "manage/jellyfin-migration", ownerToken, "", 405},
 	} {
