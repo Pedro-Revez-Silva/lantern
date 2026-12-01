@@ -93,3 +93,31 @@ func TestStandaloneRequestDemoUsesTheDisabledPreviewContract(t *testing.T) {
 		})
 	}
 }
+
+func TestStandaloneReviewRefusesOnlyCurrentSeerrHolds(t *testing.T) {
+	f := newFixtureWith(t, nodeenv.Options{Standalone: true})
+	seedTVGuide(t, f,
+		"INSERT INTO titles (id,name,kind,age_rating) VALUES ('film','Film','movie',10),('other','Other','movie',10),('third','Third','movie',10)",
+		"INSERT INTO interests (id,profile_id,title_id,requested_at) VALUES ('current','member','film','2020-01-01'),('superseded','member','other','2020-01-02'),('without-decision','member','third','2020-01-01')",
+		"INSERT INTO request_decisions (interest_id,state) VALUES ('current','pending'),('superseded','pending')",
+		`INSERT INTO request_import_holds (interest_id,source,instance_id,migration_id,requested_at,decision_state,decision_seasons,decision_updated_at,quality,source_statuses,created_at)
+		  SELECT id,'seerr','old-instance','old-move','2020-01-01','pending','null','2020-01-01','standard','[]',1 FROM interests`,
+	)
+	for _, tc := range []struct {
+		id, body, state string
+		status          int
+	}{
+		{"superseded", `{"ok":true}`, "approved", 200},
+		{"current", `{"error":"This request is still held by a Seerr import. Standalone Lantern cannot release the hold."}`, "pending", 409},
+		{"without-decision", `{"ok":true}`, "approved", 200},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			status, body := f.send(http.MethodPost, "/api/manage/review/"+tc.id, ownerToken, `{"state":"approved"}`)
+			expect(t, status, body, tc.status, tc.body)
+			var state string
+			if err := f.raw.QueryRow("SELECT state FROM request_decisions WHERE interest_id=?", tc.id).Scan(&state); err != nil || state != tc.state {
+				t.Fatalf("stored decision %q, %v", state, err)
+			}
+		})
+	}
+}

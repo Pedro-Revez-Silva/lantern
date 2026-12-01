@@ -204,6 +204,11 @@ func checkRequestArr(s *api.Scope, id any) error {
 	return nil
 }
 
+const liveImportHold = "i.withdrawn=0 AND i.requested_at=h.requested_at AND d.interest_id IS NOT NULL"
+
+const importHoldJoins = ` FROM request_import_holds h LEFT JOIN interests i ON i.id=h.interest_id
+	LEFT JOIN request_decisions d ON d.interest_id=h.interest_id WHERE h.interest_id=?`
+
 func requestImportHold(s *api.Scope, id any) (*requestHold, error) {
 	exists, err := tableExists(s, importHoldsPending)
 	if err != nil || !exists {
@@ -211,10 +216,8 @@ func requestImportHold(s *api.Scope, id any) (*requestHold, error) {
 	}
 	row, err := firstRow(s, `SELECT h.quality,h.source_statuses,h.allowed_at,
 		CASE WHEN h.allowed_at IS NOT NULL THEN 'allowed'
-		WHEN i.withdrawn=0 AND i.requested_at=h.requested_at AND d.interest_id IS NOT NULL THEN 'held'
-		ELSE 'superseded' END hold_state
-		FROM request_import_holds h LEFT JOIN interests i ON i.id=h.interest_id
-		LEFT JOIN request_decisions d ON d.interest_id=h.interest_id WHERE h.interest_id=?`, id)
+		WHEN `+liveImportHold+` THEN 'held'
+		ELSE 'superseded' END hold_state`+importHoldJoins, id)
 	if err != nil || row == nil || row["hold_state"].JS() == "superseded" {
 		return nil, err
 	}

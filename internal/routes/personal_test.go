@@ -92,7 +92,7 @@ func TestRequestReviewsAreDecidedInsideTheirTransaction(t *testing.T) {
 	got := changedBeforeTheWrite(t, f, []string{"UPDATE interests SET withdrawn=1 WHERE id='ask'"}, "POST", "/api/manage/review/ask", `{"state":"approved"}`)
 	expect(t, got.status, got.body, 409, `{"error":"This request was withdrawn."}`)
 	storetest.Exec(t, f.raw, "UPDATE interests SET withdrawn=0 WHERE id='ask'")
-	got = changedBeforeTheWrite(t, f, []string{"INSERT INTO request_import_holds (interest_id,source,instance_id,migration_id,requested_at,decision_state,decision_seasons,decision_updated_at,quality,source_statuses,created_at) VALUES ('ask','seerr','i','m','x','pending','null','x','standard','[]',1)"}, "POST", "/api/manage/review/ask", `{"state":"approved"}`)
+	got = changedBeforeTheWrite(t, f, []string{"INSERT INTO request_import_holds (interest_id,source,instance_id,migration_id,requested_at,decision_state,decision_seasons,decision_updated_at,quality,source_statuses,created_at) SELECT id,'seerr','i','m',requested_at,'pending','null','x','standard','[]',1 FROM interests WHERE id='ask'"}, "POST", "/api/manage/review/ask", `{"state":"approved"}`)
 	if got.status != 503 {
 		t.Fatalf("a hold that appeared before the write: %d %s, want 503 so the retry goes to Node", got.status, got.body)
 	}

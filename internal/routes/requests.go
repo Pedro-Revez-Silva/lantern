@@ -231,7 +231,7 @@ func pendingHold(s *api.Scope, interestID string) (bool, error) {
 	if err != nil || !holds {
 		return false, err
 	}
-	return present(s.QueryRow("SELECT 1 FROM request_import_holds WHERE interest_id=? AND allowed_at IS NULL", interestID))
+	return present(s.QueryRow("SELECT 1"+importHoldJoins+" AND h.allowed_at IS NULL AND "+liveImportHold, interestID))
 }
 
 func reviewHeld(r *api.Request) (bool, error) {
