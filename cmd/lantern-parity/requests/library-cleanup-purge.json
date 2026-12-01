@@ -1,0 +1,373 @@
+{
+  "requests": [
+    {
+      "name": "purge off status",
+      "path": "/api/manage/media-lifecycle/status",
+      "status": 200
+    },
+    {
+      "name": "lifecycle prerequisite",
+      "path": "/api/manage/media-lifecycle/purge-policy-previews",
+      "status": 409,
+      "method": "POST",
+      "json": {
+        "action": "enable",
+        "expectedRevision": 0
+      }
+    },
+    {
+      "name": "enable recovery",
+      "path": "/api/manage/media-lifecycle/policy-previews",
+      "status": 201,
+      "method": "POST",
+      "json": {
+        "action": "enable",
+        "expectedRevision": 0
+      }
+    },
+    {
+      "name": "recovery enabled",
+      "path": "/api/manage/media-lifecycle/policy-previews/{{enable_recovery_id}}/confirm",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "digest": "{{enable_recovery_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "bad dwell",
+      "path": "/api/manage/media-lifecycle/purge-policy-previews",
+      "status": 400,
+      "method": "POST",
+      "json": {
+        "action": "enable",
+        "expectedRevision": 0,
+        "dwellDays": 0
+      }
+    },
+    {
+      "name": "purge off preview",
+      "path": "/api/manage/media-lifecycle/purge-previews",
+      "status": 409,
+      "method": "POST",
+      "json": {
+        "operationId": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      }
+    },
+    {
+      "name": "enable purge",
+      "path": "/api/manage/media-lifecycle/purge-policy-previews",
+      "status": 201,
+      "method": "POST",
+      "json": {
+        "action": "enable",
+        "expectedRevision": 0,
+        "dwellDays": 1
+      }
+    },
+    {
+      "name": "purge enabled",
+      "path": "/api/manage/media-lifecycle/purge-policy-previews/{{enable_purge_id}}/confirm",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "digest": "{{enable_purge_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "replay enabling purge",
+      "path": "/api/manage/media-lifecycle/purge-policy-previews/{{enable_purge_id}}/confirm",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "digest": "{{enable_purge_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "keep witness quarantine preview",
+      "path": "/api/manage/media-lifecycle/quarantine-previews",
+      "status": 201,
+      "method": "POST",
+      "json": {
+        "fileIds": [
+          "protected"
+        ]
+      }
+    },
+    {
+      "name": "keep witness quarantine",
+      "path": "/api/manage/media-lifecycle/quarantine-previews/{{keep_witness_quarantine_preview_id}}/confirm",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "digest": "{{keep_witness_quarantine_preview_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "keep witness",
+      "path": "/api/manage/media-keep/keep",
+      "status": 201,
+      "method": "POST",
+      "json": {
+        "scope": {
+          "kind": "title",
+          "id": "protected-title"
+        },
+        "expectedRevision": 0,
+        "requestId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "quarantine preview",
+      "path": "/api/manage/media-lifecycle/quarantine-previews",
+      "status": 409,
+      "method": "POST",
+      "json": {
+        "fileIds": [
+          "source"
+        ],
+        "note": "Reviewed library cleanup"
+      }
+    },
+    {
+      "name": "release witness",
+      "path": "/api/manage/media-keep/release-previews",
+      "status": 201,
+      "method": "POST",
+      "json": {
+        "scope": {
+          "kind": "title",
+          "id": "protected-title"
+        },
+        "expectedRevision": 1
+      }
+    },
+    {
+      "name": "release witness keep",
+      "path": "/api/manage/media-keep/release-previews/{{release_witness_id}}/confirm",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "digest": "{{release_witness_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "retained preview",
+      "path": "/api/manage/media-lifecycle/quarantine-previews",
+      "status": 201,
+      "method": "POST",
+      "json": {
+        "fileIds": [
+          "source"
+        ],
+        "note": "Reviewed library cleanup"
+      }
+    },
+    {
+      "name": "quarantine",
+      "path": "/api/manage/media-lifecycle/quarantine-previews/{{retained_preview_id}}/confirm",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "digest": "{{retained_preview_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "dwell window",
+      "path": "/api/manage/media-lifecycle/purge-previews",
+      "status": 409,
+      "method": "POST",
+      "json": {
+        "operationId": "{{quarantine_operation}}"
+      }
+    },
+    {
+      "name": "eligible operation",
+      "path": "/api/manage/media-lifecycle/operations/{{quarantine_operation}}",
+      "status": 200
+    },
+    {
+      "name": "bad purge coordinates",
+      "path": "/api/manage/media-lifecycle/purge-previews",
+      "status": 400,
+      "method": "POST",
+      "json": {
+        "operationId": "{{quarantine_operation}}",
+        "path": "/unrelated"
+      }
+    },
+    {
+      "name": "live watcher blocks preview",
+      "path": "/api/manage/media-lifecycle/purge-previews",
+      "status": 409,
+      "method": "POST",
+      "json": {
+        "operationId": "{{quarantine_operation}}"
+      }
+    },
+    {
+      "name": "beyond plan hard link",
+      "path": "/api/manage/media-lifecycle/purge-previews",
+      "status": 409,
+      "method": "POST",
+      "json": {
+        "operationId": "{{quarantine_operation}}"
+      }
+    },
+    {
+      "name": "protected target keep",
+      "path": "/api/manage/media-keep/keep",
+      "status": 201,
+      "method": "POST",
+      "json": {
+        "scope": {
+          "kind": "title",
+          "id": "film"
+        },
+        "expectedRevision": 0,
+        "requestId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    },
+    {
+      "name": "kept target blocks purge",
+      "path": "/api/manage/media-lifecycle/purge-previews",
+      "status": 409,
+      "method": "POST",
+      "json": {
+        "operationId": "{{quarantine_operation}}"
+      }
+    },
+    {
+      "name": "target release",
+      "path": "/api/manage/media-keep/release-previews",
+      "status": 201,
+      "method": "POST",
+      "json": {
+        "scope": {
+          "kind": "title",
+          "id": "film"
+        },
+        "expectedRevision": 1
+      }
+    },
+    {
+      "name": "release target keep",
+      "path": "/api/manage/media-keep/release-previews/{{target_release_id}}/confirm",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "digest": "{{target_release_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "keep retained witness again",
+      "path": "/api/manage/media-keep/keep",
+      "status": 201,
+      "method": "POST",
+      "json": {
+        "scope": {
+          "kind": "title",
+          "id": "protected-title"
+        },
+        "expectedRevision": 2,
+        "requestId": "cccccccccccccccccccccccccccccccc"
+      }
+    },
+    {
+      "name": "purge review",
+      "path": "/api/manage/media-lifecycle/purge-previews",
+      "status": 201,
+      "method": "POST",
+      "json": {
+        "operationId": "{{quarantine_operation}}",
+        "note": "Retained past the reviewed window"
+      }
+    },
+    {
+      "name": "purge",
+      "path": "/api/manage/media-lifecycle/purge-previews/{{purge_review_id}}/confirm",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "digest": "{{purge_review_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "purge replay",
+      "path": "/api/manage/media-lifecycle/purge-previews/{{purge_review_id}}/confirm",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "digest": "{{purge_review_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "purge operation",
+      "path": "/api/manage/media-lifecycle/operations/{{purge_operation}}",
+      "status": 200
+    },
+    {
+      "name": "purged original operation",
+      "path": "/api/manage/media-lifecycle/operations/{{quarantine_operation}}",
+      "status": 200
+    },
+    {
+      "name": "operation list",
+      "path": "/api/manage/media-lifecycle/operations?library=films",
+      "status": 200
+    },
+    {
+      "name": "nothing more to purge",
+      "path": "/api/manage/media-lifecycle/purge-previews",
+      "status": 409,
+      "method": "POST",
+      "json": {
+        "operationId": "{{quarantine_operation}}"
+      }
+    },
+    {
+      "name": "disable purge",
+      "path": "/api/manage/media-lifecycle/purge-policy-previews",
+      "status": 201,
+      "method": "POST",
+      "json": {
+        "action": "disable",
+        "expectedRevision": 1
+      }
+    },
+    {
+      "name": "purge disabled",
+      "path": "/api/manage/media-lifecycle/purge-policy-previews/{{disable_purge_id}}/confirm",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "digest": "{{disable_purge_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "superseded policy replay",
+      "path": "/api/manage/media-lifecycle/purge-policy-previews/{{enable_purge_id}}/confirm",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "digest": "{{enable_purge_digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "purge disabled status",
+      "path": "/api/manage/media-lifecycle/status",
+      "status": 200
+    }
+  ]
+}

@@ -209,6 +209,7 @@ func (c *libraryCleanup) confirmQuarantine(r *api.Request, action, id, digest st
 
 func (c *libraryCleanup) confirmQuarantineWithReceipt(r, receipt *api.Request, action, id, digest string) (api.Response, error) {
 	var snapshot quarantineSnapshot
+	var purge libraryPurgeSnapshot
 	var saved string
 	err := r.Read(func(s *api.Scope) error {
 		if err := libraryLifecycleAdmin(s); err != nil {
@@ -231,7 +232,11 @@ func (c *libraryCleanup) confirmQuarantineWithReceipt(r, receipt *api.Request, a
 		if scanInt(row, "expires_at") <= int(s.Now()) {
 			return api.Fail(409, "This review expired. Review again.")
 		}
-		snapshot, err = decodeQuarantineSnapshot(row)
+		if action == "purge" {
+			purge, err = decodeLibraryPurgeSnapshot(row)
+		} else {
+			snapshot, err = decodeQuarantineSnapshot(row)
+		}
 		return err
 	})
 	if err != nil {
@@ -246,7 +251,7 @@ func (c *libraryCleanup) confirmQuarantineWithReceipt(r, receipt *api.Request, a
 		}
 		return c.quarantineReceipt(receipt, saved, true)
 	}
-	if snapshot.Action != action || len(snapshot.FileIDs) == 0 || len(snapshot.Entries) == 0 {
+	if action != "purge" && (snapshot.Action != action || len(snapshot.FileIDs) == 0 || len(snapshot.Entries) == 0) {
 		return api.Response{}, quarantineChanged()
 	}
 	result, owner := c.beginConfirmation(id)
@@ -276,7 +281,11 @@ func (c *libraryCleanup) confirmQuarantineWithReceipt(r, receipt *api.Request, a
 	if result.op != "" {
 		return c.quarantineReceipt(receipt, result.op, true)
 	}
-	result.op, result.err = c.executeQuarantine(r, id, digest, snapshot)
+	if action == "purge" {
+		result.op, result.err = c.executeLibraryPurge(r, id, digest, purge)
+	} else {
+		result.op, result.err = c.executeQuarantine(r, id, digest, snapshot)
+	}
 	if result.err != nil {
 		return api.Response{}, result.err
 	}
@@ -296,7 +305,11 @@ func (c *libraryCleanup) awaitQuarantine(r *api.Request, run *quarantineConfirma
 }
 
 type quarantineRun struct {
-	snapshot  quarantineSnapshot
+	quarantineExecution
+	snapshot quarantineSnapshot
+}
+
+type quarantineExecution struct {
 	config    librarycleanup.Configuration
 	journal   *librarycleanup.Journal
 	preview   string
@@ -366,8 +379,8 @@ func (c *libraryCleanup) executeQuarantine(r *api.Request, id, digest string, sn
 	if err != nil {
 		return "", err
 	}
-	run := &quarantineRun{snapshot: snapshot, config: config, journal: journal, preview: id, review: digest,
-		head: head, operation: newID(), item: newID()}
+	run := &quarantineRun{snapshot: snapshot, quarantineExecution: quarantineExecution{config: config, journal: journal, preview: id, review: digest,
+		head: head, operation: newID(), item: newID()}}
 	if err := r.Read(func(s *api.Scope) error { return c.requireReconciled(s, config, &head) }); err != nil {
 		return "", err
 	}
@@ -424,16 +437,7 @@ func (c *libraryCleanup) checkQuarantineReservation(k *api.Kernel, s *api.Scope,
 
 func insertQuarantineOperation(w *api.Writing, run *quarantineRun, reference api.ClaimReference) error {
 	snapshot := run.snapshot
-	rawEpoch, err := quarantineSetting(w, "media_lifecycle_epoch")
-	if err != nil {
-		return err
-	}
-	epoch, err := strconv.ParseInt(rawEpoch, 10, 64)
-	if err != nil || epoch < 0 || epoch >= 9007199254740991 {
-		return api.Fail(503, "Library recovery evidence is unreadable. Existing media and evidence are preserved.")
-	}
-	run.epoch, run.actor = epoch+1, w.Profile.ID
-	if _, err := w.Exec("UPDATE settings SET value=? WHERE key='media_lifecycle_epoch'", strconv.FormatInt(run.epoch, 10)); err != nil {
+	if err := run.reserveEpoch(w); err != nil {
 		return err
 	}
 	journal, err := quarantineJournalRow(w, snapshot.LibraryID)
@@ -475,6 +479,20 @@ func insertQuarantineOperation(w *api.Writing, run *quarantineRun, reference api
 	}{snapshot.Action, len(snapshot.FileIDs)})
 }
 
+func (run *quarantineExecution) reserveEpoch(w *api.Writing) error {
+	raw, err := quarantineSetting(w, "media_lifecycle_epoch")
+	if err != nil {
+		return err
+	}
+	epoch, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || epoch < 0 || epoch >= 9007199254740991 {
+		return api.Fail(503, "Library recovery evidence is unreadable. Existing media and evidence are preserved.")
+	}
+	run.epoch, run.actor = epoch+1, w.Profile.ID
+	_, err = w.Exec("UPDATE settings SET value=? WHERE key='media_lifecycle_epoch'", strconv.FormatInt(run.epoch, 10))
+	return err
+}
+
 func (c *libraryCleanup) guardQuarantine(r *api.Request, run *quarantineRun) error {
 	return r.Read(func(s *api.Scope) error {
 		if err := run.claim.Check(s); err != nil {
@@ -512,7 +530,7 @@ func (c *libraryCleanup) guardQuarantine(r *api.Request, run *quarantineRun) err
 	})
 }
 
-func (run *quarantineRun) withClaim(k *api.Kernel, write func(*api.Writing) error) error {
+func (run *quarantineExecution) withClaim(k *api.Kernel, write func(*api.Writing) error) error {
 	return k.BackgroundWrite(run.claim.Context(), func(b *api.Background) error {
 		w := b.As(api.Profile{ID: run.actor})
 		if err := run.claim.Check(&w.Scope); err != nil {
@@ -522,7 +540,7 @@ func (run *quarantineRun) withClaim(k *api.Kernel, write func(*api.Writing) erro
 	})
 }
 
-func (run *quarantineRun) claimGuard(k *api.Kernel) librarycleanup.Guard {
+func (run *quarantineExecution) claimGuard(k *api.Kernel) librarycleanup.Guard {
 	return func() error {
 		return k.BackgroundRead(run.claim.Context(), run.claim.CheckBackground)
 	}

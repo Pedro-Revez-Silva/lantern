@@ -48,7 +48,7 @@ func quarantineInput(input any, action string) ([]string, string, error) {
 	if raw, hasNote := object.Get("note"); hasNote {
 		text, ok := raw.(string)
 		note = jsstring.Trim(text)
-		if !ok || jsstring.CodePoints(note) > 1000 {
+		if !ok || jsstring.Length(note) > 1000 {
 			return nil, "", invalid
 		}
 		expected++
@@ -56,7 +56,7 @@ func quarantineInput(input any, action string) ([]string, string, error) {
 	if object.Len() != expected {
 		return nil, "", invalid
 	}
-	if action == "recover" {
+	if action == "recover" || action == "purge" {
 		id, ok := cleanupIdentity(cleanupField(object, "operationId"))
 		if !ok {
 			return nil, "", invalid

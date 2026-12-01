@@ -3,7 +3,6 @@ package routes
 import (
 	"encoding/json"
 	"errors"
-	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -273,7 +272,7 @@ func (c *libraryCleanup) operationPurgeFields(s *api.Scope, view *quarantineOper
 	view.PurgeEligibleAt = jsjson.Some(time)
 	can := false
 	if eligibleAt, ok := time.(float64); ok && !view.InProgress && scanText(policy, "state") == "active" && float64(s.Now()) >= eligibleAt {
-		eligible, err := lifecycleEligible(s, scanText(policy, "profile_id"), scanText(policy, "account_id"))
+		eligible, err := libraryPurgeEligible(s, scanText(policy, "profile_id"), scanText(policy, "account_id"))
 		if err != nil {
 			return err
 		}
@@ -432,6 +431,9 @@ func (c *libraryCleanup) quarantineStatus(r *api.Request) (api.Response, error) 
 		}
 		view.Libraries = append(view.Libraries, status)
 	}
+	if err := pauseLibraryPurgePolicy(r.Context(), r.Kernel()); err != nil {
+		return api.Response{}, err
+	}
 	err = r.Read(func(s *api.Scope) error {
 		if err := libraryLifecycleAdmin(s); err != nil {
 			return err
@@ -440,7 +442,7 @@ func (c *libraryCleanup) quarantineStatus(r *api.Request) (api.Response, error) 
 		if err != nil {
 			return err
 		}
-		view.Purge = quarantinePurgePolicy{scanText(row, "state"), policyRevision(row), math.Floor(api.Number(row["dwell_ms"].JS())/86400000 + 0.5), row["updated_at"].JS(), row["reason"].JS()}
+		view.Purge = libraryPurgePolicyDTO(row)
 		return nil
 	})
 	return purgeResponse(200, view, err)

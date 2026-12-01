@@ -57,6 +57,8 @@ func (c *libraryCleanup) policyRoute() api.Route {
 			{Name: "media_quarantine_journals", Columns: []string{"library_id", "configuration", "sequence", "hash", "restore_token"}},
 			{Name: "media_file_availability", Columns: []string{"file_id", "state", "operation_id"}},
 			{Name: "media_purge_policy", Columns: []string{"id", "revision", "state", "dwell_ms"}},
+			{Name: "media_purge_policy_previews", Columns: []string{"id", "digest", "confirmed_at"}},
+			{Name: "media_purge_policy_events", Columns: []string{"id", "revision", "state"}},
 			{Name: "media_purge_tombstones", Columns: []string{"operation_id", "slot", "file_id", "kind", "at"}},
 		},
 		Handle: c.lifecycleHTTP,
@@ -106,7 +108,7 @@ func (c *libraryCleanup) lifecycleHTTP(r *api.Request) (api.Response, error) {
 		return api.Response{}, missing
 	}
 	switch parts[0] {
-	case "policy-previews", "quarantine-previews", "recovery-previews", "reconciliation-previews":
+	case "policy-previews", "quarantine-previews", "recovery-previews", "reconciliation-previews", "purge-policy-previews", "purge-previews":
 	default:
 		return api.Response{}, missing
 	}
@@ -118,8 +120,11 @@ func (c *libraryCleanup) lifecycleHTTP(r *api.Request) (api.Response, error) {
 		return api.Response{}, err
 	}
 	action := "quarantine"
-	if parts[0] == "recovery-previews" {
+	switch parts[0] {
+	case "recovery-previews":
 		action = "recover"
+	case "purge-previews":
+		action = "purge"
 	}
 	if len(parts) == 1 {
 		switch parts[0] {
@@ -127,15 +132,21 @@ func (c *libraryCleanup) lifecycleHTTP(r *api.Request) (api.Response, error) {
 			return c.previewPolicy(r, input)
 		case "reconciliation-previews":
 			return c.previewQuarantineReconcile(r, input)
+		case "purge-policy-previews":
+			return c.previewLibraryPurgePolicy(r, input)
 		default:
 			ids, note, err := quarantineInput(input, action)
 			if err != nil {
 				return api.Response{}, err
 			}
-			if action == "recover" {
+			switch action {
+			case "recover":
 				return c.previewRecovery(r, ids[0], note)
+			case "purge":
+				return c.previewLibraryPurge(r, ids[0], note)
+			default:
+				return c.previewQuarantine(r, ids, note)
 			}
-			return c.previewQuarantine(r, ids, note)
 		}
 	}
 	fields := quarantineReviewFields
@@ -155,6 +166,8 @@ func (c *libraryCleanup) lifecycleHTTP(r *api.Request) (api.Response, error) {
 		return c.confirmPolicy(r, parts[1], digest)
 	case "reconciliation-previews":
 		return c.confirmQuarantineReconcile(r, parts[1], digest)
+	case "purge-policy-previews":
+		return c.confirmLibraryPurgePolicy(r, parts[1], digest)
 	default:
 		return c.confirmQuarantine(r, action, parts[1], digest)
 	}

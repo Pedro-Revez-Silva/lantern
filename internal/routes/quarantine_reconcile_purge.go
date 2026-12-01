@@ -34,19 +34,27 @@ type libraryPurgePrior struct {
 }
 
 type libraryPurgeSnapshot struct {
-	Action        string                       `json:"action"`
-	LibraryID     string                       `json:"libraryId"`
-	Configuration string                       `json:"configuration"`
-	From          librarycleanup.ItemKey       `json:"from"`
-	Files         []quarantineFile             `json:"files"`
-	FileIDs       []string                     `json:"fileIds"`
-	Entries       []libraryPurgeEntry          `json:"entries"`
-	Slots         map[string][]string          `json:"slots"`
-	RemovedBefore []string                     `json:"removedBefore"`
-	Prior         map[string]libraryPurgePrior `json:"prior"`
-	Scope         []quarantineScope            `json:"scope"`
-	ItemID        string                       `json:"itemId"`
-	Unmapped      bool                         `json:"unmapped"`
+	Action         string                              `json:"action"`
+	LibraryID      string                              `json:"libraryId"`
+	Configuration  string                              `json:"configuration"`
+	From           librarycleanup.ItemKey              `json:"from"`
+	Files          []quarantineFile                    `json:"files"`
+	FileIDs        []string                            `json:"fileIds"`
+	Entries        []libraryPurgeEntry                 `json:"entries"`
+	Slots          map[string][]string                 `json:"slots"`
+	RemovedBefore  []string                            `json:"removedBefore"`
+	Protect        map[string]libraryRetentionIdentity `json:"protect"`
+	Bindings       string                              `json:"bindings"`
+	Keeps          string                              `json:"keeps"`
+	Note           string                              `json:"note"`
+	RetainedSince  int64                               `json:"retainedSince"`
+	DwellMS        int64                               `json:"dwellMs"`
+	PolicyRevision int64                               `json:"policyRevision"`
+	Bytes          float64                             `json:"bytes"`
+	Prior          map[string]libraryPurgePrior        `json:"prior"`
+	Scope          []quarantineScope                   `json:"scope"`
+	ItemID         string                              `json:"itemId"`
+	Unmapped       bool                                `json:"unmapped"`
 }
 
 func decodeLibraryPurgeSnapshot(row media.Row) (libraryPurgeSnapshot, error) {
