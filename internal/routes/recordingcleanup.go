@@ -30,6 +30,7 @@ type recordingCleanup struct {
 	cutover        <-chan struct{}
 	observed       int64
 	retentionPause retentionPause
+	orphanPause    retentionPause
 	retentionWake  chan struct{}
 	browses        orphanBrowses
 }
@@ -53,7 +54,12 @@ func (c *recordingCleanup) routes() []api.Route {
 			Handle: c.lifecycle,
 		},
 		c.retentionRoute(),
-		c.orphanCandidateRoute(),
+		c.orphanRoute(http.MethodGet, orphanCandidatesPath, c.orphanCandidates),
+		c.orphanRoute(http.MethodGet, "manage/recording-orphans/status", c.orphanStatus),
+		c.orphanRoute(http.MethodGet, orphanOperationsPath, c.orphanOperations),
+		c.orphanRoute(http.MethodGet, orphanOperationsPath+"/:operation", c.orphanOperations),
+		c.orphanRoute(http.MethodPost, orphanPolicyPath, c.previewOrphanPolicy),
+		c.orphanRoute(http.MethodPost, orphanPolicyPath+"/:review/confirm", c.confirmOrphanPolicy),
 	}
 }
 

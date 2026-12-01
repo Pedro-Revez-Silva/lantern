@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"io"
-	"net/http"
 	"regexp"
 	"slices"
 	"strings"
@@ -207,12 +206,6 @@ func (b *orphanBrowses) save(c *orphanCursor, page orphanCandidatePage, now int6
 }
 
 func (c *recordingCleanup) orphanCandidates(r *api.Request) (api.Response, error) {
-	if err := r.RateLimit("recording-orphans:read:"+r.Device, 120); err != nil {
-		return api.Response{}, err
-	}
-	if err := r.Read(recordingAdmin); err != nil {
-		return api.Response{}, err
-	}
 	var token string
 	pairs := r.QueryPairs()
 	if len(pairs) != 0 {
@@ -244,9 +237,7 @@ func (c *recordingCleanup) orphanCandidates(r *api.Request) (api.Response, error
 			}
 		}
 		page, err := c.orphanBrowse(r, cursor, token)
-		response := api.JSON(page)
-		response.CacheControl = "private, no-store"
-		return response, err
+		return api.JSON(page), err
 	}
 }
 
@@ -451,9 +442,4 @@ func orphanCandidateDecision(s *api.Scope, hash string, clock recordingcleanup.O
 		err = api.Fail(503, err.Error())
 	}
 	return decision, err
-}
-
-func (c *recordingCleanup) orphanCandidateRoute() api.Route {
-	return api.Route{Group: RecordingCleanupGroup, Method: http.MethodGet, Path: orphanCandidatesPath,
-		NotReady: "recording cleanup awaits review", StartupOnly: true, Handle: c.orphanCandidates}
 }

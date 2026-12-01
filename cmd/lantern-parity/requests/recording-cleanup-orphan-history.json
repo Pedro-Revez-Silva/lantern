@@ -1,0 +1,96 @@
+{
+  "requests": [
+    {
+      "name": "orphan status and policy pause",
+      "path": "/api/manage/recording-orphans/status",
+      "status": 200,
+      "fields": [{ "path": "policy.changedAt" }]
+    },
+    {
+      "name": "orphan history",
+      "path": "/api/manage/recording-orphans/operations",
+      "status": 200
+    },
+    {
+      "name": "original stage",
+      "path": "/api/manage/recording-orphans/operations/{{stage}}",
+      "status": 200
+    },
+    {
+      "name": "returned operation",
+      "path": "/api/manage/recording-orphans/operations/{{returned}}",
+      "status": 200
+    },
+    {
+      "name": "operation missing",
+      "path": "/api/manage/recording-orphans/operations/{{absent}}",
+      "status": 404
+    },
+    {
+      "name": "history rejects query",
+      "path": "/api/manage/recording-orphans/operations?foo=bar",
+      "status": 400
+    },
+    {
+      "name": "invalid operation id",
+      "path": "/api/manage/recording-orphans/operations/invalid",
+      "status": 404
+    },
+    {
+      "name": "enable denied while lifecycle is off",
+      "method": "POST",
+      "path": "/api/manage/recording-orphans/policy-previews",
+      "json": { "action": "enable", "expectedRevision": 3 },
+      "status": 409
+    },
+    {
+      "name": "enable lifecycle preview",
+      "method": "POST",
+      "path": "/api/manage/recording-lifecycle/policy-previews",
+      "json": { "action": "enable", "expectedRevision": 0 },
+      "status": 201
+    },
+    {
+      "name": "enable lifecycle",
+      "method": "POST",
+      "path": "/api/manage/recording-lifecycle/policy-previews/{{enable_lifecycle_preview_id}}/confirm",
+      "json": { "digest": "{{enable_lifecycle_preview_digest}}", "acknowledge": true },
+      "status": 200
+    },
+    {
+      "name": "enable orphan preview",
+      "method": "POST",
+      "path": "/api/manage/recording-orphans/policy-previews",
+      "json": { "action": "enable", "expectedRevision": 3 },
+      "status": 201
+    },
+    {
+      "name": "enable orphan",
+      "method": "POST",
+      "path": "/api/manage/recording-orphans/policy-previews/{{enable_orphan_preview_id}}/confirm",
+      "json": { "digest": "{{enable_orphan_preview_digest}}", "acknowledge": true },
+      "status": 200
+    },
+    {
+      "name": "disable orphan preview",
+      "method": "POST",
+      "path": "/api/manage/recording-orphans/policy-previews",
+      "json": { "action": "disable", "expectedRevision": 4 },
+      "status": 201
+    },
+    {
+      "name": "disable orphan",
+      "method": "POST",
+      "path": "/api/manage/recording-orphans/policy-previews/{{disable_orphan_preview_id}}/confirm",
+      "json": { "digest": "{{disable_orphan_preview_digest}}", "acknowledge": true },
+      "status": 200
+    },
+    {
+      "name": "enable receipt replay after disable",
+      "method": "POST",
+      "path": "/api/manage/recording-orphans/policy-previews/{{enable_orphan_preview_id}}/confirm",
+      "json": { "digest": "{{enable_orphan_preview_digest}}", "acknowledge": true },
+      "status": 200
+    }
+  ]
+}
