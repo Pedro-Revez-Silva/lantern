@@ -224,7 +224,11 @@ func TestUpgradeRejectsUnprovenPayloadAndKeepsTheFormerVersion(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f, router, upgrades, former := upgradeReviewFixture(t)
-			var destination string
+			plan, err := upgrades.planDestination(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			destination := plan.LocalPath
 			const hash = "cccccccccccccccccccccccccccccccccccccccc"
 			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
@@ -276,11 +280,6 @@ func TestUpgradeRejectsUnprovenPayloadAndKeepsTheFormerVersion(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			plan, err := upgrades.planDestination(nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			destination = plan.LocalPath
 			payload := filepath.Join(destination, test.filename)
 			original, err := os.ReadFile(former)
 			if err != nil {
