@@ -24,7 +24,7 @@ func backgroundSelection(env nodeenv.Options, chosen api.Selection) (bool, error
 	if here && env.Demo {
 		return false, fmt.Errorf("%s=lanternd requires LANTERN_DEMO=false", backgroundjobs.OwnerVariable)
 	}
-	if here && env.AcquisitionReady {
+	if here && env.AcquisitionReady && !env.NativeAcquisition {
 		return false, errors.New("downloading is configured through LANTERN_PROWLARR_URL, LANTERN_PROWLARR_KEY and the selected downloader")
 	}
 	if here && env.ArrConfigured {

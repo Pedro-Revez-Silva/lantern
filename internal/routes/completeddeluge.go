@@ -90,27 +90,28 @@ func (d *completedDownloader) delugeExchange(ctx context.Context, target downloa
 	return result, response.Header, nil
 }
 
-func (d *completedDownloader) delugeCall(ctx context.Context, target downloadEndpoint, method string, params []any, limit int64) (delugeReply, error) {
-	login := func() (string, error) {
-		reply, headers, err := d.delugeExchange(ctx, target, "auth.login", []any{d.config.DelugePassword}, "", 4096)
-		if err != nil {
-			return "", err
-		}
-		cookie := ""
-		for _, header := range headers.Values("Set-Cookie") {
-			if match := downloadDelugeCookie.FindStringSubmatch(header); match != nil {
-				cookie = "_session_id=" + match[1]
-			}
-		}
-		if reply.code != nil || reply.result != true || cookie == "" {
-			return "", api.Fail(502, downloadDelugeSignIn)
-		}
-		return cookie, nil
+func (d *completedDownloader) delugeLogin(ctx context.Context, target downloadEndpoint) (string, error) {
+	reply, headers, err := d.delugeExchange(ctx, target, "auth.login", []any{d.config.DelugePassword}, "", 4096)
+	if err != nil {
+		return "", err
 	}
+	cookie := ""
+	for _, header := range headers.Values("Set-Cookie") {
+		if match := downloadDelugeCookie.FindStringSubmatch(header); match != nil {
+			cookie = "_session_id=" + match[1]
+		}
+	}
+	if reply.code != nil || reply.result != true || cookie == "" {
+		return "", api.Fail(502, downloadDelugeSignIn)
+	}
+	return cookie, nil
+}
+
+func (d *completedDownloader) delugeCall(ctx context.Context, target downloadEndpoint, method string, params []any, limit int64) (delugeReply, error) {
 	cookie := ""
 	for attempt := 0; attempt < 2; attempt++ {
 		var err error
-		cookie, err = d.readCookie(ctx, cookie, login)
+		cookie, err = d.readCookie(ctx, cookie, func() (string, error) { return d.delugeLogin(ctx, target) })
 		if err != nil {
 			return delugeReply{}, err
 		}
@@ -313,7 +314,15 @@ func (d *completedDownloader) delugeLocate(ctx context.Context, target downloadE
 		return result, api.Fail(502, downloadDelugeInvalid)
 	}
 	result = completedTorrent{id: match.id, savePath: savePath, failed: state == "Error", learned: match.learned, reported: entry.hashes}
-	result.complete = wanted > 0 && pieces > 0 && finished && left == 0 && progress == 100 && slices.Contains([]string{"Seeding", "Paused", "Queued"}, state)
+	result.state = "metadata"
+	if wanted > 0 && pieces > 0 {
+		result.progress = float64(wanted-left) / float64(wanted)
+		if !slices.Contains([]string{"Checking", "Downloading", "Seeding", "Allocating", "Error", "Moving", "Queued", "Paused"}, state) {
+			state = "Unknown"
+		}
+		result.state = strings.ToLower(state)
+		result.complete = finished && left == 0 && progress == 100 && slices.Contains([]string{"Seeding", "Paused", "Queued"}, state)
+	}
 	for _, shape := range []struct{ field, hash string }{{"v1", entry.hashes.v1}, {"v2", entry.hashes.v2}} {
 		if shape.hash != "" {
 			result.proof = append(result.proof, downloadHashEvidence{shape.field, shape.hash, "deluge", true,

@@ -49,13 +49,14 @@ type backgroundControl struct {
 }
 
 type Services struct {
-	scanner *libraryScanner
-	tv      *tvRefresh
-	live    *liveRoutes
-	capture DVRCapture
-	vod     vodRoutes
-	metrics *opsmetrics.Registry
-	jobs    backgroundControl
+	acquisition *acquisitionRoutes
+	scanner     *libraryScanner
+	tv          *tvRefresh
+	live        *liveRoutes
+	capture     DVRCapture
+	vod         vodRoutes
+	metrics     *opsmetrics.Registry
+	jobs        backgroundControl
 }
 
 func NewServices(env nodeenv.Options) *Services {
@@ -65,12 +66,17 @@ func NewServices(env nodeenv.Options) *Services {
 	live := tv.newPlayback(nil)
 	live.standalone = env.Standalone
 	return &Services{
-		scanner: &libraryScanner{media: env.Media, budget: env.LibraryScanMaxFiles},
-		tv:      tv,
-		live:    live,
-		vod:     vod,
-		metrics: operationalRegistry(env, vod, live),
+		acquisition: newAcquisition(env),
+		scanner:     &libraryScanner{media: env.Media, budget: env.LibraryScanMaxFiles},
+		tv:          tv,
+		live:        live,
+		vod:         vod,
+		metrics:     operationalRegistry(env, vod, live),
 	}
+}
+
+func (s *Services) SetAcquisitionMetadata(metadata *MetadataService) {
+	s.acquisition.metadata = metadata
 }
 
 func (s *Services) SetTVTunerOwner(owner *livetv.OwnerLock) {
@@ -98,6 +104,9 @@ func (s *Services) PrepareBackground(k *api.Kernel, logger *slog.Logger) *backgr
 			return backgroundjobs.Outcome{State: result.State, Message: result.Message, Delay: &result.Delay}, err
 		}},
 	})
+	if s.acquisition.env.NativeAcquisition {
+		w.Handlers["acquire"] = s.acquisition.background(k)
+	}
 	w.Timers = map[string]backgroundjobs.Timer{"job-event-retention": backgroundjobs.RetentionTimer(k, logger)}
 	w.DVREnabled = s.live.env.recordsConfig && s.live.env.tv.TunerOwner == "lanternd"
 	if w.DVREnabled {
@@ -298,7 +307,7 @@ func (c *backgroundControl) configure(r *api.Request) (api.Response, error) {
 			return err
 		}
 		for _, pair := range []struct{ field, kind string }{
-			{"acquisition", "acquire"}, {"acquisition", "upgrade"}, {"library", "library"}, {"iptv", "iptv"},
+			{"acquisition", "acquire"}, {"library", "library"}, {"iptv", "iptv"},
 		} {
 			if enabled, _ := input.Get(pair.field); enabled == true && !c.worker.CanRun(pair.kind) {
 				return api.Fail(503, "settings.automation."+pair.field+" requires a native "+pair.kind+" job owner.")

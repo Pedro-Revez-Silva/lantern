@@ -17,7 +17,7 @@ type serverCapabilities struct {
 func capabilities(env nodeenv.Options) serverCapabilities {
 	available := !env.Standalone
 	return serverCapabilities{
-		Acquisition:             available,
+		Acquisition:             available || env.NativeAcquisition,
 		CompletedDownloadReview: available || env.NativeDownloadReview,
 		MediaProtection:         available,
 		LibraryLifecycle:        available,

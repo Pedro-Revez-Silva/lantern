@@ -41,10 +41,10 @@ func (w *Worker) QueueWarnings(q queueReader) ([]string, error) {
 
 func (w *Worker) queueWarnings(q queueReader, config Config, runnable []any) ([]string, error) {
 	var warnings []string
+	if config.Acquisition && !w.CanRun("acquire") {
+		warnings = append(warnings, "settings.automation.acquisition is enabled but acquisition work has no native owner")
+	}
 	if !w.CanRun("acquire") || !w.CanRun("upgrade") {
-		if config.Acquisition {
-			warnings = append(warnings, "settings.automation.acquisition is enabled but acquisition work has no native owner")
-		}
 		source, err := acquisitionSource(q)
 		if err != nil {
 			return nil, err

@@ -135,7 +135,7 @@ func TestRequestRetryUsesTheDemoPreviewTransaction(t *testing.T) {
 	storetest.Exec(t, f.raw, "UPDATE account_sessions SET account_id='demo-household' WHERE id='session-owner'")
 	k := api.NewKernel(api.Options{Store: f.store, Demo: true, Clock: func() time.Time { return time.UnixMilli(now) }})
 	defer k.Close()
-	router, _, err := api.NewRouter(t.Context(), k, requestItemsRoutes(f.env), api.Selection{Groups: []string{requestReviewGroup}})
+	router, _, err := api.NewRouter(t.Context(), k, requestItemsRoutes(f.env, nil), api.Selection{Groups: []string{requestReviewGroup}})
 	if err != nil {
 		t.Fatal(err)
 	}

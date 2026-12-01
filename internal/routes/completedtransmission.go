@@ -19,6 +19,10 @@ const downloadTransmissionUnsupported = "This Transmission server does not offer
 const downloadTransmissionHeader = "X-Transmission-Session-Id"
 
 func (d *completedDownloader) transmissionRPC(ctx context.Context, target downloadEndpoint, method string, params any, limit int64) (*jsjson.Object, error) {
+	return d.transmissionRPCWithCheck(ctx, target, method, params, limit, nil)
+}
+
+func (d *completedDownloader) transmissionRPCWithCheck(ctx context.Context, target downloadEndpoint, method string, params any, limit int64, beforeMutation func() error) (*jsjson.Object, error) {
 	id, err := downloaderRPCID()
 	if err != nil {
 		return nil, err
@@ -43,6 +47,11 @@ func (d *completedDownloader) transmissionRPC(ctx context.Context, target downlo
 		if d.config.TransmissionUser != "" {
 			credential := d.config.TransmissionUser + ":" + d.config.TransmissionPassword
 			headers = append(headers, "Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(credential)))
+		}
+		if beforeMutation != nil {
+			if err := beforeMutation(); err != nil {
+				return nil, &blockedDownloadMutation{err}
+			}
 		}
 		response, err := d.send(ctx, http.MethodPost, target.address, string(body),
 			"Transmission could not be reached. Refresh before retrying a dispatch.", headers...)
@@ -146,7 +155,7 @@ func (d *completedDownloader) transmissionTorrents(ctx context.Context, target d
 
 func (d *completedDownloader) transmissionLocate(ctx context.Context, target downloadEndpoint, identity downloadIdentity) (completedTorrent, error) {
 	if identity.v1 == "" {
-		return completedTorrent{}, api.Fail(409, "Transmission cannot verify a payload without its full BitTorrent v1 info hash.")
+		return completedTorrent{}, downloadMatchError(torrentMatch{status: "conflict", reason: "Transmission cannot verify a payload without its full BitTorrent v1 info hash."})
 	}
 	if err := d.transmissionReady(ctx, target); err != nil {
 		return completedTorrent{}, err
@@ -165,11 +174,11 @@ func (d *completedDownloader) transmissionLocate(ctx context.Context, target dow
 			return completedTorrent{}, api.Fail(502, downloadTransmissionInvalid)
 		}
 		if hash != identity.v1 {
-			return completedTorrent{}, api.Fail(409, "Transmission returned a different torrent for this info hash.")
+			return completedTorrent{}, downloadMatchError(torrentMatch{status: "conflict", reason: "Transmission returned a different torrent for this info hash."})
 		}
 	}
 	if len(rows) != 1 {
-		return completedTorrent{}, api.Fail(409, "Several downloader entries match this payload. Review the downloader.")
+		return completedTorrent{}, downloadMatchError(torrentMatch{status: "conflict", reason: "Several downloader entries match this payload. Review the downloader."})
 	}
 	row := rows[0]
 	status, statusOK := downloaderCount(vod.Optional(row, "status"))
@@ -186,8 +195,14 @@ func (d *completedDownloader) transmissionLocate(ctx context.Context, target dow
 		proof.Note = jsjson.Some("Transmission reports only the full v1 hash; the v2 hash comes from the artifact and is not re-checked by this downloader.")
 	}
 	complete := metadata == 1 && percent == 1 && left == 0 && clientError != 3 && slices.Contains([]int64{0, 5, 6}, status)
+	state := "metadata"
+	if metadata == 1 {
+		state = [...]string{"stopped", "queuedVerify", "verifying", "queuedDownload", "downloading", "queuedSeed", "seeding"}[status]
+	} else {
+		percent = 0
+	}
 	return completedTorrent{id: identity.v1, savePath: savePath, complete: complete, failed: clientError == 3,
-		proof: []downloadHashEvidence{proof}}, nil
+		proof: []downloadHashEvidence{proof}, state: state, progress: percent}, nil
 }
 
 func (d *completedDownloader) transmissionFiles(ctx context.Context, target downloadEndpoint, torrent completedTorrent) ([]completedPayloadFile, error) {

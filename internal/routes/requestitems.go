@@ -26,10 +26,11 @@ const messageRequestSeasons = "Choose valid seasons from this series."
 type requestItems struct {
 	media            media.Options
 	refreshDownloads bool
+	acquisition      *acquisitionRoutes
 }
 
-func requestItemsRoutes(env nodeenv.Options) []api.Route {
-	h := requestItems{media: env.Media, refreshDownloads: env.AcquisitionReady}
+func requestItemsRoutes(env nodeenv.Options, acquisition *acquisitionRoutes) []api.Route {
+	h := requestItems{media: env.Media, refreshDownloads: env.AcquisitionReady && acquisition == nil, acquisition: acquisition}
 	route := func(method, path string, inspect func(*api.Request) (bool, error), handle api.Handler) api.Route {
 		return api.Route{Group: requestReviewGroup, Method: method, Path: path, Tables: requestItemTables,
 			NotReady: "request submission and request views await review", Inspect: inspect, Handle: handle}
@@ -171,6 +172,27 @@ func (h requestItems) inspectRead(r *api.Request) (bool, error) {
 
 func (h requestItems) read(r *api.Request) (api.Response, error) {
 	out, err := h.readResult(r, false)
+	if err != nil || h.acquisition == nil {
+		return api.JSON(out), err
+	}
+	path, _ := nodepath.APIPath(nodepath.Pathname(r.HTTP))
+	var ids []string
+	switch {
+	case path == "requests":
+		for _, item := range out.([]requestItem) {
+			if item.Status != "withdrawn" {
+				ids = append(ids, api.JSString(item.Title.ID))
+			}
+		}
+	case requestAction(path) == "" && r.Param("title") != "":
+		ids = []string{r.Param("title")}
+	}
+	if len(ids) != 0 && len(h.acquisition.missing()) == 0 {
+		if err := h.acquisition.refreshTitles(r, ids); err != nil {
+			return api.Response{}, err
+		}
+		out, err = h.readResult(r, false)
+	}
 	return api.JSON(out), err
 }
 

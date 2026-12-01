@@ -138,6 +138,18 @@ func (k *Kernel) acquireUnscopedClaim(ctx context.Context, kind string, resource
 	})
 }
 
+func (k *Kernel) AcquireBackgroundClaim(ctx context.Context, kind string, resources []ClaimResource, check func(*Background) error) (*Claim, error) {
+	return k.acquireClaim(ctx, kind, resources, false, nil, func(work func(*Writing) error) error {
+		return k.store.WriteEphemeral(ctx, func(tx *store.Tx) error {
+			background := &Background{kernel: k, ctx: ctx, q: tx, tx: tx}
+			if err := check(background); err != nil {
+				return err
+			}
+			return work(background.As(Profile{}))
+		})
+	})
+}
+
 func (r *Request) AcquireClaim(ctx context.Context, kind string, resources []ClaimResource, check func(*Scope) error) (*Claim, error) {
 	return r.kernel.acquireClaim(ctx, kind, resources, false, nil, func(work func(*Writing) error) error {
 		return r.writeContext(ctx, r.kernel.store.WriteEphemeral, func(w *Writing) error {

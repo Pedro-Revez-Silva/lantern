@@ -78,7 +78,7 @@ func (c *backgroundControl) overviewRoutes(env nodeenv.Options) []api.Route {
 			out.Sources = overviewSources{
 				Library:     len(env.Media.Resolve().Libraries) > 0,
 				Metadata:    env.MetadataConfigured,
-				Acquisition: env.AcquisitionReady && !env.Standalone,
+				Acquisition: env.AcquisitionReady && (!env.Standalone || env.NativeAcquisition),
 				Television:  env.TV.Playlist != "",
 			}
 			err := r.Read(func(s *api.Scope) error {

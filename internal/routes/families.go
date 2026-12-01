@@ -90,7 +90,11 @@ var setupManagementFamily = rateFamily{Bucket: "account-setup:manage:", Limit: 2
 var operationalMetricsFamily = rateFamily{Bucket: "operational-metrics:", Limit: 30, Group: OperationalMetricsGroup, Members: []familyMember{
 	{Node: "http.ts: if (path === 'manage/metrics' || path.startsWith('manage/metrics/')) {", Routes: []string{"* manage/metrics", "* manage/metrics/*"}},
 }}
-var rateFamilies = []*rateFamily{&pairingFamily, &approvalFamily, &codeLookupFamily, &profileFamily, &loginFamily, &registrationFamily, &manageFamily, &historyExportFamily, &viewerFamily, &playbackFamily, &capabilitiesFamily, &ownershipFamily, &encoderCheckFamily, &coordinateFamily, &programmeSearchFamily, &setupGlobalFamily, &setupTokenFamily, &setupManagementFamily, &operationalMetricsFamily, &overviewFamily, &jobEventExportFamily, &jobEventRetentionFamily}
+var acquisitionSearchFamily = rateFamily{Bucket: "acquisition-search:", Limit: 10, Group: AcquisitionGroup, Members: []familyMember{
+	{Node: "http.ts: if (action === 'search' && method === 'POST') { / if (acquisitionMatch) {", Routes: []string{"POST acquisition/:title/search"}},
+}}
+
+var rateFamilies = []*rateFamily{&acquisitionSearchFamily, &pairingFamily, &approvalFamily, &codeLookupFamily, &profileFamily, &loginFamily, &registrationFamily, &manageFamily, &historyExportFamily, &viewerFamily, &playbackFamily, &capabilitiesFamily, &ownershipFamily, &encoderCheckFamily, &coordinateFamily, &programmeSearchFamily, &setupGlobalFamily, &setupTokenFamily, &setupManagementFamily, &operationalMetricsFamily, &overviewFamily, &jobEventExportFamily, &jobEventRetentionFamily}
 
 var overviewFamily = rateFamily{Bucket: "overview:", Limit: 30, Group: OperatorStatusGroup, Members: []familyMember{
 	{Node: "http.ts: if (path === 'manage/status' && method === 'GET') {", Routes: []string{"GET manage/status"}},

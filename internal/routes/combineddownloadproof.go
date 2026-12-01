@@ -40,10 +40,10 @@ type downloadJobPolicy struct {
 	MaxHeight        any      `json:"maxHeight"`
 	Reasons          []string `json:"reasons"`
 	Note             any      `json:"note"`
-	Matching         string   `json:"matchingSignature"`
+	Matching         string   `json:"matchingSignature,omitempty"`
 }
 
-func downloadSeriesPolicy(s *api.Scope, title media.Row) (downloadJobPolicy, string, error) {
+func downloadPolicyFor(s *api.Scope, title media.Row) (downloadJobPolicy, string, error) {
 	id := title["id"].JS()
 	row, err := firstRow(s, "SELECT * FROM acquisition_policies WHERE title_id=?", id)
 	if err != nil {
@@ -63,12 +63,18 @@ func downloadSeriesPolicy(s *api.Scope, title media.Row) (downloadJobPolicy, str
 			language, _ = vod.Optional(details, "originalLanguage").(string)
 		}
 	}
-	sources, err := consolidationRows(s, "SELECT id,revision FROM series_sources WHERE title_id=? ORDER BY id", id)
-	if err != nil {
-		return downloadJobPolicy{}, "", err
+	policy := downloadJobPolicy{"auto", "original", language, 0, nil, []string{}, "", ""}
+	if scanText(title, "kind") == "series" {
+		sources, err := consolidationRows(s, "SELECT id,revision FROM series_sources WHERE title_id=? ORDER BY id", id)
+		if err != nil {
+			return downloadJobPolicy{}, "", err
+		}
+		matching, err := jsjson.Marshal(consolidationObjects(sources))
+		if err != nil {
+			return downloadJobPolicy{}, "", err
+		}
+		policy.Matching = digestText(string(matching))
 	}
-	matching, _ := jsjson.Marshal(consolidationObjects(sources))
-	policy := downloadJobPolicy{"auto", "original", language, 0, nil, []string{}, "", digestText(string(matching))}
 	for _, value := range []struct {
 		column string
 		field  *any
@@ -80,7 +86,21 @@ func downloadSeriesPolicy(s *api.Scope, title media.Row) (downloadJobPolicy, str
 		}
 	}
 	policy.MaxHeight = row["max_height"].JS()
-	if title["age_rating"].IsNull() {
+	family, known, err := acquisitionFamily(title, metadata)
+	if err != nil {
+		return downloadJobPolicy{}, "", err
+	}
+	switch {
+	case family:
+		policy.Audio = "pt-PT"
+		reason := "Films below age 12 require Portugal Portuguese audio."
+		if known {
+			reason = "Established children’s-film policy applies."
+		} else if title["age_rating"].IsNull() {
+			reason = "Missing certification: family/animation metadata uses the PT-PT fallback."
+		}
+		policy.Reasons = append(policy.Reasons, reason)
+	case title["age_rating"].IsNull():
 		policy.Audio = "blocked"
 		policy.Reasons = append(policy.Reasons, "Classify this title before acquisition; an unknown rating is not an older-audience classification.")
 	}
@@ -98,7 +118,7 @@ func downloadSeriesPolicy(s *api.Scope, title media.Row) (downloadJobPolicy, str
 	case "original":
 		policy.Reasons = append(policy.Reasons, "Original audio required: "+strings.ToUpper(language)+".")
 	}
-	raw, err := jsjson.Marshal(policy)
+	raw, err := jsjson.Marshal(acquisitionPolicyObject(policy, ""))
 	return policy, digestText(string(raw)), err
 }
 
@@ -150,7 +170,7 @@ func inspectDownloadJob(s *api.Scope, id string) (downloadJobState, error) {
 	if !jsEqual(job["state"], "validating") {
 		return state, api.Fail(409, downloadIncomplete)
 	}
-	policy, signature, err := downloadSeriesPolicy(s, title)
+	policy, signature, err := downloadPolicyFor(s, title)
 	if err != nil {
 		return state, err
 	}
@@ -337,24 +357,11 @@ func writeDownloadIdentity(w *api.Writing, job, row media.Row, identity download
 		return err
 	}
 	claims := jsjson.NewObject()
-	if row != nil {
-		current, err := jsjson.Parse(scanText(row, "claims"))
-		if err != nil {
-			return api.ErrUnproven
-		}
-		if object, ok := current.(*jsjson.Object); ok {
-			for _, key := range object.Keys() {
-				if key != "v1" && key != "v2" {
-					return api.ErrUnproven
-				}
-				if key == "v1" && identity.claim1 != "" {
-					claims.Set(key, identity.claim1)
-				}
-				if key == "v2" && identity.claim2 != "" {
-					claims.Set(key, identity.claim2)
-				}
-			}
-		}
+	if identity.claim1 != "" {
+		claims.Set("v1", identity.claim1)
+	}
+	if identity.claim2 != "" {
+		claims.Set("v2", identity.claim2)
 	}
 	claimsJSON, _ := jsjson.Marshal(claims)
 	complete := 0
@@ -363,12 +370,12 @@ func writeDownloadIdentity(w *api.Writing, job, row media.Row, identity download
 	}
 	_, err = w.Exec(`INSERT INTO acquisition_torrent_identities
 		(job_id,title_id,v1,v2,complete,claims,downloader_id,confirmed,provenance)
-		VALUES (?,?,?,?,?,?,?,1,?)
+		VALUES (?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(job_id) DO UPDATE SET v1=excluded.v1,v2=excluded.v2,complete=excluded.complete,claims=excluded.claims,
 		downloader_id=COALESCE(excluded.downloader_id,acquisition_torrent_identities.downloader_id),confirmed=MAX(excluded.confirmed,acquisition_torrent_identities.confirmed),
 		provenance=excluded.provenance,updated_at=CURRENT_TIMESTAMP`,
 		job["id"].JS(), job["title_id"].JS(), downloadNullable(identity.v1), downloadNullable(identity.v2), complete,
-		string(claimsJSON), located, string(encoded))
+		string(claimsJSON), downloadNullable(located), flag(located != ""), string(encoded))
 	return err
 }
 

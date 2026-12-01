@@ -66,10 +66,11 @@ func (s *Services) Routes(env nodeenv.Options) []api.Route {
 	playbackRoutes = append(playbackRoutes, s.capture.routes(s.live)...)
 	playbackRoutes = append(playbackRoutes, subtitleEvidenceDefinitions(env)...)
 	playbackRoutes = append(playbackRoutes, subtitleOwnerDefinitions(env)...)
-	registered := personalRoutes(env, catalogue.routes(env))
+	registered := personalRoutes(env, catalogue.routes(env), s.acquisition)
 	registered = append(registered, playbackRoutes...)
 	registered = append(registered, s.scanner.routes(env, &s.vod)...)
 	registered = append(registered, s.jobs.routes(env)...)
+	registered = append(registered, s.acquisition.routes()...)
 	registered = append(registered, s.jobs.overviewRoutes(env)...)
 	registered = append(registered, jobEventExportRoutes()...)
 	registered = append(registered, jellyfinRouteWithVOD(env, &s.vod), jellyfinRetiredPlayRoute())
@@ -118,14 +119,14 @@ func recordingGroup(env nodeenv.Options) []api.Route {
 	return recordings.routes(recordings.env)
 }
 
-func personalRoutes(env nodeenv.Options, routes []api.Route) []api.Route {
+func personalRoutes(env nodeenv.Options, routes []api.Route, acquisition *acquisitionRoutes) []api.Route {
 	routes = append(routes, collectionRoutes{media: env.Media}.routes(env)...)
 	routes = append(routes, playlistRoutes{media: env.Media}.routes(env)...)
 	routes = append(routes, watchedRoutes{media: env.Media}.routes(env)...)
 	routes = append(routes, activityRoutes{media: env.Media}.routes(env)...)
 	routes = append(routes, historyExportRoutes()...)
 	routes = append(routes, deliveryRoutes{config: delivery.Resolve(env.Notification.Options()), media: env.Media}.routes(env)...)
-	routes = append(routes, requestRoutes(env)...)
+	routes = append(routes, requestRoutes(env, acquisition)...)
 	routes = append(routes, legacyProgressRoute(), titleClassificationRoute())
 	routes = append(routes, libraryAccessRoutes(env)...)
 	routes = append(routes, metadataArtworkRoute())

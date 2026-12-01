@@ -77,14 +77,16 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 	env := nodeenv.Load(lookup)
 	env.Standalone = cfg.Upstream == nil
 	chosen := selection(cfg)
+	env.NativeAcquisition = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.AcquisitionGroup)
 	env.NativeDownloadReview = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.CombinedReviewGroup)
 	env.NativeSingleSignOn = cfg.NativeRoutes.SelectsSingleSignOn()
 	if env.NativeSingleSignOn && env.SingleSignOn.Config != nil && !chosen.All && !slices.Contains(chosen.Groups, "household-management") {
 		chosen.Groups = append(slices.Clone(chosen.Groups), "household-management")
 	}
 	services := routes.NewServices(env)
-	metadataRoutes := routes.NewMetadataService(lookup, env.Media).Routes()
-	all := slices.Concat(metadataRoutes, services.Routes(env))
+	metadata := routes.NewMetadataService(lookup, env.Media)
+	services.SetAcquisitionMetadata(&metadata)
+	all := slices.Concat(metadata.Routes(), services.Routes(env))
 	if cfg.NativeRoutes.Standalone {
 		chosen = api.Selection{Groups: routes.StandaloneGroups(all)}
 	}
@@ -100,6 +102,9 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 	}
 	if err := validateFileRecords(env, chosen); err != nil {
 		return nil, nil, err
+	}
+	if env.NativeAcquisition && (!env.LanterndOwnsFileRecords() || !slices.Contains(chosen.Groups, routes.BackgroundWorkGroup)) {
+		return nil, nil, errors.New("acquisition requires library-scanning and background-work with lanternd ownership")
 	}
 	if err := validateSubtitleOwner(env, chosen); err != nil {
 		return nil, nil, err
@@ -279,6 +284,9 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 				return nil, nil, fmt.Errorf("%s cannot start because %s is unavailable", routes.CombinedReviewGroup, group)
 			}
 		}
+	}
+	if env.NativeAcquisition && !slices.Contains(router.Enabled(), routes.AcquisitionGroup) {
+		return nil, nil, errors.New("native acquisition schema is unavailable")
 	}
 	if subtitleHere && !slices.Contains(router.Enabled(), routes.SubtitleOwnerGroup) {
 		return nil, nil, errors.New("subtitle owner schema is unavailable")

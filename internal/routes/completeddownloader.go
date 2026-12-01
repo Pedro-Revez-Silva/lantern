@@ -198,6 +198,8 @@ type completedTorrent struct {
 	learned          downloadIdentity
 	proof            []downloadHashEvidence
 	reported         downloadIdentity
+	state            string
+	progress         float64
 }
 
 type completedPayloadFile struct {
@@ -298,11 +300,11 @@ func downloadMatchError(match torrentMatch) error {
 	case "verified":
 		return nil
 	case "conflict":
-		return api.Fail(409, match.reason)
+		return &locatedDownloadError{status: match.status, err: api.Fail(409, match.reason)}
 	case "truncated":
-		return api.Fail(409, "The downloader has not confirmed the full v2 identity of this payload.")
+		return &locatedDownloadError{status: match.status, err: api.Fail(409, "The downloader has not confirmed the full v2 identity of this payload.")}
 	default:
-		return api.Fail(409, "The downloader has not confirmed this payload.")
+		return &locatedDownloadError{status: match.status, err: api.Fail(409, "The downloader has not confirmed this payload.")}
 	}
 }
 
@@ -361,7 +363,7 @@ func (d *completedDownloader) readCookie(ctx context.Context, retried string, lo
 
 const downloadQBUnreachable = "The acquisition service could not be reached. Refresh before retrying a dispatch."
 
-func (d *completedDownloader) qbJSON(ctx context.Context, target downloadEndpoint, path string) ([]any, error) {
+func (d *completedDownloader) qbRequest(ctx context.Context, target downloadEndpoint, method, path, body, contentType string, beforeMutation func() error) (*http.Response, error) {
 	login := func() (string, error) {
 		body := "username=" + url.QueryEscape(d.config.QBUser) + "&password=" + url.QueryEscape(d.config.QBPassword)
 		response, err := d.send(ctx, http.MethodPost, target.address+"api/v2/auth/login", body, downloadQBUnreachable,
@@ -391,8 +393,16 @@ func (d *completedDownloader) qbJSON(ctx context.Context, target downloadEndpoin
 		if err != nil {
 			return nil, err
 		}
-		response, err := d.send(ctx, http.MethodGet, target.address+"api/v2/"+path, "", downloadQBUnreachable,
-			"Cookie", cookie, "Referer", target.address)
+		if beforeMutation != nil {
+			if err := beforeMutation(); err != nil {
+				return nil, &blockedDownloadMutation{err}
+			}
+		}
+		headers := []string{"Cookie", cookie, "Referer", target.address}
+		if contentType != "" {
+			headers = append(headers, "Content-Type", contentType)
+		}
+		response, err := d.send(ctx, method, target.address+"api/v2/"+path, body, downloadQBUnreachable, headers...)
 		if err != nil {
 			return nil, err
 		}
@@ -403,22 +413,30 @@ func (d *completedDownloader) qbJSON(ctx context.Context, target downloadEndpoin
 			}
 			return nil, api.Fail(502, "qBittorrent could not complete this request.")
 		}
-		raw, err := downloadBounded(response, 3000000)
-		if err != nil {
-			return nil, err
-		}
-		const invalid = "qBittorrent returned invalid metadata."
-		data, err := downloadParse(raw, invalid)
-		if err != nil {
-			return nil, err
-		}
-		rows, ok := data.([]any)
-		if !ok {
-			return nil, api.Fail(502, invalid)
-		}
-		return rows, nil
+		return response, nil
 	}
 	return nil, api.Fail(502, "qBittorrent could not complete this request.")
+}
+
+func (d *completedDownloader) qbJSON(ctx context.Context, target downloadEndpoint, path string) ([]any, error) {
+	response, err := d.qbRequest(ctx, target, http.MethodGet, path, "", "", nil)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := downloadBounded(response, 3000000)
+	if err != nil {
+		return nil, err
+	}
+	const invalid = "qBittorrent returned invalid metadata."
+	data, err := downloadParse(raw, invalid)
+	if err != nil {
+		return nil, err
+	}
+	rows, ok := data.([]any)
+	if !ok {
+		return nil, api.Fail(502, invalid)
+	}
+	return rows, nil
 }
 
 func (d *completedDownloader) scanQB(jobID string) bool {
@@ -446,7 +464,7 @@ func (d *completedDownloader) qbLocate(ctx context.Context, target downloadEndpo
 		return completedTorrent{}, err
 	}
 	match := classifyTorrents(identity, rows)
-	if (match.status == "absent" || match.status == "truncated") && identity.v2 == "" && !identity.complete && d.scanQB(jobID) {
+	if (match.status == "absent" || match.status == "truncated") && identity.v2 == "" && !identity.complete && (jobID == "" || d.scanQB(jobID)) {
 		var full []any
 		for i := 0; i < 25; i++ {
 			rows, err = d.qbJSON(ctx, target, "torrents/info?sort=added_on&limit=200&offset="+strconv.Itoa(i*200))
@@ -477,8 +495,17 @@ func (d *completedDownloader) qbLocate(ctx context.Context, target downloadEndpo
 	seeding := slices.Contains([]string{"uploading", "stalledUP", "queuedUP", "stoppedUP", "pausedUP", "forcedUP"}, state)
 	left, exists := match.row.Get("amount_left")
 	complete := api.Number(vod.Optional(match.row, "progress")) >= 1 && exists && api.Number(left) == 0 && seeding
-	return completedTorrent{match.id, downloaderValue(match.row, "save_path"), complete,
-		state == "error" || state == "missingFiles", match.learned, nil, downloadIdentity{}}, nil
+	progress := api.Number(vod.Optional(match.row, "progress"))
+	if math.IsNaN(progress) {
+		progress = 0
+	}
+	rawState, exists := match.row.Get("state")
+	if !exists {
+		rawState = "undefined"
+	}
+	return completedTorrent{id: match.id, savePath: releaseString(vod.Optional(match.row, "save_path"), ""), complete: complete,
+		failed: state == "error" || state == "missingFiles", learned: match.learned,
+		progress: max(0, min(1, progress)), state: acquisitionSubstring(downloadStateChars.ReplaceAllString(api.JSString(rawState), ""), 40)}, nil
 }
 
 func downloaderInteger(value any) (int64, bool) {

@@ -70,6 +70,12 @@ type Options struct {
 	CompletedDownloader  CompletedDownloader
 	SubtitleEvidence     SubtitleEvidence
 	SubtitleOwner        SubtitleOwner
+
+	NativeAcquisition  bool
+	AcquisitionMissing []string
+	ProwlarrURL        string
+	ProwlarrKey        string
+	PTPTIndexerID      string
 }
 
 type SubtitleOwner struct {
@@ -136,6 +142,7 @@ func Load(lookup func(string) (string, bool)) Options {
 	_, singleSignOn := lookup("LANTERN_OIDC")
 	enabled, compat := lookup("LANTERN_JELLYFIN_COMPAT")
 	quick, quickDefined := lookup("LANTERN_JELLYFIN_COMPAT_QUICK_CONNECT")
+	missing := acquisitionMissing(text)
 	return Options{
 		SubtitleOwner: SubtitleOwner{
 			Owner:   text(SubtitleRequestOwnerVariable),
@@ -150,6 +157,11 @@ func Load(lookup func(string) (string, bool)) Options {
 			TransmissionURL: text("LANTERN_TRANSMISSION_URL"), TransmissionUser: text("LANTERN_TRANSMISSION_USERNAME"), TransmissionPassword: text("LANTERN_TRANSMISSION_PASSWORD"),
 			DelugeURL: text("LANTERN_DELUGE_URL"), DelugePassword: text("LANTERN_DELUGE_PASSWORD"), DelugeHost: text("LANTERN_DELUGE_HOST_ID"),
 		},
+		AcquisitionMissing: missing,
+		ProwlarrURL:        text("LANTERN_PROWLARR_URL"),
+		ProwlarrKey:        text("LANTERN_PROWLARR_KEY"),
+		PTPTIndexerID:      text("LANTERN_PT_PT_INDEXER_ID"),
+
 		BackgroundWorkOwner:  text(backgroundjobs.OwnerVariable),
 		FileRecordOwner:      text(FileRecordOwnerVariable),
 		LibraryScanMaxFiles:  text("LANTERN_SCAN_MAX_FILES"),
@@ -157,7 +169,7 @@ func Load(lookup func(string) (string, bool)) Options {
 		AllowSignup:          signup == "true" || (demo && signup != "false"),
 		JellyfinMigration:    set("JELLYFIN_URL"),
 		RecordingsConfigured: set("LANTERN_RECORDINGS_ROOT"),
-		AcquisitionReady:     len(acquisitionMissing(text)) == 0,
+		AcquisitionReady:     len(missing) == 0,
 		ArrConfigured:        arrConfigured(text("LANTERN_ARR_TARGETS")),
 		MetadataConfigured:   set("LANTERN_TMDB_TOKEN"),
 		SecureCookies:        text("LANTERN_SECURE_COOKIES") == "true",
@@ -239,7 +251,7 @@ func downloader(value string) string {
 }
 
 func acquisitionMissing(text func(string) string) []string {
-	var missing []string
+	missing := []string{}
 	need := func(name, variable string) {
 		if text(variable) == "" {
 			missing = append(missing, name)
@@ -254,15 +266,17 @@ func acquisitionMissing(text func(string) string) []string {
 		need("qBittorrent password", "LANTERN_QBITTORRENT_PASSWORD")
 	case "transmission":
 		need("Transmission RPC URL", "LANTERN_TRANSMISSION_URL")
-		if (text("LANTERN_TRANSMISSION_USERNAME") != "") != (text("LANTERN_TRANSMISSION_PASSWORD") != "") {
-			missing = append(missing, "Transmission credential pair")
+		if text("LANTERN_TRANSMISSION_USERNAME") != "" {
+			need("Transmission password", "LANTERN_TRANSMISSION_PASSWORD")
+		} else if text("LANTERN_TRANSMISSION_PASSWORD") != "" {
+			missing = append(missing, "Transmission username")
 		}
 	case "deluge":
 		need("Deluge Web UI URL", "LANTERN_DELUGE_URL")
 		need("Deluge Web UI password", "LANTERN_DELUGE_PASSWORD")
 		need("Deluge daemon host ID", "LANTERN_DELUGE_HOST_ID")
 	default:
-		missing = append(missing, "a supported downloader")
+		missing = append(missing, "a supported downloader (deluge, qbittorrent or transmission)")
 	}
 	need("download root", "LANTERN_DOWNLOAD_ROOT")
 	return missing

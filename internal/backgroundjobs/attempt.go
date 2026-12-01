@@ -27,6 +27,10 @@ func (a *Attempt) Check(ctx context.Context) error {
 	return a.worker.Kernel.BackgroundRead(ctx, a.check)
 }
 
+func (a *Attempt) CheckIn(b *api.Background) error {
+	return a.check(b)
+}
+
 func (a *Attempt) Write(ctx context.Context, work func(*api.Background) error) error {
 	return a.worker.Kernel.BackgroundWrite(ctx, func(b *api.Background) error {
 		if err := a.check(b); err != nil {
@@ -46,6 +50,25 @@ func (a *Attempt) LinkDownload(ctx context.Context, downloadID string) error {
 		_, err = b.Exec("UPDATE background_jobs SET data=? WHERE id=?", string(body), a.ID)
 		return err
 	})
+}
+
+func (a *Attempt) WriteDownloadLink(w *api.Writing, downloadID string) error {
+	data := jsjson.NewObject()
+	jsjson.Spread(data, a.Data)
+	data.Set("downloadId", downloadID)
+	body, err := jsjson.Marshal(data)
+	if err != nil {
+		return err
+	}
+	result, err := w.Exec("UPDATE background_jobs SET data=? WHERE "+activeLease, string(body), a.ID, a.Owner, w.Now())
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err == nil && n == 0 {
+		err = api.Fail(499, cancelledMessage)
+	}
+	return err
 }
 
 func (a *Attempt) encodeData() ([]byte, error) {
