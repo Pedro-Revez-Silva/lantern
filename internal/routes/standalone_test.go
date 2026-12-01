@@ -20,8 +20,16 @@ func TestStandaloneBootstrapSeparatesFeatureSupportFromConfiguration(t *testing.
 	if value.Acquisition || value.JellyfinMigration || value.Capabilities != (serverCapabilities{}) {
 		t.Fatalf("bootstrap offered unsupported features: %s", body)
 	}
-	if !strings.Contains(body, `"capabilities":{"acquisition":false,"mediaProtection":false,"libraryLifecycle":false,"recordingLifecycle":false,"jellyfinMigration":false,"jellyfinOrganisation":false,"seerrMigration":false,"historyImport":false}`) {
+	if !strings.Contains(body, `"capabilities":{"acquisition":false,"completedDownloadReview":false,"mediaProtection":false,"libraryLifecycle":false,"recordingLifecycle":false,"jellyfinMigration":false,"jellyfinOrganisation":false,"seerrMigration":false,"historyImport":false}`) {
 		t.Fatalf("bootstrap omitted the feature contract: %s", body)
+	}
+}
+
+func TestStandaloneAdvertisesCompletedDownloadReviewSeparately(t *testing.T) {
+	f := newFixtureWith(t, nodeenv.Options{Standalone: true, NativeDownloadReview: true})
+	status, body := f.send(http.MethodGet, "/api/bootstrap", "", "")
+	if status != http.StatusOK || !strings.Contains(body, `"acquisition":false,"completedDownloadReview":true`) {
+		t.Fatalf("bootstrap returned %d %s", status, body)
 	}
 }
 

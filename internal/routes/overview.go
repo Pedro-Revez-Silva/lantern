@@ -57,7 +57,7 @@ func overviewRoutes(env nodeenv.Options) []api.Route {
 			if err := overviewFamily.hit(r, r.Device); err != nil {
 				return api.Response{}, err
 			}
-			out := overview{Capabilities: capabilities(env.Standalone)}
+			out := overview{Capabilities: capabilities(env)}
 			if err := r.Read(func(s *api.Scope) error {
 				_, err := s.RequireAdministrator()
 				out.CheckedAt = s.Now()

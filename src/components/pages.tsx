@@ -412,9 +412,11 @@ function TitleContent({ id }: { id: string }) {
                   {features?.acquisition !== false && nativeTools && !t.sample ? (
                     <AcquisitionUpgrades key={`acquisition-upgrades:${t.id}`} title={t} />
                   ) : null}
-                  {features?.acquisition !== false ? (
-                    <AcquisitionPanel key={`acquisition:${t.id}`} title={t} />
-                  ) : nativeTools && t.kind === 'series' && !t.sample ? (
+                  <AcquisitionPanel key={`acquisition:${t.id}`} title={t} />
+                  {features?.acquisition === false &&
+                  nativeTools &&
+                  t.kind === 'series' &&
+                  !t.sample ? (
                     <SeriesMatchingPanel key={t.id} title={t} />
                   ) : null}
                   <MetadataManager key={t.id} title={t} />

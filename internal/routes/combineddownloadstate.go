@@ -53,8 +53,13 @@ func combinedDownloadRequestPath(r *api.Request) string {
 	return path
 }
 
-func (d combinedDownloadAdmin) routes() []api.Route {
-	return []api.Route{
+func (d combinedDownloadAdmin) routes(standalone bool) []api.Route {
+	var routes []api.Route
+	if standalone {
+		routes = append(routes, api.Route{Group: CombinedReviewGroup, Method: http.MethodGet,
+			Path: combinedDownloadPath + "/titles/:title/jobs", Handle: d.completedJobs})
+	}
+	return append(routes, []api.Route{
 		{Group: CombinedReviewGroup, Method: http.MethodGet, Path: combinedDownloadPath + "/*",
 			Tables: combinedDownloadTables, Where: func(path string) bool {
 				parts := combinedDownloadParts(path)
@@ -87,7 +92,7 @@ func (d combinedDownloadAdmin) routes() []api.Route {
 				}
 				return api.Response{}, api.Fail(404, "Unknown combined download endpoint.")
 			}},
-	}
+	}...)
 }
 
 func combinedDownloadRate(r *api.Request) error {

@@ -33,6 +33,7 @@ test('administrator overview reports queue health without creating storage or ex
   assert.equal(response.status, 200)
   const features = {
     acquisition: true,
+    completedDownloadReview: true,
     mediaProtection: true,
     libraryLifecycle: true,
     recordingLifecycle: true,

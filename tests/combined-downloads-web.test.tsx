@@ -124,6 +124,48 @@ async function review(b: Browser) {
 const dialogText = (b: Browser) => b.query<HTMLDialogElement>('dialog[open]')?.textContent ?? ''
 const acknowledge = (b: Browser) => b.fire(b.query('dialog[open] input[type="checkbox"]'), 'click')
 
+test('standalone opens completed series downloads without mounting acquisition controls', async () => {
+  const { t, done } = context()
+  resetCombinedDownloadMemory()
+  const f = await downloadFixture(t)
+  const { b } = await mount(f, {
+    before(path) {
+      if (path === `/api/${PATH}/titles/${TITLE}/jobs`)
+        return Response.json([
+          {
+            id: f.job.id,
+            name: 'Pack Show',
+            files: [{ index: f.index, name: 'Pack.Show.S01/Pack.Show.S01E01-E04.mov', size: 100 }],
+          },
+        ])
+      if (path.startsWith('/api/acquisition/') || path.startsWith('/api/downloads/'))
+        return Response.json({ error: 'Requires Node' }, { status: 501 })
+    },
+    async after(path, _method, response) {
+      if (path !== '/api/bootstrap') return response
+      const value = await response.json()
+      return Response.json({
+        ...value,
+        capabilities: { ...value.capabilities, acquisition: false, completedDownloadReview: true },
+      })
+    },
+  })
+  try {
+    await b.settle(() => !!fileRow(b, /S01E01-E04/), 'completed download')
+    await startReview(b)
+    assert.equal(b.buttonNamed('Search releases'), undefined)
+    assert.equal(b.buttonNamed('Inspect and import file'), undefined)
+    assert.ok(
+      b.sent.every(
+        ({ path }) => !path.startsWith('/api/acquisition/') && !path.startsWith('/api/downloads/'),
+      ),
+    )
+  } finally {
+    await b.cleanup()
+    await done()
+  }
+})
+
 test('safe review: nothing preselected, exact body, Keep first and focused, acknowledgement, one confirmation', async () => {
   const { t, done } = context()
   resetCombinedDownloadMemory()

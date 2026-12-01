@@ -498,8 +498,8 @@ export function CombinedDownloadStart({
   file,
 }: {
   title: Title
-  job: DownloadJob
-  file: NonNullable<DownloadJob['files']>[number]
+  job: Pick<DownloadJob, 'id'>
+  file: Pick<NonNullable<DownloadJob['files']>[number], 'index' | 'name' | 'complete' | 'imported'>
 }) {
   const app = useApp(),
     admin = useNativeAdmin(),

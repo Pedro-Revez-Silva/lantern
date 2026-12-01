@@ -13,6 +13,7 @@
       "status": 200,
       "fields": [
         { "path": "capabilities.acquisition" },
+        { "path": "capabilities.completedDownloadReview" },
         { "path": "capabilities.mediaProtection" },
         { "path": "capabilities.libraryLifecycle" },
         { "path": "capabilities.recordingLifecycle" },

@@ -26,6 +26,12 @@ export const COMBINED_DOWNLOAD_LIMITS = {
   evidenceLength: 500,
 } as const
 
+export type CompletedDownloadJob = {
+  id: string
+  name: string
+  files: { index: number; name: string; size: number }[]
+}
+
 export type CombinedDownloadFacts = {
   candidateId: string
   jobId: string

@@ -139,7 +139,7 @@ func bootstrapOf(s *api.Session, env nodeenv.Options, device string) (bootstrapB
 		AllowSignup:          env.AllowSignup,
 		IdentityProvider:     env.SingleSignOn.Bootstrap(),
 		JellyfinQuickConnect: env.Compat.QuickConnectAvailable(),
-		Capabilities:         capabilities(env.Standalone),
+		Capabilities:         capabilities(env),
 	}
 	if device == "" {
 		return body, nil

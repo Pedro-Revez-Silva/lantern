@@ -54,6 +54,7 @@ type Options struct {
 	JellyfinMigration    bool
 	RecordingsConfigured bool
 	AcquisitionReady     bool
+	NativeDownloadReview bool
 	ArrConfigured        bool
 	MetadataConfigured   bool
 	Standalone           bool

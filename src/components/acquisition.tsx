@@ -7,7 +7,9 @@ import type {
   DownloadJob,
   Title,
 } from '../lib/types'
+import { COMBINED_DOWNLOAD_PATH, type CompletedDownloadJob } from '../lib/combined-downloads'
 import { ErrorState, Loading } from './ui'
+import { useNativeAdmin } from './media-keep'
 import { SeriesMatchingPanel } from './series-matching'
 import { DownloaderSummary, JobDownloaderNotice } from './downloader-status'
 import {
@@ -23,6 +25,50 @@ const bytes = (n: number) =>
       ? `${(n / 1048576).toFixed(1)} MB`
       : `${Math.max(1, Math.round(n / 1024))} KB`
 export function AcquisitionPanel({ title }: { title: Title }) {
+  const features = useApp().data?.capabilities
+  const admin = useNativeAdmin()
+  if (features?.acquisition !== false) return <NodeAcquisitionPanel title={title} />
+  if (features.completedDownloadReview && admin && title.kind === 'series' && !title.sample)
+    return <CompletedDownloadPanel title={title} />
+  return null
+}
+
+function CompletedDownloadPanel({ title }: { title: Title }) {
+  const jobs = useData<CompletedDownloadJob[]>(
+    'completed-downloads',
+    `${COMBINED_DOWNLOAD_PATH}/titles/${encodeURIComponent(title.id)}/jobs`,
+  )
+  return (
+    <>
+      {jobs.isPending && <Loading />}
+      {jobs.error && <ErrorState error={jobs.error} retry={() => jobs.refetch()} />}
+      {!!jobs.data?.length && (
+        <section className="acquisition-panel">
+          <h2>Completed downloads</h2>
+          {jobs.data.map((job) => (
+            <article key={job.id} className="download-job">
+              <h3>{job.name}</h3>
+              {job.files.map((file) => (
+                <div key={file.index} className="download-file">
+                  <strong>{file.name}</strong>
+                  <p>{bytes(file.size)}</p>
+                  <CombinedDownloadStart
+                    title={title}
+                    job={job}
+                    file={{ ...file, complete: true, imported: false }}
+                  />
+                </div>
+              ))}
+            </article>
+          ))}
+        </section>
+      )}
+      <CombinedDownloadSection title={title} />
+    </>
+  )
+}
+
+function NodeAcquisitionPanel({ title }: { title: Title }) {
   const app = useApp(),
     context = useData<AcquisitionContext>('acquisition', `acquisition/${title.id}`, {
       refetchInterval: 15000,
