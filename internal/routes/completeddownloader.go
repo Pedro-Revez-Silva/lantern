@@ -3,6 +3,7 @@ package routes
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"io"
 	"math"
 	"math/big"
@@ -35,14 +36,15 @@ type completedDownloader struct {
 }
 
 func newCompletedDownloader(config nodeenv.CompletedDownloader) *completedDownloader {
+	return &completedDownloader{config: config, scans: make(map[string]time.Time), client: acquisitionHTTPClient()}
+}
+
+func acquisitionHTTPClient() *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
-	return &completedDownloader{
-		config: config, scans: make(map[string]time.Time),
-		client: &http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		}},
-	}
+	return &http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
 }
 
 type downloadEndpoint struct {
@@ -313,6 +315,17 @@ func downloadMatchError(match torrentMatch) error {
 }
 
 func (d *completedDownloader) send(ctx context.Context, method, address, body, unreachable string, headers ...string) (*http.Response, error) {
+	response, err := sendAcquisitionHTTP(ctx, d.client, method, address, body, headers...)
+	if err != nil {
+		var network *url.Error
+		if errors.As(err, &network) {
+			return nil, api.Fail(502, unreachable)
+		}
+	}
+	return response, err
+}
+
+func sendAcquisitionHTTP(ctx context.Context, client *http.Client, method, address, body string, headers ...string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, address, strings.NewReader(body))
 	if err != nil {
 		return nil, api.ErrUnproven
@@ -320,11 +333,7 @@ func (d *completedDownloader) send(ctx context.Context, method, address, body, u
 	for i := 0; i < len(headers); i += 2 {
 		req.Header.Set(headers[i], headers[i+1])
 	}
-	response, err := d.client.Do(req)
-	if err != nil {
-		return nil, api.Fail(502, unreachable)
-	}
-	return response, nil
+	return client.Do(req)
 }
 
 func downloadBounded(response *http.Response, limit int64) ([]byte, error) {

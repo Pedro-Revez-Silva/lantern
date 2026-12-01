@@ -35,6 +35,10 @@ const (
 var jellyfinURLWhitespace = strings.NewReplacer("\t", "", "\n", "", "\r", "")
 
 func jellyfinMetadataBase(raw string) (*jellyfinBaseURL, error) {
+	return canonicalServiceBase(raw, true)
+}
+
+func canonicalServiceBase(raw string, trimTrailingSlashes bool) (*jellyfinBaseURL, error) {
 	raw = jellyfinURLWhitespace.Replace(strings.TrimFunc(jsstring.WellFormed(raw), func(r rune) bool { return r <= ' ' }))
 	scheme, rest, ok := strings.Cut(raw, ":")
 	if !ok {
@@ -65,7 +69,12 @@ func jellyfinMetadataBase(raw string) (*jellyfinBaseURL, error) {
 	if !ok {
 		return nil, api.Fail(503, jellyfinInvalidAddress)
 	}
-	path = strings.TrimRight(nodepath.CanonicalPath("/"+jellyfinEscapePath(path)), "/") + "/"
+	path = nodepath.CanonicalPath("/" + jellyfinEscapePath(path))
+	if trimTrailingSlashes {
+		path = strings.TrimRight(path, "/") + "/"
+	} else if !strings.HasSuffix(path, "/") {
+		path += "/"
+	}
 	suffix := ""
 	if hasQuery {
 		suffix = "?"

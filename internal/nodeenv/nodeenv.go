@@ -56,6 +56,8 @@ type Options struct {
 	AcquisitionReady     bool
 	NativeDownloadReview bool
 	ArrConfigured        bool
+	ArrTargets           string
+	ArrPathMaps          string
 	MetadataConfigured   bool
 	Standalone           bool
 	SecureCookies        bool
@@ -171,6 +173,8 @@ func Load(lookup func(string) (string, bool)) Options {
 		RecordingsConfigured: set("LANTERN_RECORDINGS_ROOT"),
 		AcquisitionReady:     len(missing) == 0,
 		ArrConfigured:        arrConfigured(text("LANTERN_ARR_TARGETS")),
+		ArrTargets:           text("LANTERN_ARR_TARGETS"),
+		ArrPathMaps:          text("LANTERN_ARR_PATH_MAPS"),
 		MetadataConfigured:   set("LANTERN_TMDB_TOKEN"),
 		SecureCookies:        text("LANTERN_SECURE_COOKIES") == "true",
 		SingleSignOnDefined:  singleSignOn,
