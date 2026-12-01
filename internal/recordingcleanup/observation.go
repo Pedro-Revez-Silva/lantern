@@ -1,0 +1,197 @@
+package recordingcleanup
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"io"
+	"os"
+	"strings"
+
+	"golang.org/x/sys/unix"
+
+	"lantern/internal/fileeffects"
+)
+
+type AssetEvidence struct {
+	State    string
+	Identity fileeffects.Identity
+	Bytes    int64
+	Changed  unix.Timespec
+}
+
+func (a *Archive) InspectAsset(hash string, expected *fileeffects.Identity) (AssetEvidence, error) {
+	if !fileeffects.ValidHash(hash) {
+		return AssetEvidence{}, ErrLayout
+	}
+	if err := a.Check(); err != nil {
+		return AssetEvidence{}, err
+	}
+	if a.assets == nil {
+		return AssetEvidence{}, ErrLayout
+	}
+	return readAsset(a.assets, hash+".bin", hash, expected)
+}
+
+func (a *Archive) InspectSlot(item JournalItem) (AssetEvidence, error) {
+	dir, err := a.openItem(item, false)
+	if errors.Is(err, os.ErrNotExist) {
+		return AssetEvidence{State: "missing"}, nil
+	}
+	if err != nil {
+		return AssetEvidence{}, err
+	}
+	defer dir.Close()
+	names, err := directoryNames(dir, 2)
+	if err != nil {
+		return AssetEvidence{}, err
+	}
+	if len(names) == 0 {
+		return AssetEvidence{State: "missing"}, nil
+	}
+	if len(names) != 1 || names[0] != "main" {
+		return AssetEvidence{State: "foreign"}, nil
+	}
+	return readAsset(dir, "main", item.Hash, &item.Identity)
+}
+
+func readAsset(dir *os.File, name, hash string, expected *fileeffects.Identity) (AssetEvidence, error) {
+	f, err := fileeffects.OpenRead(dir, name)
+	if errors.Is(err, os.ErrNotExist) {
+		return AssetEvidence{State: "missing"}, nil
+	}
+	if errors.Is(err, unix.ELOOP) {
+		return AssetEvidence{State: "foreign"}, nil
+	}
+	if err != nil {
+		return AssetEvidence{}, err
+	}
+	defer f.Close()
+	before, err := fileeffects.Descriptor(f)
+	if err != nil {
+		return AssetEvidence{}, err
+	}
+	identity, ok := fileeffects.IdentityOf(before)
+	if !ok || before.Size > assetLimit || expected != nil && *expected != identity {
+		return AssetEvidence{State: "foreign"}, nil
+	}
+	digest := sha256.New()
+	encoder := base64.NewEncoder(base64.StdEncoding, digest)
+	n, err := io.Copy(encoder, io.LimitReader(f, before.Size+1))
+	if err = errors.Join(err, encoder.Close()); err != nil {
+		return AssetEvidence{}, err
+	}
+	after, err := fileeffects.Descriptor(f)
+	if err != nil {
+		return AssetEvidence{}, err
+	}
+	named, err := fileeffects.Entry(dir, name)
+	if errors.Is(err, os.ErrNotExist) {
+		return AssetEvidence{State: "foreign"}, nil
+	}
+	if err != nil {
+		return AssetEvidence{}, err
+	}
+	if n != before.Size || !identityMatches(after, identity) || !identityMatches(named, identity) ||
+		before.Ctim != after.Ctim || before.Ctim != named.Ctim || hex.EncodeToString(digest.Sum(nil)) != hash {
+		return AssetEvidence{State: "foreign"}, nil
+	}
+	return AssetEvidence{State: "ok", Identity: identity, Bytes: before.Blocks * 512, Changed: before.Ctim}, nil
+}
+
+func identityMatches(stat unix.Stat_t, expected fileeffects.Identity) bool {
+	actual, ok := fileeffects.IdentityOf(stat)
+	return ok && actual == expected
+}
+
+type itemEvidence struct {
+	hasHold, foreign, hasSlot, hasAsset, exactSlot, exactAsset bool
+}
+
+func (a *Archive) observe(item JournalItem) (itemEvidence, error) {
+	var seen itemEvidence
+	dir, err := a.openItem(item, false)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return seen, err
+	}
+	if dir != nil {
+		defer dir.Close()
+		names, err := directoryNames(dir, 2)
+		if err != nil {
+			return seen, err
+		}
+		for _, name := range names {
+			switch {
+			case name == "main":
+				stat, err := fileeffects.Entry(dir, name)
+				if err != nil {
+					return seen, err
+				}
+				seen.hasSlot = true
+				seen.exactSlot = identityMatches(stat, item.Identity)
+			case strings.HasPrefix(name, ".hold-"):
+				seen.hasHold = true
+			default:
+				seen.foreign = true
+			}
+		}
+	}
+	if a.assets == nil {
+		return seen, ErrLayout
+	}
+	stat, err := fileeffects.Entry(a.assets, item.Hash+".bin")
+	if err == nil {
+		seen.hasAsset, seen.exactAsset = true, identityMatches(stat, item.Identity)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return seen, err
+	}
+	return seen, nil
+}
+
+func (a *Archive) ObservePurge(item PurgeItem, receipt bool) string {
+	seen, err := a.observe(item.JournalItem)
+	if err != nil || seen.hasHold || seen.foreign {
+		return "unknown"
+	}
+	switch {
+	case receipt && !seen.hasSlot:
+		return "removed"
+	case receipt || seen.hasSlot && !seen.exactSlot:
+		return "unknown"
+	case item.Stage == "asset" && seen.exactAsset && !seen.hasSlot:
+		return "retained"
+	case seen.exactSlot && !seen.exactAsset:
+		return "staged"
+	default:
+		return "unknown"
+	}
+}
+
+func (a *Archive) ObserveReturn(item JournalItem) string {
+	seen, err := a.observe(item)
+	if err != nil || seen.hasHold || seen.foreign {
+		return "unknown"
+	}
+	switch {
+	case seen.exactSlot && !seen.hasAsset:
+		return "staged"
+	case seen.exactSlot && !seen.exactAsset:
+		return "occupied"
+	case !seen.hasSlot && seen.exactAsset:
+		return "returned"
+	default:
+		return "unknown"
+	}
+}
+
+func (a *Archive) ObserveOrphanPurge(item JournalItem, receipt bool) string {
+	switch a.ObservePurge(PurgeItem{JournalItem: item, Stage: "staged"}, receipt) {
+	case "removed":
+		return "removed"
+	case "staged":
+		return "retained"
+	default:
+		return "unknown"
+	}
+}
