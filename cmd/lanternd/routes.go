@@ -78,6 +78,7 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 	env.Standalone = cfg.Upstream == nil
 	chosen := selection(cfg)
 	env.NativeAcquisition = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.AcquisitionGroup)
+	env.NativeUpgrades = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.AcquisitionUpgradesGroup)
 	env.NativeArr = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.ArrGroup)
 	env.NativeDownloadReview = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.CombinedReviewGroup)
 	env.NativeRecordingCleanup = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.RecordingCleanupGroup)
@@ -113,6 +114,9 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 		if env.MetadataConfigured && !slices.Contains(chosen.Groups, routes.MetadataGroup) {
 			return nil, nil, errors.New("acquisition requires the native metadata group when TMDB is configured")
 		}
+	}
+	if env.NativeUpgrades && !env.NativeAcquisition {
+		return nil, nil, errors.New("acquisition-upgrades requires the native acquisition group")
 	}
 	if env.NativeArr && !env.NativeAcquisition {
 		return nil, nil, errors.New("arr requires the native acquisition group")
@@ -317,6 +321,9 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 	}
 	if env.NativeAcquisition && !slices.Contains(router.Enabled(), routes.AcquisitionGroup) {
 		return nil, nil, errors.New("native acquisition schema is unavailable")
+	}
+	if env.NativeUpgrades && !slices.Contains(router.Enabled(), routes.AcquisitionUpgradesGroup) {
+		return nil, nil, errors.New("native acquisition upgrade schema is unavailable")
 	}
 	if env.NativeArr && !slices.Contains(router.Enabled(), routes.ArrGroup) {
 		return nil, nil, errors.New("native Arr schema is unavailable")

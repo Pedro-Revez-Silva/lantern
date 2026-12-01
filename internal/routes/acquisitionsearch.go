@@ -21,12 +21,13 @@ import (
 )
 
 type acquisitionAccess struct {
-	ctx        context.Context
-	kernel     *api.Kernel
-	read       func(func(*api.Scope) error) error
-	write      func(func(*api.Writing) error) error
-	claim      func(context.Context, string, []api.ClaimResource, func(*api.Scope) error) (*api.Claim, error)
-	background bool
+	ctx             context.Context
+	kernel          *api.Kernel
+	read            func(func(*api.Scope) error) error
+	write           func(func(*api.Writing) error) error
+	claim           func(context.Context, string, []api.ClaimResource, func(*api.Scope) error) (*api.Claim, error)
+	background      bool
+	readAfterImport func(func(*api.Scope) error) error
 }
 
 func acquisitionRequest(r *api.Request) acquisitionAccess {

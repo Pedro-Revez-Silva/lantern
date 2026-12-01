@@ -50,6 +50,7 @@ type backgroundControl struct {
 
 type Services struct {
 	acquisition *acquisitionRoutes
+	upgrades    *upgradeRoutes
 	arr         *arrRoutes
 	scanner     *libraryScanner
 	tv          *tvRefresh
@@ -67,7 +68,7 @@ func NewServices(env nodeenv.Options) *Services {
 	tv := newTVRefresh(env)
 	live := tv.newPlayback(nil)
 	live.standalone = env.Standalone
-	acquisition := newAcquisition(env)
+	acquisition, upgrades := newAcquisitionServices(env)
 	arr := newArrRoutes(env)
 	arr.acquisition = acquisition
 	if env.NativeArr {
@@ -75,6 +76,7 @@ func NewServices(env nodeenv.Options) *Services {
 	}
 	return &Services{
 		acquisition: acquisition,
+		upgrades:    upgrades,
 		arr:         arr,
 		scanner:     &libraryScanner{media: env.Media, budget: env.LibraryScanMaxFiles},
 		tv:          tv,
@@ -116,6 +118,9 @@ func (s *Services) PrepareBackground(k *api.Kernel, logger *slog.Logger) *backgr
 	})
 	if s.acquisition.env.NativeAcquisition {
 		w.Handlers["acquire"] = s.acquisition.background(k)
+	}
+	if s.acquisition.env.NativeUpgrades {
+		w.Handlers["upgrade"] = s.upgrades.background(k)
 	}
 	if s.acquisition.env.NativeArr {
 		s.arr.kernel = k

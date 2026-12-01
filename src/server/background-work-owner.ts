@@ -6,9 +6,9 @@ import { acquisitionMissing } from './acquisition-config.ts'
 const setting = 'LANTERN_BACKGROUND_WORK_OWNER'
 const group = 'background-work'
 
-export function arrOwnedByGo(env: NodeJS.ProcessEnv) {
+function nativeAcquisitionGroup(env: NodeJS.ProcessEnv, name: string) {
   const groups = new Set((env.LANTERN_NATIVE_ROUTES ?? '').split(',').map((name) => name.trim()))
-  if (!groups.has('arr')) return false
+  if (!groups.has(name)) return false
   if (
     !['acquisition', group, 'library-scanning', 'request-review'].every((name) =>
       groups.has(name),
@@ -17,9 +17,21 @@ export function arrOwnedByGo(env: NodeJS.ProcessEnv) {
     env.LANTERN_FILE_RECORD_OWNER !== 'lanternd'
   )
     throw new Error(
-      'arr requires acquisition, library-scanning, background-work and request-review with lanternd ownership.',
+      `${name} requires acquisition, library-scanning, background-work and request-review with lanternd ownership.`,
     )
   return true
+}
+
+export function arrOwnedByGo(env: NodeJS.ProcessEnv) {
+  return nativeAcquisitionGroup(env, 'arr')
+}
+
+export function acquisitionOwnedByGo(env: NodeJS.ProcessEnv) {
+  return nativeAcquisitionGroup(env, 'acquisition')
+}
+
+export function upgradesOwnedByGo(env: NodeJS.ProcessEnv) {
+  return nativeAcquisitionGroup(env, 'acquisition-upgrades')
 }
 
 export function requireNodeBackgroundWork(env: NodeJS.ProcessEnv) {
@@ -61,8 +73,8 @@ export function checkLanterndBackgroundStartup(
   store: Store,
   config: Pick<AutomationSettings, 'library' | 'iptv' | 'acquisition'>,
 ) {
-  const nativeArr = store.options.nativeArr
-  if (!nativeArr && !acquisitionMissing(store.options).length)
+  const { nativeArr, nativeAcquisition, nativeUpgrades } = store.options
+  if (!nativeAcquisition && !acquisitionMissing(store.options).length)
     throw new Error(
       'Downloading is configured through LANTERN_PROWLARR_URL, LANTERN_PROWLARR_KEY and the selected downloader.',
     )
@@ -81,11 +93,14 @@ export function checkLanterndBackgroundStartup(
     )
       throw new Error(`Downloading is configured in ${table}.`)
   }
-  const supported = nativeArr ? ['acquire', 'library', 'iptv'] : ['library', 'iptv']
-  if (config.acquisition && !nativeArr)
+  const supported = ['library', 'iptv']
+  if (nativeAcquisition) supported.push('acquire')
+  if (nativeUpgrades) supported.push('upgrade')
+  if (config.acquisition && !nativeAcquisition)
     throw new Error('settings.automation.acquisition is enabled.')
   if (
     config.acquisition &&
+    !nativeUpgrades &&
     store.one(
       "SELECT 1 FROM sqlite_master WHERE type='table' AND name='acquisition_upgrade_policies'",
     ) &&

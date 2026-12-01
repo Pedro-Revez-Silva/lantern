@@ -193,10 +193,11 @@ Keep `LANTERN_NATIVE_ROUTES=all` for the existing ready-groups selection.
 Run this profile with the standalone image or binary after stopping Node. Keep the database
 and media mounts from the previous deployment and supply a writable `LANTERN_RECORDINGS_ROOT`
 for the native DVR. Configure the static client path when running the binary directly.
-Prowlarr search, download dispatch and import, Radarr and Sonarr hand-off and setup, and the
-acquire worker run in this profile. Settle outstanding upgrade jobs before the switch.
-Automatic upgrades, permanent media protection, library and
-recording lifecycle, new Jellyfin and Seerr migrations, and viewing history import require
+Prowlarr search, download dispatch and import, Radarr and Sonarr hand-off and setup, and reviewed
+quality and edition upgrades run in this profile. Existing upgrade policies and pending jobs
+carry over from the Node database.
+Permanent media protection, library and recording lifecycle, new Jellyfin and Seerr migrations,
+and viewing history import require
 the Node deployment.
 Lantern reports their availability to the client through bootstrap and server status.
 
@@ -211,7 +212,7 @@ when deploying with a Node upstream. For native downloading, also include
 `acquisition,library-scanning,request-review` and set `LANTERN_FILE_RECORD_OWNER=lanternd`
 on both processes. Include `metadata` when TMDB is configured.
 Include `arr` on both processes to hand off Radarr and Sonarr management and pending work.
-Startup reports outstanding upgrade work.
+Include `acquisition-upgrades` on both processes to run reviewed upgrades in Go.
 Library and IPTV scheduling require their corresponding native owners. Include `operator-status,job-event-export` to enable the overview and export.
 
 ## Back up and restore

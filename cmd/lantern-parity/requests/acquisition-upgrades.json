@@ -1,0 +1,486 @@
+{
+  "headers": [
+    {
+      "name": "Content-Type"
+    },
+    {
+      "name": "Cache-Control"
+    }
+  ],
+  "requests": [
+    {
+      "name": "film status",
+      "path": "/api/manage/acquisition-upgrades/titles/film",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "json"
+    },
+    {
+      "name": "series page one",
+      "path": "/api/manage/acquisition-upgrades/titles/show?limit=1",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "json",
+      "capture": {
+        "cursor": "nextCursor"
+      }
+    },
+    {
+      "name": "series page two",
+      "path": "/api/manage/acquisition-upgrades/titles/show?limit=1&cursor={{cursor}}",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "json"
+    },
+    {
+      "name": "invalid cursor",
+      "path": "/api/manage/acquisition-upgrades/titles/show?cursor=unknown",
+      "status": 400,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "json"
+    },
+    {
+      "name": "invalid limit",
+      "path": "/api/manage/acquisition-upgrades/titles/show?limit=51",
+      "status": 400,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "json"
+    },
+    {
+      "name": "film cursor",
+      "path": "/api/manage/acquisition-upgrades/titles/film?cursor=",
+      "status": 400,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "json"
+    },
+    {
+      "name": "unknown query",
+      "path": "/api/manage/acquisition-upgrades/titles/film?extra=1",
+      "status": 400,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "json"
+    },
+    {
+      "name": "unknown operation",
+      "path": "/api/manage/acquisition-upgrades/reviews",
+      "status": 404,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "json"
+    },
+    {
+      "name": "member cannot manage upgrades",
+      "path": "/api/manage/acquisition-upgrades/titles/film",
+      "status": 403,
+      "headers": {
+        "Cookie": "lantern_device={{member}}"
+      },
+      "compare": "json"
+    },
+    {
+      "name": "review exact episode",
+      "path": "/api/manage/acquisition-upgrades/reviews",
+      "status": 201,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "json",
+      "method": "POST",
+      "body": {
+        "titleId": "show",
+        "episodeId": "episode-one",
+        "intent": {
+          "goal": "quality",
+          "minHeight": 720,
+          "maxHeight": 1080,
+          "dynamicRange": "sdr",
+          "minAudioChannels": 1,
+          "sources": [
+            "web"
+          ],
+          "targetEdition": null,
+          "acceptProviderEdition": false
+        }
+      },
+      "capture": {
+        "episodeReview": "id"
+      }
+    },
+    {
+      "name": "cancel episode review",
+      "path": "/api/manage/acquisition-upgrades/reviews/{{episodeReview}}/cancel",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "json",
+      "method": "POST",
+      "body": {}
+    },
+    {
+      "name": "repeat cancellation",
+      "path": "/api/manage/acquisition-upgrades/reviews/{{episodeReview}}/cancel",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "json",
+      "method": "POST",
+      "body": {}
+    },
+    {
+      "name": "film excludes episode",
+      "path": "/api/manage/acquisition-upgrades/reviews",
+      "status": 400,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "json",
+      "method": "POST",
+      "body": {
+        "titleId": "film",
+        "episodeId": "episode-one",
+        "intent": {
+          "goal": "quality",
+          "minHeight": 720,
+          "maxHeight": 1080,
+          "dynamicRange": "sdr",
+          "minAudioChannels": 1,
+          "sources": [
+            "web"
+          ],
+          "targetEdition": null,
+          "acceptProviderEdition": false
+        }
+      }
+    },
+    {
+      "name": "strict intent",
+      "path": "/api/manage/acquisition-upgrades/reviews",
+      "status": 400,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "json",
+      "method": "POST",
+      "body": {
+        "titleId": "film",
+        "episodeId": null,
+        "intent": {
+          "goal": "quality",
+          "minHeight": 720,
+          "maxHeight": 1080,
+          "dynamicRange": "sdr",
+          "minAudioChannels": 1,
+          "sources": [
+            "web"
+          ],
+          "targetEdition": null,
+          "acceptProviderEdition": false,
+          "extra": true
+        }
+      }
+    },
+    {
+      "name": "review film",
+      "path": "/api/manage/acquisition-upgrades/reviews",
+      "status": 201,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "json",
+      "method": "POST",
+      "body": {
+        "titleId": "film",
+        "episodeId": null,
+        "intent": {
+          "goal": "quality",
+          "minHeight": 720,
+          "maxHeight": 1080,
+          "dynamicRange": "sdr",
+          "minAudioChannels": 1,
+          "sources": [
+            "web"
+          ],
+          "targetEdition": null,
+          "acceptProviderEdition": false
+        }
+      },
+      "capture": {
+        "review": "id",
+        "digest": "digest"
+      }
+    },
+    {
+      "name": "reject mismatched digest",
+      "path": "/api/manage/acquisition-upgrades/reviews/{{review}}/confirm",
+      "status": 409,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "json",
+      "method": "POST",
+      "body": {
+        "digest": "0000000000000000000000000000000000000000000000000000000000000000",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "confirm film",
+      "path": "/api/manage/acquisition-upgrades/reviews/{{review}}/confirm",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "json",
+      "method": "POST",
+      "body": {
+        "digest": "{{digest}}",
+        "acknowledge": true
+      },
+      "capture": {
+        "policy": "policy.id"
+      }
+    },
+    {
+      "name": "replay confirmation",
+      "path": "/api/manage/acquisition-upgrades/reviews/{{review}}/confirm",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "json",
+      "method": "POST",
+      "body": {
+        "digest": "{{digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "confirmed film status",
+      "path": "/api/manage/acquisition-upgrades/titles/film",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "json",
+      "capture": {
+        "attempt": "items.0.attempt.id"
+      }
+    },
+    {
+      "name": "reconcile before dispatch",
+      "path": "/api/manage/acquisition-upgrades/attempts/{{attempt}}/reconcile",
+      "status": 409,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "json",
+      "method": "POST",
+      "body": {}
+    },
+    {
+      "name": "stale policy revision",
+      "path": "/api/manage/acquisition-upgrades/policies/{{policy}}/pause",
+      "status": 409,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "json",
+      "method": "POST",
+      "body": {
+        "expectedRevision": 2
+      }
+    },
+    {
+      "name": "pause policy",
+      "path": "/api/manage/acquisition-upgrades/policies/{{policy}}/pause",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "json",
+      "method": "POST",
+      "body": {
+        "expectedRevision": 1
+      }
+    },
+    {
+      "name": "disable policy",
+      "path": "/api/manage/acquisition-upgrades/policies/{{policy}}/disable",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "json",
+      "method": "POST",
+      "body": {
+        "expectedRevision": 1
+      }
+    },
+    {
+      "name": "disabled film status",
+      "path": "/api/manage/acquisition-upgrades/titles/film",
+      "status": 200,
+      "headers": {
+        "Cookie": "lantern_device={{owner}}"
+      },
+      "compare": "json"
+    }
+  ],
+  "rows": [
+    {
+      "table": "acquisition_upgrade_reviews",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "acquisition_upgrade_policies",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "acquisition_upgrade_attempts",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "acquisition_upgrade_events",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "acquisition_upgrade_destinations",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "media_default_promotions",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "media_default_resume_associations",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "background_jobs",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "background_events",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "download_jobs",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "download_files",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "acquisition_downloader_bindings",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "acquisition_torrent_identities",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "acquisition_audit",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "request_events",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "notifications",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "files",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "catalogued_file_identities",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "file_episode_sources",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "progress",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "media_version_progress",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "episode_segment_progress",
+      "orderBy": [
+        "rowid"
+      ]
+    },
+    {
+      "table": "settings",
+      "orderBy": [
+        "rowid"
+      ]
+    }
+  ]
+}

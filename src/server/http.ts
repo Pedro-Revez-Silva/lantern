@@ -1,9 +1,11 @@
 import {
+  acquisitionOwnedByGo,
   arrOwnedByGo,
   checkLanterndBackgroundStartup,
   checkNodeFileBackgroundStartup,
   lockNodeBackgroundWork,
   requireNodeBackgroundWork,
+  upgradesOwnedByGo,
 } from './background-work-owner.ts'
 import { resolve } from 'node:path'
 import { serverOverview } from './overview.ts'
@@ -2414,6 +2416,8 @@ export function getStore() {
         demo,
         backgroundWorkOwner,
         nativeArr,
+        nativeAcquisition: acquisitionOwnedByGo(process.env),
+        nativeUpgrades: upgradesOwnedByGo(process.env),
         fileRecordOwner: fileOwner,
         tvTunerOwner: tunerOwner.tuner,
         nativeTVCatchup:

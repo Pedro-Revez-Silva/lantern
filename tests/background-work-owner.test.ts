@@ -4,12 +4,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import {
+  acquisitionOwnedByGo,
   arrOwnedByGo,
   checkLanterndBackgroundStartup,
   checkNodeFileBackgroundStartup,
   lockNodeBackgroundWork,
   requireNodeBackgroundWork,
   requireNodeFileBackgroundWork,
+  upgradesOwnedByGo,
 } from '../src/server/background-work-owner.ts'
 import { checkNodeFileRecordRoute } from '../src/server/file-record-owner.ts'
 import { BackgroundWorker, startBackgroundJobs } from '../src/server/jobs.ts'
@@ -116,6 +118,7 @@ test('the Arr cutover parks Node management and keeps upgrade work out of the ac
   const store = new Store(':memory:', {
     demo: false,
     nativeArr: true,
+    nativeAcquisition: true,
     backgroundWorkOwner: 'lanternd',
     fileRecordOwner: 'lanternd',
     arr: { targets: '[{}]' },
@@ -139,6 +142,46 @@ test('the Arr cutover parks Node management and keeps upgrade work out of the ac
   }
   store.run("UPDATE background_jobs SET kind='upgrade' WHERE id='arr'")
   assert.throws(() => checkLanterndBackgroundStartup(store, config), /upgrade.*queued/)
+})
+
+test('a Node follower admits active reviewed upgrades with the shared native owners', async (t) => {
+  const env = {
+    LANTERN_NATIVE_ROUTES:
+      'acquisition-upgrades,acquisition,request-review,library-scanning,background-work',
+    LANTERN_BACKGROUND_WORK_OWNER: 'lanternd',
+    LANTERN_FILE_RECORD_OWNER: 'lanternd',
+  }
+  assert.equal(upgradesOwnedByGo({}), false)
+  assert.throws(
+    () => upgradesOwnedByGo({ ...env, LANTERN_FILE_RECORD_OWNER: 'node' }),
+    /acquisition-upgrades requires/,
+  )
+  const store = new Store(':memory:', {
+    demo: false,
+    nativeAcquisition: acquisitionOwnedByGo(env),
+    nativeUpgrades: upgradesOwnedByGo(env),
+    backgroundWorkOwner: 'lanternd',
+    fileRecordOwner: 'lanternd',
+  })
+  t.after(() => store.close())
+  store.db.exec(
+    "CREATE TABLE acquisition_upgrade_policies (state TEXT); INSERT INTO acquisition_upgrade_policies VALUES ('active')",
+  )
+  store.run(
+    "INSERT INTO background_jobs (id,kind,target,state) VALUES ('upgrade','upgrade','policy','queued')",
+  )
+  const config = { acquisition: true, library: false, iptv: false }
+  checkLanterndBackgroundStartup(store, config)
+  assert.equal(await new BackgroundWorker(store).runOnce(), false)
+  assert.throws(
+    () => checkNodeFileRecordRoute(store, 'manage/acquisition-upgrades/reviews'),
+    /File record management is owned by lanternd/,
+  )
+  store.options.nativeUpgrades = false
+  assert.throws(
+    () => checkLanterndBackgroundStartup(store, config),
+    /Active acquisition_upgrade_policies/,
+  )
 })
 
 test('a second background owner cannot take over through a database path alias', () => {

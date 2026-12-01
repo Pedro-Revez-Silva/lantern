@@ -2,13 +2,10 @@ package routes
 
 import (
 	"net/http"
-	"net/url"
 	"regexp"
 	"slices"
-	"strings"
 
 	"lantern/internal/api"
-	"lantern/internal/jsstring"
 )
 
 const routeID = "[a-f0-9]{32}"
@@ -30,12 +27,6 @@ func routePattern(path string) *regexp.Regexp {
 }
 
 var nodeOnlyFeatures = []nodeOnlyFeature{
-	{"acquisition and downloads", routePattern("(?:acquisition|downloads)/[^/]+"),
-		routePattern("acquisition/[^/]+/(?:search|dispatch|policy)|downloads/[^/]+/(?:refresh|import|policy)"), false, false},
-	{"Radarr and Sonarr setup", routePattern("manage/arr(?:/setup)?"),
-		routePattern("manage/arr/(?:setup/(?:refresh|link|unlink|review)|routes/(?:review|confirm|(?:movie|series)/standard/disable)|(?:series-)?submissions/" + routeID + "/release)"), true, false},
-	{"automatic upgrades", routePattern("manage/acquisition-upgrades/titles/[^/]+"),
-		routePattern("manage/acquisition-upgrades/(?:reviews(?:/" + routeID + "/(?:confirm|cancel))?|policies/" + routeID + "/(?:pause|disable)|attempts/" + routeID + "/reconcile)"), true, false},
 	{"permanent media protection", routePattern("manage/media-keep"),
 		routePattern("manage/media-keep/(?:keep|release-previews(?:/" + routeID + "/confirm)?)"), true, false},
 	{"library recovery", routePattern("manage/media-lifecycle/(?:status|candidates|operations(?:/" + routeID + ")?)"),
@@ -65,7 +56,6 @@ var nodeOnlyFeatures = []nodeOnlyFeature{
 var migratedArtwork = routePattern("jellyfin-migration/(?:episode-art/[a-zA-Z0-9._:-]{1,100}/" + routeID + "|person-art/[a-zA-Z0-9._:-]{1,100}/" + routeID + "/" + routeID + ")")
 
 func nodeOnlyAPI(r *api.Request, path string) error {
-	path = acquisitionUpgradePath(path)
 	method := r.HTTP.Method
 	if migratedArtwork.MatchString(path) {
 		if method != http.MethodGet && method != http.MethodHead {
@@ -95,26 +85,6 @@ func nodeOnlyAPI(r *api.Request, path string) error {
 		return unsupportedFeature(feature.name)
 	}
 	return nil
-}
-
-func acquisitionUpgradePath(path string) string {
-	const prefix = "manage/acquisition-upgrades/"
-	remaining, matches := strings.CutPrefix(path, prefix)
-	if !matches {
-		return path
-	}
-	var parts []string
-	for part := range strings.SplitSeq(remaining, "/") {
-		if part == "" {
-			continue
-		}
-		decoded, err := url.PathUnescape(part)
-		if err != nil || len(jsstring.Units(decoded)) > 100 || strings.ContainsFunc(decoded, func(r rune) bool { return r < 32 }) {
-			return ""
-		}
-		parts = append(parts, strings.ReplaceAll(decoded, "/", "%2F"))
-	}
-	return prefix + strings.Join(parts, "/")
 }
 
 func unsupportedFeature(name string) error {

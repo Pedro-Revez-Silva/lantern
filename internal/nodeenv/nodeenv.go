@@ -78,6 +78,7 @@ type Options struct {
 	NativeRecordingCleanup bool
 
 	NativeAcquisition  bool
+	NativeUpgrades     bool
 	NativeArr          bool
 	AcquisitionMissing []string
 	ProwlarrURL        string

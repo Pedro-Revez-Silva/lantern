@@ -72,6 +72,7 @@ type Handler struct {
 	Targets          func(*api.Background, Config) ([]Target, error)
 	Check            func(*api.Background, Job, api.Profile) error
 	CheckBeforeActor func(*api.Background, Job) error
+	OnReview         func(*api.Background, Job, error) error
 }
 
 type Timer struct {

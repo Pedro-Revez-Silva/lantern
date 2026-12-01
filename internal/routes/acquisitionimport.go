@@ -272,6 +272,9 @@ func (a *acquisitionRoutes) importAcquisition(access acquisitionAccess, id strin
 	if err != nil {
 		return nil, err
 	}
+	if review != nil && access.readAfterImport != nil {
+		access.read = access.readAfterImport
+	}
 	return a.resultJob(access, id)
 }
 
@@ -435,38 +438,56 @@ func validateImportFileIdentity(s *api.Scope, entry acquisitionPreparedFile) err
 }
 
 func (a *acquisitionRoutes) probeAcquisitionFile(access acquisitionAccess, root string, file acquisitionPreparedFile, check func(*api.Scope) error) (any, error) {
+	return a.inspectAcquisitionFile(access, file.claim, check, func(*api.Scope) (*os.File, error) {
+		opened, err := os.OpenRoot(root)
+		if err != nil {
+			return nil, api.Fail(409, acquisitionChangedFile)
+		}
+		defer opened.Close()
+		name, err := filepath.Rel(root, file.path)
+		if err != nil || name == "." || strings.HasPrefix(name, "../") {
+			return nil, api.Fail(409, acquisitionChangedFile)
+		}
+		f, err := opened.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		if err != nil {
+			return nil, api.Fail(409, acquisitionChangedFile)
+		}
+		var observed syscall.Stat_t
+		location, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(int(f.Fd())))
+		if err != nil || location != file.path || syscall.Fstat(int(f.Fd()), &observed) != nil || !sameReadIdentity(file.stat, observed) {
+			f.Close()
+			return nil, api.Fail(409, acquisitionChangedFile)
+		}
+		return f, nil
+	})
+}
+
+func (a *acquisitionRoutes) inspectAcquisitionFile(access acquisitionAccess, claim *api.Claim, check func(*api.Scope) error, open func(*api.Scope) (*os.File, error)) (any, error) {
 	if a.runner == nil {
 		return nil, api.Fail(503, "FFprobe is required for media import.")
 	}
-	ctx, cancel := access.kernel.WithCancellation(access.ctx, file.claim.Context())
+	ctx, cancel := access.kernel.WithCancellation(access.ctx, claim.Context())
 	defer cancel()
 	slot, err := a.runner.Acquire(ctx)
 	if err != nil {
 		return nil, acquisitionProbeError(err)
 	}
 	defer slot.Release()
-	if err := access.read(check); err != nil {
+	var f *os.File
+	err = access.read(func(s *api.Scope) error {
+		if err := check(s); err != nil {
+			return err
+		}
+		f, err = open(s)
+		return err
+	})
+	if err != nil {
+		if f != nil {
+			f.Close()
+		}
 		return nil, err
 	}
-	opened, err := os.OpenRoot(root)
-	if err != nil {
-		return nil, api.Fail(409, acquisitionChangedFile)
-	}
-	defer opened.Close()
-	name, err := filepath.Rel(root, file.path)
-	if err != nil || name == "." || strings.HasPrefix(name, "../") {
-		return nil, api.Fail(409, acquisitionChangedFile)
-	}
-	f, err := opened.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return nil, api.Fail(409, acquisitionChangedFile)
-	}
 	defer f.Close()
-	var observed syscall.Stat_t
-	location, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(int(f.Fd())))
-	if err != nil || location != file.path || syscall.Fstat(int(f.Fd()), &observed) != nil || !sameReadIdentity(file.stat, observed) {
-		return nil, api.Fail(409, acquisitionChangedFile)
-	}
 	argv := append(mediaproc.Args("-v", "error"), mediaproc.LocalProtocol(), mediaproc.LocalFormat())
 	argv = append(argv, mediaproc.Args("-show_streams", "-show_format", "-of", "json")...)
 	argv = append(argv, mediaproc.InputAt(0))

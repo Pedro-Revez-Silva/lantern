@@ -206,7 +206,7 @@ func (a *Attempt) completion(outcome Outcome, err error, interrupted bool) compl
 	}
 }
 
-func (a *Attempt) finish(ctx context.Context, result completion) (string, error) {
+func (a *Attempt) finish(ctx context.Context, result completion, workError error) (string, error) {
 	observed := "lost"
 	a.Data.Set("failures", result.failures)
 	data, err := a.encodeData()
@@ -224,6 +224,13 @@ func (a *Attempt) finish(ctx context.Context, result completion) (string, error)
 		changes, err := updated.RowsAffected()
 		if err != nil || changes == 0 {
 			return err
+		}
+		if result.state == "review" && workError != nil {
+			if review := a.worker.Handlers[a.Kind].OnReview; review != nil {
+				if err := review(b, a.Job, workError); err != nil {
+					return err
+				}
+			}
 		}
 		if result.state != a.PreviousState || result.message != a.PreviousMessage {
 			current, err := ReadConfig(b)
@@ -295,6 +302,6 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 	if ctx.Err() != nil || w.Kernel.Context().Err() != nil {
 		return true, nil
 	}
-	observed, err = a.finish(ctx, a.completion(outcome, err, interrupted))
+	observed, err = a.finish(ctx, a.completion(outcome, err, interrupted), err)
 	return true, err
 }

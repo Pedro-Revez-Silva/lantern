@@ -124,7 +124,7 @@ func TestManualCutoversRefusePendingJobsThatWouldHaveNoWorker(t *testing.T) {
 	}
 }
 
-func TestStandaloneAcquisitionAdmitsArrButRefusesOutstandingUpgradeWork(t *testing.T) {
+func TestStandaloneAcquisitionAdmitsArrAndOutstandingUpgradeWork(t *testing.T) {
 	cfg := backgroundTVConfig(t)
 	cfg.NativeRoutes.Standalone = true
 	cfg.SchemaOwner = config.SchemaOwnerGo
@@ -164,22 +164,17 @@ func TestStandaloneAcquisitionAdmitsArrButRefusesOutstandingUpgradeWork(t *testi
 	}
 	closeNative()
 
-	checkRefused := func(message string) {
-		t.Helper()
-		_, release, err := start()
-		if release != nil {
-			release()
-		}
-		if err == nil || !strings.Contains(err.Error(), message) {
-			t.Fatalf("want %q, got %v", message, err)
-		}
-	}
-	storetest.Exec(t, db, "INSERT INTO background_jobs (id,kind,target,state) VALUES ('upgrade','upgrade','pending','review')")
-	checkRefused(`outstanding background_jobs rows have no native owner: 1 "upgrade" ("review")`)
-	storetest.Exec(t, db, "DELETE FROM background_jobs WHERE kind='upgrade'")
+	storetest.Exec(t, db, "INSERT INTO background_jobs (id,kind,target,state) VALUES ('upgrade','upgrade','policy','review')")
 	storetest.Exec(t, db, "INSERT INTO titles (id,name,kind) VALUES ('pending','Pending','movie')")
 	storetest.Exec(t, db, `INSERT INTO acquisition_upgrade_policies
 		(id,title_id,item_id,state,revision,review_id,actor_id,actor_account_id,intent,binding,signature,created_at,updated_at)
 		VALUES ('policy','pending','pending','active',1,'review','operator','home','{}','{}','signature',1,1)`)
-	checkRefused("active acquisition_upgrade_policies require a native upgrade job owner")
+	native, closeNative, err = start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeNative()
+	if _, ok := native.Claim(httptest.NewRequest(http.MethodGet, "/api/manage/acquisition-upgrades/titles/pending", nil)); !ok {
+		t.Fatal("standalone did not claim reviewed upgrades")
+	}
 }

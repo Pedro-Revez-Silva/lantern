@@ -63,10 +63,18 @@ type downloadRefresh struct {
 }
 
 func newAcquisition(env nodeenv.Options) *acquisitionRoutes {
-	return &acquisitionRoutes{
+	routes, _ := newAcquisitionServices(env)
+	return routes
+}
+
+func newAcquisitionServices(env nodeenv.Options) (*acquisitionRoutes, *upgradeRoutes) {
+	routes := &acquisitionRoutes{
 		env: env, client: newCompletedDownloader(env.CompletedDownloader),
 		candidates: make(map[string]cachedRelease), refreshing: make(map[string]downloadRefresh),
 	}
+	upgrades := &upgradeRoutes{acquisition: routes}
+	routes.upgrades = upgrades
+	return routes, upgrades
 }
 
 func (a *acquisitionRoutes) routes() []api.Route {

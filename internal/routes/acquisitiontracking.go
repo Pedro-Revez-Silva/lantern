@@ -44,33 +44,11 @@ func (a *acquisitionRoutes) resultJob(access acquisitionAccess, id string) (*jsj
 }
 
 func (a *acquisitionRoutes) upgradeDestination(s *api.Scope, id string) (*AcquisitionUpgradeDestination, error) {
-	if a.upgrades != nil {
-		return a.upgrades.Destination(s, id)
-	}
-	exists, err := tableExists(s, "acquisition_upgrade_destinations")
-	if err != nil || !exists {
-		return nil, err
-	}
-	found, err := present(s.QueryRow("SELECT 1 FROM acquisition_upgrade_destinations WHERE job_id=?", id))
-	if found && err == nil {
-		err = api.Fail(503, "This download needs its native reviewed upgrade service.")
-	}
-	return nil, err
+	return a.upgrades.Destination(s, id)
 }
 
 func (a *acquisitionRoutes) upgradeRefusal(s *api.Scope, id string) (*string, error) {
-	if a.upgrades != nil {
-		return a.upgrades.Refusal(s, id)
-	}
-	exists, err := tableExists(s, "acquisition_upgrade_attempts")
-	if err != nil || !exists {
-		return nil, err
-	}
-	found, err := present(s.QueryRow("SELECT 1 FROM acquisition_upgrade_attempts WHERE job_id=? AND state='refused' AND message IS NOT NULL", id))
-	if found && err == nil {
-		err = api.Fail(503, "This refused upgrade needs its native reviewed upgrade service.")
-	}
-	return nil, err
+	return a.upgrades.Refusal(s, id)
 }
 
 func requireAcquisitionBinding(s *api.Scope, jobID string, target downloadEndpoint) error {

@@ -60,6 +60,8 @@ export type StoreOptions = {
   seerrMigration?: SeerrMigrationOptions
   arr?: ArrOptions
   nativeArr?: boolean
+  nativeAcquisition?: boolean
+  nativeUpgrades?: boolean
   identityProvider?: IdentityProviderOptions
   demo?: boolean
   playbackCacheRoot?: string
