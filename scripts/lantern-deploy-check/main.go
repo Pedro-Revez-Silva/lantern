@@ -48,7 +48,11 @@ func checkSettings(env nodeenv.Options) error {
 	}
 	selection := api.Selection{All: cfg.NativeRoutes.All, Groups: cfg.NativeRoutes.Groups}
 	if cfg.NativeRoutes.Standalone {
-		env = nodeenv.Load(nodeenv.StandaloneLookup(os.LookupEnv))
+		lookup, err := nodeenv.StandaloneLookup(os.LookupEnv)
+		if err != nil {
+			return err
+		}
+		env = nodeenv.Load(lookup)
 		env.Standalone, env.NativeSingleSignOn = true, true
 	}
 	available := append(routes.NewMetadataService(os.LookupEnv, env.Media).Routes(), routes.All(env)...)

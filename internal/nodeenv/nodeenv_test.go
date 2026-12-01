@@ -13,12 +13,15 @@ type nodeCase struct {
 }
 
 func TestStandaloneSuppliesEveryProcessOwner(t *testing.T) {
-	lookup := StandaloneLookup(func(name string) (string, bool) {
+	lookup, err := StandaloneLookup(func(name string) (string, bool) {
 		if name == "LANTERN_ALLOW_SIGNUP" {
 			return "true", true
 		}
 		return "", false
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	env := Load(lookup)
 	if !env.LanterndOwnsFileRecords() || !env.Notification.LanterndOwns() ||
 		env.BackgroundWorkOwner != "lanternd" || env.SubtitleOwner.Owner != "lanternd" ||

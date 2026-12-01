@@ -68,7 +68,11 @@ func nativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logger, prepareBackground func(*routes.Services, *api.Kernel, *slog.Logger) *backgroundjobs.Worker) (frontdoor.Native, func(), error) {
 	lookup := os.LookupEnv
 	if cfg.NativeRoutes.Standalone {
-		lookup = nodeenv.StandaloneLookup(lookup)
+		standaloneLookup, err := nodeenv.StandaloneLookup(lookup)
+		if err != nil {
+			return nil, nil, err
+		}
+		lookup = standaloneLookup
 	}
 	env := nodeenv.Load(lookup)
 	env.Standalone = cfg.Upstream == nil
