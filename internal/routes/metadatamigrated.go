@@ -77,7 +77,7 @@ func migratedTitlePresentation(s *api.Scope, title presentedTitle) (*titleProvid
 		person := presentationPerson{Name: metadataField(p, "name"), Role: metadataField(p, "role")}
 		personID, _ := metadataField(p, "person").(string)
 		tag, _ := metadataField(p, "photo").(string)
-		if personID != "" && tag != "" {
+		if !s.Standalone() && personID != "" && tag != "" {
 			var hash string
 			err := s.QueryRow("SELECT sha256 FROM jellyfin_migration_person_art WHERE server_id=? AND person_id=? AND tag=?", serverID, personID, tag).Scan(&hash)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -132,7 +132,7 @@ func migratedSeasonPresentation(s *api.Scope, titleID string, season int64) (*se
 		if ticks := metadataField(facts, "runtimeTicks"); metadataTruthy(ticks) {
 			episode.Runtime = math.Floor(api.Number(ticks)/600000000 + .5)
 		}
-		if sha, ok := hash.Text(); ok && sha != "" {
+		if sha, ok := hash.Text(); !s.Standalone() && ok && sha != "" {
 			id, err := encodeURIComponent(episode.EpisodeID)
 			if err != nil {
 				return nil, api.ErrUnproven

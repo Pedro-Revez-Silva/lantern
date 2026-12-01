@@ -131,6 +131,10 @@ type Scope struct {
 	scope   libraryScope
 }
 
+func (s *Scope) Standalone() bool {
+	return s.kernel.standalone
+}
+
 func (s *Scope) Context() context.Context {
 	return s.ctx
 }

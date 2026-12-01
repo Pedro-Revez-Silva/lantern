@@ -37,6 +37,7 @@ type Model struct {
 	media        *media.Resolver
 	profile      api.Profile
 	restricted   bool
+	standalone   bool
 	allowed      map[string]bool
 	hidden       map[string]bool
 	consolidated map[string]bool
@@ -51,7 +52,7 @@ func NewModel(s *api.Scope, options media.Options) (*Model, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &Model{db: counter, media: media.NewResolver(options, counter), profile: s.Profile, restricted: restricted, allowed: map[string]bool{}, tables: map[string]bool{}, load: newPreload(), names: nameKeys{}}
+	m := &Model{db: counter, media: media.NewResolver(options, counter), profile: s.Profile, restricted: restricted, standalone: s.Standalone(), allowed: map[string]bool{}, tables: map[string]bool{}, load: newPreload(), names: nameKeys{}}
 	for _, library := range allowed {
 		m.allowed[library] = true
 	}
@@ -303,6 +304,9 @@ func (m *Model) captions(titleID, fileID any) ([]Subtitle, error) {
 }
 
 func (m *Model) migrationCaptions(titleID, fileID any) ([]Subtitle, error) {
+	if m.standalone {
+		return nil, nil
+	}
 	present, err := m.table("jellyfin_migrations")
 	if err != nil || !present {
 		return nil, err
