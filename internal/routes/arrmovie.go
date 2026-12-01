@@ -80,7 +80,10 @@ func (j arrJob) movieIntent(s *api.Scope, title media.Row, routeDigest string) (
 	if err != nil {
 		return "", err
 	}
-	return arrHash([]any{scope, signature, routeDigest}), nil
+	approved := jsjson.NewObject()
+	approved.Set("approved", scope.Approved)
+	approved.Set("seasons", acquisitionSeasons(scope.Seasons))
+	return arrHash([]any{approved, signature, routeDigest}), nil
 }
 
 func arrMovieAdoption(movie, translation any) (string, string) {

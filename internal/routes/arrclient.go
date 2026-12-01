@@ -36,8 +36,18 @@ func arrAny(value any) (any, bool) { return value, true }
 
 func arrPreserveObject(fields ...api.Field) api.Check {
 	return func(value any) (any, bool) {
-		_, err := api.Shape(value, fields...)
-		return value, err == nil
+		parsed, err := api.Shape(value, fields...)
+		if err != nil {
+			return nil, false
+		}
+		object := value.(*jsjson.Object)
+		for _, key := range object.Keys() {
+			if _, found := parsed.Get(key); !found {
+				extra, _ := object.Get(key)
+				parsed.Set(key, extra)
+			}
+		}
+		return parsed, true
 	}
 }
 
@@ -181,6 +191,18 @@ func (h arrHTTP) send(ctx context.Context, target arrTarget, key, path, method, 
 	return sendAcquisitionHTTP(ctx, h.client, method, target.base.scheme+"://"+target.base.host+target.base.path+"api/v3/"+path, body, headers...)
 }
 
+func arrBounded(response *http.Response, limit int64) ([]byte, error) {
+	if response.ContentLength > limit || response.Header.Get("Content-Encoding") == "" {
+		return downloadBounded(response, limit)
+	}
+	defer response.Body.Close()
+	data, err := readMetadataBody(response, limit)
+	if errors.Is(err, errMetadataOversize) {
+		return nil, api.Fail(502, "The acquisition service response is too large.")
+	}
+	return data, err
+}
+
 func (h arrHTTP) read(ctx context.Context, target arrTarget, path string, check api.Check) (any, error) {
 	key, err := target.key()
 	if err != nil {
@@ -195,7 +217,7 @@ func (h arrHTTP) read(ctx context.Context, target arrTarget, path string, check 
 		return nil, api.Fail(502, target.name()+" could not answer this read. Try again shortly.")
 	}
 	invalid := target.name() + " returned an unexpected answer."
-	raw, err := downloadBounded(response, arrResponseLimit)
+	raw, err := arrBounded(response, arrResponseLimit)
 	if err != nil {
 		var failure *api.Error
 		if errors.As(err, &failure) {
@@ -241,7 +263,7 @@ func (h arrHTTP) write(ctx context.Context, target arrTarget, key, path, method 
 		return arrWriteOutcome{kind: "unknown"}
 	}
 	status := response.StatusCode
-	raw, err := downloadBounded(response, arrResponseLimit)
+	raw, err := arrBounded(response, arrResponseLimit)
 	if err != nil {
 		if status == accept.status || status >= 500 {
 			return arrWriteOutcome{kind: "unknown"}

@@ -36,13 +36,29 @@ func (a *arrRoutes) administration() []api.Route {
 		{Method: http.MethodPost, Path: "manage/arr/routes/series/standard/disable", Handle: func(r *api.Request) (api.Response, error) { return a.disableRoute(r, sonarrTables) }},
 		{Method: http.MethodPost, Path: "manage/arr/submissions/:id/release", Handle: func(r *api.Request) (api.Response, error) { return a.release(r, radarrTables) }},
 		{Method: http.MethodPost, Path: "manage/arr/series-submissions/:id/release", Handle: func(r *api.Request) (api.Response, error) { return a.release(r, sonarrTables) }},
+		{Method: http.MethodPost, Path: "manage/arr/submissions//release", Handle: func(r *api.Request) (api.Response, error) { return a.release(r, radarrTables) }},
+		{Method: http.MethodPost, Path: "manage/arr/series-submissions//release", Handle: func(r *api.Request) (api.Response, error) { return a.release(r, sonarrTables) }},
 	}
 	routes = append(routes, a.setupRoutes()...)
+	routes = append(routes, api.Route{Method: "*", Path: "manage/arr/*", Handle: arrUnknownEndpoint})
 	for i := range routes {
 		routes[i].Group = ArrGroup
 		routes[i].NotReady = "Radarr and Sonarr hand-off awaits independent review"
+		handle := routes[i].Handle
+		routes[i].Handle = func(r *api.Request) (api.Response, error) {
+			response, err := handle(r)
+			response.CacheControl = "private, no-store"
+			return response, err
+		}
 	}
 	return routes
+}
+
+func arrUnknownEndpoint(r *api.Request) (api.Response, error) {
+	if err := arrAdminRate(r); err != nil {
+		return api.Response{}, err
+	}
+	return api.Response{}, api.Fail(404, "Unknown endpoint.")
 }
 
 func arrAdminRate(r *api.Request) error {

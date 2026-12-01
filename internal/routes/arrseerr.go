@@ -23,11 +23,11 @@ const (
 )
 
 var (
-	seerrInstanceID   = regexp.MustCompile(`^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$`)
-	seerrImportKey    = regexp.MustCompile(`^[A-Za-z0-9+/=._~-]{16,512}$`)
-	seerrHostname     = regexp.MustCompile(`^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$|^\[[0-9A-Fa-f:.]{2,45}\]$`)
-	seerrBasePath     = regexp.MustCompile(`^/?(?:[A-Za-z0-9._~-]+/)*[A-Za-z0-9._~-]*$`)
-	seerrOverrideTags = regexp.MustCompile(`^\s*(?:[0-9]{1,9}\s*)?(?:,\s*(?:[0-9]{1,9}\s*)?)*$`)
+	seerrInstanceID  = regexp.MustCompile(`^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$`)
+	seerrImportKey   = regexp.MustCompile(`^[A-Za-z0-9+/=._~-]{16,512}$`)
+	seerrHostname    = regexp.MustCompile(`^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$|^\[[0-9A-Fa-f:.]{2,45}\]$`)
+	seerrBasePath    = regexp.MustCompile(`^/?(?:[A-Za-z0-9._~-]+/)*[A-Za-z0-9._~-]*$`)
+	seerrOverrideTag = regexp.MustCompile(`^[0-9]{1,9}$`)
 )
 
 type arrSeerrConfig struct {
@@ -176,9 +176,18 @@ var (
 		arrOptionalNull("keywords", api.Text(api.Length(0, 4000))),
 		arrOptionalNull("profileId", arrInputInt),
 		arrOptionalNull("rootFolder", arrPath),
-		arrOptionalNull("tags", api.Text(api.Length(0, 4000), api.Matches(seerrOverrideTags))),
+		arrOptionalNull("tags", api.Text(api.Length(0, 4000), validSeerrOverrideTags)),
 	), 200)
 )
+
+func validSeerrOverrideTags(raw string) (string, bool) {
+	for tag := range strings.SplitSeq(raw, ",") {
+		if tag = jsstring.Trim(tag); tag != "" && !seerrOverrideTag.MatchString(tag) {
+			return "", false
+		}
+	}
+	return raw, true
+}
 
 func arrSeerrServerAddress(server any) *arrAddressView {
 	host, path := arrText(server, "hostname"), arrText(server, "baseUrl")
@@ -282,7 +291,7 @@ func (a *arrRoutes) seerrRead(ctx context.Context, config arrSeerrConfig, path s
 		}
 		return nil, api.Fail(502, "Seerr could not answer this read. Try again shortly.")
 	}
-	raw, err := downloadBounded(response, limit)
+	raw, err := arrBounded(response, limit)
 	if err != nil {
 		if errors.As(err, new(*api.Error)) {
 			return nil, api.Fail(502, "Seerr sent more data than Lantern accepts for one read.")

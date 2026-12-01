@@ -4,9 +4,11 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"lantern/internal/api"
 	"lantern/internal/jsjson"
@@ -25,7 +27,9 @@ type arrRoutes struct {
 
 func newArrRoutes(env nodeenv.Options) *arrRoutes {
 	targets, problems := arrTargetConfiguration(env.ArrTargets)
-	return &arrRoutes{http: arrHTTP{acquisitionHTTPClient()}, env: env, targets: targets, problems: problems}
+	client := metadataHTTPClient(os.LookupEnv)
+	client.Timeout = 15 * time.Second
+	return &arrRoutes{http: arrHTTP{client}, env: env, targets: targets, problems: problems}
 }
 
 func (a *arrRoutes) scopeFacts() ([]media.Library, arrLibraryMapping) {

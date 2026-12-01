@@ -177,4 +177,9 @@ func TestStandaloneAcquisitionAdmitsArrButRefusesOutstandingUpgradeWork(t *testi
 	storetest.Exec(t, db, "INSERT INTO background_jobs (id,kind,target,state) VALUES ('upgrade','upgrade','pending','review')")
 	checkRefused(`outstanding background_jobs rows have no native owner: 1 "upgrade" ("review")`)
 	storetest.Exec(t, db, "DELETE FROM background_jobs WHERE kind='upgrade'")
+	storetest.Exec(t, db, "INSERT INTO titles (id,name,kind) VALUES ('pending','Pending','movie')")
+	storetest.Exec(t, db, `INSERT INTO acquisition_upgrade_policies
+		(id,title_id,item_id,state,revision,review_id,actor_id,actor_account_id,intent,binding,signature,created_at,updated_at)
+		VALUES ('policy','pending','pending','active',1,'review','operator','home','{}','{}','signature',1,1)`)
+	checkRefused("active acquisition_upgrade_policies require a native upgrade job owner")
 }
