@@ -8,11 +8,13 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"lantern/internal/shutdown"
 )
 
 const ShutdownGrace = 8 * time.Second
 
-var ErrShutdownForced = errors.New("in-flight requests were still running at the shutdown deadline and were cut")
+var ErrShutdownForced = errors.New("lanternd did not finish draining within the shutdown grace")
 
 func NewServer(handler http.Handler, logger *slog.Logger) *http.Server {
 	return &http.Server{
@@ -26,6 +28,10 @@ func NewServer(handler http.Handler, logger *slog.Logger) *http.Server {
 }
 
 func Serve(ctx context.Context, server *http.Server, listener net.Listener, grace time.Duration) error {
+	drain := shutdown.From(ctx)
+	if drain == nil {
+		drain = shutdown.New(ctx, grace)
+	}
 	handler := server.Handler
 	if handler == nil {
 		handler = http.DefaultServeMux
@@ -43,35 +49,52 @@ func Serve(ctx context.Context, server *http.Server, listener net.Listener, grac
 		pending.Add(1)
 		admission.Unlock()
 		defer pending.Done()
-		handler.ServeHTTP(w, r)
+		handler.ServeHTTP(w, r.WithContext(drain.Attach(r.Context())))
 	})
 	stopAdmission := func() {
 		admission.Lock()
 		stopping = true
 		admission.Unlock()
 	}
-	defer pending.Wait()
-	defer stopAdmission()
-
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
+	var serveErr error
+	alreadyStopped := false
 	select {
-	case err := <-served:
-		stopAdmission()
-		_ = server.Close()
-		return err
+	case serveErr = <-served:
+		alreadyStopped = true
+		drain.Start()
 	case <-ctx.Done():
 	}
-	deadline, cancel := context.WithTimeout(context.Background(), grace)
+	stopAdmission()
+	deadline, cancel := context.WithDeadline(context.Background(), drain.ConnectionDeadline())
 	defer cancel()
 	err := server.Shutdown(deadline)
 	if errors.Is(err, context.DeadlineExceeded) {
-		stopAdmission()
 		_ = server.Close()
 		err = ErrShutdownForced
 	}
-	if served := <-served; !errors.Is(served, http.ErrServerClosed) && err == nil {
-		err = served
+	settled := make(chan struct{})
+	go func() {
+		pending.Wait()
+		close(settled)
+	}()
+	end, stop := context.WithDeadline(context.Background(), drain.Deadline())
+	defer stop()
+	select {
+	case <-settled:
+	case <-end.Done():
+		return ErrShutdownForced
+	}
+	if !alreadyStopped {
+		select {
+		case serveErr = <-served:
+		case <-end.Done():
+			return ErrShutdownForced
+		}
+	}
+	if err == nil && (alreadyStopped || !errors.Is(serveErr, http.ErrServerClosed)) {
+		err = serveErr
 	}
 	return err
 }

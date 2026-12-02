@@ -2,13 +2,46 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"net"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
 	"time"
+
+	"lantern/internal/frontdoor"
+	"lantern/internal/shutdown"
 )
+
+func TestServerShutdownBoundsCleanupThatIgnoresCancellation(t *testing.T) {
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	grace := shutdown.New(ctx, 200*time.Millisecond)
+	defer grace.Start()
+	started, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	done := make(chan error, 1)
+	go func() {
+		done <- waitForServer(grace.Attach(ctx), func(ctx context.Context) error {
+			<-ctx.Done()
+			close(started)
+			<-release
+			return nil
+		})
+	}()
+	stop()
+	<-started
+	select {
+	case err := <-done:
+		if !errors.Is(err, frontdoor.ErrShutdownForced) {
+			t.Fatalf("shutdown result: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("shutdown waited for stalled cleanup")
+	}
+}
 
 func TestMain(m *testing.M) {
 	if os.Getenv("LANTERND_TEST_RUN_MAIN") == "1" {

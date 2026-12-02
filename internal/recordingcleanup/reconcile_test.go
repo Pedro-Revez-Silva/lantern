@@ -3,14 +3,18 @@ package recordingcleanup
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"lantern/internal/media"
 	"lantern/internal/mediaproc"
+	"lantern/internal/shutdown"
 )
 
 func TestRecordingCrashFixture(t *testing.T) {
@@ -21,12 +25,12 @@ func TestRecordingCrashFixture(t *testing.T) {
 	mode, workflow, boundary := os.Getenv("LANTERN_TEST_RECORDING_CRASH_MODE"), os.Getenv("LANTERN_TEST_RECORDING_CRASH_WORKFLOW"), os.Getenv("LANTERN_TEST_RECORDING_CRASH_BOUNDARY")
 	archive, operation, source, itemKey := strings.Repeat("a", 32), strings.Repeat("b", 32), strings.Repeat("c", 32), strings.Repeat("d", 32)
 	hash := media.ArchiveHash([]byte("exact crash fixture bytes"))
-	a, err := LockArchive(root, archive, mode == "write")
+	a, err := LockArchive(root, archive, mode != "read")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	if _, err := a.OpenLayout(mode == "write"); err != nil {
+	if _, err := a.OpenLayout(mode != "read"); err != nil {
 		t.Fatal(err)
 	}
 	check := func(err error) {
@@ -84,19 +88,40 @@ func TestRecordingCrashFixture(t *testing.T) {
 		Runner: runner, Helper: os.Getenv("LANTERN_TEST_RECORDING_EFFECT_HELPER"),
 		Authorize: func(_ context.Context) error { return nil },
 	}
-	stage := func() {
-		report, err := a.Stage(t.Context(), item, options)
+	ctx := t.Context()
+	if mode == "shutdown" {
+		signalCtx, stop := signal.NotifyContext(ctx, syscall.SIGTERM)
+		defer stop()
+		ctx = shutdown.New(signalCtx, helperShutdownGrace).Attach(ctx)
+	}
+	interrupted := func(err error) bool {
+		t.Helper()
+		if mode == "shutdown" && errors.Is(err, mediaproc.ErrEffectUnconfirmed) {
+			fmt.Println("UNCONFIRMED")
+			return true
+		}
 		check(err)
+		return false
+	}
+	stage := func() bool {
+		report, err := a.Stage(ctx, item, options)
+		if interrupted(err) {
+			return false
+		}
 		if report.Outcome != "moved" {
 			t.Fatal(report)
 		}
+		return true
 	}
-	purge := func(hold string) {
-		report, err := a.PurgeSlot(t.Context(), item, hold, options)
-		check(err)
+	purge := func(hold string) bool {
+		report, err := a.PurgeSlot(ctx, item, hold, options)
+		if interrupted(err) {
+			return false
+		}
 		if report.Outcome != "purged" {
 			t.Fatal(report)
 		}
+		return true
 	}
 	const at int64 = 1700000000123
 	recordings := []string{strings.Repeat("e", 32)}
@@ -108,15 +133,21 @@ func TestRecordingCrashFixture(t *testing.T) {
 		point("journal")
 		check(w.Append(PurgeIntent{"intent", 0, []PurgeItem{{item, "asset"}}}, at))
 		point("intent")
-		stage()
+		if !stage() {
+			return
+		}
 		point("moved")
-		purge(item.Item)
+		if !purge(item.Item) {
+			return
+		}
 		point("reported")
 		check(w.Append(BatchReceipt{"receipt", hash, item.Item, "removed"}, at))
 		point("receipt")
 	case "return":
 		item.Owner = source
-		stage()
+		if !stage() {
+			return
+		}
 		w, err := a.CreateJournal(operation, ReturnFormat, ReturnBegin{"begin", source, []string{source}, recordings}, at)
 		check(err)
 		defer w.Close()
@@ -133,7 +164,9 @@ func TestRecordingCrashFixture(t *testing.T) {
 		point("receipt")
 	case "orphan-purge":
 		item.Owner = source
-		stage()
+		if !stage() {
+			return
+		}
 		claim := ClaimIdentity{strings.Repeat("1", 32), strings.Repeat("2", 32)}
 		w, err := a.CreateJournal(operation, OrphanPurgeFormat, OrphanPurgeBegin{"begin", "purge", source, claim, []JournalItem{item}}, at)
 		check(err)
@@ -141,7 +174,9 @@ func TestRecordingCrashFixture(t *testing.T) {
 		point("journal")
 		check(w.Append(OrphanIntent{"intent", hash}, at))
 		point("intent")
-		purge(operation)
+		if !purge(operation) {
+			return
+		}
 		point("reported")
 		check(w.Append(OrphanReceipt{"receipt", hash, "removed"}, at))
 		point("receipt")

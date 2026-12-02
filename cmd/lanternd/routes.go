@@ -18,6 +18,7 @@ import (
 	"lantern/internal/livetv"
 	"lantern/internal/nodeenv"
 	"lantern/internal/routes"
+	"lantern/internal/shutdown"
 	"lantern/internal/store"
 )
 
@@ -197,6 +198,7 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 		Standalone:              env.Standalone,
 		NativeJellyfinMigration: env.NativeJellyfinMigration,
 		Hashes:                  api.HashLimits{Concurrent: cfg.Hashes, Queue: api.DefaultHashLimits.Queue, Wait: api.DefaultHashLimits.Wait},
+		Shutdown:                shutdown.From(ctx),
 	})
 	var owner, guideWriter *livetv.OwnerLock
 	var releaseFileRecords, releaseBackground, releaseSubtitleOwner, releaseDelivery, releaseRecordingCleanup func()

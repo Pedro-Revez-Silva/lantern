@@ -12,10 +12,12 @@ import (
 	"runtime/debug"
 	"slices"
 	"syscall"
+	"time"
 
 	"lantern/internal/config"
 	"lantern/internal/frontdoor"
 	"lantern/internal/routes"
+	"lantern/internal/shutdown"
 	"lantern/internal/store"
 )
 
@@ -74,19 +76,45 @@ func main() {
 		os.Exit(code)
 	}
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	if err := run(logger); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	grace := shutdown.New(ctx, frontdoor.ShutdownGrace)
+	defer grace.Start()
+	err := waitForServer(grace.Attach(ctx), func(ctx context.Context) error { return run(ctx, logger) })
+	if errors.Is(err, frontdoor.ErrShutdownForced) {
+		logger.Warn("lanternd stopped after the shutdown deadline", "error", err)
+		return
+	}
+	if err != nil {
 		logger.Error("lanternd stopped", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(logger *slog.Logger) error {
+func waitForServer(ctx context.Context, run func(context.Context) error) error {
+	grace := shutdown.From(ctx)
+	done := make(chan error, 1)
+	go func() { done <- run(ctx) }()
+	select {
+	case err := <-done:
+		return err
+	case <-grace.Done():
+	}
+	timer := time.NewTimer(time.Until(grace.Deadline()))
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		return err
+	case <-timer.C:
+		return frontdoor.ErrShutdownForced
+	}
+}
+
+func run(ctx context.Context, logger *slog.Logger) error {
 	cfg, err := config.Load(os.Getenv)
 	if err != nil {
 		return fmt.Errorf("invalid configuration:\n%w", err)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	var static *frontdoor.StaticClient
 	if cfg.StaticClient != "" {
 		static, err = frontdoor.OpenStaticClient(cfg.StaticClient)
@@ -121,10 +149,6 @@ func run(logger *slog.Logger) error {
 		logger.Warn("single sign-on start is refused on the public origin because lanternd was not given LANTERN_OIDC_REDIRECT_URI to check against LANTERN_PUBLIC_URL")
 	}
 	err = frontdoor.Serve(ctx, server, listener, frontdoor.ShutdownGrace)
-	if errors.Is(err, frontdoor.ErrShutdownForced) {
-		logger.Warn("lanternd stopped after the shutdown deadline", "error", err)
-		return nil
-	}
 	if err == nil {
 		logger.Info("lanternd stopped")
 	}

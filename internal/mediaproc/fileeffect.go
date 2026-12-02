@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"lantern/internal/shutdown"
 )
 
 type FileEffect string
@@ -206,11 +208,18 @@ func (r *Runner) permitFileEffect(ctx context.Context, authorized chan<- struct{
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	select {
+	case <-shutdown.From(ctx).Done():
+		return fail(499, MessageStopping)
+	default:
+	}
 	close(authorized)
 	return nil
 }
 
 func (r *Runner) stopFileEffect(ctx context.Context, cancel context.CancelFunc, expires time.Time, pid int, output *os.File, authorized, finished <-chan struct{}) {
+	grace := shutdown.From(ctx)
+	shuttingDown := grace.Done()
 	timer := time.NewTimer(time.Until(expires))
 	defer timer.Stop()
 	timedOut := false
@@ -219,10 +228,11 @@ func (r *Runner) stopFileEffect(ctx context.Context, cancel context.CancelFunc, 
 		return
 	case <-timer.C:
 		timedOut = true
+	case <-shuttingDown:
 	case <-r.stopping:
 	case <-ctx.Done():
 	}
-	if !timedOut && r.waitForPermittedFileEffect(timer.C, authorized, finished) {
+	if !timedOut && r.waitForPermittedFileEffect(grace, timer.C, authorized, finished) {
 		return
 	}
 	cancel()
@@ -230,7 +240,7 @@ func (r *Runner) stopFileEffect(ctx context.Context, cancel context.CancelFunc, 
 	_ = output.Close()
 }
 
-func (r *Runner) waitForPermittedFileEffect(timeout <-chan time.Time, authorized, finished <-chan struct{}) bool {
+func (r *Runner) waitForPermittedFileEffect(grace *shutdown.Grace, timeout <-chan time.Time, authorized, finished <-chan struct{}) bool {
 	r.mu.Lock()
 	var permitted bool
 	select {
@@ -239,12 +249,23 @@ func (r *Runner) waitForPermittedFileEffect(timeout <-chan time.Time, authorized
 	default:
 	}
 	r.mu.Unlock()
-	if permitted {
-		select {
-		case <-finished:
-			return true
-		case <-timeout:
-		}
+	if !permitted {
+		return false
+	}
+	select {
+	case <-finished:
+		return true
+	case <-timeout:
+		return false
+	case <-grace.Done():
+	}
+	cutoff := time.NewTimer(time.Until(grace.HelperDeadline()))
+	defer cutoff.Stop()
+	select {
+	case <-finished:
+		return true
+	case <-timeout:
+	case <-cutoff.C:
 	}
 	return false
 }

@@ -5,11 +5,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"lantern/internal/frontdoor"
 )
 
 func runTestFileEffect(args []string) int {
@@ -60,6 +65,53 @@ func waitForFileEffectPermission(t *testing.T, path string) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatal("helper did not receive permission")
+}
+
+func TestPermittedHungFileEffectRespectsServerShutdownGrace(t *testing.T) {
+	job, permitted, _ := fileEffectTestJob(t, MoveFile)
+	job.Timeout = 15 * time.Second
+	runner := New(Config{Slots: 1})
+	defer runner.Close()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	result := make(chan error, 1)
+	handler := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, err := runner.RunFileEffect(r.Context(), job)
+		result <- err
+	})
+	stopped := make(chan error, 1)
+	go func() {
+		server := frontdoor.NewServer(handler, slog.New(slog.DiscardHandler))
+		stopped <- frontdoor.Serve(ctx, server, listener, frontdoor.ShutdownGrace)
+	}()
+	go func() {
+		response, err := http.Get("http://" + listener.Addr().String())
+		if err == nil {
+			response.Body.Close()
+		}
+	}()
+	waitForFileEffectPermission(t, permitted)
+	start := time.Now()
+	stop()
+	select {
+	case err := <-stopped:
+		if err != nil {
+			t.Fatalf("server could not finish draining: %v", err)
+		}
+		if !errors.Is(<-result, ErrEffectUnconfirmed) || runner.Children() != 0 {
+			t.Fatal("shutdown did not stop the permitted helper and return an unconfirmed outcome")
+		}
+	case <-time.After(frontdoor.ShutdownGrace):
+		t.Fatal("server exceeded the shutdown grace")
+	}
+	if elapsed := time.Since(start); elapsed > frontdoor.ShutdownGrace {
+		t.Fatalf("server exited in %s, grace is %s", elapsed, frontdoor.ShutdownGrace)
+	}
 }
 
 func TestCloseLetsPermittedFileEffectReport(t *testing.T) {

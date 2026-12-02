@@ -16,6 +16,7 @@ import (
 	"lantern/internal/jsjson"
 	"lantern/internal/nodepath"
 	"lantern/internal/origin"
+	"lantern/internal/shutdown"
 	"lantern/internal/store"
 )
 
@@ -31,6 +32,7 @@ type Options struct {
 	SecureCookies           bool
 	Standalone              bool
 	NativeJellyfinMigration bool
+	Shutdown                *shutdown.Grace
 }
 
 type Kernel struct {
@@ -108,9 +110,18 @@ func (k *Kernel) Close() {
 	claims := k.claims
 	k.claims = nil
 	k.closing.Unlock()
+	releaseCtx := context.Background()
+	grace := shutdown.From(k.life)
+	select {
+	case <-grace.Done():
+		bounded, cancel := context.WithDeadline(releaseCtx, grace.Deadline())
+		defer cancel()
+		releaseCtx = bounded
+	default:
+	}
 	for claim, release := range claims {
 		if release {
-			claim.releasePastTheLocalQueue(context.Background())
+			claim.releasePastTheLocalQueue(releaseCtx)
 		}
 	}
 }
@@ -124,7 +135,7 @@ func NewKernel(options Options) *Kernel {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	life, cancel := context.WithCancel(context.Background())
+	life, cancel := context.WithCancel(options.Shutdown.Attach(context.Background()))
 	return &Kernel{
 		store:                   options.Store,
 		demo:                    options.Demo,

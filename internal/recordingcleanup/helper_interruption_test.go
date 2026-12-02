@@ -9,11 +9,14 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"lantern/internal/media"
 )
+
+const helperShutdownGrace = 2 * time.Second
 
 func TestPermittedRecordingHelperKillAndRestart(t *testing.T) {
 	cc, err := exec.LookPath("cc")
@@ -32,12 +35,16 @@ func TestPermittedRecordingHelperKillAndRestart(t *testing.T) {
 	}
 	for _, boundary := range boundaries {
 		t.Run(boundary.name, func(t *testing.T) {
-			testPermittedRecordingInterruption(t, cc, string(source), boundary.statement, boundary.observed)
+			for _, signal := range []syscall.Signal{syscall.SIGKILL, syscall.SIGTERM} {
+				t.Run(signal.String(), func(t *testing.T) {
+					testPermittedRecordingInterruption(t, cc, string(source), boundary.statement, boundary.observed, signal)
+				})
+			}
 		})
 	}
 }
 
-func testPermittedRecordingInterruption(t *testing.T, cc, source, statement, observed string) {
+func testPermittedRecordingInterruption(t *testing.T, cc, source, statement, observed string, signal syscall.Signal) {
 	t.Helper()
 	root := t.TempDir()
 	marker := filepath.Join(root, "checkpoint")
@@ -78,6 +85,7 @@ func testPermittedRecordingInterruption(t *testing.T, cc, source, statement, obs
 	process := func(ctx context.Context, mode string) *exec.Cmd {
 		cmd := exec.CommandContext(ctx, executable, "-test.run", "^TestRecordingCrashFixture$")
 		cmd.Env = append(os.Environ(),
+			"GORACE=atexit_sleep_ms=0",
 			"LANTERN_TEST_RECORDING_CRASH_ROOT="+archive,
 			"LANTERN_TEST_RECORDING_CRASH_WORKFLOW=purge",
 			"LANTERN_TEST_RECORDING_CRASH_BOUNDARY=",
@@ -87,7 +95,11 @@ func testPermittedRecordingInterruption(t *testing.T, cc, source, statement, obs
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	writer := process(ctx, "write")
+	mode := "write"
+	if signal == syscall.SIGTERM {
+		mode = "shutdown"
+	}
+	writer := process(ctx, mode)
 	var log bytes.Buffer
 	writer.Stdout, writer.Stderr = &log, &log
 	if err := writer.Start(); err != nil {
@@ -124,13 +136,22 @@ func testPermittedRecordingInterruption(t *testing.T, cc, source, statement, obs
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := writer.Process.Kill(); err != nil {
+	startedShutdown := time.Now()
+	if err := writer.Process.Signal(signal); err != nil {
 		t.Fatal(err)
 	}
 	err = writer.Wait()
 	waited = true
-	if err == nil {
+	if signal == syscall.SIGKILL && err == nil {
 		t.Fatal("writer exited successfully after SIGKILL")
+	}
+	if signal == syscall.SIGTERM {
+		if err != nil || !bytes.Contains(log.Bytes(), []byte("UNCONFIRMED")) {
+			t.Fatalf("shutdown did not return an unconfirmed outcome: %v\n%s", err, log.String())
+		}
+		if elapsed := time.Since(startedShutdown); elapsed > helperShutdownGrace {
+			t.Fatalf("writer exited in %s, grace is %s", elapsed, helperShutdownGrace)
+		}
 	}
 	for {
 		lock, err := LockArchive(archive, instance, false)
@@ -154,5 +175,21 @@ func testPermittedRecordingInterruption(t *testing.T, cc, source, statement, obs
 	after, err := os.ReadFile(journal)
 	if err != nil || !bytes.Equal(before, after) {
 		t.Fatalf("restart changed journal evidence: %v", err)
+	}
+	if observed == "staged" {
+		var retained int
+		err := filepath.WalkDir(archive, func(path string, entry os.DirEntry, err error) error {
+			if err != nil || entry.IsDir() {
+				return err
+			}
+			data, err := os.ReadFile(path)
+			if bytes.Equal(data, contents) {
+				retained++
+			}
+			return err
+		})
+		if err != nil || retained != 1 {
+			t.Fatalf("archive retained %d byte-identical assets: %v", retained, err)
+		}
 	}
 }
