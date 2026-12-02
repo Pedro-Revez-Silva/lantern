@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +20,10 @@ type largerBody struct {
 var largerBodies = []largerBody{
 	{method: http.MethodPost, pathname: "/api/history-import/previews", bytes: 4 << 20},
 }
+
+var historyBodyPath = regexp.MustCompile(`^/api/history-import/(?:previews(?:/[a-f0-9]{32}/(?:decisions|commit|discard))?|sources/[a-f0-9]{64}/unlink)/?$`)
+
+func historyUploadPath(path string) bool { return historyBodyPath.MatchString(path) }
 
 type bodyLimits struct {
 	fallback int64

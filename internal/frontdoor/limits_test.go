@@ -107,6 +107,20 @@ func TestHistoryImportUploadsGetTheirLargerLimit(t *testing.T) {
 	expectErrorBody(t, response, body, http.StatusRequestEntityTooLarge, "Request too large.")
 }
 
+func TestNativeHistoryImportKeepsTheUploadLimitMessage(t *testing.T) {
+	upstream := &recordingUpstream{}
+	front, _ := frontFor(t, upstream, func(c *config.Config) {
+		c.MaxBodyBytes = 1 << 20
+		c.NativeRoutes.Groups = []string{"history-import"}
+	})
+	for _, contentLength := range []int64{5 << 20, -1} {
+		request := mustRequest(t, http.MethodPost, front.URL+"/api/history-import/previews", &endlessBody{remaining: 5 << 20})
+		request.ContentLength = contentLength
+		response, body := send(t, request)
+		expectErrorBody(t, response, body, http.StatusRequestEntityTooLarge, "This upload is too large.")
+	}
+}
+
 func TestHugeChunkedUploadStillGetsAWellFormed413(t *testing.T) {
 	front, _ := frontFor(t, &recordingUpstream{})
 	connection, err := net.Dial("tcp", strings.TrimPrefix(front.URL, "http://"))

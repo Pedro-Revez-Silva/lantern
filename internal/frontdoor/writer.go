@@ -9,12 +9,13 @@ const writeSlice = 8 << 10
 
 type progressWriter struct {
 	http.ResponseWriter
-	control     *http.ResponseController
-	timeout     time.Duration
-	body        *guardedBody
-	wroteHeader bool
-	replaced    bodyOutcome
-	stalled     bool
+	control         *http.ResponseController
+	timeout         time.Duration
+	body            *guardedBody
+	oversizeMessage string
+	wroteHeader     bool
+	replaced        bodyOutcome
+	stalled         bool
 }
 
 func newProgressWriter(w http.ResponseWriter, control *http.ResponseController, timeout time.Duration) *progressWriter {
@@ -43,6 +44,13 @@ func (w *progressWriter) WriteHeader(status int) {
 	w.ResponseWriter.WriteHeader(status)
 }
 
+func (w *progressWriter) bodyMessage(outcome bodyOutcome) string {
+	if outcome == bodyTooLarge && w.oversizeMessage != "" {
+		return w.oversizeMessage
+	}
+	return outcome.message()
+}
+
 func (w *progressWriter) replace(outcome bodyOutcome) {
 	w.replaced = outcome
 	header := w.ResponseWriter.Header()
@@ -51,7 +59,7 @@ func (w *progressWriter) replace(outcome bodyOutcome) {
 	}
 	header.Set("Connection", "close")
 	w.extend()
-	writeError(w.ResponseWriter, outcome.status(), outcome.message())
+	writeError(w.ResponseWriter, outcome.status(), w.bodyMessage(outcome))
 	_ = w.control.Flush()
 }
 

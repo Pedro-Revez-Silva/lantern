@@ -4,6 +4,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -55,16 +56,17 @@ type Options struct {
 }
 
 type Handler struct {
-	logger           *slog.Logger
-	clients          *clientLimiter
-	verifyNodeSignOn bool
-	limits           bodyLimits
-	deadlines        Deadlines
-	health           http.Handler
-	native           Native
-	static           *StaticClient
-	policy           originPolicy
-	proxy            http.Handler
+	logger              *slog.Logger
+	clients             *clientLimiter
+	verifyNodeSignOn    bool
+	nativeHistoryImport bool
+	limits              bodyLimits
+	deadlines           Deadlines
+	health              http.Handler
+	native              Native
+	static              *StaticClient
+	policy              originPolicy
+	proxy               http.Handler
 }
 
 func New(options Options) *Handler {
@@ -89,16 +91,17 @@ func New(options Options) *Handler {
 		fallback = newProxy(options.Config.Upstream, transport, deadlines.UpstreamStall, logger)
 	}
 	return &Handler{
-		logger:           logger,
-		clients:          newClientLimiter(perClient),
-		verifyNodeSignOn: options.Config.Upstream != nil && options.Config.SingleSignOnOrigin.IsZero(),
-		limits:           bodyLimits{fallback: options.Config.MaxBodyBytes, larger: largerBodies},
-		deadlines:        deadlines,
-		health:           health,
-		native:           options.Native,
-		static:           options.Static,
-		policy:           policy,
-		proxy:            fallback,
+		logger:              logger,
+		clients:             newClientLimiter(perClient),
+		verifyNodeSignOn:    options.Config.Upstream != nil && options.Config.SingleSignOnOrigin.IsZero(),
+		nativeHistoryImport: options.Config.NativeRoutes.Standalone || slices.Contains(options.Config.NativeRoutes.Groups, "history-import"),
+		limits:              bodyLimits{fallback: options.Config.MaxBodyBytes, larger: largerBodies},
+		deadlines:           deadlines,
+		health:              health,
+		native:              options.Native,
+		static:              options.Static,
+		policy:              policy,
+		proxy:               fallback,
 	}
 }
 
@@ -132,9 +135,12 @@ func (h *Handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		defer h.clients.release(client)
 	}
 	pathname := nodePathname(r)
+	if h.nativeHistoryImport && r.Method == http.MethodPost && historyUploadPath(pathname) {
+		w.oversizeMessage = "This upload is too large."
+	}
 	limit := h.limits.forRequest(r.Method, pathname)
 	if r.ContentLength > limit {
-		h.refuse(w, r, control, http.StatusRequestEntityTooLarge, bodyTooLarge.message())
+		h.refuse(w, r, control, http.StatusRequestEntityTooLarge, w.bodyMessage(bodyTooLarge))
 		return
 	}
 	source := r.Body
