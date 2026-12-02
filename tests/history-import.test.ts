@@ -856,6 +856,19 @@ test('the wired API route requires Lantern requests, the device cookie and the e
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       }),
     )
+  f.store.options.nativeHistoryImport = true
+  for (const [method, path] of [
+    ['GET', 'history-import'],
+    ['POST', 'history-import/previews'],
+    ['PATCH', 'history-import/unknown'],
+  ]) {
+    const reply = await call(method, path, method === 'GET' ? undefined : {})
+    assert.equal(reply.status, 503)
+    assert.deepEqual(await reply.json(), {
+      error: 'History import is served by Lantern’s native backend.',
+    })
+  }
+  f.store.options.nativeHistoryImport = false
   const items = Array.from({ length: 150 }, (_, i) =>
     movie(`m-${i}`, { tmdb: String(600000 + i) }, { played: true }),
   )
