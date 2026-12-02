@@ -61,6 +61,7 @@ type Services struct {
 	jobs           backgroundControl
 	cleanup        recordingCleanup
 	libraryCleanup libraryCleanup
+	sourceLogin    jellyfinSourceLogin
 }
 
 func NewServices(env nodeenv.Options) *Services {
@@ -77,6 +78,7 @@ func NewServices(env nodeenv.Options) *Services {
 	}
 	viewers := newViewerRegistry()
 	return &Services{
+		sourceLogin:    newJellyfinSourceLogin(env),
 		acquisition:    acquisition,
 		upgrades:       upgrades,
 		arr:            arr,

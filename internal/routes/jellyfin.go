@@ -75,17 +75,18 @@ type jellyfinState struct {
 }
 
 type jellyfinRoutes struct {
-	options nodeenv.Options
-	state   *jellyfinState
-	vod     *vodRoutes
+	options     nodeenv.Options
+	state       *jellyfinState
+	vod         *vodRoutes
+	sourceLogin jellyfinSourceLogin
 }
 
 func jellyfinRoute(env nodeenv.Options) api.Route {
-	return jellyfinRouteWithVOD(env, nil)
+	return jellyfinRouteWithVOD(env, nil, newJellyfinSourceLogin(env))
 }
 
-func jellyfinRouteWithVOD(env nodeenv.Options, vod *vodRoutes) api.Route {
-	h := jellyfinRoutes{options: env, vod: vod, state: &jellyfinState{keys: map[string]jellyfinReveal{}}}
+func jellyfinRouteWithVOD(env nodeenv.Options, vod *vodRoutes, sourceLogin jellyfinSourceLogin) api.Route {
+	h := jellyfinRoutes{options: env, vod: vod, sourceLogin: sourceLogin, state: &jellyfinState{keys: map[string]jellyfinReveal{}}}
 	tables := jellyfinTables
 	if jellyfinID(env.Compat.LegacyServerID) != "" {
 		tables = append(slices.Clone(tables), store.Table{Name: "external_identities", Columns: []string{
@@ -400,7 +401,7 @@ func (h jellyfinRoutes) claim(r *api.Request) (http.Handler, bool) {
 		return jellyfinClaimResult(answer, nil)
 	}
 	if call.method == http.MethodPost && call.path == "users/authenticatebyname" {
-		if h.options.JellyfinMigration && !r.Standalone() {
+		if h.options.JellyfinURL != "" && !r.Standalone() {
 			return nil, false
 		}
 		answer, err := h.login(&call)

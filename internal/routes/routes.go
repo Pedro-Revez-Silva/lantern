@@ -36,14 +36,14 @@ func All(env nodeenv.Options) []api.Route {
 }
 
 func (s *Services) Routes(env nodeenv.Options) []api.Route {
-	h := sessions{env: env}
+	h := sessions{env: env, sourceLogin: s.sourceLogin}
 	ready := bootstrapReady(env)
 	withheld := ""
 	if env.SingleSignOnDefined && !env.NativeSingleSignOn {
 		withheld = singleSignOnWithheld
 	}
 	signInWithheld := withheld
-	if signInWithheld == "" && env.JellyfinMigration && !env.Standalone {
+	if signInWithheld == "" && env.JellyfinURL != "" && !env.Standalone {
 		signInWithheld = migrationWithheld
 	}
 	managementCount := manageFamily.countDevice(nil)
@@ -78,7 +78,7 @@ func (s *Services) Routes(env nodeenv.Options) []api.Route {
 	registered = append(registered, s.arr.administration()...)
 	registered = append(registered, s.jobs.overviewRoutes(env)...)
 	registered = append(registered, jobEventExportRoutes()...)
-	registered = append(registered, jellyfinRouteWithVOD(env, &s.vod), jellyfinRetiredPlayRoute())
+	registered = append(registered, jellyfinRouteWithVOD(env, &s.vod, s.sourceLogin), jellyfinRetiredPlayRoute())
 	return slices.Concat(versionLabelsRoutes(env, withheld), []api.Route{
 		APIFallbackRoute(),
 		{Group: "preferences", Method: http.MethodGet, Path: "preferences", Tables: preferenceTables, Handle: readPreferences},

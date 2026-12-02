@@ -1,0 +1,368 @@
+{
+  "requests": [
+    {
+      "name": "configuration is announced",
+      "path": "/api/bootstrap",
+      "status": 200
+    },
+    {
+      "name": "new canonical household",
+      "path": "/api/auth/login",
+      "method": "POST",
+      "status": 200,
+      "json": {
+        "username": "  FirstUser  ",
+        "password": "{{correct}}"
+      }
+    },
+    {
+      "name": "same household uses its local password",
+      "path": "/api/auth/login",
+      "method": "POST",
+      "status": 200,
+      "json": {
+        "username": "FIRSTUSER",
+        "password": "{{correct}}"
+      }
+    },
+    {
+      "name": "wrong local password never contacts Jellyfin",
+      "path": "/api/auth/login",
+      "method": "POST",
+      "status": 401,
+      "json": {
+        "username": "FirstUser",
+        "password": "{{wrong}}"
+      }
+    },
+    {
+      "name": "source rejects the password",
+      "path": "/api/auth/login",
+      "method": "POST",
+      "status": 401,
+      "json": {
+        "username": "BadPassword",
+        "password": "{{wrong}}"
+      }
+    },
+    {
+      "name": "source disables the user",
+      "path": "/api/auth/login",
+      "method": "POST",
+      "status": 401,
+      "json": {
+        "username": "Disabled",
+        "password": "{{correct}}"
+      }
+    },
+    {
+      "name": "missing source user ID",
+      "path": "/api/auth/login",
+      "method": "POST",
+      "status": 401,
+      "json": {
+        "username": "MissingID",
+        "password": "{{correct}}"
+      }
+    },
+    {
+      "name": "source is unavailable",
+      "path": "/api/auth/login",
+      "method": "POST",
+      "status": 502,
+      "json": {
+        "username": "Unavailable",
+        "password": "{{correct}}"
+      }
+    },
+    {
+      "name": "redirect is refused",
+      "path": "/api/auth/login",
+      "method": "POST",
+      "status": 502,
+      "json": {
+        "username": "Redirect",
+        "password": "{{correct}}"
+      }
+    },
+    {
+      "name": "malformed Jellyfin reply",
+      "path": "/api/auth/login",
+      "method": "POST",
+      "status": 500,
+      "json": {
+        "username": "Malformed",
+        "password": "{{correct}}"
+      }
+    },
+    {
+      "name": "missing canonical server after first move",
+      "path": "/api/auth/login",
+      "method": "POST",
+      "status": 409,
+      "json": {
+        "username": "Unconfirmed",
+        "password": "{{correct}}"
+      }
+    },
+    {
+      "name": "contradictory canonical server",
+      "path": "/api/auth/login",
+      "method": "POST",
+      "status": 409,
+      "json": {
+        "username": "Conflict",
+        "password": "{{correct}}"
+      }
+    },
+    {
+      "name": "same source marker under another username",
+      "path": "/api/auth/login",
+      "method": "POST",
+      "status": 409,
+      "json": {
+        "username": "Duplicate",
+        "password": "{{correct}}"
+      }
+    },
+    {
+      "name": "reviewed household cannot be bypassed",
+      "path": "/api/auth/login",
+      "method": "POST",
+      "status": 409,
+      "json": {
+        "username": "ReviewBypass",
+        "password": "{{correct}}"
+      }
+    },
+    {
+      "name": "same user on a distinct source server",
+      "path": "/api/auth/login",
+      "method": "POST",
+      "status": 200,
+      "json": {
+        "username": "OtherServer",
+        "password": "{{correct}}"
+      }
+    },
+    {
+      "name": "pending claim refuses the wrong password",
+      "path": "/api/auth/login",
+      "method": "POST",
+      "status": 401,
+      "json": {
+        "username": "pending-browser",
+        "password": "{{wrong}}"
+      }
+    },
+    {
+      "name": "pending claim refuses a source with another server id",
+      "path": "/api/auth/login",
+      "method": "POST",
+      "status": 401,
+      "json": {
+        "username": "pending-mismatch",
+        "password": "{{correct}}"
+      }
+    },
+    {
+      "name": "pending claim checks source availability",
+      "path": "/api/auth/login",
+      "method": "POST",
+      "status": 502,
+      "json": {
+        "username": "pending-offline",
+        "password": "{{correct}}"
+      }
+    },
+    {
+      "name": "pending claim activation succeeds",
+      "path": "/api/auth/login",
+      "method": "POST",
+      "status": 200,
+      "json": {
+        "username": "pending-browser",
+        "password": "{{correct}}"
+      }
+    },
+    {
+      "name": "pending claim subsequently uses the local hash",
+      "path": "/api/auth/login",
+      "method": "POST",
+      "status": 200,
+      "json": {
+        "username": "pending-browser",
+        "password": "{{correct}}"
+      }
+    },
+    {
+      "name": "compatibility cannot create a household through legacy sign-in",
+      "path": "/jellyfin/Users/AuthenticateByName",
+      "method": "POST",
+      "status": 401,
+      "headers": {
+        "Authorization": "MediaBrowser Client=\"Parity\", Device=\"Fixture\", DeviceId=\"source-migration-fixture\", Version=\"1\""
+      },
+      "json": {
+        "Username": "new-compat",
+        "Pw": "{{correct}}"
+      }
+    },
+    {
+      "name": "compatibility masks source unavailability",
+      "path": "/jellyfin/Users/AuthenticateByName",
+      "method": "POST",
+      "status": 401,
+      "headers": {
+        "Authorization": "MediaBrowser Client=\"Parity\", Device=\"Fixture\", DeviceId=\"source-migration-fixture\", Version=\"1\""
+      },
+      "json": {
+        "Username": "pending-offline",
+        "Pw": "{{correct}}"
+      }
+    },
+    {
+      "name": "compatibility can claim an existing account",
+      "path": "/jellyfin/Users/AuthenticateByName",
+      "method": "POST",
+      "status": 200,
+      "headers": {
+        "Authorization": "MediaBrowser Client=\"Parity\", Device=\"Fixture\", DeviceId=\"source-migration-fixture\", Version=\"1\""
+      },
+      "json": {
+        "Username": "pending-compat",
+        "Pw": "{{correct}}"
+      }
+    },
+    {
+      "name": "source authentication times out",
+      "path": "/api/auth/login",
+      "method": "POST",
+      "status": 502,
+      "json": {
+        "username": "TimedOut",
+        "password": "{{correct}}"
+      }
+    },
+    {
+      "name": "source password rate limit attempt 1",
+      "path": "/api/auth/login",
+      "method": "POST",
+      "status": 401,
+      "json": {
+        "username": "RateLimit",
+        "password": "{{wrong}}"
+      }
+    },
+    {
+      "name": "source password rate limit attempt 2",
+      "path": "/api/auth/login",
+      "method": "POST",
+      "status": 401,
+      "json": {
+        "username": "RATELIMIT",
+        "password": "{{wrong}}"
+      }
+    },
+    {
+      "name": "source password rate limit attempt 3",
+      "path": "/api/auth/login",
+      "method": "POST",
+      "status": 401,
+      "json": {
+        "username": "RateLimit",
+        "password": "{{wrong}}"
+      }
+    },
+    {
+      "name": "source password rate limit attempt 4",
+      "path": "/api/auth/login",
+      "method": "POST",
+      "status": 401,
+      "json": {
+        "username": "RATELIMIT",
+        "password": "{{wrong}}"
+      }
+    },
+    {
+      "name": "source password rate limit attempt 5",
+      "path": "/api/auth/login",
+      "method": "POST",
+      "status": 401,
+      "json": {
+        "username": "RateLimit",
+        "password": "{{wrong}}"
+      }
+    },
+    {
+      "name": "source password rate limit attempt 6",
+      "path": "/api/auth/login",
+      "method": "POST",
+      "status": 401,
+      "json": {
+        "username": "RATELIMIT",
+        "password": "{{wrong}}"
+      }
+    },
+    {
+      "name": "source password rate limit attempt 7",
+      "path": "/api/auth/login",
+      "method": "POST",
+      "status": 401,
+      "json": {
+        "username": "RateLimit",
+        "password": "{{wrong}}"
+      }
+    },
+    {
+      "name": "source password rate limit attempt 8",
+      "path": "/api/auth/login",
+      "method": "POST",
+      "status": 401,
+      "json": {
+        "username": "RATELIMIT",
+        "password": "{{wrong}}"
+      }
+    },
+    {
+      "name": "source password rate limit attempt 9",
+      "path": "/api/auth/login",
+      "method": "POST",
+      "status": 401,
+      "json": {
+        "username": "RateLimit",
+        "password": "{{wrong}}"
+      }
+    },
+    {
+      "name": "source password rate limit attempt 10",
+      "path": "/api/auth/login",
+      "method": "POST",
+      "status": 401,
+      "json": {
+        "username": "RATELIMIT",
+        "password": "{{wrong}}"
+      }
+    },
+    {
+      "name": "source password rate limit attempt 11",
+      "path": "/api/auth/login",
+      "method": "POST",
+      "status": 429,
+      "json": {
+        "username": "RateLimit",
+        "password": "{{wrong}}"
+      }
+    },
+    {
+      "name": "oversized malformed Jellyfin reply",
+      "path": "/api/auth/login",
+      "method": "POST",
+      "status": 500,
+      "json": {
+        "username": "OversizedMalformed",
+        "password": "{{correct}}"
+      }
+    }
+  ]
+}

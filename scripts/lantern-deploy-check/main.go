@@ -30,10 +30,7 @@ func main() {
 	env := nodeenv.Load(os.LookupEnv)
 	problems := []error{checkSettings(env), checkCaches(env.Media), checkPaths(os.Args[1])}
 	fmt.Printf("Single sign-on configured: %t (LANTERN_OIDC)\n", env.SingleSignOnDefined)
-	fmt.Printf("Jellyfin address configured: %t (JELLYFIN_URL)\n", env.JellyfinMigration)
-	if env.JellyfinMigration {
-		fmt.Println("First sign-in with Jellyfin credentials stays on Node.")
-	}
+	fmt.Printf("Jellyfin address configured: %t (JELLYFIN_URL)\n", env.JellyfinURL != "")
 	if err := errors.Join(problems...); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

@@ -45,7 +45,7 @@ func TestSignInRechecksThePasswordInsideItsTransaction(t *testing.T) {
 }
 
 func TestStandaloneSignInUsesLocalPasswordsWhileImportedActivationIsPending(t *testing.T) {
-	f := newFixtureWith(t, nodeenv.Options{AllowSignup: true, Standalone: true, JellyfinMigration: true})
+	f := newFixtureWith(t, nodeenv.Options{AllowSignup: true, Standalone: true})
 	password := nodeHash(t, "correct horse battery")
 	storetest.Exec(t, f.raw, "UPDATE accounts SET password=? WHERE id='home'", password)
 	storetest.Exec(t, f.raw, "CREATE TABLE jellyfin_migration_activations (account_id TEXT PRIMARY KEY, state TEXT NOT NULL)")
@@ -56,7 +56,7 @@ func TestStandaloneSignInUsesLocalPasswordsWhileImportedActivationIsPending(t *t
 	}
 	for _, username := range []string{"owner", "linked", "missing"} {
 		status, body := f.send("POST", "/api/auth/login", "", `{"username":"`+username+`","password":"wrong"}`)
-		expect(t, status, body, 401, `{"error":"`+messageLegacyPassword+`"}`)
+		expect(t, status, body, 401, incorrect)
 	}
 }
 

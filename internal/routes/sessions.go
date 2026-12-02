@@ -26,7 +26,8 @@ var profileSelectFields = []api.Field{
 var logoutFields = []api.Field{{Name: "accountId", Check: api.Text()}}
 
 type sessions struct {
-	env nodeenv.Options
+	env         nodeenv.Options
+	sourceLogin jellyfinSourceLogin
 }
 
 func (h sessions) bootstrap(r *api.Request) (api.Response, error) {

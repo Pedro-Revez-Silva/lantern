@@ -133,7 +133,7 @@ func bootstrapOf(s *api.Session, env nodeenv.Options, device string) (bootstrapB
 		Accounts:             []bootstrapAccount{},
 		Profiles:             []api.Profile{},
 		Demo:                 s.Demo(),
-		JellyfinMigration:    env.JellyfinMigration && !env.Standalone,
+		JellyfinMigration:    env.JellyfinURL != "",
 		RecordingsConfigured: env.RecordingsConfigured,
 		Acquisition:          env.AcquisitionReady && (!env.Standalone || env.NativeAcquisition),
 		AllowSignup:          env.AllowSignup,

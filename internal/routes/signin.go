@@ -17,7 +17,6 @@ const (
 	messageIncorrect      = "The username or password is incorrect."
 	messageUsernameTaken  = "That username already exists."
 	messageSignupDisabled = "Household registration is disabled."
-	messageLegacyPassword = "The username or password is incorrect. For an imported household, use a Lantern setup link or ask the server administrator to set a Lantern password."
 	pendingActivations    = "a Jellyfin migration activation is pending, or Node has not stored the Jellyfin-compatible server id yet"
 	migrationWithheld     = "JELLYFIN_URL is set and first sign-in with a Jellyfin password is not ported"
 )
@@ -137,25 +136,6 @@ func unprovenUsername() error {
 	return api.Fail(409, "This standalone Lantern server cannot interpret the characters in this username.")
 }
 
-func rejectedPassword(r *api.Request, legacyConfigured bool) error {
-	if r.Standalone() {
-		pending := legacyConfigured
-		if !pending {
-			if err := r.ReadOpen(func(s *api.Session) error {
-				var err error
-				pending, err = activationPending(r.Context(), sessionQuerier{s}, "")
-				return err
-			}); err != nil {
-				return err
-			}
-		}
-		if pending {
-			return api.Fail(401, messageLegacyPassword)
-		}
-	}
-	return api.Fail(401, messageIncorrect)
-}
-
 type storedAccount struct {
 	id       string
 	password string
@@ -186,7 +166,9 @@ func (h sessions) login(r *api.Request) (api.Response, error) {
 		if account.disabled {
 			return nil
 		}
-		pending, err = activationPending(r.Context(), sessionQuerier{s}, account.id)
+		if !r.Standalone() {
+			pending, err = activationPending(r.Context(), sessionQuerier{s}, account.id)
+		}
 		return err
 	})
 	if err != nil {
@@ -194,6 +176,25 @@ func (h sessions) login(r *api.Request) (api.Response, error) {
 	}
 	if pending && !r.Standalone() {
 		return api.Response{}, &api.Error{Status: http.StatusServiceUnavailable, Message: api.MessageBusy, RetryAfter: 1}
+	}
+	if r.Standalone() {
+		if !found && h.sourceLogin.legacyURL != "" {
+			account, err = h.sourceLogin.firstSignIn(r, input, key)
+			if err != nil {
+				return api.Response{}, err
+			}
+			return h.openSession(r, account.id, &account.password, nil)
+		}
+		if found && !account.disabled {
+			var claimed bool
+			account, claimed, err = h.sourceLogin.claim(r, account, input.password)
+			if err != nil {
+				return api.Response{}, err
+			}
+			if claimed {
+				return h.openSession(r, account.id, &account.password, nil)
+			}
+		}
 	}
 	stored := account.password
 	if !found || account.disabled || pending {
@@ -204,7 +205,7 @@ func (h sessions) login(r *api.Request) (api.Response, error) {
 		return api.Response{}, err
 	}
 	if !found || account.disabled || pending || !matched {
-		return api.Response{}, rejectedPassword(r, h.env.JellyfinMigration)
+		return api.Response{}, api.Fail(401, messageIncorrect)
 	}
 	err = r.ReadSession(func(s *api.Session) error {
 		var password, disabled store.Value
@@ -224,12 +225,12 @@ func (h sessions) login(r *api.Request) (api.Response, error) {
 		return api.Response{}, err
 	}
 	return h.openSession(r, account.id, &account.password, func(s *api.Session) error {
+		if r.Standalone() {
+			return nil
+		}
 		pending, err := activationPending(r.Context(), sessionQuerier{s}, account.id)
 		if err != nil || !pending {
 			return err
-		}
-		if r.Standalone() {
-			return api.Fail(401, messageLegacyPassword)
 		}
 		return api.Busy()
 	})

@@ -51,7 +51,7 @@ type Options struct {
 	LibraryScanMaxFiles  string
 	Demo                 bool
 	AllowSignup          bool
-	JellyfinMigration    bool
+	JellyfinURL          string
 	RecordingsConfigured bool
 	AcquisitionReady     bool
 	NativeDownloadReview bool
@@ -191,7 +191,7 @@ func Load(lookup func(string) (string, bool)) Options {
 		LibraryScanMaxFiles:  text("LANTERN_SCAN_MAX_FILES"),
 		Demo:                 demo,
 		AllowSignup:          signup == "true" || (demo && signup != "false"),
-		JellyfinMigration:    set("JELLYFIN_URL"),
+		JellyfinURL:          text("JELLYFIN_URL"),
 		RecordingsConfigured: set("LANTERN_RECORDINGS_ROOT"),
 		AcquisitionReady:     len(missing) == 0,
 		ArrConfigured:        arrConfigured(text("LANTERN_ARR_TARGETS")),

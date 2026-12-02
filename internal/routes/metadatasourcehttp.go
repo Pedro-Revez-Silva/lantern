@@ -94,7 +94,7 @@ func (o jellyfinMetadataOptions) configured() bool {
 	return o.address != "" || o.key != "" || o.mappings != ""
 }
 
-func (o jellyfinMetadataOptions) configuration(s *api.Scope, options media.Options) (jellyfinMetadataConfig, error) {
+func (o jellyfinMetadataOptions) configuration(s media.DB, options media.Options) (jellyfinMetadataConfig, error) {
 	var out jellyfinMetadataConfig
 	if !o.configured() {
 		return out, api.Fail(503, jellyfinMetadataOff)

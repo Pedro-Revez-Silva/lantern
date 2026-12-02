@@ -113,18 +113,28 @@ func (h jellyfinRoutes) login(c *jellyfinCall) (jellyfinResponse, error) {
 		r.HTTP.Body = io.NopCloser(bytes.NewReader(raw))
 		return jellyfinResponse{}, api.ErrUnproven
 	}
-	if err := r.RateLimit("jellyfin-login:"+key, 10); err != nil {
+	if err := r.RateLimit("jellyfin-login:"+handle, 10); err != nil {
 		return jellyfinResponse{}, err
 	}
-	if pending {
-		account.password = ""
+	claimed := false
+	if r.Standalone() && account.id != "" {
+		account, claimed, err = h.sourceLogin.claim(r, account, password)
+		if err != nil {
+			var failure *api.Error
+			if errors.As(err, &failure) && failure.Status != 429 && failure.Status != 503 {
+				return jellyfinResponse{}, api.Fail(401, messageIncorrect)
+			}
+			return jellyfinResponse{}, err
+		}
 	}
-	matched, err := r.VerifySecretInConstantTime(password, account.password)
-	if err != nil {
-		return jellyfinResponse{}, err
-	}
-	if account.id == "" || pending || !matched {
-		return jellyfinResponse{}, rejectedPassword(r, h.options.JellyfinMigration)
+	if !claimed {
+		matched, err := r.VerifySecretInConstantTime(password, account.password)
+		if err != nil {
+			return jellyfinResponse{}, err
+		}
+		if account.id == "" || !matched {
+			return jellyfinResponse{}, api.Fail(401, messageIncorrect)
+		}
 	}
 	client := c.client()
 	token := randomHex(16)
@@ -135,15 +145,14 @@ func (h jellyfinRoutes) login(c *jellyfinCall) (jellyfinResponse, error) {
 		if err := jellyfinCheckCredential(s, account); err != nil {
 			return err
 		}
-		pending, err := activationPending(r.Context(), sessionQuerier{s}, account.id)
-		if err != nil {
-			return err
-		}
-		if pending {
-			if r.Standalone() {
-				return api.Fail(401, messageLegacyPassword)
+		if !r.Standalone() {
+			pending, err := activationPending(r.Context(), sessionQuerier{s}, account.id)
+			if err != nil {
+				return err
 			}
-			return api.Busy()
+			if pending {
+				return api.Busy()
+			}
 		}
 		profile, err := jellyfinChooseProfile(s, account.id, profileName)
 		if err != nil {
@@ -221,7 +230,9 @@ func jellyfinLookupAccount(r *api.Request, handle, key string) (storedAccount, b
 		if !disabled.Truthy() && (id != api.DemoHousehold || s.Demo()) {
 			account.id = id
 			account.password, _ = password.Text()
-			pending, err = activationPending(r.Context(), sessionQuerier{s}, id)
+			if !r.Standalone() {
+				pending, err = activationPending(r.Context(), sessionQuerier{s}, id)
+			}
 			return err
 		}
 		return nil

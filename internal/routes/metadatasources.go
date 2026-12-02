@@ -33,17 +33,21 @@ type metadataSources struct {
 }
 
 func newMetadataSources(lookup func(string) (string, bool), client *http.Client) *metadataSources {
+	return &metadataSources{jellyfin: newJellyfinMetadataOptions(lookup, client)}
+}
+
+func newJellyfinMetadataOptions(lookup func(string) (string, bool), client *http.Client) jellyfinMetadataOptions {
 	text := func(name string) string {
 		v, _ := lookup(name)
 		return jsstring.Trim(v)
 	}
-	return &metadataSources{jellyfin: jellyfinMetadataOptions{
+	return jellyfinMetadataOptions{
 		address:  text("LANTERN_JELLYFIN_IMPORT_URL"),
 		key:      text("LANTERN_JELLYFIN_IMPORT_API_KEY"),
 		user:     text("LANTERN_JELLYFIN_IMPORT_USER"),
 		mappings: text("LANTERN_JELLYFIN_IMPORT_LIBRARIES"),
 		client:   client,
-	}}
+	}
 }
 
 func metadataAdministrator(s *api.Scope) error {

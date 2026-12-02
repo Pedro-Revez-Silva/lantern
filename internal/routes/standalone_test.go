@@ -11,13 +11,13 @@ import (
 )
 
 func TestStandaloneBootstrapSeparatesFeatureSupportFromConfiguration(t *testing.T) {
-	f := newFixtureWith(t, nodeenv.Options{Standalone: true, AcquisitionReady: true, JellyfinMigration: true})
+	f := newFixtureWith(t, nodeenv.Options{Standalone: true, AcquisitionReady: true, JellyfinURL: "http://127.0.0.1"})
 	status, body := f.send(http.MethodGet, "/api/bootstrap", "", "")
 	var value bootstrapBody
 	if status != http.StatusOK || json.Unmarshal([]byte(body), &value) != nil {
 		t.Fatalf("bootstrap returned %d %s", status, body)
 	}
-	if value.Acquisition || value.JellyfinMigration || value.Capabilities != (serverCapabilities{}) {
+	if value.Acquisition || !value.JellyfinMigration || value.Capabilities != (serverCapabilities{}) {
 		t.Fatalf("bootstrap offered unsupported features: %s", body)
 	}
 	if !strings.Contains(body, `"capabilities":{"acquisition":false,"completedDownloadReview":false,"mediaProtection":false,"libraryLifecycle":false,"recordingLifecycle":false,"jellyfinMigration":false,"jellyfinOrganisation":false,"seerrMigration":false,"historyImport":false}`) {
