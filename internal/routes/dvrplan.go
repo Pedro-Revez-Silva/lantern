@@ -3,6 +3,7 @@ package routes
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"net/http"
 	"slices"
 
@@ -42,7 +43,10 @@ func forecastDVR(captures []dvrForecast, limit int, budget map[string]int, now f
 		if c.active {
 			running[c.id], started[c.id] = c, now
 		}
-		times = append(times, max(now, c.start), c.end)
+		if !math.IsNaN(c.start) {
+			times = append(times, max(now, c.start))
+		}
+		times = append(times, c.end)
 	}
 	slices.Sort(times)
 	for _, at := range slices.Compact(times) {
@@ -94,17 +98,21 @@ type dvrPlanResult struct {
 	Items       []dvrPlanItem           `json:"items"`
 }
 
-type dvrPlanItem struct {
+type dvrPlanForecast struct {
 	ID           string   `json:"id"`
 	CaptureStart *float64 `json:"captureStartsAt"`
 	State        string   `json:"state"`
-	Title        string   `json:"title"`
-	Channel      string   `json:"channelName"`
-	Start        any      `json:"startsAt"`
-	End          any      `json:"endsAt"`
-	Priority     any      `json:"priority"`
-	Restricted   bool     `json:"restricted"`
-	CanEdit      bool     `json:"canEdit"`
+}
+
+type dvrPlanItem struct {
+	*dvrPlanForecast
+	Title      string `json:"title"`
+	Channel    string `json:"channelName"`
+	Start      any    `json:"startsAt"`
+	End        any    `json:"endsAt"`
+	Priority   any    `json:"priority"`
+	Restricted bool   `json:"restricted"`
+	CanEdit    bool   `json:"canEdit"`
 }
 
 func (d *DVRCapture) plan(r *api.Request) (api.Response, error) {
@@ -192,12 +200,16 @@ func (d *DVRCapture) forecast(s *api.Scope) (dvrPlanResult, error) {
 func (d *DVRCapture) forecastItem(s *api.Scope, row media.Row, c dvrForecast, forecasts map[string]float64, now int64) (dvrPlanItem, error) {
 	age, err := d.live.env.classification(s, row)
 	restricted := !recordingAllowed(s.Profile, age)
-	item := dvrPlanItem{ID: c.id, Title: api.JSString(row["title"].JS()), Channel: api.JSString(row["channel_name"].JS()),
+	item := dvrPlanItem{Title: api.JSString(row["title"].JS()), Channel: api.JSString(row["channel_name"].JS()),
 		Start: row["starts_at"].JS(), End: row["ends_at"].JS(), Priority: row["priority"].JS(),
 		Restricted: restricted, CanEdit: !restricted && jsEqual(row["state"], "scheduled")}
 	if restricted {
 		item.Title = restrictedRecording
 	}
+	if !(c.end > float64(now)) {
+		return item, err
+	}
+	item.dvrPlanForecast = &dvrPlanForecast{ID: c.id}
 	start, scheduled := forecasts[c.id]
 	if scheduled {
 		item.CaptureStart = &start
