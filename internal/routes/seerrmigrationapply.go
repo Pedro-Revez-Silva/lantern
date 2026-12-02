@@ -203,7 +203,7 @@ func bindSeerrPeople(w *api.Writing, m media.Row, scope seerrIdentityScope) erro
 			return err
 		}
 		if allowed {
-			if err := bindSeerrPerson(w, scope.instance, uid, p.decision.profile, now); err != nil {
+			if err := bindMigrationExternalIdentity(w, media.Options{}, "seerr", scope.instance, "user", uid, p.decision.profile); err != nil {
 				return err
 			}
 		}
@@ -260,37 +260,6 @@ func seerrCanBindReviewed(s *api.Scope, scope seerrIdentityScope, p seerrNewPers
 	return true, nil
 }
 
-func bindSeerrPerson(w *api.Writing, instance, user, profile string, now int64) error {
-	s := &w.Scope
-	previous, err := seerrEarlierProfile(s, instance, user)
-	if err != nil {
-		return err
-	}
-	if previous == profile {
-		return nil
-	}
-	if previous != "" {
-		return api.Fail(409, "This external identity is already bound to another native record.")
-	}
-	target, err := present(s.QueryRow("SELECT 1 FROM profiles WHERE id=?", profile))
-	if err != nil {
-		return err
-	}
-	if !target {
-		return api.Fail(404, "The native record for this external identity does not exist.")
-	}
-	taken, err := present(s.QueryRow("SELECT 1 FROM external_identities WHERE source='seerr' AND server_id=? AND kind='user' AND native_id=?", instance, profile))
-	if err != nil {
-		return err
-	}
-	if taken {
-		return api.Fail(409, "This native profile is already bound to another external user.")
-	}
-	_, err = w.Exec("INSERT INTO external_identities (source,server_id,kind,external_id,native_id,created_at) VALUES ('seerr',?,'user',?,?,?)",
-		instance, user, profile, now)
-	return err
-}
-
 func createSeerrTarget(w *api.Writing, m media.Row, p seerrNewPerson, now int64) error {
 	d := p.decision
 	profile, account := randomID(), d.account
@@ -321,7 +290,7 @@ func createSeerrTarget(w *api.Writing, m media.Row, p seerrNewPerson, now int64)
 		}
 		event, subject = "migration-account-created", account
 	}
-	if err := bindSeerrPerson(w, instance, uid, profile, now); err != nil {
+	if err := bindMigrationExternalIdentity(w, media.Options{}, "seerr", instance, "user", uid, profile); err != nil {
 		return err
 	}
 	if _, err := w.Exec("INSERT INTO seerr_migration_created (migration_id,source_user_id,kind,account_id,profile_id,created_at) VALUES (?,?,?,?,?,?)",
