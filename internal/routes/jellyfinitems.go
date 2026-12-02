@@ -170,12 +170,6 @@ func jellyfinStoredISO(value any) (any, error) {
 	if !strings.ContainsAny(text, "zZ") && !jellyfinOffsetSuffix.MatchString(text) {
 		text = strings.Replace(text, " ", "T", 1) + "Z"
 	}
-	if !jsdate.Known(text) && !strings.Contains(text, "T") {
-		iso := strings.Replace(text, " ", "T", 1)
-		if _, valid := jsdate.Parse(iso); valid {
-			text = iso
-		}
-	}
 	if !jsdate.Known(text) {
 		return nil, api.ErrUnproven
 	}

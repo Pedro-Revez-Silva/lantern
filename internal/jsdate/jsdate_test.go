@@ -69,3 +69,19 @@ func TestISOStringMatchesNode(t *testing.T) {
 		t.Error("an instant beyond the Date range formats; Node throws a RangeError")
 	}
 }
+
+func TestZonedSQLiteTimestampMatchesNodeDateParse(t *testing.T) {
+	for input, want := range map[string]string{
+		"2024-12-01 23:59:59.1234567Z":      "2024-12-01T23:59:59.123Z",
+		"2024-12-01 23:59:59.1234567-0530":  "2024-12-02T05:29:59.123Z",
+		"2024-12-01 23:59:59.1234567-05:30": "2024-12-02T05:29:59.123Z",
+		"2024-12-01 24:00:00.0000007Z":      "2024-12-02T00:00:00.000Z",
+		"0001-01-01 01:00:00+00:00":         "2001-01-01T01:00:00.000Z",
+	} {
+		ms, known := Parse(input)
+		value, err := ISOString(ms)
+		if !known || err != nil || value != want {
+			t.Errorf("%s = %s (%v, %v), want %s", input, value, known, err, want)
+		}
+	}
+}

@@ -21,6 +21,7 @@ const (
 
 var (
 	family       = regexp.MustCompile(familyShape)
+	zonedSQLite  = regexp.MustCompile(`^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:[Zz]|[+-]\d{2}:?\d{2})$`)
 	dateOnly     = regexp.MustCompile(dateShape)
 	utcString    = regexp.MustCompile(utcShape)
 	legacyDay    = regexp.MustCompile(`^(\d{1,2}) ([A-Za-z]{3}) (\d{4})$`)
@@ -40,7 +41,7 @@ func Known(text string) bool {
 	if match := legacyDay.FindStringSubmatch(text); match != nil {
 		return legacyMonth(match[2]) != 0
 	}
-	return family.MatchString(text)
+	return family.MatchString(text) || zonedSQLite.MatchString(text)
 }
 
 func atoi(text string, fallback int) int {
@@ -139,6 +140,9 @@ func Parse(text string) (float64, bool) {
 	}
 	if match := legacyDay.FindStringSubmatch(text); match != nil {
 		return parseLegacyDay(match)
+	}
+	if zonedSQLite.MatchString(text) {
+		return parseSourceLegacy(text)
 	}
 	match := family.FindStringSubmatch(text)
 	if match == nil {
