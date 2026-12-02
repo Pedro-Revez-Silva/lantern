@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"lantern/internal/api"
+	"lantern/internal/catalogue"
 	"lantern/internal/jsjson"
 	"lantern/internal/media"
 )
@@ -167,5 +168,52 @@ func TestImportReviewRejectsExtensionOnlyVideoNames(t *testing.T) {
 	bridge, err := (&arrRoutes{}).proveLocal(acquisitionAccess{}, nil, path, media.Library{}, nil, arrTables{}, arrFileSource{label: "This file"})
 	if err != nil || bridge.state != "review" || bridge.message != "This file is not a video format Lantern catalogues." {
 		t.Fatalf("Arr import returned %+v, %v", bridge, err)
+	}
+}
+
+func TestAutomaticAcquisitionHoldsReleaseWithUnprovenOriginalAudio(t *testing.T) {
+	f, _ := newCombinedReviewFixture(t)
+	seedTVGuide(t, f, "INSERT INTO titles (id,name,kind,year,age_rating) VALUES ('film','Feature','movie',2024,14)")
+	seedTVGuide(t, f, `INSERT INTO title_metadata (title_id,provider_id,kind,details)
+		VALUES ('film',10,'movie','{"originalLanguage":"EN"}')`)
+	indexer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/indexer":
+			fmt.Fprint(w, `[{"id":7,"protocol":"torrent","name":"Fixture","enable":true}]`)
+		case "/api/v1/search":
+			fmt.Fprint(w, `[{"title":"Feature.2024.480p.en","protocol":"torrent","indexerId":7,"size":150,"seeders":5}]`)
+		default:
+			t.Errorf("unexpected dispatch request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(404)
+		}
+	}))
+	defer indexer.Close()
+	env := f.env
+	env.ProwlarrURL, env.ProwlarrKey = indexer.URL, "fixture"
+	env.CompletedDownloader.QBURL = indexer.URL
+	acquisition := newAcquisition(env)
+	defer acquisition.client.client.CloseIdleConnections()
+	const path = "acquisition-test/automatic"
+	routes := []api.Route{{Group: AcquisitionGroup, Method: http.MethodPost, Path: path, Handle: func(r *api.Request) (api.Response, error) {
+		access := acquisitionRequest(r)
+		var title media.Row
+		var original string
+		if err := access.read(func(s *api.Scope) error {
+			var err error
+			title, original, err = acquisitionTitle(s, "film")
+			return err
+		}); err != nil {
+			return api.Response{}, err
+		}
+		result, err := acquisition.searchAcquisitionJob(access, title, original, &catalogue.Title{Kind: "movie"}, acquisitionScope{}, nil)
+		return api.JSON(seerrObject("state", result.State, "message", result.Message)), err
+	}}}
+	router, _, err := api.NewRouter(t.Context(), f.kernel, routes, api.Selection{Groups: []string{AcquisitionGroup}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outcome := metadataCall(t, router, http.MethodPost, "/api/"+path, ownerToken, "{}", 200)
+	if arrText(outcome, "state") != "review" || !strings.Contains(arrText(outcome, "message"), "needs recorded review") {
+		t.Fatalf("release outcome = %s", seerrJSON(outcome))
 	}
 }

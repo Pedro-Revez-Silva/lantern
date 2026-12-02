@@ -195,7 +195,11 @@ func assessAcquisitionRelease(title media.Row, original string, policy downloadJ
 			out.Rejected = append(out.Rejected, "Explicit PT-PT evidence is required; generic Portuguese/pt-BR does not qualify.")
 		}
 	case "original":
-		if acquisitionAudioMatches(releaseWords.Split(jsunicode.ToLower(label), -1), policy.OriginalLanguage) {
+		tokens := releaseWords.Split(jsunicode.ToLower(label), -1)
+		language := policy.OriginalLanguage
+		if slices.ContainsFunc(tokens, func(token string) bool {
+			return token == language || slices.Contains(acquisitionLanguages[language], token)
+		}) {
 			out.Evidence = append(out.Evidence, "Original-language release label: "+strings.ToUpper(policy.OriginalLanguage)+".")
 		} else {
 			out.Warnings = append(out.Warnings, "Original audio is not explicit in the release name. Record release-page evidence before dispatch.")
