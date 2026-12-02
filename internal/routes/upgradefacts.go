@@ -21,6 +21,7 @@ type upgradeIntent struct {
 	Sources               []string `json:"sources"`
 	TargetEdition         *string  `json:"targetEdition"`
 	AcceptProviderEdition bool     `json:"acceptProviderEdition"`
+	minAudioLabel         string
 }
 
 type upgradeFacts struct {
@@ -96,18 +97,19 @@ func inspectUpgradeFacts(metadata any) (upgradeFacts, error) {
 	return out, nil
 }
 
-func upgradeChannelLabel(n float64) string {
+func upgradeChannelLabel(value any) string {
+	n := api.Number(value)
 	switch {
 	case n >= 8:
 		return "7.1"
 	case n >= 6:
 		return "5.1"
-	case n == 2:
+	case value == 2.0:
 		return "Stereo"
-	case n == 1:
+	case value == 1.0:
 		return "Mono"
 	default:
-		return api.JSString(n) + " channels"
+		return api.JSString(value) + " channels"
 	}
 }
 
@@ -184,7 +186,11 @@ func (c upgradeContext) verifyIncoming(f upgradeFacts, advertised any) error {
 	case i.DynamicRange != "either" && f.DynamicRange != i.DynamicRange:
 		return refuse("The actual video is %s; the review requires %s.", strings.ToUpper(f.DynamicRange), strings.ToUpper(i.DynamicRange))
 	case float64(f.AudioChannels) < i.MinAudioChannels:
-		return refuse("The actual audio is %s; the review requires at least %s.", upgradeChannelLabel(float64(f.AudioChannels)), upgradeChannelLabel(i.MinAudioChannels))
+		minimum := i.minAudioLabel
+		if minimum == "" {
+			minimum = upgradeChannelLabel(i.MinAudioChannels)
+		}
+		return refuse("The actual audio is %s; the review requires at least %s.", upgradeChannelLabel(float64(f.AudioChannels)), minimum)
 	}
 	return nil
 }

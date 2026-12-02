@@ -84,14 +84,24 @@ func storedUpgradeIntent(value any) (upgradeIntent, error) {
 		intent.Sources = append(intent.Sources, source.(string))
 	}
 	if minimum, ok := object.Get("minHeight"); ok {
-		intent.MinHeight = api.Number(minimum)
+		intent.MinHeight, err = api.NumberChecked(minimum)
+		if err != nil {
+			return upgradeIntent{}, err
+		}
 	}
 	if maximum := cleanupField(object, "maxHeight"); maximum != nil {
-		n := api.Number(maximum)
+		n, err := api.NumberChecked(maximum)
+		if err != nil {
+			return upgradeIntent{}, err
+		}
 		intent.MaxHeight = &n
 	}
 	if audio, ok := object.Get("minAudioChannels"); ok {
-		intent.MinAudioChannels = api.Number(audio)
+		intent.MinAudioChannels, err = api.NumberChecked(audio)
+		if err != nil {
+			return upgradeIntent{}, err
+		}
+		intent.minAudioLabel = upgradeChannelLabel(audio)
 	}
 	return intent, nil
 }

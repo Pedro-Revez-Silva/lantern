@@ -3,7 +3,67 @@ package api
 import (
 	"math"
 	"testing"
+
+	"lantern/internal/jsjson"
 )
+
+func TestJSONNumberCoercionMatchesNode(t *testing.T) {
+	tests := []struct {
+		json string
+		want float64
+	}{
+		{`null`, 0},
+		{`false`, 0},
+		{`true`, 1},
+		{`0`, 0},
+		{`-0`, math.Copysign(0, -1)},
+		{`719.5`, 719.5},
+		{`720`, 720},
+		{`720.5`, 720.5},
+		{`1e400`, math.Inf(1)},
+		{`"719.5"`, 719.5},
+		{`"720"`, 720},
+		{`"720.5"`, 720.5},
+		{`" 0x2d0 "`, 720},
+		{`"bad"`, math.NaN()},
+		{`""`, 0},
+		{`[]`, 0},
+		{`[null]`, 0},
+		{`[-0]`, 0},
+		{`["-0"]`, math.Copysign(0, -1)},
+		{`[1080]`, 1080},
+		{`[[60]]`, 60},
+		{`[[]]`, 0},
+		{`[" 0x2d0 "]`, 720},
+		{`[1e400]`, math.Inf(1)},
+		{`[true]`, math.NaN()},
+		{`[false]`, math.NaN()},
+		{`[null,null]`, math.NaN()},
+		{`[6,0]`, math.NaN()},
+		{`{}`, math.NaN()},
+		{`{"valueOf":0}`, math.NaN()},
+		{`[{}]`, math.NaN()},
+	}
+	for _, tt := range tests {
+		value, err := jsjson.Parse(tt.json)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := NumberChecked(value)
+		if err != nil || math.Float64bits(got) != math.Float64bits(tt.want) && !(math.IsNaN(got) && math.IsNaN(tt.want)) {
+			t.Errorf("Number(%s) = %g, %v, want %g", tt.json, got, err, tt.want)
+		}
+	}
+	for _, raw := range []string{`{"toString":null}`, `[{"toString":42}]`} {
+		value, err := jsjson.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := NumberChecked(value); err == nil || !math.IsNaN(got) {
+			t.Errorf("Number(%s) = %g, %v, want a coercion error", raw, got, err)
+		}
+	}
+}
 
 func TestMathRoundUsesNodeNumberSemantics(t *testing.T) {
 	tests := []struct {

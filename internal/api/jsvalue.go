@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"math"
 	"strconv"
 	"strings"
@@ -10,22 +11,71 @@ import (
 )
 
 func Number(value any) float64 {
+	number, _ := NumberChecked(value)
+	return number
+}
+
+func NumberChecked(value any) (float64, error) {
 	switch v := value.(type) {
 	case nil:
-		return 0
+		return 0, nil
 	case bool:
 		if v {
-			return 1
+			return 1, nil
 		}
-		return 0
+		return 0, nil
 	case float64:
-		return v
+		return v, nil
 	case string:
-		return jsstring.ToNumber(v)
+		return jsstring.ToNumber(v), nil
 	case jsjson.Uint8Array:
-		return jsstring.ToNumber(blobText(v))
+		return jsstring.ToNumber(blobText(v)), nil
+	case []any:
+		text, err := arrayText(v)
+		if err != nil {
+			return math.NaN(), err
+		}
+		return jsstring.ToNumber(text), nil
+	case *jsjson.Object:
+		_, err := objectText(v)
+		return math.NaN(), err
 	}
-	return math.NaN()
+	return math.NaN(), nil
+}
+
+func objectText(object *jsjson.Object) (string, error) {
+	if object != nil {
+		if _, shadows := object.Get("toString"); shadows {
+			return "", errors.New("cannot convert object to primitive value")
+		}
+	}
+	return "[object Object]", nil
+}
+
+func arrayText(array []any) (string, error) {
+	var text strings.Builder
+	for index, item := range array {
+		if index > 0 {
+			text.WriteByte(',')
+		}
+		var part string
+		var err error
+		switch v := item.(type) {
+		case nil:
+			continue
+		case []any:
+			part, err = arrayText(v)
+		case *jsjson.Object:
+			part, err = objectText(v)
+		default:
+			part = JSString(v)
+		}
+		if err != nil {
+			return "", err
+		}
+		text.WriteString(part)
+	}
+	return text.String(), nil
 }
 
 func blobText(blob jsjson.Uint8Array) string {
@@ -113,6 +163,9 @@ func JSString(value any) string {
 		return jsjson.FormatNumber(v)
 	case jsjson.Uint8Array:
 		return blobText(v)
+	case []any:
+		text, _ := arrayText(v)
+		return text
 	}
 	return ""
 }
