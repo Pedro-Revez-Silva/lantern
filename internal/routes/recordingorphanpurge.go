@@ -402,15 +402,15 @@ func (c *recordingCleanup) orphanPurgeOperations(r *api.Request) (api.Response, 
 }
 
 type orphanPurgeCandidateItem struct {
-	Hash       string `json:"hash"`
-	Bytes      int64  `json:"bytes"`
-	StagedAt   int64  `json:"stagedAt"`
-	EligibleAt *int64 `json:"eligibleAt"`
+	Hash       string   `json:"hash"`
+	Bytes      int64    `json:"bytes"`
+	StagedAt   float64  `json:"stagedAt"`
+	EligibleAt *float64 `json:"eligibleAt"`
 }
 
 type orphanPurgeCandidateStage struct {
 	Operation string                     `json:"operationId"`
-	CreatedAt int64                      `json:"createdAt"`
+	CreatedAt float64                    `json:"createdAt"`
 	Items     []orphanPurgeCandidateItem `json:"items"`
 }
 
@@ -443,7 +443,7 @@ func (c *recordingCleanup) orphanPurgeCandidates(r *api.Request) (api.Response, 
 		}
 		out.More = len(rows) > 20
 		for _, row := range rows[:min(20, len(rows))] {
-			stage, at := scanText(row, "id"), int64(api.Number(row["created_at"].JS()))
+			stage, at := scanText(row, "id"), api.Number(row["created_at"].JS())
 			items, err := scanRows(s, "SELECT hash,bytes FROM recording_orphan_operation_items WHERE operation_id=? ORDER BY ordinal", stage)
 			if err != nil {
 				return err

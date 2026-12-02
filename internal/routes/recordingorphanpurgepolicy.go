@@ -35,21 +35,21 @@ func orphanPurgeRefusal(reasons []string) string {
 }
 
 type orphanPurgePolicyView struct {
-	State      string `json:"state"`
-	Revision   int64  `json:"revision"`
-	WindowDays int64  `json:"windowDays"`
-	ChangedAt  any    `json:"changedAt"`
-	Reason     any    `json:"reason"`
+	State      string  `json:"state"`
+	Revision   int64   `json:"revision"`
+	WindowDays float64 `json:"windowDays"`
+	ChangedAt  any     `json:"changedAt"`
+	Reason     any     `json:"reason"`
 }
 
 type orphanPurgePolicyPreview struct {
-	ID          string `json:"id"`
-	Action      string `json:"action"`
-	Revision    int64  `json:"revision"`
-	WindowDays  int64  `json:"windowDays"`
-	Digest      string `json:"digest"`
-	ExpiresAt   int64  `json:"expiresAt"`
-	Explanation string `json:"explanation"`
+	ID          string  `json:"id"`
+	Action      string  `json:"action"`
+	Revision    int64   `json:"revision"`
+	WindowDays  float64 `json:"windowDays"`
+	Digest      string  `json:"digest"`
+	ExpiresAt   int64   `json:"expiresAt"`
+	Explanation string  `json:"explanation"`
 }
 
 type orphanPurgePolicyReceipt struct {
@@ -61,11 +61,11 @@ type orphanPurgePolicyReceipt struct {
 }
 
 type orphanPurgePolicyFacts struct {
-	Revision   int64  `json:"revision"`
-	WindowDays int64  `json:"windowDays"`
-	Staging    int64  `json:"staging"`
-	Lifecycle  int64  `json:"lifecycle"`
-	Storage    string `json:"storage"`
+	Revision   int64   `json:"revision"`
+	WindowDays float64 `json:"windowDays"`
+	Staging    int64   `json:"staging"`
+	Lifecycle  int64   `json:"lifecycle"`
+	Storage    string  `json:"storage"`
 }
 
 func orphanPurgePolicyRow(q recordingQueries) (media.Row, error) {
@@ -80,11 +80,11 @@ func orphanPurgePolicyRow(q recordingQueries) (media.Row, error) {
 	return row, err
 }
 
-func orphanPurgeWindow(row media.Row) int64 {
+func orphanPurgeWindow(row media.Row) float64 {
 	if row == nil {
 		return 7
 	}
-	return int64(api.Number(row["window_days"].JS()))
+	return api.Number(row["window_days"].JS())
 }
 
 func orphanPurgePolicyDTO(row media.Row) orphanPurgePolicyView {
@@ -317,16 +317,17 @@ func orphanPurgePendingReviews(w *api.Writing) error {
 func (c *recordingCleanup) previewOrphanPurgePolicy(r *api.Request, input *jsjson.Object) (api.Response, error) {
 	action, _ := cleanupField(input, "action").(string)
 	expected, ok := cleanupRevision(cleanupField(input, "expectedRevision"))
-	days := int64(7)
+	days := float64(7)
 	raw, hasDays := input.Get("windowDays")
 	if !ok || (action != "enable" && action != "disable") || input.Len() > 3 || !hasDays && input.Len() != 2 {
 		return api.Response{}, api.Fail(400, orphanPurgeFields)
 	}
 	if hasDays {
-		days, ok = cleanupRevision(raw)
-		if !ok || days < 1 || days > 365 {
+		parsedDays, valid := cleanupRevision(raw)
+		if !valid || parsedDays < 1 || parsedDays > 365 {
 			return api.Response{}, api.Fail(400, orphanPurgeFields)
 		}
+		days = float64(parsedDays)
 	}
 	if err := c.settleOrphanPurgePolicy(r); err != nil {
 		return api.Response{}, err
@@ -374,7 +375,7 @@ func (c *recordingCleanup) previewOrphanPurgePolicy(r *api.Request, input *jsjso
 		if action == "disable" {
 			days = facts.WindowDays
 		} else {
-			explanation = fmt.Sprintf("%s Recovery window: %d day%s after staging.", orphanPurgeEnable, days, purgePlural(int(days)))
+			explanation = fmt.Sprintf("%s Recovery window: %s day%s after staging.", orphanPurgeEnable, api.JSString(days), purgePlural(int(days)))
 		}
 		key, at := newID(), w.Now()
 		proof := jsjson.NewObject()

@@ -74,7 +74,7 @@ func libraryRetentionTime(value any) (float64, bool) {
 }
 
 func libraryRetentionPositive(row media.Row, at int64) (float64, string) {
-	if retentionNumber(row, "completed") != 1 {
+	if row["completed"].JS() != float64(1) {
 		return 0, "not-completed"
 	}
 	position, positionKnown := row["position"].JS().(float64)
@@ -106,7 +106,7 @@ func libraryRetentionLegacyFile(q recordingQueries, profile string, item library
 		return "", err
 	}
 	available := slices.DeleteFunc(rows, func(row media.Row) bool {
-		return retentionNumber(row, "present") != 1 && !slices.Contains(present, scanText(row, "id"))
+		return row["present"].JS() != float64(1) && !slices.Contains(present, scanText(row, "id"))
 	})
 	if len(available) != 1 {
 		return "", nil
@@ -146,20 +146,23 @@ func libraryRetentionCompletion(q recordingQueries, profile string, item library
 		ordinaryRow = ordinary[0].object
 	}
 	evidence := []any{profile, item.ItemID, ordinaryRow, consolidationObjects(versions), consolidationObjects(segments), consolidationObjects(parts)}
-	newest := int64(-1)
+	newest := math.Inf(-1)
 	for _, rows := range [][]consolidationRow{versions, segments, parts} {
 		for _, row := range rows {
-			newest = max(newest, retentionNumber(row.data, "progress_order"))
+			newest = max(newest, api.Number(row.data["progress_order"].JS()))
 		}
+	}
+	if len(versions)+len(segments)+len(parts) == 0 {
+		newest = -1
 	}
 	var own media.Row
 	switch {
-	case len(ordinary) > 0 && retentionNumber(ordinary[0].data, "activity_order") > newest:
+	case len(ordinary) > 0 && api.Number(ordinary[0].data["activity_order"].JS()) > newest:
 		if item.SegmentID != nil {
 			return 0, "not-completed", evidence, nil
 		}
 		own = ordinary[0].data
-		if retentionNumber(own, "activity_order") <= 0 {
+		if !(api.Number(own["activity_order"].JS()) > 0) {
 			return 0, "history-ambiguous", evidence, nil
 		}
 		target, err := libraryRetentionLegacyFile(q, profile, item, own, present)

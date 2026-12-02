@@ -29,7 +29,7 @@ func libraryPurgePolicyDTO(row media.Row) quarantinePurgePolicy {
 	return quarantinePurgePolicy{policyState(row), policyRevision(row), math.Floor(api.Number(row["dwell_ms"].JS())/libraryPurgeDay + 0.5), row["updated_at"].JS(), row["reason"].JS()}
 }
 
-func writeLibraryPurgePolicyEvent(w *api.Writing, revision, dwell int64, action, state string, profile, account any, reason string) error {
+func writeLibraryPurgePolicyEvent(w *api.Writing, revision int64, dwell any, action, state string, profile, account any, reason string) error {
 	_, err := w.Exec("INSERT INTO media_purge_policy_events VALUES (?,?,?,?,?,?,?,?,?)", newID(), revision, action, profile, account, state, dwell, reason, w.Now())
 	return err
 }
@@ -58,7 +58,7 @@ func pauseLibraryPurgePolicy(ctx context.Context, k *api.Kernel) error {
 		if _, err := w.Exec("UPDATE media_purge_policy SET state='paused',revision=?,reason='administrator-changed',updated_at=? WHERE id='library'", revision+1, w.Now()); err != nil {
 			return err
 		}
-		return writeLibraryPurgePolicyEvent(w, revision+1, retentionNumber(row, "dwell_ms"), "paused", "paused", nil, nil, "administrator-changed")
+		return writeLibraryPurgePolicyEvent(w, revision+1, row["dwell_ms"].JS(), "paused", "paused", nil, nil, "administrator-changed")
 	})
 }
 
@@ -160,11 +160,11 @@ func (c *libraryCleanup) previewLibraryPurgePolicy(r *api.Request, input any) (a
 		if pending >= libraryPolicyReviewLimit {
 			return api.Fail(429, "Finish or wait for an existing settings review before creating another.")
 		}
-		dwell, explanation := retentionNumber(row, "dwell_ms"), libraryPurgeDisable
+		dwell, explanation := api.Number(row["dwell_ms"].JS()), libraryPurgeDisable
 		if value.action == "enable" {
 			dwell, explanation = 7*libraryPurgeDay, libraryPurgeEnable
 			if value.days != nil {
-				dwell = *value.days * libraryPurgeDay
+				dwell = float64(*value.days * libraryPurgeDay)
 			}
 		}
 		key := newID()
@@ -235,7 +235,7 @@ func (c *libraryCleanup) confirmLibraryPurgePolicy(r *api.Request, id, digest st
 			state = "active"
 		}
 		revision = policyRevision(row) + 1
-		dwell := retentionNumber(review, "dwell_ms")
+		dwell := review["dwell_ms"].JS()
 		if _, err := w.Exec("UPDATE media_purge_policy SET state=?,revision=?,dwell_ms=?,profile_id=?,account_id=?,reason=?,updated_at=? WHERE id='library'",
 			state, revision, dwell, w.Profile.ID, w.Profile.AccountID, action, w.Now()); err != nil {
 			return err

@@ -18,21 +18,21 @@ const (
 )
 
 type purgePolicyView struct {
-	State     string `json:"state"`
-	Revision  int64  `json:"revision"`
-	DwellDays int64  `json:"dwellDays"`
-	ChangedAt any    `json:"changedAt"`
-	Reason    any    `json:"reason"`
+	State     string  `json:"state"`
+	Revision  int64   `json:"revision"`
+	DwellDays float64 `json:"dwellDays"`
+	ChangedAt any     `json:"changedAt"`
+	Reason    any     `json:"reason"`
 }
 
 type purgePolicyPreview struct {
-	ID          string `json:"id"`
-	Action      string `json:"action"`
-	Revision    int64  `json:"revision"`
-	DwellDays   int64  `json:"dwellDays"`
-	Digest      string `json:"digest"`
-	ExpiresAt   int64  `json:"expiresAt"`
-	Explanation string `json:"explanation"`
+	ID          string  `json:"id"`
+	Action      string  `json:"action"`
+	Revision    int64   `json:"revision"`
+	DwellDays   float64 `json:"dwellDays"`
+	Digest      string  `json:"digest"`
+	ExpiresAt   int64   `json:"expiresAt"`
+	Explanation string  `json:"explanation"`
 }
 
 type purgePolicyReceipt struct {
@@ -52,18 +52,31 @@ func purgePolicyRow(q recordingQueries) (media.Row, error) {
 	if err == nil && version != nil && version["value"].JS() != "1" {
 		err = api.Fail(503, "Recording removal data was written by a different Lantern version. Nothing was changed.")
 	}
+	if err == nil {
+		err = checkStoredPurgeDwell(row)
+	}
 	return row, err
 }
 
-func purgeDwell(row media.Row) int64 {
+func checkStoredPurgeDwell(row media.Row) error {
+	if row != nil {
+		dwell, numeric := row["dwell_ms"].JS().(float64)
+		if !numeric || math.IsNaN(dwell) || math.IsInf(dwell, 0) {
+			return api.Fail(503, "Recording removal settings are unreadable. Nothing was changed.")
+		}
+	}
+	return nil
+}
+
+func purgeDwell(row media.Row) float64 {
 	if row == nil {
 		return purgeDefaultDwell
 	}
-	return int64(api.Number(row["dwell_ms"].JS()))
+	return api.Number(row["dwell_ms"].JS())
 }
 
 func purgePolicyDTO(row media.Row) purgePolicyView {
-	return purgePolicyView{policyState(row), policyRevision(row), int64(math.Round(float64(purgeDwell(row)) / purgeDay)), row["updated_at"].JS(), row["reason"].JS()}
+	return purgePolicyView{policyState(row), policyRevision(row), math.Floor(purgeDwell(row)/purgeDay + 0.5), row["updated_at"].JS(), row["reason"].JS()}
 }
 
 func (c *recordingCleanup) purgeLifecycleRevision(q recordingQueries) (int64, error) {
@@ -228,7 +241,7 @@ func (c *recordingCleanup) previewPurgePolicy(r *api.Request, input any) (api.Re
 		if err := purgePendingReviews(w); err != nil {
 			return err
 		}
-		key, at, dwell, explanation := newID(), w.Now(), days*purgeDay, purgeEnable
+		key, at, dwell, explanation := newID(), w.Now(), float64(days*purgeDay), purgeEnable
 		if action == "disable" {
 			dwell, explanation = purgeDwell(row), purgeDisable
 		}
@@ -249,7 +262,7 @@ func (c *recordingCleanup) previewPurgePolicy(r *api.Request, input any) (api.Re
 		}
 		expires := at + recordingCleanupReviewMs
 		_, err = w.Exec("INSERT INTO recording_purge_policy_previews VALUES (?,?,?,?,?,?,?,?,?,NULL,NULL)", key, w.Profile.ID, w.Profile.AccountID, action, expected, dwell, digest, at, expires)
-		preview = purgePolicyPreview{key, action, expected, int64(math.Round(float64(dwell) / purgeDay)), digest, expires, explanation}
+		preview = purgePolicyPreview{key, action, expected, math.Floor(dwell/purgeDay + 0.5), digest, expires, explanation}
 		return err
 	})
 	return purgeResponse(201, preview, err)
@@ -297,6 +310,9 @@ func (c *recordingCleanup) confirmPurgePolicy(r *api.Request, id, digest string)
 		state := "off"
 		if reply.Action == "enable" {
 			state = "active"
+		}
+		if err := checkStoredPurgeDwell(preview); err != nil {
+			return err
 		}
 		revision, dwell := policyRevision(row)+1, purgeDwell(preview)
 		if _, err := w.Exec("UPDATE recording_purge_policy SET state=?,revision=?,dwell_ms=?,profile_id=?,account_id=?,reason=?,updated_at=? WHERE id='recordings'", state, revision, dwell, w.Profile.ID, w.Profile.AccountID, reply.Action, at); err != nil {

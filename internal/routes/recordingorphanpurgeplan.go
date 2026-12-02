@@ -2,6 +2,7 @@ package routes
 
 import (
 	"errors"
+	"math"
 	"os"
 	"slices"
 	"strconv"
@@ -58,7 +59,7 @@ type orphanPurgePlanEvidence struct {
 	Item          recordingcleanup.JournalItem `json:"item"`
 	Clock         orphanPurgeClock             `json:"clock"`
 	Bytes         int64                        `json:"bytes"`
-	StagedAt      int64                        `json:"stagedAt"`
+	StagedAt      float64                      `json:"stagedAt"`
 	PublishedCopy bool                         `json:"publishedCopy"`
 }
 
@@ -76,10 +77,10 @@ type orphanPurgeSnapshot struct {
 }
 
 type orphanPurgeReviewItem struct {
-	Hash          string `json:"hash"`
-	Bytes         int64  `json:"bytes"`
-	StagedAt      int64  `json:"stagedAt"`
-	PublishedCopy bool   `json:"publishedCopy"`
+	Hash          string  `json:"hash"`
+	Bytes         int64   `json:"bytes"`
+	StagedAt      float64 `json:"stagedAt"`
+	PublishedCopy bool    `json:"publishedCopy"`
 }
 
 type orphanPurgeReviewView struct {
@@ -91,7 +92,7 @@ type orphanPurgeReviewView struct {
 	Items       []orphanPurgeReviewItem `json:"items"`
 	Skipped     []orphanPurgeSkipped    `json:"skipped"`
 	TotalBytes  int64                   `json:"totalBytes"`
-	WindowDays  int64                   `json:"windowDays"`
+	WindowDays  float64                 `json:"windowDays"`
 	Findings    []string                `json:"findings"`
 	More        bool                    `json:"more"`
 	Note        string                  `json:"note"`
@@ -124,19 +125,22 @@ func orphanPurgeSource(archive *recordingcleanup.Archive, stage string) (map[str
 	return out, nil
 }
 
-func orphanPurgeWindowReason(clock recordingcleanup.OrphanAssetClock, staged, days, at int64) string {
+func orphanPurgeWindowReason(clock recordingcleanup.OrphanAssetClock, staged, days float64, at int64) string {
 	mtime, err := strconv.ParseInt(clock.Mtime, 10, 64)
-	if err != nil || clock.Born <= 0 || clock.Changed <= 0 || mtime <= 0 || clock.Latest()/1000000 > at || staged > at {
+	if err != nil || clock.Born <= 0 || clock.Changed <= 0 || mtime <= 0 || clock.Latest()/1000000 > at || staged > float64(at) || math.IsNaN(staged) || math.IsInf(staged, 0) {
 		return "clock-unknown"
 	}
-	limit := at - days*purgeDay
-	if clock.Changed/1000000 >= limit || staged >= limit {
+	limit := float64(at) - days*purgeDay
+	if math.IsNaN(limit) || math.IsInf(limit, 0) || math.Trunc(limit) != limit {
+		return "clock-unknown"
+	}
+	if float64(clock.Changed/1000000) >= limit || staged >= limit {
 		return "window"
 	}
 	return ""
 }
 
-func orphanPurgeItemFence(s *api.Scope, stage, hash string, clock recordingcleanup.OrphanAssetClock, staged, days int64,
+func orphanPurgeItemFence(s *api.Scope, stage, hash string, clock recordingcleanup.OrphanAssetClock, staged, days float64,
 	owner *recordingcleanup.OrphanMetadataOwner, except any) (string, error) {
 	row, err := orphanPurgeStage(s, stage)
 	if err != nil {
@@ -146,7 +150,7 @@ func orphanPurgeItemFence(s *api.Scope, stage, hash string, clock recordingclean
 	if err != nil {
 		return "", err
 	}
-	if row == nil || !private || row["created_at"].JS() != float64(staged) {
+	if row == nil || !private || row["created_at"].JS() != staged {
 		return "not-staged", nil
 	}
 	if reason := orphanPurgeWindowReason(clock, staged, days, s.Now()); reason != "" {
@@ -279,7 +283,7 @@ func (c *recordingCleanup) previewOrphanPurge(r *api.Request, input *jsjson.Obje
 	if err := c.settleOrphanPurgePolicy(r); err != nil {
 		return api.Response{}, err
 	}
-	var stagedAt int64
+	var stagedAt float64
 	if err := r.Read(func(s *api.Scope) error {
 		if err := recordingAdmin(s); err != nil {
 			return err
@@ -294,7 +298,7 @@ func (c *recordingCleanup) previewOrphanPurge(r *api.Request, input *jsjson.Obje
 		if row == nil {
 			return api.Fail(404, "This staging is unavailable.")
 		}
-		stagedAt = int64(api.Number(row["created_at"].JS()))
+		stagedAt = api.Number(row["created_at"].JS())
 		for _, hash := range hashes {
 			ok, err := cleanupExists(s, "SELECT 1 FROM recording_orphan_operation_items WHERE operation_id=? AND hash=?", stage, hash)
 			if err != nil {
@@ -393,7 +397,7 @@ func (c *recordingCleanup) previewOrphanPurge(r *api.Request, input *jsjson.Obje
 	return purgeResponse(201, view, err)
 }
 
-func assessOrphanPurgeItem(archive *recordingcleanup.Archive, hash string, item recordingcleanup.JournalItem, known bool, stagedAt int64) (orphanPurgePlanEvidence, string, error) {
+func assessOrphanPurgeItem(archive *recordingcleanup.Archive, hash string, item recordingcleanup.JournalItem, known bool, stagedAt float64) (orphanPurgePlanEvidence, string, error) {
 	if !known {
 		return orphanPurgePlanEvidence{}, "not-staged", nil
 	}

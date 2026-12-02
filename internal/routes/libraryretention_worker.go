@@ -62,37 +62,33 @@ func (s *Services) LibraryRetentionTimer(k *api.Kernel, logger *slog.Logger) bac
 }
 
 func (c *libraryCleanup) checkLibraryRetentionDue(ctx context.Context, k *api.Kernel, logger *slog.Logger) (time.Duration, error) {
+	delay := time.Hour
 	var due bool
-	err := k.BackgroundRead(ctx, func(b *api.Background) error {
+	read := func(b *api.Background) error {
 		policy, err := libraryRetentionRow(b)
 		if err != nil {
 			return err
 		}
-		w, err := libraryRetentionWorker(b)
+		if policyState(policy) != "active" {
+			due, delay = false, time.Hour
+			return nil
+		}
+		row, err := libraryRetentionWorker(b)
 		if err != nil {
 			return err
 		}
-		due = policyState(policy) == "active" && retentionNumber(w, "next_pass_at") <= b.Now()
+		ms := api.Number(row["next_pass_at"].JS()) - float64(b.Now())
+		due = ms <= 0
+		delay = time.Duration(min(float64(time.Hour.Milliseconds()), max(1000, ms))) * time.Millisecond
 		return nil
-	})
-	if err != nil {
+	}
+	if err := k.BackgroundRead(ctx, read); err != nil || !due {
+		return delay, err
+	}
+	if _, err := c.runLibraryRetentionPass(ctx, k, logger); err != nil {
 		return time.Hour, err
 	}
-	if due {
-		if _, err := c.runLibraryRetentionPass(ctx, k, logger); err != nil {
-			return time.Hour, err
-		}
-	}
-	delay := time.Hour
-	err = k.BackgroundRead(ctx, func(b *api.Background) error {
-		w, err := libraryRetentionWorker(b)
-		if err != nil {
-			return err
-		}
-		ms := retentionNumber(w, "next_pass_at") - b.Now()
-		delay = time.Duration(min(time.Hour.Milliseconds(), max(1000, ms))) * time.Millisecond
-		return nil
-	})
+	err := k.BackgroundRead(ctx, read)
 	return delay, err
 }
 

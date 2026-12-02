@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -162,7 +163,7 @@ func (c *libraryCleanup) inspectRetention(s *api.Scope, policy media.Row, file c
 			return res, err
 		}
 		ours := operation != nil && scanText(state, "state") == "pending" && state["operation_id"].JS() == operation
-		if !ours && (retentionNumber(f, "present") != 1 || state != nil && scanText(state, "state") != "available") {
+		if !ours && (f["present"].JS() != float64(1) || state != nil && scanText(state, "state") != "available") {
 			add("not-available")
 		}
 	}
@@ -283,11 +284,11 @@ func (c *libraryCleanup) inspectRetention(s *api.Scope, policy media.Row, file c
 	if scope.overflow {
 		add("scope-overflow")
 	}
-	days := retentionNumber(policy, "days")
-	if policy["days"].JS() == nil {
-		days = 3650
+	days := retentionDays(policy)
+	if math.IsNaN(days) || math.IsInf(days, 0) {
+		return res, api.Fail(503, "Library retention settings are unreadable. Nothing was changed.")
 	}
-	cutoff := float64(at - days*libraryRetentionDay)
+	cutoff := float64(at) - days*libraryRetentionDay
 	relevant := map[string]bool{}
 	completions := [][]any{}
 	basisAt := float64(-1)

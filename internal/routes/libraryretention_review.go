@@ -188,7 +188,7 @@ func libraryRetentionMoveInput(value any) (string, []libraryRetentionSelection, 
 
 type libraryRetentionQuarantineReview struct {
 	Review quarantineReview `json:"review"`
-	Days   int64            `json:"days"`
+	Days   any              `json:"days"`
 }
 
 func libraryRetentionStoredReview(row media.Row) ([]libraryRetentionSnapshot, libraryRetentionQuarantineReview, error) {
@@ -206,6 +206,7 @@ func libraryRetentionReviewDTO(row media.Row) (*jsjson.Object, error) {
 	if err != nil {
 		return nil, err
 	}
+	days := api.Number(quarantine.Days)
 	profiles := 0
 	groups := []*jsjson.Object{}
 	for _, s := range snapshots {
@@ -213,9 +214,9 @@ func libraryRetentionReviewDTO(row media.Row) (*jsjson.Object, error) {
 		groups = append(groups, retentionObject("groupId", s.GroupID, "fileIds", s.FileIDs, "titles", s.Titles, "profiles", s.Profiles))
 	}
 	return retentionObject("id", row["id"].JS(), "proposalId", row["proposal_id"].JS(), "policyRevision", row["policy_revision"].JS(),
-		"days", quarantine.Days, "digest", row["digest"].JS(), "expiresAt", row["expires_at"].JS(), "groups", groups, "quarantine", quarantine.Review,
+		"days", days, "digest", row["digest"].JS(), "expiresAt", row["expires_at"].JS(), "groups", groups, "quarantine", quarantine.Review,
 		"basis", []string{
-			fmt.Sprintf("Retention basis: every enabled profile that can see each item completed it more than %d days ago (up to %d profiles per file; names and history are not shown).", quarantine.Days, profiles),
+			fmt.Sprintf("Retention basis: every enabled profile that can see each item completed it more than %s days ago (up to %d profiles per file; names and history are not shown).", api.JSString(days), profiles),
 			"Profiles with missing, reset, partial, imported or unattributable history would have made a file ineligible; these files were rechecked just now and are rechecked before every move.",
 			"Retention does not delete anything. Recovery to the exact original locations is a separate review from library recovery.",
 		}, "explanation", libraryRetentionMoveExplanation), nil
@@ -363,7 +364,7 @@ func (c *libraryCleanup) previewRetentionMove(r *api.Request, input any) (api.Re
 		if err != nil {
 			return err
 		}
-		nested, err := jsjson.Marshal(libraryRetentionQuarantineReview{quarantine, retentionNumber(policy, "days")})
+		nested, err := jsjson.Marshal(libraryRetentionQuarantineReview{quarantine, policy["days"].JS()})
 		if err != nil {
 			return err
 		}

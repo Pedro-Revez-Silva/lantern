@@ -51,7 +51,7 @@ type recordingRetentionPolicy struct {
 	State       string
 	Revision    int64
 	Basis, Mode string
-	Days        int64
+	Days        float64
 	Owners      []string
 }
 
@@ -68,15 +68,34 @@ func retentionStoredPolicy(q recordingQueries) (recordingRetentionPolicy, error)
 	if err != nil {
 		return out, err
 	}
-	return recordingRetentionPolicy{row, scanText(row, "state"), policyRevision(row), scanText(row, "basis"), scanText(row, "mode"), int64(api.Number(row["days"].JS())), owners}, nil
+	days := retentionDays(row)
+	if math.IsNaN(days) || math.IsInf(days, 0) {
+		return out, api.Fail(503, "Recording retention settings are unreadable. Nothing was changed.")
+	}
+	return recordingRetentionPolicy{row, scanText(row, "state"), policyRevision(row), scanText(row, "basis"), scanText(row, "mode"), days, owners}, nil
 }
 
 func retentionOwnerIDs(row media.Row) ([]string, error) {
-	var owners []string
-	if err := json.Unmarshal([]byte(scanText(row, "owners")), &owners); err != nil || owners == nil {
+	var saved []*string
+	if err := json.Unmarshal([]byte(scanText(row, "owners")), &saved); err != nil || saved == nil {
 		return nil, api.Fail(503, "Recording retention settings are unreadable. Nothing was changed.")
 	}
+	owners := make([]string, 0, len(saved))
+	for _, owner := range saved {
+		if owner == nil {
+			return nil, api.Fail(503, "Recording retention settings are unreadable. Nothing was changed.")
+		}
+		owners = append(owners, *owner)
+	}
 	return owners, nil
+}
+
+func retentionDays(row media.Row) float64 {
+	value := row["days"].JS()
+	if value == nil {
+		return 3650
+	}
+	return api.Number(value)
 }
 
 func retentionOwner(q recordingQueries, id string) (media.Row, error) {
@@ -118,14 +137,6 @@ func (c *recordingCleanup) archiveFingerprint(q recordingQueries) (string, error
 		root = c.root
 	}
 	return cleanupDigest([]any{root, identity["value"].JS()})
-}
-
-func retentionReconciliation(q recordingQueries) (bool, error) {
-	return cleanupExists(q, `SELECT 1 WHERE
-	    EXISTS (SELECT 1 FROM settings WHERE key='recording_purge_restored')
-	 OR EXISTS (SELECT 1 FROM recording_purge_progress WHERE state IN ('running','interrupted'))
-	 OR EXISTS (SELECT 1 FROM recording_purge_return_progress WHERE state IN ('running','interrupted'))
-	 OR EXISTS (SELECT 1 FROM recording_purge_claims p JOIN media_claims c ON c.id=p.claim_id AND c.owner=p.owner)`)
 }
 
 type retentionProgress struct {
@@ -195,17 +206,14 @@ func (c *recordingCleanup) inspectRetention(s *api.Scope, policy recordingRetent
 	case latest >= now-recordingRetentionDay:
 		reasons = append(reasons, "recent-activity")
 	}
-	cutoff := now - policy.Days*recordingRetentionDay
-	if policy.Days == 0 {
-		cutoff = now - 3650*recordingRetentionDay
-	}
+	cutoff := float64(now) - policy.Days*recordingRetentionDay
 	switch policy.Basis {
 	case "completion":
 		at, complete := completedRetentionProgress(ownerProgress, now)
 		switch {
 		case !complete:
 			reasons = append(reasons, "not-completed")
-		case at >= cutoff:
+		case float64(at) >= cutoff:
 			reasons = append(reasons, "too-recent")
 		default:
 			info.BasisAt = at
@@ -213,7 +221,7 @@ func (c *recordingCleanup) inspectRetention(s *api.Scope, policy recordingRetent
 	case "age":
 		ended, safe := cleanupRevision(row["ends_at"].JS())
 		updated, valid := retentionValidTime(row["updated_at"].JS(), now)
-		if !safe || ended >= cutoff || !valid || updated >= cutoff {
+		if !safe || float64(ended) >= cutoff || !valid || float64(updated) >= cutoff {
 			reasons = append(reasons, "too-recent")
 		} else {
 			info.BasisAt = ended
@@ -261,11 +269,11 @@ func (c *recordingCleanup) retentionMediaReasons(s *api.Scope, policy recordingR
 	if c.root == "" {
 		reasons = append(reasons, "storage-unconfigured")
 	}
-	reconcile, err := retentionReconciliation(s)
+	reconcile, err := c.purgeReconcileStatus(s)
 	if err != nil {
 		return nil, err
 	}
-	if reconcile {
+	if reconcile.Required {
 		reasons = append(reasons, "reconcile-required")
 	}
 	terminal := slices.Contains([]string{"complete", "partial", "failed", "cancelled", "blocked"}, scanText(row, "state"))

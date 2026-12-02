@@ -123,11 +123,11 @@ func (c *recordingCleanup) retentionPrerequisites(q recordingQueries) ([]string,
 	} else if c.cutoverState() != "complete" {
 		reasons = append(reasons, "cutover-incomplete")
 	}
-	reconcile, err := retentionReconciliation(q)
+	reconcile, err := c.purgeReconcileStatus(q)
 	if err != nil {
 		return nil, err
 	}
-	if reconcile {
+	if reconcile.Required {
 		reasons = append(reasons, "reconcile-required")
 	}
 	return reasons, nil

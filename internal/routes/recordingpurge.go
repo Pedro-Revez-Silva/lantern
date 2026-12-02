@@ -346,7 +346,7 @@ func (c *recordingCleanup) purgeRecordingReasons(s *api.Scope, row media.Row, cu
 		}
 		if !ownHide {
 			reasons = append(reasons, "other-operation")
-		} else if int64(api.Number(current.Changed))+purgeDwell(policy) > s.Now() {
+		} else if api.Number(current.Changed)+purgeDwell(policy) > float64(s.Now()) {
 			reasons = append(reasons, "dwell")
 		}
 	default:
@@ -419,7 +419,7 @@ func (c *recordingCleanup) purgeRecording(r *api.Request, id string) (api.Respon
 		out.CanPurge = len(out.Reasons) == 0
 		if ownHide {
 			out.HiddenAt = current.Changed
-			out.EligibleAt = int64(api.Number(current.Changed)) + purgeDwell(policy)
+			out.EligibleAt = api.Number(current.Changed) + purgeDwell(policy)
 		}
 		if policy != nil {
 			out.Return, err = c.returnAvailability(s, id, current)

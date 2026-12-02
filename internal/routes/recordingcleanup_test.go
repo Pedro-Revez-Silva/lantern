@@ -34,9 +34,9 @@ func cleanupFixtureFrom(t *testing.T, f *fixture) (*fixture, *Services, func(str
 	storetest.Exec(t, f.raw, "INSERT INTO recording_lifecycle_policy(id,state,revision) VALUES ('recordings','off',0)")
 	storetest.Exec(t, f.raw, "INSERT INTO recording_retention_policy(id,state,revision) VALUES ('recordings','off',0)")
 	storetest.Exec(t, f.raw, "INSERT INTO recording_retention_worker(id) VALUES ('recordings')")
-	storetest.Exec(t, f.raw, "CREATE TABLE recording_purge_progress (state TEXT)")
-	storetest.Exec(t, f.raw, "CREATE TABLE recording_purge_return_progress (state TEXT)")
-	storetest.Exec(t, f.raw, "CREATE TABLE recording_purge_claims (claim_id TEXT,owner TEXT)")
+	storetest.Exec(t, f.raw, "CREATE TABLE recording_purge_progress (operation_id TEXT,state TEXT)")
+	storetest.Exec(t, f.raw, "CREATE TABLE recording_purge_return_progress (return_id TEXT,state TEXT)")
+	storetest.Exec(t, f.raw, "CREATE TABLE recording_purge_claims (claim_id TEXT,owner TEXT,operation_id TEXT,at INTEGER)")
 	services := NewServices(f.env)
 	router, disabled, err := api.NewRouter(t.Context(), f.kernel, services.Routes(f.env), api.Selection{Groups: []string{RecordingCleanupGroup, "recordings"}})
 	if err != nil || len(disabled) != 0 {

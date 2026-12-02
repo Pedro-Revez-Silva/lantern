@@ -55,36 +55,33 @@ func (c *recordingCleanup) recordingRetentionLoop(ctx context.Context, k *api.Ke
 }
 
 func (c *recordingCleanup) checkRetentionDue(ctx context.Context, k *api.Kernel) (time.Duration, error) {
+	delay := time.Hour
 	var due bool
 	read := func(b *api.Background) error {
 		policy, err := retentionStoredPolicy(b)
 		if err != nil {
 			return err
 		}
+		if policy.State != "active" {
+			due, delay = false, time.Hour
+			return nil
+		}
 		row, err := retentionWorkerRow(b)
 		if err != nil {
 			return err
 		}
-		due = policy.State == "active" && int64(api.Number(row["next_pass_at"].JS())) <= b.Now()
+		ms := api.Number(row["next_pass_at"].JS()) - float64(b.Now())
+		due = ms <= 0
+		delay = time.Duration(min(float64(time.Hour.Milliseconds()), max(1000, ms))) * time.Millisecond
 		return nil
 	}
-	if err := k.BackgroundRead(ctx, read); err != nil {
+	if err := k.BackgroundRead(ctx, read); err != nil || !due {
+		return delay, err
+	}
+	if _, err := c.runRetentionPass(ctx, k); err != nil {
 		return time.Hour, err
 	}
-	if due {
-		if _, err := c.runRetentionPass(ctx, k); err != nil {
-			return time.Hour, err
-		}
-	}
-	delay := time.Hour
-	err := k.BackgroundRead(ctx, func(b *api.Background) error {
-		row, err := retentionWorkerRow(b)
-		if err != nil {
-			return err
-		}
-		delay = min(time.Hour, max(time.Second, time.Duration(int64(api.Number(row["next_pass_at"].JS()))-b.Now())*time.Millisecond))
-		return nil
-	})
+	err := k.BackgroundRead(ctx, read)
 	return delay, err
 }
 

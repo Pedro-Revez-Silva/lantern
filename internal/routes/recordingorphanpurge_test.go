@@ -29,6 +29,11 @@ type orphanPurgeFixture struct {
 
 func newOrphanPurgeFixture(t *testing.T) *orphanPurgeFixture {
 	t.Helper()
+	return orphanPurgeFixtureWithStageAge(t, 7*24*time.Hour)
+}
+
+func orphanPurgeFixtureWithStageAge(t *testing.T, age time.Duration) *orphanPurgeFixture {
+	t.Helper()
 	clock := time.Now().Add(8 * 24 * time.Hour)
 	f, services, _ := cleanupFixtureFrom(t, recordingFixtureWithClock(t, func() time.Time { return clock }))
 	storetest.Exec(t, f.raw, "UPDATE devices SET expires_at=?", clock.Add(time.Hour).UnixMilli())
@@ -90,7 +95,7 @@ func newOrphanPurgeFixture(t *testing.T) *orphanPurgeFixture {
 	if err := os.WriteFile(published, contents, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	stagedAt := clock.Add(-7 * 24 * time.Hour).UnixMilli()
+	stagedAt := clock.Add(-age).UnixMilli()
 	beginRecord := &recordingcleanup.OrphanBegin{Kind: "begin", Action: "stage",
 		Claim: recordingcleanup.ClaimIdentity{ID: strings.Repeat("3", 32), Owner: strings.Repeat("4", 32)}, Items: []recordingcleanup.JournalItem{item}}
 	journal, err := box.CreateJournal(item.Owner, recordingcleanup.OrphanFormat, beginRecord, stagedAt)

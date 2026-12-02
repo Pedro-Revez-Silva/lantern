@@ -443,7 +443,7 @@ func (c *libraryCleanup) retentionPolicyReviewDTO(row media.Row) (*jsjson.Object
 			names = append(names, c.retentionLibraryName(id))
 		}
 		lines = []string{
-			fmt.Sprintf("Basis: every enabled profile that can see a file’s title or episode completed it, and every one of those completions is more than %d days old. Missing, reset, partial, imported or unattributable history makes a file NOT eligible, and a file no enabled profile can see is never eligible.", retentionNumber(row, "days")),
+			fmt.Sprintf("Basis: every enabled profile that can see a file’s title or episode completed it, and every one of those completions is more than %s days old. Missing, reset, partial, imported or unattributable history makes a file NOT eligible, and a file no enabled profile can see is never eligible.", api.JSString(row["days"].JS())),
 			fmt.Sprintf("Profiles: currently %d enabled profiles in %d households, across every household on this server. Adding, removing, disabling or changing the content limit of a profile pauses this policy.", retentionNumber(row, "participant_count"), retentionNumber(row, "household_count")),
 			"Libraries: " + strings.Join(names, ", ") + ". Other libraries are never considered.",
 			"Mode: proposals only. Nothing moves until you review a batch of up to 8 proposed files and confirm the full move review (files, links, captions, size).",
