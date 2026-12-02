@@ -211,7 +211,7 @@ func (p *seerrPlanner) planDescribedTitle(key seerrWatchItem, desc media.Row) (s
 	}
 	var classification any
 	if age != nil {
-		classification = *age
+		classification = float64(*age)
 	}
 	return seerrTitlePlan{state: "new", provider: provider, row: desc, newTitle: &seerrNewTitle{key.kind, key.id, scanText(desc, "fingerprint")},
 		seasons: seasons, age: classification}, nil
