@@ -1,0 +1,132 @@
+{
+  "requests": [
+    {
+      "name": "review digest preserved from Node",
+      "path": "/api/manage/jellyfin-migration/migrations/{{run}}",
+      "status": 200
+    },
+    {
+      "name": "apply step 8",
+      "path": "/api/manage/jellyfin-migration/migrations/{{run}}/steps",
+      "method": "POST",
+      "json": {
+        "step": 8
+      },
+      "status": 200
+    },
+    {
+      "name": "apply step 9",
+      "path": "/api/manage/jellyfin-migration/migrations/{{run}}/steps",
+      "method": "POST",
+      "json": {
+        "step": 9
+      },
+      "status": 200
+    },
+    {
+      "name": "replay after process restart",
+      "path": "/api/manage/jellyfin-migration/migrations/{{run}}/steps",
+      "method": "POST",
+      "json": {
+        "step": 9
+      },
+      "status": 200
+    },
+    {
+      "name": "apply step 10",
+      "path": "/api/manage/jellyfin-migration/migrations/{{run}}/steps",
+      "method": "POST",
+      "json": {
+        "step": 10
+      },
+      "status": 200
+    },
+    {
+      "name": "apply step 11",
+      "path": "/api/manage/jellyfin-migration/migrations/{{run}}/steps",
+      "method": "POST",
+      "json": {
+        "step": 11
+      },
+      "status": 200
+    },
+    {
+      "name": "apply step 12",
+      "path": "/api/manage/jellyfin-migration/migrations/{{run}}/steps",
+      "method": "POST",
+      "json": {
+        "step": 12
+      },
+      "status": 200
+    },
+    {
+      "name": "apply step 13",
+      "path": "/api/manage/jellyfin-migration/migrations/{{run}}/steps",
+      "method": "POST",
+      "json": {
+        "step": 13
+      },
+      "status": 200
+    },
+    {
+      "name": "apply step 14",
+      "path": "/api/manage/jellyfin-migration/migrations/{{run}}/steps",
+      "method": "POST",
+      "json": {
+        "step": 14
+      },
+      "status": 200
+    },
+    {
+      "name": "apply step 15",
+      "path": "/api/manage/jellyfin-migration/migrations/{{run}}/steps",
+      "method": "POST",
+      "json": {
+        "step": 15
+      },
+      "status": 200
+    },
+    {
+      "name": "apply step 16",
+      "path": "/api/manage/jellyfin-migration/migrations/{{run}}/steps",
+      "method": "POST",
+      "json": {
+        "step": 16
+      },
+      "status": 200
+    },
+    {
+      "name": "apply step 17",
+      "path": "/api/manage/jellyfin-migration/migrations/{{run}}/steps",
+      "method": "POST",
+      "json": {
+        "step": 17
+      },
+      "status": 200
+    },
+    {
+      "name": "apply step 18",
+      "path": "/api/manage/jellyfin-migration/migrations/{{run}}/steps",
+      "method": "POST",
+      "json": {
+        "step": 18
+      },
+      "status": 200
+    },
+    {
+      "name": "completed move report",
+      "path": "/api/manage/jellyfin-migration/migrations/{{run}}/report",
+      "status": 200
+    },
+    {
+      "name": "late confirmation is idempotent",
+      "path": "/api/manage/jellyfin-migration/migrations/{{run}}/confirm",
+      "method": "POST",
+      "json": {
+        "digest": "{{digest}}",
+        "acknowledge": true
+      },
+      "status": 200
+    }
+  ]
+}

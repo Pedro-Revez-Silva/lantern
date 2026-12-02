@@ -79,13 +79,14 @@ func NewServices(env nodeenv.Options) *Services {
 	}
 	viewers := newViewerRegistry()
 	sourceLogin := newJellyfinSourceLogin(env)
+	scanner := &libraryScanner{media: env.Media, budget: env.LibraryScanMaxFiles}
 	return &Services{
 		sourceLogin:    sourceLogin,
-		jellyfinMove:   &jellyfinMigration{source: sourceLogin.importOptions, media: env.Media, country: env.MetadataCountry, oidc: env.SingleSignOn.Config},
+		jellyfinMove:   &jellyfinMigration{source: sourceLogin.importOptions, media: env.Media, country: env.MetadataCountry, oidc: env.SingleSignOn.Config, scanner: scanner},
 		acquisition:    acquisition,
 		upgrades:       upgrades,
 		arr:            arr,
-		scanner:        &libraryScanner{media: env.Media, budget: env.LibraryScanMaxFiles},
+		scanner:        scanner,
 		tv:             tv,
 		live:           live,
 		vod:            vod,

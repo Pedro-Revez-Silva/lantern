@@ -28,6 +28,7 @@ const (
 var jellyfinMigrationRoute = regexp.MustCompile(`^manage/jellyfin-migration(?:/migrations(?:/([a-f0-9]{32})(?:/(steps|confirm|cancel|options|items|report|attachments|attachments/preview|users/([a-f0-9]{32})))?)?|/activations/([a-f0-9]{32})/revoke)?$`)
 
 type jellyfinMigration struct {
+	scanner *libraryScanner
 	oidc    *identityprovider.Config
 	source  jellyfinMetadataOptions
 	media   media.Options
@@ -104,7 +105,7 @@ func (h *jellyfinMigration) handle(r *api.Request) (api.Response, error) {
 	case action == "confirm":
 		answer, err = h.confirm(r, id, raw)
 	default:
-		err = api.ErrUnproven
+		answer, err = h.attachment(r, id, action == "attachments", raw)
 	}
 	return api.Response{Status: status, Body: answer, CacheControl: "private, no-store"}, err
 }
@@ -479,7 +480,7 @@ func (h *jellyfinMigration) step(r *api.Request, id string, raw any) (any, error
 	case "finalize":
 		prep = h.finalize(row)
 	default:
-		err = api.ErrUnproven
+		prep, err = h.applyStep(r, config, row)
 	}
 	if err != nil {
 		if problem, ok := err.(*api.Error); ok && problem.Status != 409 {

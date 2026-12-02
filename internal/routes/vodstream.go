@@ -17,6 +17,7 @@ import (
 	"syscall"
 
 	"lantern/internal/api"
+	"lantern/internal/jsjson"
 	"lantern/internal/jsstring"
 	"lantern/internal/media"
 	"lantern/internal/mediaproc"
@@ -524,33 +525,14 @@ func (v vodRoutes) serveOriginal(r *api.Request, src streamSource, span *byteRan
 }
 
 func (v vodRoutes) inspectSubtitle(r *api.Request) (bool, error) {
-	id := r.Param("subtitle")
-	if !migrationID.MatchString(id) {
+	if r.Standalone() || !migrationID.MatchString(r.Param("subtitle")) {
 		return false, nil
 	}
 	toNode := false
 	err := r.Read(func(s *api.Scope) error {
-		present, err := firstRow(s, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='jellyfin_migration_subtitles'")
-		toNode = present != nil
-		if err != nil || !toNode || !r.Standalone() {
-			return err
-		}
-		file, err := firstRow(s, `SELECT f.* FROM jellyfin_migration_subtitles m JOIN files f ON f.id=m.file_id WHERE m.id=?`, id)
-		if err != nil || file == nil {
-			toNode = false
-			return err
-		}
-		if _, err := s.TitleRow(api.JSString(file["title_id"].JS())); err != nil {
-			return err
-		}
-		allowed, err := v.fileAllowed(s, file)
-		if err != nil {
-			return err
-		}
-		if !allowed || !file["present"].Truthy() {
-			return api.Fail(404, messageSubtitleGone)
-		}
-		return api.Fail(409, "This subtitle was imported from Jellyfin and requires Lantern with Node.")
+		present, err := sourceTableExists(s, "jellyfin_migration_subtitles")
+		toNode = present
+		return err
 	})
 	return toNode, err
 }
@@ -559,6 +541,7 @@ type subtitleSource struct {
 	subtitle, owner     media.Row
 	path, sourcePath    string
 	identity, ownerInfo syscall.Stat_t
+	migrated            bool
 }
 
 func (v vodRoutes) resolveSubtitle(s *api.Scope, id string) (subtitleSource, error) {
@@ -618,6 +601,9 @@ func (v vodRoutes) resolveSubtitle(s *api.Scope, id string) (subtitleSource, err
 }
 
 func (v vodRoutes) revalidateSubtitle(s *api.Scope, src subtitleSource) error {
+	if src.migrated {
+		return v.revalidateMigrationSubtitle(s, src)
+	}
 	current, err := presentFile(s, api.JSString(src.subtitle["file_id"].JS()))
 	if err != nil {
 		return err
@@ -669,10 +655,21 @@ func (v vodRoutes) subtitle(r *api.Request) (api.Response, error) {
 	var src subtitleSource
 	if err := r.Read(func(s *api.Scope) error {
 		var err error
+		if r.Standalone() {
+			var found bool
+			src, found, err = v.resolveMigrationSubtitle(s, id)
+			if err != nil || found {
+				return err
+			}
+		}
 		src, err = v.resolveSubtitle(s, id)
 		return err
 	}); err != nil {
 		return api.Response{}, err
+	}
+	if src.migrated && scanText(src.subtitle, "origin") != "local" {
+		bytes, _ := src.subtitle["bytes"].JS().(jsjson.Uint8Array)
+		return migrationSubtitleReply(bytes, scanText(src.subtitle, "format"))
 	}
 	library, _ := src.owner["library_id"].Text()
 	claim, err := r.Kernel().AcquireIOClaim(r.Context(), "playback", []api.ClaimResource{
@@ -719,6 +716,9 @@ func (v vodRoutes) subtitle(r *api.Request) (api.Response, error) {
 	}
 	if err := r.Read(held); err != nil {
 		return api.Response{}, err
+	}
+	if src.migrated {
+		return migrationSubtitleReply(contents.Bytes(), scanText(src.subtitle, "format"))
 	}
 	text := strings.TrimPrefix(jsstring.DecodeStrippingBOM(contents.Bytes()), "\uFEFF")
 	if strings.ToLower(nodeExtname(src.path)) == ".srt" {

@@ -212,7 +212,7 @@ func (h *jellyfinMigration) confirm(r *api.Request, id string, raw any) (any, er
 	if err != nil {
 		return nil, err
 	}
-	var changed []string
+	var changed []migrationChangedUser
 	err = h.read(r, func(s *api.Scope) error {
 		people, err := migrationReviewedUsers(s, id)
 		if err != nil {
@@ -225,7 +225,11 @@ func (h *jellyfinMigration) confirm(r *api.Request, id string, raw any) (any, er
 		return nil, err
 	}
 	if len(changed) > 0 {
-		return nil, api.Fail(409, strings.Join(changed, ", ")+" changed in Jellyfin after the review. Start a new migration; nothing was changed.")
+		names := make([]string, 0, len(changed))
+		for _, change := range changed {
+			names = append(names, change.name)
+		}
+		return nil, api.Fail(409, strings.Join(names, ", ")+" changed in Jellyfin after the review. Start a new migration; nothing was changed.")
 	}
 	folders, err := config.migrationLibraries(r.Context())
 	if err != nil {
@@ -309,9 +313,11 @@ func (h *jellyfinMigration) confirm(r *api.Request, id string, raw any) (any, er
 	return migrationConfirmResult{false, view}, err
 }
 
-func migrationChangedUsers(run media.Row, reviewed []migrationReviewedUser, current []migrationSourceUser) []string {
+type migrationChangedUser struct{ ref, name string }
+
+func migrationChangedUsers(run media.Row, reviewed []migrationReviewedUser, current []migrationSourceUser) []migrationChangedUser {
 	read := scanInt(run, "policy_read") == 1
-	changes := []string{}
+	changes := []migrationChangedUser{}
 	for _, r := range reviewed {
 		if r.decision.Kind == "skip" {
 			continue
@@ -319,7 +325,7 @@ func migrationChangedUsers(run media.Row, reviewed []migrationReviewedUser, curr
 		row := r.row
 		index := slices.IndexFunc(current, func(u migrationSourceUser) bool { return u.id == scanText(row, "source_user_id") })
 		if index < 0 {
-			changes = append(changes, scanText(row, "name"))
+			changes = append(changes, migrationChangedUser{scanText(row, "ref"), scanText(row, "name")})
 			continue
 		}
 		u := current[index]
@@ -337,7 +343,7 @@ func migrationChangedUsers(run media.Row, reviewed []migrationReviewedUser, curr
 			blocked != scanText(row, "block_unrated") || u.policyKnown != row["policy_known"].Truthy() ||
 			gaps != scanText(row, "unsupported_policy") || read && flags != scanText(row, "policy_flags") || u.allLibraries != row["all_libraries"].Truthy() ||
 			libraries != scanText(row, "libraries") {
-			changes = append(changes, scanText(row, "name"))
+			changes = append(changes, migrationChangedUser{scanText(row, "ref"), scanText(row, "name")})
 		}
 	}
 	return changes

@@ -151,6 +151,10 @@ func importedArtURL(titleID, slot, hash string) (string, error) {
 }
 
 func publishMetadataArtwork(w *api.Writing, titleID, slot, server, item, changeID string, at int64, image metadataImageFile) (string, error) {
+	return publishImportedArtwork(w, titleID, slot, "jellyfin", server, item, changeID, at, image)
+}
+
+func publishImportedArtwork(w *api.Writing, titleID, slot, source, server, item, changeID string, at int64, image metadataImageFile) (string, error) {
 	if _, err := w.Exec(`INSERT OR IGNORE INTO artwork_blobs(sha256,mime,width,height,size,bytes,created_at) VALUES(?,?,?,?,?,?,?)`,
 		image.sha, image.mime, image.width, image.height, len(image.data), image.data, at); err != nil {
 		return "", err
@@ -161,9 +165,9 @@ func publishMetadataArtwork(w *api.Writing, titleID, slot, server, item, changeI
 		return "", err
 	}
 	if _, err := w.Exec(`INSERT INTO title_artwork(title_id,slot,sha256,source,source_server,source_item,change_id,at)
-		VALUES(?,?,?,'jellyfin',?,?,?,?) ON CONFLICT(title_id,slot) DO UPDATE SET sha256=excluded.sha256,source=excluded.source,
+		VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(title_id,slot) DO UPDATE SET sha256=excluded.sha256,source=excluded.source,
 		source_server=excluded.source_server,source_item=excluded.source_item,change_id=excluded.change_id,at=excluded.at`,
-		titleID, slot, image.sha, server, item, changeID, at); err != nil {
+		titleID, slot, image.sha, source, server, item, changeID, at); err != nil {
 		return "", err
 	}
 	if previous != "" && previous != image.sha {
