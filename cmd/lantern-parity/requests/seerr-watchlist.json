@@ -1,0 +1,435 @@
+{
+  "requests": [
+    {
+      "name": "initial status",
+      "method": "GET",
+      "path": "/api/manage/seerr-migration/watchlists",
+      "status": 200
+    },
+    {
+      "name": "non-administrator status",
+      "method": "GET",
+      "path": "/api/manage/seerr-migration/watchlists",
+      "status": 403,
+      "actor": "member"
+    },
+    {
+      "name": "invalid start fields",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists",
+      "status": 400,
+      "json": {
+        "createTitles": 1
+      }
+    },
+    {
+      "name": "start household move",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists",
+      "status": 201,
+      "source": "initial",
+      "bind": "move",
+      "json": {
+        "createTitles": true
+      }
+    },
+    {
+      "name": "second start while active",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists",
+      "status": 409,
+      "json": {}
+    },
+    {
+      "name": "wrong step",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/steps",
+      "status": 409,
+      "json": {
+        "step": 2
+      }
+    },
+    {
+      "name": "three pages including duplicate and malformed entries",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/steps",
+      "status": 200,
+      "json": {
+        "step": 1
+      }
+    },
+    {
+      "name": "duplicate step",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/steps",
+      "status": 200,
+      "json": {
+        "step": 1
+      }
+    },
+    {
+      "name": "Plex watchlist",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/steps",
+      "status": 200,
+      "json": {
+        "step": 2
+      }
+    },
+    {
+      "name": "disabled profile",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/steps",
+      "status": 200,
+      "json": {
+        "step": 3
+      }
+    },
+    {
+      "name": "missing person",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/steps",
+      "status": 200,
+      "json": {
+        "step": 4
+      }
+    },
+    {
+      "name": "oversized list",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/steps",
+      "status": 200,
+      "json": {
+        "step": 5
+      }
+    },
+    {
+      "name": "seed descriptions",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/steps",
+      "status": 200,
+      "json": {
+        "step": 6
+      }
+    },
+    {
+      "name": "first title server failure",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/steps",
+      "status": 502,
+      "json": {
+        "step": 7
+      }
+    },
+    {
+      "name": "second title server failure",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/steps",
+      "status": 502,
+      "json": {
+        "step": 7
+      }
+    },
+    {
+      "name": "repeated server failure review",
+      "method": "GET",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}",
+      "status": 200,
+      "bind": "revision"
+    },
+    {
+      "name": "leave out repeatedly failing title",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/titles/movie/106/leave-out",
+      "status": 200,
+      "json": {
+        "revision": "{{revision}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "describe remaining titles",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/steps",
+      "status": 200,
+      "json": {
+        "step": 7
+      }
+    },
+    {
+      "name": "project review digest",
+      "method": "GET",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}",
+      "status": 200,
+      "bind": "digest"
+    },
+    {
+      "name": "all proposed changes",
+      "method": "GET",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/items?filter=add",
+      "status": 200
+    },
+    {
+      "name": "refused results after pagination",
+      "method": "GET",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/items?filter=refused&offset=2",
+      "status": 200
+    },
+    {
+      "name": "invalid filter",
+      "method": "GET",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/items?filter=missing",
+      "status": 400
+    },
+    {
+      "name": "confirm move",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/confirm",
+      "status": 200,
+      "json": {
+        "digest": "{{digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "duplicate confirmation",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/confirm",
+      "status": 200,
+      "json": {
+        "digest": "{{digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "apply household and stop process",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/steps",
+      "status": 200,
+      "restart": true,
+      "json": {
+        "step": 8
+      }
+    },
+    {
+      "name": "finish after restart",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/steps",
+      "status": 200,
+      "json": {
+        "step": 9
+      }
+    },
+    {
+      "name": "repeat last step after restart",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/steps",
+      "status": 200,
+      "json": {
+        "step": 9
+      }
+    },
+    {
+      "name": "retain native choice after import",
+      "method": "POST",
+      "path": "/api/titles/own-choice/watch-later",
+      "status": 200,
+      "json": {
+        "saved": true
+      }
+    },
+    {
+      "name": "start reconciliation",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists",
+      "status": 201,
+      "source": "repeat",
+      "bind": "move",
+      "json": {}
+    },
+    {
+      "name": "first pass prior ownership",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/steps",
+      "status": 200,
+      "json": {
+        "step": 1
+      }
+    },
+    {
+      "name": "second pass verifies removals",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/steps",
+      "status": 200,
+      "json": {
+        "step": 2
+      }
+    },
+    {
+      "name": "Plex first pass prior ownership",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/steps",
+      "status": 200,
+      "json": {
+        "step": 3
+      }
+    },
+    {
+      "name": "Plex second pass verifies removals",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/steps",
+      "status": 200,
+      "json": {
+        "step": 4
+      }
+    },
+    {
+      "name": "skip disabled Lantern profile",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/steps",
+      "status": 200,
+      "json": {
+        "step": 5
+      }
+    },
+    {
+      "name": "skip missing Seerr person",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/steps",
+      "status": 200,
+      "json": {
+        "step": 6
+      }
+    },
+    {
+      "name": "skip oversized watchlist",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/steps",
+      "status": 200,
+      "json": {
+        "step": 7
+      }
+    },
+    {
+      "name": "review reconciliation",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/steps",
+      "status": 200,
+      "json": {
+        "step": 8
+      }
+    },
+    {
+      "name": "reconciliation digest",
+      "method": "GET",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}",
+      "status": 200,
+      "bind": "digest"
+    },
+    {
+      "name": "withdrawal and native choice results",
+      "method": "GET",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/items",
+      "status": 200
+    },
+    {
+      "name": "approve verified withdrawals",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/confirm",
+      "status": 200,
+      "json": {
+        "digest": "{{digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "apply reconciliation",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/steps",
+      "status": 200,
+      "json": {
+        "step": 9
+      }
+    },
+    {
+      "name": "finish reconciliation",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/steps",
+      "status": 200,
+      "json": {
+        "step": 10
+      }
+    },
+    {
+      "name": "start malformed response check",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists",
+      "status": 201,
+      "source": "malformed",
+      "bind": "move",
+      "json": {}
+    },
+    {
+      "name": "reject malformed JSON",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/steps",
+      "status": 502,
+      "json": {
+        "step": 1
+      }
+    },
+    {
+      "name": "reject oversized body",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/steps",
+      "status": 502,
+      "source": "oversized",
+      "json": {
+        "step": 1
+      }
+    },
+    {
+      "name": "reject a mismatched page",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/steps",
+      "status": 502,
+      "source": "wrong-page",
+      "json": {
+        "step": 1
+      }
+    },
+    {
+      "name": "cancel unread move",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/cancel",
+      "status": 200,
+      "json": {}
+    },
+    {
+      "name": "cancel finished move",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/watchlists/{{move}}/cancel",
+      "status": 409,
+      "json": {}
+    },
+    {
+      "name": "recent moves",
+      "method": "GET",
+      "path": "/api/manage/seerr-migration/watchlists",
+      "status": 200
+    },
+    {
+      "name": "unknown move",
+      "method": "GET",
+      "path": "/api/manage/seerr-migration/watchlists/not-a-move",
+      "status": 404
+    },
+    {
+      "name": "unknown method",
+      "method": "PUT",
+      "path": "/api/manage/seerr-migration/watchlists",
+      "status": 404,
+      "json": {}
+    }
+  ]
+}

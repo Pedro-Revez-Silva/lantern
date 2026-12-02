@@ -30,7 +30,7 @@ func saved(s *api.Scope, titleID string) (bool, error) {
 	return present(s.QueryRow("SELECT title_id FROM watchlist WHERE profile_id=? AND title_id=?", s.Profile.ID, titleID))
 }
 
-func tablePresent(w *api.Writing, name string) (bool, error) {
+func tablePresent(w recordingQueries, name string) (bool, error) {
 	var found any
 	err := w.QueryRow("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", name).Scan(&found)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -57,7 +57,7 @@ func recordWatchLater(w *api.Writing, titleID string, keep bool) error {
 	return err
 }
 
-func watchLaterAliases(w *api.Writing, titleID string) ([]any, error) {
+func watchLaterAliases(w recordingQueries, titleID string) ([]any, error) {
 	aliases := []any{titleID}
 	redirects, err := tablePresent(w, "title_redirects")
 	if err != nil || !redirects {
@@ -76,6 +76,26 @@ func watchLaterAliases(w *api.Writing, titleID string) ([]any, error) {
 		aliases = append(aliases, api.JSString(old.JS()))
 	}
 	return aliases, rows.Err()
+}
+
+func nativeWatchLaterChanged(q recordingQueries, profileID, titleID string, after int) (bool, error) {
+	exists, err := tablePresent(q, "watch_later_native_events")
+	if err != nil || !exists {
+		return false, err
+	}
+	aliases, err := watchLaterAliases(q, titleID)
+	if err != nil {
+		return false, err
+	}
+	args := append([]any{profileID, after}, aliases...)
+	return present(q.QueryRow("SELECT 1 FROM watch_later_native_events WHERE profile_id=? AND seq>? AND title_id IN ("+
+		strings.TrimSuffix(strings.Repeat("?,", len(aliases)), ",")+") LIMIT 1", args...))
+}
+
+func latestWatchLaterSeq(q recordingQueries) (int64, error) {
+	var seq int64
+	err := q.QueryRow("SELECT COALESCE(MAX(seq),0) FROM watch_later_native_events").Scan(&seq)
+	return seq, err
 }
 
 func toggleWatchlist(r *api.Request) (api.Response, error) {

@@ -49,6 +49,11 @@ func (m *Model) exactIdentities() ([]string, map[string][]string, error) {
 	return keys, members, nil
 }
 
+func (m *Model) ExactProviderIdentities() (map[string][]string, error) {
+	_, identities, err := m.exactIdentities()
+	return identities, err
+}
+
 type identityRank struct {
 	row       media.Row
 	owned     bool

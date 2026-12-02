@@ -3,9 +3,7 @@ package routes
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
-	"net/http"
 	"regexp"
 	"slices"
 	"strings"
@@ -33,6 +31,7 @@ var (
 type arrSeerrConfig struct {
 	base                    *jellyfinBaseURL
 	key, instance, revision string
+	jellyfinServer          string
 }
 
 type arrSetupConfiguration struct {
@@ -75,7 +74,7 @@ func arrSeerrConfiguration(raw nodeenv.SeerrImport) (arrSetupConfiguration, arrS
 		}
 	}
 	return arrSetupConfiguration{State: "ready"}, arrSeerrConfig{
-		base, raw.APIKey, instance, arrHash([]any{"seerr-1", base.String(), instance, downloadNullable(jellyfin)}),
+		base, raw.APIKey, instance, arrHash([]any{"seerr-1", base.String(), instance, downloadNullable(jellyfin)}), jellyfin,
 	}
 }
 
@@ -266,46 +265,12 @@ func (s arrSeerrSettings) sha(instance string) string {
 }
 
 func (a *arrRoutes) seerrRead(ctx context.Context, config arrSeerrConfig, path string, limit int64, check api.Check, allowMissing bool) (any, error) {
-	response, err := sendAcquisitionHTTP(ctx, a.http.client, http.MethodGet,
-		config.base.scheme+"://"+config.base.host+config.base.path+"api/v1/"+path, "",
-		"X-Api-Key", config.key, "Accept", "application/json")
-	if err != nil {
-		return nil, api.Fail(502, seerrUnreachable)
+	value, err := a.fetchSeerr(ctx, config, path, "", limit)
+	if err != nil || (value == nil && allowMissing) {
+		return nil, err
 	}
-	status := response.StatusCode
-	marked := len(response.Header.Values("X-Pilot-Guard")) != 0
-	if status < 200 || status >= 300 || marked {
-		response.Body.Close()
-		switch status {
-		case 301, 302, 303, 307, 308:
-			return nil, api.Fail(502, seerrUnreachable)
-		case 404:
-			if allowMissing && !marked {
-				return nil, nil
-			}
-			if !marked {
-				return nil, api.Fail(502, seerrUnexpected)
-			}
-		case 401, 403:
-			return nil, api.Fail(502, "Seerr refused Lantern’s key. Check the Seerr import API key in the server settings.")
-		}
-		return nil, api.Fail(502, "Seerr could not answer this read. Try again shortly.")
-	}
-	raw, err := arrBounded(response, limit)
-	if err != nil {
-		if errors.As(err, new(*api.Error)) {
-			return nil, api.Fail(502, "Seerr sent more data than Lantern accepts for one read.")
-		}
-		return nil, api.Fail(502, seerrUnexpected)
-	}
-	value, err := jsjson.Parse(jsstring.Decode(raw))
-	if err == nil {
-		if value == nil && allowMissing {
-			return nil, nil
-		}
-		if result, ok := check(value); ok {
-			return result, nil
-		}
+	if result, ok := check(value); ok {
+		return result, nil
 	}
 	return nil, api.Fail(502, seerrUnexpected)
 }
