@@ -4,11 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 
 	"lantern/internal/api"
 	"lantern/internal/jsjson"
+	"lantern/internal/jsstring"
 	"lantern/internal/media"
 )
 
@@ -116,11 +118,11 @@ type demoCaption struct {
 }
 
 func registerDemoFiles(ctx context.Context, kernel *api.Kernel) error {
-	files, err := discoverDemoFiles()
-	if err != nil || len(files) == 0 {
-		return err
+	files, manifestErr := discoverDemoFiles()
+	if len(files) == 0 {
+		return manifestErr
 	}
-	return kernel.BackgroundWrite(ctx, func(w *api.Background) error {
+	if err := kernel.BackgroundWrite(ctx, func(w *api.Background) error {
 		for _, file := range files {
 			if _, err := w.Exec(`INSERT INTO files (id,title_id,episode_id,path,mime,duration,resolution,source)
 				VALUES (?,?,?,?,'video/mp4',?,?,'demo') ON CONFLICT(id) DO UPDATE SET path=excluded.path,present=1`,
@@ -135,7 +137,10 @@ func registerDemoFiles(ctx context.Context, kernel *api.Kernel) error {
 			}
 		}
 		return nil
-	})
+	}); err != nil {
+		return err
+	}
+	return manifestErr
 }
 
 func discoverDemoFiles() ([]demoFile, error) {
@@ -143,8 +148,13 @@ func discoverDemoFiles() ([]demoFile, error) {
 	if err != nil {
 		return nil, err
 	}
-	content, _ := os.ReadFile(filepath.Join(root, "manifest.json"))
-	manifest, _ := jsjson.Parse(string(content))
+	var manifest *jsjson.Object
+	nullManifest := false
+	if content, err := os.ReadFile(filepath.Join(root, "manifest.json")); err == nil {
+		value, err := jsjson.Parse(jsstring.Decode(content))
+		nullManifest = err == nil && value == nil
+		manifest, _ = value.(*jsjson.Object)
+	}
 	var files []demoFile
 	for _, entry := range []struct{ title, name, episode string }{
 		{"sintel", "sintel", ""},
@@ -164,13 +174,22 @@ func discoverDemoFiles() ([]demoFile, error) {
 		if entry.episode != "" {
 			file.id, file.episode = "demo-"+entry.episode, entry.episode
 		}
-		if document, ok := manifest.(*jsjson.Object); ok {
-			value, _ := document.Get(entry.name)
+		if nullManifest {
+			return nil, fmt.Errorf("Cannot read properties of null (reading '%s')", entry.name)
+		}
+		if manifest != nil {
+			value, _ := manifest.Get(entry.name)
 			if fields, ok := value.(*jsjson.Object); ok {
 				if duration, _ := fields.Get("duration"); duration != nil {
 					file.duration = duration
 				}
 				file.resolution, _ = fields.Get("resolution")
+				if err := validateDemoBinding(file.duration, 6); err != nil {
+					return files, err
+				}
+				if err := validateDemoBinding(file.resolution, 7); err != nil {
+					return files, err
+				}
 			}
 		}
 		for _, caption := range []demoCaption{
@@ -185,4 +204,13 @@ func discoverDemoFiles() ([]demoFile, error) {
 		files = append(files, file)
 	}
 	return files, nil
+}
+
+func validateDemoBinding(value any, parameter int) error {
+	switch value.(type) {
+	case nil, bool, float64, string:
+		return nil
+	default:
+		return fmt.Errorf("Provided value cannot be bound to SQLite parameter %d.", parameter)
+	}
 }

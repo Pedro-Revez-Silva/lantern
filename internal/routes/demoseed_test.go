@@ -57,3 +57,57 @@ func TestDemoSeedingPreservesExistingRowsAndRegistersMediaOnLaterBoot(t *testing
 	seed()
 	count("SELECT COUNT(*) FROM files WHERE id='demo-sintel' AND present=1 AND duration=15", 1)
 }
+
+func TestDemoManifestRegistrationMatchesNode(t *testing.T) {
+	const defaults = "demo-big-buck-bunny=0:null,demo-film-club-1=0:null,demo-film-club-2=0:null,demo-sintel=0:null"
+	for _, test := range []struct {
+		name, content, message, want string
+		media                        bool
+	}{
+		{"missing", "", "", defaults, true},
+		{"empty", "", "", defaults, true},
+		{"bad JSON", "{", "", defaults, true},
+		{"null", "null", "Cannot read properties of null (reading 'sintel')", "", true},
+		{"null without sample files", "null", "", "", false},
+		{"non-object root", "[null]", "", defaults, true},
+		{"null entry and unused fields", `{"sintel":null,"big-buck-bunny":{"duration":"12.5","resolution":false,"extra":{}}}`,
+			"", "demo-big-buck-bunny=12.5:0,demo-film-club-1=0:null,demo-film-club-2=12.5:0,demo-sintel=0:null", true},
+		{"object resolution", `{"sintel":{"resolution":{}}}`, "Provided value cannot be bound to SQLite parameter 7.", "", true},
+		{"array duration after valid entry", `{"sintel":{"duration":1.2,"resolution":"108p"},"big-buck-bunny":{"duration":[]}}`,
+			"Provided value cannot be bound to SQLite parameter 6.", "demo-sintel=1.2:108p", true},
+		{"invalid UTF-8", "{\"sintel\":{\"resolution\":\"\xed\xa0\x80\"}}", "",
+			"demo-big-buck-bunny=0:null,demo-film-club-1=0:���,demo-film-club-2=0:null,demo-sintel=0:���", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			f := newFixture(t)
+			storetest.Exec(t, f.raw, "INSERT INTO accounts (id,username,name,password) VALUES ('demo-household','demo','Demo','')")
+			storetest.Exec(t, f.raw, "INSERT INTO titles (id,name,kind,genres) VALUES ('sintel','Sintel','movie','[]'),('big-buck-bunny','Big Buck Bunny','movie','[]'),('film-club','Film Club','series','[]')")
+			storetest.Exec(t, f.raw, "INSERT INTO episodes VALUES ('film-club-1','film-club',1,1,'Sintel'),('film-club-2','film-club',1,2,'Big Buck Bunny')")
+			if err := os.MkdirAll(media.DemoRoot, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if test.name != "missing" {
+				if err := os.WriteFile(filepath.Join(media.DemoRoot, "manifest.json"), []byte(test.content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if test.media {
+				for _, name := range []string{"sintel.mp4", "big-buck-bunny.mp4"} {
+					if err := os.WriteFile(filepath.Join(media.DemoRoot, name), []byte("fixture"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			err := SeedDemo(t.Context(), f.kernel)
+			if test.message == "" && err != nil || test.message != "" && (err == nil || err.Error() != test.message) {
+				t.Fatalf("startup error = %v, want %q", err, test.message)
+			}
+			var got string
+			if err := f.raw.QueryRow(`SELECT COALESCE(group_concat(id || '=' || printf('%g', duration) || ':' || COALESCE(resolution,'null')), '')
+				FROM (SELECT * FROM files WHERE source='demo' ORDER BY id)`).Scan(&got); err != nil || got != test.want {
+				t.Fatalf("registrations = %q, want %q, %v", got, test.want, err)
+			}
+		})
+	}
+}
