@@ -22,7 +22,23 @@ func Read(response *http.Response, limit int64) ([]byte, error) {
 	return ReadEncoded(response.Body, response.Header, limit)
 }
 
+type wireBody struct {
+	io.Reader
+	err error
+}
+
+func (b *wireBody) Read(buffer []byte) (int, error) {
+	n, err := b.Reader.Read(buffer)
+	if err != nil && err != io.EOF {
+		b.err = err
+	}
+	return n, err
+}
+
 func ReadEncoded(reader io.Reader, headers http.Header, limit int64) ([]byte, error) {
+	wire := &wireBody{Reader: reader}
+	reader = wire
+	compressed := false
 	encodings := strings.Split(strings.Join(headers.Values("Content-Encoding"), ","), ",")
 	for i := len(encodings) - 1; i >= 0; i-- {
 		var decoder io.ReadCloser
@@ -51,10 +67,23 @@ func ReadEncoded(reader io.Reader, headers http.Header, limit int64) ([]byte, er
 		}
 		defer decoder.Close()
 		reader = decoder
+		compressed = true
 	}
 	data, err := io.ReadAll(io.LimitReader(reader, limit+1))
 	if int64(len(data)) > limit {
 		return nil, ErrOversize
 	}
-	return data, err
+	if err != nil {
+		return nil, err
+	}
+	if compressed {
+		n, err := io.Copy(io.Discard, io.LimitReader(wire, limit+1))
+		if n > limit {
+			return nil, ErrOversize
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return data, wire.err
 }

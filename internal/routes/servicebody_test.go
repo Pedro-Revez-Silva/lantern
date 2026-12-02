@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"bytes"
 	"compress/flate"
 	"compress/zlib"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -30,7 +32,7 @@ func checkServiceEncodings(t *testing.T, request *http.Request) {
 
 func TestProwlarrDecodesDeflateAndClassifiesUnreadableReplies(t *testing.T) {
 	const document = `[{"title":"Feature.2024.480p.en"}]`
-	for _, mode := range []string{"zlib", "raw", "short", "brotli", "oversize"} {
+	for _, mode := range []string{"zlib", "raw", "short", "deflate-short", "brotli", "oversize"} {
 		t.Run(mode, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				checkServiceEncodings(t, r)
@@ -47,6 +49,15 @@ func TestProwlarrDecodesDeflateAndClassifiesUnreadableReplies(t *testing.T) {
 					body, _ = flate.NewWriter(w, flate.DefaultCompression)
 				case "short":
 					w.Header().Set("Content-Length", "100")
+				case "deflate-short":
+					var encoded bytes.Buffer
+					compressed := zlib.NewWriter(&encoded)
+					io.WriteString(compressed, document)
+					compressed.Close()
+					w.Header().Set("Content-Encoding", "deflate")
+					w.Header().Set("Content-Length", strconv.Itoa(encoded.Len()+1))
+					w.Write(encoded.Bytes())
+					return
 				case "brotli":
 					w.Header().Set("Content-Encoding", "br")
 				}
@@ -70,7 +81,7 @@ func TestProwlarrDecodesDeflateAndClassifiesUnreadableReplies(t *testing.T) {
 				if err != nil || seerrJSON(result) != document {
 					t.Fatalf("Prowlarr reply = %s, %v", seerrJSON(result), err)
 				}
-			case "short", "brotli":
+			case "short", "deflate-short", "brotli":
 				checkServiceError(t, err, "Prowlarr returned invalid metadata.")
 			case "oversize":
 				checkServiceError(t, err, "The acquisition service response is too large.")
