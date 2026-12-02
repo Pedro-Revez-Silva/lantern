@@ -10,6 +10,7 @@ import (
 	"lantern/internal/api"
 	"lantern/internal/catalogue"
 	"lantern/internal/media"
+	"lantern/internal/nodepath"
 )
 
 type scanBasis struct {
@@ -334,7 +335,7 @@ func scanClassify(q recordingQueries, catalog scanCatalogue, root scanRoot, loca
 	}
 	reviewed := known != nil && !known["reviewed"].IsNull()
 	base := filepath.Base(located.path)
-	filename := strings.TrimSuffix(base, nodeExtname(base))
+	filename := strings.TrimSuffix(base, nodepath.Ext(base))
 	marker := scanMarker.FindStringIndex(filename)
 	coordinate, coordinateEvidence := scanNameCoordinate(filename)
 	parsed := scanNameNumber(filename, coordinateEvidence)

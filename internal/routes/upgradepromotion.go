@@ -10,6 +10,7 @@ import (
 	"lantern/internal/backgroundjobs"
 	"lantern/internal/jsjson"
 	"lantern/internal/media"
+	"lantern/internal/nodepath"
 	"lantern/internal/vod"
 )
 
@@ -132,7 +133,7 @@ func (r *upgradeRun) promote(record media.Row, id string) (backgroundjobs.Outcom
 		return r.refuse(record, "The downloaded file is not mapped by reviewed source numbering to exactly this episode. Combined or other-episode files are never imported by an upgrade.", nil)
 	}
 	name := downloaderValue(file, "name")
-	base := strings.TrimSuffix(path.Base(strings.ReplaceAll(name, "\\", "/")), path.Ext(name))
+	base := strings.TrimSuffix(path.Base(strings.ReplaceAll(name, "\\", "/")), nodepath.Ext(name))
 	expected := record["provider_edition"].JS()
 	if label, bounded := r.context.labelOutsideIdentity(base); bounded {
 		claims, unknown := upgradeEditionClaims(label)

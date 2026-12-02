@@ -11,6 +11,7 @@ import (
 	"lantern/internal/api"
 	"lantern/internal/jsjson"
 	"lantern/internal/media"
+	"lantern/internal/nodepath"
 	"lantern/internal/vod"
 )
 
@@ -22,11 +23,6 @@ type arrFileSource struct {
 	submission     media.Row
 	episode, label string
 	remoteFileID   any
-}
-
-var arrMIME = map[string]string{
-	".mp4": "video/mp4", ".m4v": "video/mp4", ".mkv": "video/x-matroska",
-	".webm": "video/webm", ".mov": "video/quicktime",
 }
 
 func arrLocalInside(root, path string) bool {
@@ -257,7 +253,7 @@ func arrLocalMedia(body any, titleKind, label string, policy downloadJobPolicy) 
 }
 
 func (a *arrRoutes) proveLocal(access acquisitionAccess, title media.Row, actual string, library media.Library, rootReviewed func() bool, tables arrTables, source arrFileSource) (arrBridge, error) {
-	mime := arrMIME[strings.ToLower(filepath.Ext(actual))]
+	mime := acquisitionVideoMIME[strings.ToLower(nodepath.Ext(actual))]
 	if mime == "" {
 		return arrBridge{"review", source.label + " is not a video format Lantern catalogues."}, nil
 	}

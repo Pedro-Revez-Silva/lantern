@@ -15,6 +15,7 @@ import (
 	"lantern/internal/jsstring"
 	"lantern/internal/media"
 	"lantern/internal/mediaproc"
+	"lantern/internal/nodepath"
 	"lantern/internal/vod"
 )
 
@@ -24,6 +25,11 @@ const (
 	acquisitionCombinedFile = "This file is a registered combined episode source (or a link to one) and cannot be imported as an ordinary file."
 	acquisitionPartsFile    = "This path is one reviewed part of a joined episode, so a download cannot replace or re-import it. Nothing was changed."
 )
+
+var acquisitionVideoMIME = map[string]string{
+	".mp4": "video/mp4", ".m4v": "video/mp4", ".mkv": "video/x-matroska",
+	".webm": "video/webm", ".mov": "video/quicktime",
+}
 
 type AcquisitionImportedFile struct {
 	FileID, EpisodeID string
@@ -353,7 +359,7 @@ func prepareAcquisitionFile(access acquisitionAccess, payload acquisitionPayload
 	if err != nil || path == payload.root || !scanInside(payload.root, path) || out.stat.Mode&syscall.S_IFMT != syscall.S_IFREG {
 		return out, api.Fail(409, "The downloaded file is outside the configured root.")
 	}
-	out.mime = map[string]string{".mp4": "video/mp4", ".m4v": "video/mp4", ".mkv": "video/x-matroska", ".webm": "video/webm", ".mov": "video/quicktime"}[strings.ToLower(filepath.Ext(path))]
+	out.mime = acquisitionVideoMIME[strings.ToLower(nodepath.Ext(path))]
 	if out.mime == "" {
 		return out, api.Fail(400, "Choose a supported video file.")
 	}

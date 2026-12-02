@@ -59,3 +59,15 @@ func TestDecodableMatchesNodesDecodeURIComponent(t *testing.T) {
 		}
 	}
 }
+
+func TestExtMatchesNodePOSIXNames(t *testing.T) {
+	for name, want := range map[string]string{
+		".mp4": "", "/downloads/.mp4": "", "show/.flac/": "",
+		"show/.hidden.mp4": ".mp4", "show/..mp4": ".mp4",
+		".": "", "..": "", "...": ".", "film.": ".", "film.mp4": ".mp4",
+	} {
+		if got := Ext(name); got != want {
+			t.Errorf("Ext(%q) = %q, want %q", name, got, want)
+		}
+	}
+}

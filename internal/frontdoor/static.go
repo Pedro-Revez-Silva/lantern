@@ -149,7 +149,7 @@ func (s *StaticClient) asset(w http.ResponseWriter, r *http.Request, path string
 	if err != nil || !info.Mode().IsRegular() {
 		return false
 	}
-	contentType := assetTypes[filepath.Ext(name)]
+	contentType := assetTypes[nodepath.Ext(name)]
 	if contentType == "" {
 		contentType = "application/octet-stream"
 	}

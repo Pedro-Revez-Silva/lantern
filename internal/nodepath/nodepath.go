@@ -3,6 +3,7 @@ package nodepath
 import (
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 	"unicode/utf8"
 )
@@ -128,4 +129,13 @@ func sequenceWidth(first byte) int {
 		return 4
 	}
 	return 0
+}
+
+func Ext(name string) string {
+	base := path.Base(name)
+	dot := strings.LastIndexByte(base, '.')
+	if dot <= 0 || base == ".." {
+		return ""
+	}
+	return base[dot:]
 }

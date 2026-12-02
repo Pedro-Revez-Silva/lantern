@@ -3,15 +3,19 @@ package routes
 import (
 	"crypto/sha1"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
 	"lantern/internal/api"
 	"lantern/internal/jsjson"
+	"lantern/internal/media"
 )
 
 func TestAcquisitionPolicyAndProwlarrSearch(t *testing.T) {
@@ -137,5 +141,31 @@ func TestAcquisitionParsesExactArtifactIdentity(t *testing.T) {
 	}
 	if _, err := parseAcquisitionMagnet(magnet + "&xt=urn:btih:" + strings.Repeat("c", 40)); err == nil {
 		t.Fatal("conflicting v1 magnet declarations were accepted")
+	}
+}
+
+func TestImportReviewRejectsExtensionOnlyVideoNames(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, ".mp4")
+	if err := os.WriteFile(path, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	payload := acquisitionPayload{root: root, files: []completedPayloadFile{{Name: ".mp4", Complete: true, Selected: true}}}
+	reads := 0
+	access := acquisitionAccess{ctx: t.Context(), read: func(work func(*api.Scope) error) error {
+		reads++
+		if reads > 1 {
+			t.Fatal("extension-only file passed acquisition format review")
+		}
+		return work(nil)
+	}}
+	_, err := prepareAcquisitionFile(access, payload, acquisitionImportPlan{}, importFileMapping{})
+	var refusal *api.Error
+	if !errors.As(err, &refusal) || refusal.Status != 400 || refusal.Message != "Choose a supported video file." {
+		t.Fatalf("ordinary import returned %v", err)
+	}
+	bridge, err := (&arrRoutes{}).proveLocal(acquisitionAccess{}, nil, path, media.Library{}, nil, arrTables{}, arrFileSource{label: "This file"})
+	if err != nil || bridge.state != "review" || bridge.message != "This file is not a video format Lantern catalogues." {
+		t.Fatalf("Arr import returned %+v, %v", bridge, err)
 	}
 }

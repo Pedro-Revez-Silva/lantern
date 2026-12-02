@@ -11,6 +11,7 @@ import (
 
 	"lantern/internal/api"
 	"lantern/internal/media"
+	"lantern/internal/nodepath"
 )
 
 const (
@@ -256,7 +257,7 @@ func planMigrationSubtitle(q recordingQueries, mapping jellyfinMetadataMapping, 
 			if present {
 				return migrationSubtitlePlan{state: "native"}, nil
 			}
-			format := strings.ToLower(strings.TrimPrefix(path.Ext(local), "."))
+			format := strings.ToLower(strings.TrimPrefix(nodepath.Ext(local), "."))
 			if format == "srt" || format == "vtt" {
 				return migrationSubtitlePlan{state: "local", path: local, format: format, language: code, label: label}, nil
 			}

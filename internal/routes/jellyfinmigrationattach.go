@@ -13,6 +13,7 @@ import (
 	"lantern/internal/api"
 	"lantern/internal/jsjson"
 	"lantern/internal/media"
+	"lantern/internal/nodepath"
 )
 
 const (
@@ -484,7 +485,7 @@ func (h *jellyfinMigration) checkAttachment(r *api.Request, conf jellyfinMetadat
 			out.entry.Refusal = migrationPtr("The file is outside the folders mapped to this Lantern library.")
 			return nil
 		}
-		if scanMIME[strings.ToLower(nodeExtname(verified))] == "" {
+		if scanMIME[strings.ToLower(nodepath.Ext(verified))] == "" {
 			out.entry.Refusal = migrationPtr(sourceAttachmentNotFile)
 			return nil
 		}
@@ -579,7 +580,7 @@ func sourceAttachmentIdentity(info syscall.Stat_t) metadataSourceFileIdentity {
 
 func sourceAttachmentFilename(path string, item *migrationSourceItem) string {
 	base := filepath.Base(path)
-	name := strings.TrimSuffix(base, nodeExtname(base))
+	name := strings.TrimSuffix(base, nodepath.Ext(base))
 	classified := classifyAcquisitionNumber(name)
 	if sourceAttachmentNumbered.MatchString(name) {
 		switch classified.kind {
@@ -668,7 +669,7 @@ func (h *jellyfinMigration) commitAttachment(w *api.Writing, run media.Row, batc
 		duration = 0
 	}
 	if _, err := w.Exec(`INSERT INTO files (id,title_id,episode_id,path,mime,duration,resolution,present,source,library_id)
-		VALUES (?,?,?,?,?,?,?,1,'library',?)`, file, t.TitleID, t.EpisodeID, c.path, scanMIME[strings.ToLower(nodeExtname(c.path))], duration, c.entry.Resolution, c.library); err != nil {
+		VALUES (?,?,?,?,?,?,?,1,'library',?)`, file, t.TitleID, t.EpisodeID, c.path, scanMIME[strings.ToLower(nodepath.Ext(c.path))], duration, c.entry.Resolution, c.library); err != nil {
 		return nil, err
 	}
 	physical := c.physical

@@ -16,6 +16,7 @@ import (
 	"lantern/internal/jsstring"
 	"lantern/internal/media"
 	"lantern/internal/mediaproc"
+	"lantern/internal/nodepath"
 )
 
 const (
@@ -236,7 +237,7 @@ func (cache scanSidecars) find(root scanRoot, resolver *media.Resolver, path str
 		cache[dir] = byStem
 	}
 	file := filepath.Base(path)
-	stem := strings.TrimSuffix(file, nodeExtname(file))
+	stem := strings.TrimSuffix(file, nodepath.Ext(file))
 	var resolved []scanSidecar
 	for _, sidecar := range byStem[stem] {
 		canonical, err := resolver.MediaPath(sidecar.path)

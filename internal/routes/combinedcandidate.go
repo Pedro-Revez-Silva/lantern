@@ -9,6 +9,7 @@ import (
 	"lantern/internal/jsjson"
 	"lantern/internal/jsstring"
 	"lantern/internal/media"
+	"lantern/internal/nodepath"
 	"lantern/internal/vod"
 )
 
@@ -39,7 +40,7 @@ type combinedCandidateFacts struct {
 
 func (c *combinedRoutes) sidecars(s *api.Scope, path string, library media.Library) ([]scanSidecar, error) {
 	filename := filepath.Base(path)
-	stem := strings.TrimSuffix(filename, nodeExtname(filename)) + "."
+	stem := strings.TrimSuffix(filename, nodepath.Ext(filename)) + "."
 	directory := filepath.Dir(path)
 	dir, err := os.Open(directory)
 	if err != nil {

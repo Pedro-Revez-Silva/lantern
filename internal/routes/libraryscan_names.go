@@ -9,6 +9,7 @@ import (
 	"lantern/internal/catalogue"
 	"lantern/internal/jsstring"
 	"lantern/internal/jsunicode"
+	"lantern/internal/nodepath"
 )
 
 const scanLetters = `\pL\x{88f}\x{c5c}\x{cdc}\x{1c89}-\x{1c8a}\x{a7cb}-\x{a7cf}\x{a7d2}\x{a7d4}\x{a7da}-\x{a7dc}\x{a7f1}` +
@@ -166,5 +167,5 @@ func scanGroupLabel(name string) string {
 }
 
 func scanExtension(name string) string {
-	return strings.ToLower(nodeExtname(name))
+	return strings.ToLower(nodepath.Ext(name))
 }

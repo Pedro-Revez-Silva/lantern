@@ -14,6 +14,7 @@ import (
 	"lantern/internal/jsstring"
 	"lantern/internal/jsunicode"
 	"lantern/internal/media"
+	"lantern/internal/nodepath"
 	"lantern/internal/vod"
 )
 
@@ -356,7 +357,7 @@ func matchSeriesRelease(s *api.Scope, title media.Row, original string, release 
 func matchAcquisitionFile(s *api.Scope, titleID string, release any, name string) (*jsjson.Object, sourceNumber, error) {
 	source, err := acquisitionSource(s, titleID, release)
 	filename := filepath.Base(strings.ReplaceAll(name, "\\", "/"))
-	numbers := classifyAcquisitionNumber(strings.TrimSuffix(filename, filepath.Ext(name)))
+	numbers := classifyAcquisitionNumber(strings.TrimSuffix(filename, nodepath.Ext(name)))
 	out := jsjson.NewObject()
 	out.Set("episodeId", nil)
 	if err != nil {

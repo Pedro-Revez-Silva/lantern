@@ -8,7 +8,6 @@ import (
 	"math"
 	"net/http"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -22,6 +21,7 @@ import (
 	"lantern/internal/media"
 	"lantern/internal/mediaproc"
 	"lantern/internal/nodeenv"
+	"lantern/internal/nodepath"
 	"lantern/internal/store"
 )
 
@@ -725,19 +725,10 @@ func (v vodRoutes) subtitle(r *api.Request) (api.Response, error) {
 		return migrationSubtitleReply(contents.Bytes(), scanText(src.subtitle, "format"))
 	}
 	text := strings.TrimPrefix(jsstring.DecodeStrippingBOM(contents.Bytes()), "\uFEFF")
-	if strings.ToLower(nodeExtname(src.path)) == ".srt" {
+	if strings.ToLower(nodepath.Ext(src.path)) == ".srt" {
 		text = "WEBVTT\n\n" + srtTimestamp.ReplaceAllString(text, "$1.$2")
 	}
 	return api.Response{Status: http.StatusOK, Payload: []byte(text), ContentType: "text/vtt; charset=utf-8", CacheControl: "private, no-store"}, nil
-}
-
-func nodeExtname(path string) string {
-	base := filepath.Base(path)
-	dot := strings.LastIndexByte(base, '.')
-	if dot <= 0 || strings.Trim(base, ".") == "" {
-		return ""
-	}
-	return base[dot:]
 }
 
 func newVODRoutes(env mediaEnv) vodRoutes {
