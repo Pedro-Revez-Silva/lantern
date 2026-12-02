@@ -7,6 +7,7 @@ import (
 
 	"lantern/internal/api"
 	"lantern/internal/fileeffects"
+	"lantern/internal/jsjson"
 	"lantern/internal/media"
 	"lantern/internal/nodepath"
 )
@@ -320,6 +321,15 @@ func purgeAvailability(q recordingQueries, id string) (lifecycleMedia, error) {
 	return current, err
 }
 
+func purgeEligibleAt(hiddenAt any, policy media.Row) float64 {
+	switch dwell := policy["dwell_ms"].JS(); dwell.(type) {
+	case string, jsjson.Uint8Array:
+		return api.Number(api.JSString(hiddenAt) + api.JSString(dwell))
+	default:
+		return api.Number(hiddenAt) + purgeDwell(policy)
+	}
+}
+
 func (c *recordingCleanup) purgeRecordingReasons(s *api.Scope, row media.Row, current lifecycleMedia, policy media.Row, claims bool) ([]string, bool, bool, error) {
 	var reasons []string
 	if c.root == "" {
@@ -346,7 +356,7 @@ func (c *recordingCleanup) purgeRecordingReasons(s *api.Scope, row media.Row, cu
 		}
 		if !ownHide {
 			reasons = append(reasons, "other-operation")
-		} else if api.Number(current.Changed)+purgeDwell(policy) > float64(s.Now()) {
+		} else if purgeEligibleAt(current.Changed, policy) > float64(s.Now()) {
 			reasons = append(reasons, "dwell")
 		}
 	default:
@@ -406,9 +416,6 @@ func (c *recordingCleanup) purgeRecording(r *api.Request, id string) (api.Respon
 		if err != nil {
 			return err
 		}
-		if err := checkStoredPurgeDwell(policy); err != nil {
-			return err
-		}
 		reasons, err := c.purgePolicyReasons(s, policy)
 		if err != nil {
 			return err
@@ -422,7 +429,7 @@ func (c *recordingCleanup) purgeRecording(r *api.Request, id string) (api.Respon
 		out.CanPurge = len(out.Reasons) == 0
 		if ownHide {
 			out.HiddenAt = current.Changed
-			out.EligibleAt = api.Number(current.Changed) + purgeDwell(policy)
+			out.EligibleAt = purgeEligibleAt(current.Changed, policy)
 		}
 		if policy != nil {
 			out.Return, err = c.returnAvailability(s, id, current)

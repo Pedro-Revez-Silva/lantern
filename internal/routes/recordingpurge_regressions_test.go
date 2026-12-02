@@ -2,7 +2,9 @@ package routes
 
 import (
 	"fmt"
+	"math"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -56,6 +58,40 @@ func TestRecordingPurgePreservesStoredDwellBoundary(t *testing.T) {
 	}
 	if _, err := os.Stat(f.published); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRecordingPurgeStatusUsesStoredDwellWithoutAuthorizingMalformedValues(t *testing.T) {
+	f := newPurgeTestFixture(t)
+	storetest.Exec(t, f.raw, "UPDATE dvr_recording_media SET updated_at=? WHERE recording_id=?", now-purgeDay, writeRecording)
+	tests := []struct {
+		name        string
+		raw         any
+		eligibleAt  any
+		dwellReason bool
+		unreadable  bool
+	}{
+		{"before deadline", purgeDay + 0.5, float64(now) + 0.5, true, false},
+		{"at deadline", purgeDay, float64(now), false, false},
+		{"after deadline", purgeDay - 0.5, float64(now) - 0.5, false, false},
+		{"text", "bad", nil, false, true},
+		{"hexadecimal text", "0x5265c00", nil, false, true},
+		{"infinity", math.Inf(1), nil, true, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			storetest.Exec(t, f.raw, "UPDATE recording_purge_policy SET dwell_ms=?", tt.raw)
+			status, body := f.request("GET", "recordings/"+writeRecording, ownerToken, "")
+			dto := cleanupObject(t, status, body, 200)
+			hasDwell := slices.Contains(dto["reasons"].([]any), "dwell")
+			if dto["eligibleAt"] != tt.eligibleAt || dto["canPurge"] != !tt.dwellReason || hasDwell != tt.dwellReason {
+				t.Fatalf("recording eligibility %v, want deadline %v and dwell reason %v", dto, tt.eligibleAt, tt.dwellReason)
+			}
+			if tt.unreadable {
+				status, body := f.request("POST", "purge-previews", ownerToken, fmt.Sprintf(`{"items":[{"id":%q,"revision":1,"operationId":%q}]}`, writeRecording, f.hide))
+				expect(t, status, body, 503, cleanupError("Recording removal settings are unreadable. Nothing was changed."))
+			}
+		})
 	}
 }
 
