@@ -57,3 +57,18 @@ func TestJellyfinMigrationKeepsSevenDigitSourceTimestamps(t *testing.T) {
 		t.Errorf("source activity timestamp = %v, want 2026-02-01T22:43:51.123Z", got)
 	}
 }
+func TestJellyfinMigrationKeepsBibliographicCaptionLanguageCodes(t *testing.T) {
+	for _, test := range []struct{ source, canonical string }{
+		{"fre", "fr"},
+		{"ger", "de"},
+		{"chi", "zh"},
+		{"mol", "mol"},
+	} {
+		t.Run(test.source, func(t *testing.T) {
+			got := migrationSubtitleLanguage(migrationSourceSubtitle{Language: test.source})
+			if got != test.canonical {
+				t.Errorf("caption language = %q, want %q", got, test.canonical)
+			}
+		})
+	}
+}

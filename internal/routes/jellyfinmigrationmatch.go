@@ -9,8 +9,6 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/text/language"
-
 	"lantern/internal/api"
 	"lantern/internal/media"
 )
@@ -202,10 +200,8 @@ func migrationSubtitleLanguage(stream migrationSourceSubtitle) string {
 	if !migrationPrimaryLanguage.MatchString(primary) {
 		return "und"
 	}
-	if base, err := language.ParseBase(primary); err == nil {
-		if name := base.String(); len(name) == 2 {
-			return name
-		}
+	if canonical, ok := iso639Alpha2[primary]; ok {
+		return canonical
 	}
 	return primary
 }
