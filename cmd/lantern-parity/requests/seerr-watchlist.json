@@ -426,7 +426,7 @@
     },
     {
       "name": "unknown method",
-      "method": "PUT",
+      "method": "PATCH",
       "path": "/api/manage/seerr-migration/watchlists",
       "status": 404,
       "json": {}
