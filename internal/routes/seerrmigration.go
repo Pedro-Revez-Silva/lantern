@@ -384,7 +384,6 @@ func (h *seerrRoutes) decideMigrationPerson(r *api.Request, id, user string) (ap
 		return api.Response{}, api.Fail(404, seerrPersonMissing)
 	}
 	config, err := h.readyWatch()
-	var stale media.Row
 	writeErr := r.Write(func(w *api.Writing) error {
 		if err := metadataAdministrator(&w.Scope); err != nil {
 			return err
@@ -400,7 +399,6 @@ func (h *seerrRoutes) decideMigrationPerson(r *api.Request, id, user string) (ap
 			return err
 		}
 		if !seerrConfigMatches(m, config) {
-			stale = m
 			return api.Fail(409, watchStale)
 		}
 		people, err := seerrMigrationPeople(&w.Scope, m)
@@ -425,9 +423,6 @@ func (h *seerrRoutes) decideMigrationPerson(r *api.Request, id, user string) (ap
 		_, err = w.Exec("UPDATE seerr_migrations SET updated_at=? WHERE id=?", w.Now(), id)
 		return err
 	})
-	if stale != nil {
-		return api.Response{}, h.markMigrationStale(r, stale)
-	}
 	if writeErr != nil {
 		return api.Response{}, writeErr
 	}
