@@ -137,7 +137,7 @@ func (c *libraryCleanup) runLibraryRetentionPass(ctx context.Context, k *api.Ker
 
 	pass.id, pass.owner, pass.proposals = newID(), newID(), map[string]string{}
 	pass.cursor.revision = policyRevision(policy)
-	owned, err := acquireLibraryRetentionLease(ctx, k, &pass)
+	owned, err := acquireLibraryRetentionLease(ctx, k, &pass, len(libraries))
 	if err != nil {
 		return pass, err
 	}
@@ -195,7 +195,7 @@ func (c *libraryCleanup) libraryRetentionPassFailed(ctx context.Context, k *api.
 	return pass, nil
 }
 
-func acquireLibraryRetentionLease(ctx context.Context, k *api.Kernel, pass *libraryRetentionPass) (bool, error) {
+func acquireLibraryRetentionLease(ctx context.Context, k *api.Kernel, pass *libraryRetentionPass, libraries int) (bool, error) {
 	var owned bool
 	err := k.BackgroundWrite(ctx, func(b *api.Background) error {
 		w, err := libraryRetentionWorker(b)
@@ -205,8 +205,11 @@ func acquireLibraryRetentionLease(ctx context.Context, k *api.Kernel, pass *libr
 		if scanText(w, "lease_owner") != "" && api.Number(w["lease_until"].JS()) > float64(b.Now()) {
 			return nil
 		}
-		if retentionNumber(w, "policy_revision") == pass.cursor.revision {
-			pass.cursor.library = int(retentionNumber(w, "cursor_library"))
+		if w["policy_revision"].JS() == float64(pass.cursor.revision) {
+			pass.cursor.library, err = retentionCursorIndex(w["cursor_library"].JS(), libraries)
+			if err != nil {
+				return err
+			}
 			pass.cursor.after = scanText(w, "cursor_after")
 		}
 		_, err = b.Exec("UPDATE library_retention_worker SET lease_owner=?,lease_until=? WHERE id='library'", pass.owner, b.Now()+retentionLeaseMs)
@@ -446,8 +449,8 @@ func appendLibraryRetentionProposal(w *api.Writing, pass *libraryRetentionPass, 
 		return err
 	}
 	at, revision := w.Now(), pass.cursor.revision
-	ordinal := retentionNumber(row, "items")
-	if ordinal >= libraryRetentionProposalItems || scanText(row, "state") != "pending" {
+	ordinal := row["items"].JS()
+	if api.Number(ordinal) >= libraryRetentionProposalItems || scanText(row, "state") != "pending" {
 		id, ordinal = newID(), 0
 		if _, err := w.Exec("INSERT INTO library_retention_proposals VALUES (?,?,?,?,?,'pending',0,?)", id, revision, snap.LibraryID, pass.id, at, at); err != nil {
 			return err

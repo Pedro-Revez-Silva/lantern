@@ -27,6 +27,17 @@ func retentionPoll(next any, now int64) (bool, time.Duration) {
 	return ms <= 0, time.Duration(min(float64(time.Hour.Milliseconds()), max(1000, ms))) * time.Millisecond
 }
 
+func retentionCursorIndex(value any, length int) (int, error) {
+	if api.Number(value) >= float64(length) {
+		return length, nil
+	}
+	index, valid := cleanupRevision(value)
+	if !valid {
+		return 0, api.ErrUnproven
+	}
+	return int(index), nil
+}
+
 func (s *Services) RecordingRetentionTimer(k *api.Kernel, logger *slog.Logger) backgroundjobs.Timer {
 	c := &s.cleanup
 	return backgroundjobs.Timer{
@@ -311,16 +322,13 @@ func (c *recordingCleanup) scanRetentionPass(ctx context.Context, k *api.Kernel,
 	run.Cursor.Revision = run.Policy.Revision
 	if err := k.BackgroundRead(ctx, func(b *api.Background) error {
 		row, err := retentionWorkerRow(b)
-		if err == nil && int64(api.Number(row["policy_revision"].JS())) == run.Policy.Revision {
-			run.Cursor.OwnerIndex = int(api.Number(row["cursor_owner"].JS()))
+		if err == nil && row["policy_revision"].JS() == float64(run.Policy.Revision) {
+			run.Cursor.OwnerIndex, err = retentionCursorIndex(row["cursor_owner"].JS(), len(run.Policy.Owners))
 			run.Cursor.After = scanText(row, "cursor_after")
 		}
 		return err
 	}); err != nil {
 		return err
-	}
-	if run.Cursor.OwnerIndex < 0 {
-		return api.ErrUnproven
 	}
 	run.Counts.Outcome = "more"
 	for run.Counts.Examined < 512 && run.Counts.Hidden < 64 && run.Counts.Proposed < 64 {
@@ -466,9 +474,9 @@ func addRetentionProposal(w *api.Writing, run *retentionWorkerRun, item retentio
 	if err != nil {
 		return err
 	}
-	items := int64(api.Number(proposal["items"].JS()))
+	items := proposal["items"].JS()
 	at := w.Now()
-	if proposal == nil || items >= 64 || scanText(proposal, "state") != "pending" {
+	if proposal == nil || api.Number(items) >= 64 || scanText(proposal, "state") != "pending" {
 		run.ProposalID, items = newID(), 0
 		if _, err := w.Exec("INSERT INTO recording_retention_proposals VALUES (?,?,?,?,?,'pending',0,?)", run.ProposalID,
 			run.Policy.Revision, run.Policy.Basis, run.PassID, at, at); err != nil {

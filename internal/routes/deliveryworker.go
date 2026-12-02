@@ -568,11 +568,11 @@ func (d *DeliveryWorker) claim(ctx context.Context, id string) (*claimedDelivery
 			_, err := b.Exec("UPDATE notification_deliveries SET state=?,outcome=?,lease_owner=NULL,lease_until=0,updated_at=? WHERE id=?", stop, outcome, now, id)
 			return err
 		}
-		attempts := api.Number(row["attempts"].JS())
+		var added float64
 		if state != any("sending") {
-			attempts++
+			added = 1
 		}
-		attempts = max(1, attempts)
+		attempts := max(1, api.Number(api.AddNumber(row["attempts"].JS(), added)))
 		if _, err := b.Exec("UPDATE notification_deliveries SET state='sending',lease_owner=?,lease_until=?,attempts=?,outcome='Sending.',updated_at=? WHERE id=?", d.owner, float64(now)+d.config.LeaseMs, attempts, now, id); err != nil {
 			return err
 		}

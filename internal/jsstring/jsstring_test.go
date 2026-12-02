@@ -106,3 +106,16 @@ func TestCodePointsCountsPairsOnceAndLoneSurrogatesOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestToNumberRoundsRadixDigitsOnce(t *testing.T) {
+	for _, raw := range []string{
+		"0x1000000000000081",
+		"0o100000000000000000201",
+		"0b1000000000000000000000000000000000000000000000000000010000001",
+	} {
+		const want = float64(1152921504606847232)
+		if got := ToNumber(raw); got != want {
+			t.Errorf("Number(%q) = %.0f, want %.0f", raw, got, want)
+		}
+	}
+}

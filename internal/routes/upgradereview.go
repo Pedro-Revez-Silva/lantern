@@ -3,6 +3,7 @@ package routes
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"os"
 	"slices"
@@ -44,18 +45,55 @@ func upgradeSourceList(value any) (any, bool) {
 }
 
 func parseUpgradeIntent(value any) (any, bool) {
+	object, err := shapeUpgradeIntent(value, false)
+	return object, err == nil
+}
+
+func shapeUpgradeIntent(value any, stored bool) (*jsjson.Object, error) {
 	height := upgradeNumber(480, 576, 720, 1080, 1440, 2160)
-	object, err := api.StrictShape(value,
+	audio := upgradeNumber(1, 2, 6, 8)
+	if stored {
+		height = func(value any) (any, bool) { return value, true }
+		audio = height
+	}
+	return api.StrictShape(value,
 		api.Field{Name: "goal", Check: api.OneOf("quality", "edition")},
-		api.Field{Name: "minHeight", Check: height},
-		api.Field{Name: "maxHeight", Check: api.Nullable(height)},
+		api.Field{Name: "minHeight", Check: height, Optional: stored},
+		api.Field{Name: "maxHeight", Check: api.Nullable(height), Optional: stored},
 		api.Field{Name: "dynamicRange", Check: api.OneOf("sdr", "hdr", "either")},
-		api.Field{Name: "minAudioChannels", Check: upgradeNumber(1, 2, 6, 8)},
+		api.Field{Name: "minAudioChannels", Check: audio, Optional: stored},
 		api.Field{Name: "sources", Check: upgradeSourceList},
 		api.Field{Name: "targetEdition", Check: api.Nullable(api.OneOf(upgradeTargetEditions...))},
 		api.Field{Name: "acceptProviderEdition", Check: api.Boolean()},
 	)
-	return object, err == nil
+}
+
+func storedUpgradeIntent(value any) (upgradeIntent, error) {
+	object, err := shapeUpgradeIntent(value, true)
+	if err != nil {
+		return upgradeIntent{}, err
+	}
+	intent := upgradeIntent{MinHeight: math.NaN(), MinAudioChannels: math.NaN()}
+	intent.Goal, _ = cleanupField(object, "goal").(string)
+	intent.DynamicRange, _ = cleanupField(object, "dynamicRange").(string)
+	intent.AcceptProviderEdition, _ = cleanupField(object, "acceptProviderEdition").(bool)
+	if target, ok := cleanupField(object, "targetEdition").(string); ok {
+		intent.TargetEdition = &target
+	}
+	for _, source := range cleanupField(object, "sources").([]any) {
+		intent.Sources = append(intent.Sources, source.(string))
+	}
+	if minimum, ok := object.Get("minHeight"); ok {
+		intent.MinHeight = api.Number(minimum)
+	}
+	if maximum := cleanupField(object, "maxHeight"); maximum != nil {
+		n := api.Number(maximum)
+		intent.MaxHeight = &n
+	}
+	if audio, ok := object.Get("minAudioChannels"); ok {
+		intent.MinAudioChannels = api.Number(audio)
+	}
+	return intent, nil
 }
 
 type upgradeReviewBody struct {
@@ -320,8 +358,8 @@ func (a *upgradeRoutes) reviewDTO(s *api.Scope, id, digest string, now, expires 
 	if i.DynamicRange != "either" && i.DynamicRange != c.facts.DynamicRange {
 		conditions = append(conditions, fmt.Sprintf("Dynamic range changes explicitly from %s to %s.", strings.ToUpper(c.facts.DynamicRange), strings.ToUpper(i.DynamicRange)))
 	}
-	if i.MinAudioChannels < c.facts.AudioChannels {
-		conditions = append(conditions, fmt.Sprintf("Audio may drop from %s to %s.", upgradeChannelLabel(c.facts.AudioChannels), upgradeChannelLabel(i.MinAudioChannels)))
+	if i.MinAudioChannels < float64(c.facts.AudioChannels) {
+		conditions = append(conditions, fmt.Sprintf("Audio may drop from %s to %s.", upgradeChannelLabel(float64(c.facts.AudioChannels)), upgradeChannelLabel(i.MinAudioChannels)))
 	}
 	enabled, err := upgradeEnabled(s)
 	if err != nil {
@@ -338,13 +376,13 @@ func (a *upgradeRoutes) reviewDTO(s *api.Scope, id, digest string, now, expires 
 	if err != nil {
 		return nil, err
 	}
-	completion := fmt.Sprintf("Completes after one provider-declared %s release of at least %dp is probed, imported and made the default. It then stops.", target, i.MinHeight)
+	completion := fmt.Sprintf("Completes after one provider-declared %s release of at least %sp is probed, imported and made the default. It then stops.", target, api.JSString(i.MinHeight))
 	if i.Goal == "quality" {
 		upper := " or higher"
 		if i.MaxHeight != nil {
-			upper = fmt.Sprintf(" to %dp", *i.MaxHeight)
+			upper = fmt.Sprintf(" to %sp", api.JSString(*i.MaxHeight))
 		}
-		completion = fmt.Sprintf("Completes after one release of %dp%s is probed, imported and made the default. It then stops; it never upgrades again on its own.", i.MinHeight, upper)
+		completion = fmt.Sprintf("Completes after one release of %sp%s is probed, imported and made the default. It then stops; it never upgrades again on its own.", api.JSString(i.MinHeight), upper)
 	}
 	effects := jsjson.NewObject()
 	effects.Set("retained", "The current version stays: its file, bytes, links, location, label, catalogue binding, import record, downloader seeding, subtitles, and every profile’s positions and history. Nothing is deleted, moved, renamed or removed from the downloader.")

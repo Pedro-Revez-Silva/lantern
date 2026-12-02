@@ -202,7 +202,7 @@ func (i *upgradeImport) Inspect(metadata any, index int, name string) error {
 		return err
 	}
 	i.incoming = facts
-	return i.run.context.verifyIncoming(facts, int(api.Number(i.record["candidate_height"].JS())))
+	return i.run.context.verifyIncoming(facts, i.record["candidate_height"].JS())
 }
 
 func (i *upgradeImport) Commit(w *api.Writing, files []AcquisitionImportedFile) error {

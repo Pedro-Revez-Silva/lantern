@@ -14,10 +14,10 @@ import (
 
 type upgradeIntent struct {
 	Goal                  string   `json:"goal"`
-	MinHeight             int      `json:"minHeight"`
-	MaxHeight             *int     `json:"maxHeight"`
+	MinHeight             float64  `json:"minHeight"`
+	MaxHeight             *float64 `json:"maxHeight"`
 	DynamicRange          string   `json:"dynamicRange"`
-	MinAudioChannels      int      `json:"minAudioChannels"`
+	MinAudioChannels      float64  `json:"minAudioChannels"`
 	Sources               []string `json:"sources"`
 	TargetEdition         *string  `json:"targetEdition"`
 	AcceptProviderEdition bool     `json:"acceptProviderEdition"`
@@ -96,7 +96,7 @@ func inspectUpgradeFacts(metadata any) (upgradeFacts, error) {
 	return out, nil
 }
 
-func upgradeChannelLabel(n int) string {
+func upgradeChannelLabel(n float64) string {
 	switch {
 	case n >= 8:
 		return "7.1"
@@ -107,7 +107,7 @@ func upgradeChannelLabel(n int) string {
 	case n == 1:
 		return "Mono"
 	default:
-		return fmt.Sprintf("%d channels", n)
+		return api.JSString(n) + " channels"
 	}
 }
 
@@ -140,7 +140,7 @@ func upgradeIntentProblems(c upgradeContext, policy downloadJobPolicy) []string 
 		if i.TargetEdition != nil {
 			problems = append(problems, "A quality upgrade keeps the current cut; choose “Switch edition” instead.")
 		}
-		if i.MinHeight <= f.NominalHeight {
+		if i.MinHeight <= float64(f.NominalHeight) {
 			problems = append(problems, fmt.Sprintf("The current version is already %dp. Choose a minimum above it.", f.NominalHeight))
 		}
 		if c.edition != "" && !i.AcceptProviderEdition {
@@ -155,11 +155,11 @@ func upgradeIntentProblems(c upgradeContext, policy downloadJobPolicy) []string 
 		if !i.AcceptProviderEdition {
 			problems = append(problems, "An edition switch can only be found from provider-declared edition evidence. Accept provider edition assertions to continue.")
 		}
-		if i.MinHeight < f.NominalHeight {
+		if i.MinHeight < float64(f.NominalHeight) {
 			problems = append(problems, fmt.Sprintf("An upgrade never lowers quality: the current version is %dp.", f.NominalHeight))
 		}
 	}
-	if policy.MaxHeight != nil && float64(i.MinHeight) > api.Number(policy.MaxHeight) {
+	if policy.MaxHeight != nil && i.MinHeight > api.Number(policy.MaxHeight) {
 		problems = append(problems, fmt.Sprintf("The title’s acquisition policy caps resolution at %sp. Change that policy first.", api.JSString(policy.MaxHeight)))
 	}
 	return problems
@@ -169,22 +169,22 @@ type upgradeRefused string
 
 func (e upgradeRefused) Error() string { return string(e) }
 
-func (c upgradeContext) verifyIncoming(f upgradeFacts, advertised int) error {
+func (c upgradeContext) verifyIncoming(f upgradeFacts, advertised any) error {
 	i := c.intent
 	refuse := func(format string, args ...any) error {
 		return upgradeRefused(fmt.Sprintf(format, args...) + " The download was kept; nothing was imported.")
 	}
 	switch {
-	case advertised != 0 && f.NominalHeight < advertised:
-		return refuse("The actual video is %dp, below the release’s %dp label.", f.NominalHeight, advertised)
-	case f.NominalHeight < i.MinHeight || i.MaxHeight != nil && f.NominalHeight > *i.MaxHeight:
+	case advertised != nil && float64(f.NominalHeight) < api.Number(advertised):
+		return refuse("The actual video is %dp, below the release’s %sp label.", f.NominalHeight, api.JSString(advertised))
+	case float64(f.NominalHeight) < i.MinHeight || i.MaxHeight != nil && float64(f.NominalHeight) > *i.MaxHeight:
 		return refuse("The actual video is %dp, outside the reviewed range.", f.NominalHeight)
 	case f.NominalHeight < c.facts.NominalHeight || i.Goal == "quality" && f.NominalHeight == c.facts.NominalHeight:
 		return refuse("The actual video is %dp, not above the current %dp.", f.NominalHeight, c.facts.NominalHeight)
 	case i.DynamicRange != "either" && f.DynamicRange != i.DynamicRange:
 		return refuse("The actual video is %s; the review requires %s.", strings.ToUpper(f.DynamicRange), strings.ToUpper(i.DynamicRange))
-	case f.AudioChannels < i.MinAudioChannels:
-		return refuse("The actual audio is %s; the review requires at least %s.", upgradeChannelLabel(f.AudioChannels), upgradeChannelLabel(i.MinAudioChannels))
+	case float64(f.AudioChannels) < i.MinAudioChannels:
+		return refuse("The actual audio is %s; the review requires at least %s.", upgradeChannelLabel(float64(f.AudioChannels)), upgradeChannelLabel(i.MinAudioChannels))
 	}
 	return nil
 }

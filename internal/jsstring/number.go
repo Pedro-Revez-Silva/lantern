@@ -2,6 +2,7 @@ package jsstring
 
 import (
 	"math"
+	"math/big"
 	"regexp"
 	"strconv"
 	"strings"
@@ -24,27 +25,16 @@ func ToNumber(text string) float64 {
 	}
 	if match := radixLiteral.FindStringSubmatch(text); match != nil {
 		base := map[byte]int{'x': 16, 'o': 8, 'b': 2}[strings.ToLower(match[1])[0]]
-		parsed, ok := parseRadix(match[2], base)
+		parsed, ok := new(big.Int).SetString(match[2], base)
 		if !ok {
 			return math.NaN()
 		}
-		return parsed
+		number, _ := parsed.Float64()
+		return number
 	}
 	if !decimalLiteral.MatchString(text) {
 		return math.NaN()
 	}
 	parsed, _ := strconv.ParseFloat(text, 64)
 	return parsed
-}
-
-func parseRadix(digits string, base int) (float64, bool) {
-	value := 0.0
-	for i := 0; i < len(digits); i++ {
-		digit, err := strconv.ParseInt(digits[i:i+1], 16, 8)
-		if err != nil || int(digit) >= base {
-			return 0, false
-		}
-		value = value*float64(base) + float64(digit)
-	}
-	return value, true
 }

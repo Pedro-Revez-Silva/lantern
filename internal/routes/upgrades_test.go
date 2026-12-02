@@ -195,7 +195,7 @@ func TestUpgradeProbeRequiresActualVideoRangeAndAudio(t *testing.T) {
 		}
 		facts, err := inspectUpgradeFacts(meta)
 		if err == nil {
-			err = c.verifyIncoming(facts, 720)
+			err = c.verifyIncoming(facts, 720.0)
 		}
 		if case_.want == "" {
 			if err != nil {

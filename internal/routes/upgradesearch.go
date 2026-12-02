@@ -134,7 +134,7 @@ func (c upgradeContext) verdict(s *api.Scope, candidate releaseCandidate, releas
 		return refuse("The release does not declare its resolution.")
 	}
 	h := *candidate.Height
-	if h < i.MinHeight || i.MaxHeight != nil && h > *i.MaxHeight {
+	if float64(h) < i.MinHeight || i.MaxHeight != nil && float64(h) > *i.MaxHeight {
 		return refuse("Outside the reviewed resolution range.")
 	}
 	if h < c.facts.NominalHeight || i.Goal == "quality" && h == c.facts.NominalHeight {

@@ -47,7 +47,7 @@ func checkHistoryLive(w *api.Writing, row media.Row, now int64, refused *error) 
 	if err := historyTerminalError(row); err != nil {
 		return err
 	}
-	if scanText(row, "state") == "pending" && int64(api.Number(row["expires_at"].JS())) <= now {
+	if scanText(row, "state") == "pending" && api.Number(row["expires_at"].JS()) <= float64(now) {
 		_, err := w.Exec(`UPDATE history_import_previews SET state='expired',snapshot=json_set(snapshot,'$.items',json('[]')) WHERE id=?`, row["id"].JS())
 		if err == nil {
 			*refused = api.Fail(410, "This preview expired. Upload the export again.")
@@ -317,7 +317,7 @@ func decideHistoryPreview(r *api.Request, id string, input any) (api.Response, e
 				return nil, api.Fail(400, "Only conflicts where the source state is newer can be replaced.")
 			}
 		}
-		expires := min(int64(api.Number(row["created_at"].JS()))+historyMaxLifetime, now+historyPreviewTTL)
+		expires := api.MathMin(api.AddNumber(row["created_at"].JS(), float64(historyMaxLifetime)), float64(now+historyPreviewTTL))
 		if _, err := w.Exec("UPDATE history_import_previews SET decisions=?,digest=?,expires_at=? WHERE id=?", seerrJSON(decisions), next.digest, expires, id); err != nil {
 			return nil, err
 		}

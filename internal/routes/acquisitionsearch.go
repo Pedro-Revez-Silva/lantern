@@ -147,10 +147,10 @@ func assessAcquisitionRelease(title media.Row, original string, policy downloadJ
 		out.Rejected = append(out.Rejected, "Camera/telesync recordings are excluded.")
 	}
 	if limit := api.Number(policy.MinHeight); limit > 0 && (out.Height == nil || float64(*out.Height) < limit) {
-		out.Rejected = append(out.Rejected, "At least "+api.JSString(limit)+"p is required.")
+		out.Rejected = append(out.Rejected, "At least "+api.JSString(policy.MinHeight)+"p is required.")
 	}
 	if limit := api.Number(policy.MaxHeight); policy.MaxHeight != nil && (out.Height == nil || float64(*out.Height) > limit) {
-		out.Rejected = append(out.Rejected, "The "+api.JSString(limit)+"p cap requires an explicit matching resolution.")
+		out.Rejected = append(out.Rejected, "The "+api.JSString(policy.MaxHeight)+"p cap requires an explicit matching resolution.")
 	}
 	external, _ := jsjson.Parse(scanText(title, "external_ids"))
 	tmdb, remote := vod.Optional(external, "tmdb"), api.Number(vod.Optional(release, "tmdbId"))

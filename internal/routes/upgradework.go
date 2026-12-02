@@ -131,13 +131,12 @@ func (a *upgradeRoutes) run(k *api.Kernel, ctx context.Context, lease *backgroun
 			run.bound.EpisodeID != policy["episode_id"].JS() {
 			return api.Fail(409, "The reviewed upgrade binding is unavailable. Review the upgrade again.")
 		}
-		var intent upgradeIntent
 		raw, err := jsjson.Parse(scanText(policy, "intent"))
 		if err != nil {
 			return api.Fail(409, "The reviewed upgrade intent is unavailable. Review the upgrade again.")
 		}
-		parsed, valid := parseUpgradeIntent(raw)
-		if !valid || decodeUpgradeJSON(parsed, &intent) != nil {
+		intent, err := storedUpgradeIntent(raw)
+		if err != nil {
 			return api.Fail(409, "The reviewed upgrade intent is unavailable. Review the upgrade again.")
 		}
 		s := &b.As(actor).Scope
