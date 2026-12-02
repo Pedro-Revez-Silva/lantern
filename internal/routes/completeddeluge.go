@@ -63,7 +63,7 @@ func (d *completedDownloader) delugeExchange(ctx context.Context, target downloa
 		}
 		return result, nil, api.Fail(502, "Deluge could not complete this request.")
 	}
-	raw, err := downloadBounded(response, limit)
+	raw, err := downloadRead(response, limit, downloadDelugeInvalid)
 	if err != nil {
 		return result, nil, err
 	}

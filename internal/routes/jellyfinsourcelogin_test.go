@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -198,5 +199,40 @@ func TestJellyfinPendingActivationClaimsTheExistingBrowserAccount(t *testing.T) 
 		count(t, f, "SELECT count(*) FROM identity_events WHERE kind='migration-activation-claimed'") != 1 ||
 		count(t, f, "SELECT count(*) FROM accounts WHERE id='home' AND password LIKE 'scrypt:%'") != 1 {
 		t.Fatal("pending claim did not update the existing account")
+	}
+}
+
+func TestJellyfinFirstSignInRefusesUnreadableSourceReplies(t *testing.T) {
+	brotli, err := base64.StdEncoding.DecodeString("G28A4J0HtqO1C6dQcJt/ItQiZXJ7O6kqTEzqsPQV2RxswIFDYOmiiw6Mg0NutxMlLe7m3DggIxuXEqo5T0NkltE=")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"brotli", "short"} {
+		t.Run(mode, func(t *testing.T) {
+			source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				checkServiceEncodings(t, r)
+				if r.URL.Path != "/Users/AuthenticateByName" {
+					t.Errorf("unexpected source request %s", r.URL.Path)
+				}
+				if mode == "brotli" {
+					w.Header().Set("Content-Encoding", "br")
+					w.Write(brotli)
+				} else {
+					w.Header().Set("Content-Length", "200")
+					io.WriteString(w, `{"User":`)
+				}
+			}))
+			defer source.Close()
+			f := newFixtureWith(t, nodeenv.Options{Standalone: true, JellyfinURL: source.URL})
+			sourceLoginSchema(t, f)
+			status, body := f.send("POST", "/api/auth/login", "", `{"username":"Viewer","password":"fixture"}`)
+			if status != 502 || !strings.Contains(body, sourceLoginUnavailable) {
+				t.Fatalf("sign-in answered %d %s", status, body)
+			}
+			var accounts int
+			if err := f.raw.QueryRow("SELECT COUNT(*) FROM accounts WHERE username='viewer'").Scan(&accounts); err != nil || accounts != 0 {
+				t.Fatalf("unexpected account count %d, %v", accounts, err)
+			}
+		})
 	}
 }

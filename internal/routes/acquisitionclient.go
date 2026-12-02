@@ -71,7 +71,7 @@ func (d *completedDownloader) preflightAcquisition(ctx context.Context, target d
 		if err != nil {
 			return err
 		}
-		raw, err := downloadBounded(response, 65536)
+		raw, err := downloadRead(response, 65536, "qBittorrent returned invalid build information.")
 		if err != nil {
 			return err
 		}

@@ -73,7 +73,7 @@ func (d *completedDownloader) transmissionRPCWithCheck(ctx context.Context, targ
 			response.Body.Close()
 			return nil, transmissionHTTPError(response.StatusCode)
 		}
-		raw, err := downloadBounded(response, limit)
+		raw, err := downloadRead(response, limit, downloadTransmissionInvalid)
 		if err != nil {
 			return nil, err
 		}

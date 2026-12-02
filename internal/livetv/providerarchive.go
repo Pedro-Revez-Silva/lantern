@@ -456,8 +456,7 @@ func (a *ProviderArchive) read(ctx context.Context, uri string, kind ArchiveRead
 	if response.Status != 200 {
 		return nil, nil, archiveRead
 	}
-	encoding := strings.ToLower(jsstring.Trim(response.Headers.Get("Content-Encoding")))
-	encoded := response.Decoded || encoding != "" && encoding != "identity"
+	encoded := response.Decoded || response.Encoded()
 	_, cookie := response.Headers["Set-Cookie"]
 	refused := encoded || cookie
 	if kind == ArchiveKey {

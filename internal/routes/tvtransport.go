@@ -18,6 +18,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"lantern/internal/api"
+	"lantern/internal/httpbody"
 	"lantern/internal/jsstring"
 	"lantern/internal/livetv"
 	"lantern/internal/media"
@@ -949,6 +950,10 @@ func (l *liveRoutes) fetchTransport(source liveSource, slot *liveSlot) liveTrans
 		result, err := l.provider.Fetch(ctx, source.address, "", func() error { return l.checkSlot(ctx, slot) })
 		if err != nil {
 			return result, nil, err
+		}
+		if result.Encoded() {
+			result.Body.Close()
+			return livetv.Result{}, nil, liveStreamError(httpbody.ErrEncoding)
 		}
 		return result, func() { _ = result.Body.Close() }, nil
 	}

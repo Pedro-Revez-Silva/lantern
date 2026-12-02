@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"lantern/internal/api"
+	"lantern/internal/httpbody"
 	"lantern/internal/jsstring"
 	"lantern/internal/livetv"
 	"lantern/internal/media"
@@ -179,6 +180,9 @@ func (l *liveRoutes) stream(r *api.Request) (api.Response, error) {
 	case upstream.Manifest():
 		defer done()
 		return l.liveManifest(ctx, r, session, binding, upstream, cap, capped, resource.Root)
+	case upstream.Encoded():
+		done()
+		return api.Response{}, liveStreamError(httpbody.ErrEncoding)
 	case resource.Root && nativeStreamType.MatchString(upstream.Type()):
 		detach()
 		output, started, err := l.beginTransport(session.slot, func(context.Context) (livetv.Result, func(), error) {
@@ -233,7 +237,7 @@ func (l *liveRoutes) liveManifest(
 	ctx context.Context, r *api.Request, session *liveSession, binding livetv.ResourceBinding,
 	upstream livetv.Result, cap int, capped, root bool,
 ) (api.Response, error) {
-	data, err := livetv.ReadBounded(upstream.Body, livetv.MaxManifest)
+	data, err := upstream.ReadBounded(livetv.MaxManifest)
 	if err != nil {
 		return api.Response{}, liveStreamError(err)
 	}

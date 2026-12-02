@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"lantern/internal/api"
+	"lantern/internal/httpbody"
 	"lantern/internal/jsjson"
 	"lantern/internal/jsstring"
 	"lantern/internal/media"
@@ -83,9 +84,9 @@ func (c sourceCredentialClient) post(ctx context.Context, endpoint, body, accept
 	if body == "" || reply.StatusCode < 200 || reply.StatusCode >= 300 {
 		return reply.StatusCode, nil, nil
 	}
-	data, err := readMetadataBody(reply, 1048576)
+	data, err := httpbody.Read(reply, 1048576)
 	if err != nil {
-		return reply.StatusCode, nil, err
+		return 0, nil, err
 	}
 	value, err := jsjson.Parse(jsstring.DecodeStrippingBOM(data))
 	return reply.StatusCode, value, err

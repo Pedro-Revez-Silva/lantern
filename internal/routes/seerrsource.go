@@ -72,7 +72,7 @@ func (a *arrRoutes) fetchSeerr(ctx context.Context, config arrSeerrConfig, path,
 		}
 		return nil, seerrSourceFailure(kind, status, message)
 	}
-	raw, err := arrBounded(response, limit)
+	raw, err := downloadBounded(response, limit)
 	if err != nil {
 		message := seerrUnexpected
 		if errors.As(err, new(*api.Error)) {

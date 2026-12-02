@@ -240,7 +240,7 @@ func (a *acquisitionRoutes) prowlarr(ctx context.Context, path string) (any, err
 		response.Body.Close()
 		return nil, api.Fail(502, "Prowlarr could not complete this request. Check its configuration and indexer health.")
 	}
-	data, err := downloadBounded(response, 3000000)
+	data, err := downloadRead(response, 3000000, "Prowlarr returned invalid metadata.")
 	if err != nil {
 		return nil, err
 	}

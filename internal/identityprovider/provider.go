@@ -1,8 +1,6 @@
 package identityprovider
 
 import (
-	"compress/gzip"
-	"compress/zlib"
 	"context"
 	"crypto/rsa"
 	"crypto/tls"
@@ -24,6 +22,7 @@ import (
 	jose "github.com/go-jose/go-jose/v4"
 	"golang.org/x/oauth2"
 
+	"lantern/internal/httpbody"
 	"lantern/internal/jsjson"
 	"lantern/internal/jsstring"
 )
@@ -103,7 +102,7 @@ func (p *Provider) fetch(ctx context.Context, endpoint *url.URL, form string, ba
 	if jwks {
 		request.Header.Set("Accept", "application/json, application/jwk-set+json")
 	}
-	request.Header.Set("Accept-Encoding", "gzip, deflate")
+	request.Header.Set("Accept-Encoding", httpbody.AcceptEncoding)
 	if form != "" {
 		request.Header.Set("Content-Type", "application/x-www-form-urlencoded;charset=UTF-8")
 	}
@@ -136,29 +135,8 @@ func (p *Provider) fetch(ctx context.Context, endpoint *url.URL, form string, ba
 }
 
 func boundedBody(response *http.Response) ([]byte, error) {
-	var reader io.Reader = response.Body
-	encodings := strings.Split(strings.Join(response.Header.Values("Content-Encoding"), ","), ",")
-	for i := len(encodings) - 1; i >= 0; i-- {
-		var decoder io.ReadCloser
-		var err error
-		switch strings.ToLower(strings.TrimSpace(encodings[i])) {
-		case "", "identity":
-			continue
-		case "gzip", "x-gzip":
-			decoder, err = gzip.NewReader(reader)
-		case "deflate":
-			decoder, err = zlib.NewReader(reader)
-		default:
-			return nil, Failure(Unavailable)
-		}
-		if err != nil {
-			return nil, Failure(Unavailable)
-		}
-		defer decoder.Close()
-		reader = decoder
-	}
-	raw, err := io.ReadAll(io.LimitReader(reader, maxResponseBytes+1))
-	if err != nil || len(raw) > maxResponseBytes {
+	raw, err := httpbody.Read(response, maxResponseBytes)
+	if err != nil {
 		return nil, Failure(Unavailable)
 	}
 	return raw, nil

@@ -30,7 +30,16 @@ func fixtureSettings(server, method, secret string) Settings {
 func TestOutboundProviderRequestsAreBoundedAndNeverFollowRedirects(t *testing.T) {
 	var called atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(strings.ToLower(r.Header.Get("Accept-Encoding")), "br") {
+			t.Error("identity provider request advertised Brotli")
+		}
 		switch r.URL.Path {
+		case "/brotli":
+			w.Header().Set("Content-Encoding", "br")
+			io.WriteString(w, "{}")
+		case "/short":
+			w.Header().Set("Content-Length", "64")
+			io.WriteString(w, "{}")
 		case "/redirect":
 			http.Redirect(w, r, "/destination", http.StatusFound)
 		case "/destination":
@@ -60,6 +69,8 @@ func TestOutboundProviderRequestsAreBoundedAndNeverFollowRedirects(t *testing.T)
 		want error
 	}{
 		{"/redirect", Failure(Invalid)},
+		{"/brotli", Failure(Unavailable)},
+		{"/short", Failure(Unavailable)},
 		{"/gzip", Failure(Unavailable)},
 		{"/chunked", Failure(Unavailable)},
 		{"/declared", Failure(Unavailable)},

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"lantern/internal/api"
+	"lantern/internal/httpbody"
 	"lantern/internal/jsjson"
 	"lantern/internal/jsstring"
 	"lantern/internal/jsunicode"
@@ -220,8 +221,8 @@ func (c jellyfinMetadataConfig) get(ctx context.Context, endpoint string, parame
 	if res.ContentLength > limit {
 		return 413, "", nil, nil
 	}
-	data, err := readMetadataBody(res, limit)
-	if errors.Is(err, errMetadataOversize) {
+	data, err := httpbody.Read(res, limit)
+	if errors.Is(err, httpbody.ErrOversize) {
 		return 413, "", nil, nil
 	}
 	if err != nil {

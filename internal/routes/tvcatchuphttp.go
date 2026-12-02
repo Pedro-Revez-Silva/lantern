@@ -139,7 +139,7 @@ func (l *liveRoutes) catchupPlaylist(ctx context.Context, session *liveSession, 
 	if upstream.Length > livetv.MaxManifest {
 		return "", upstream, livetv.CatchupSize
 	}
-	serialized, err := livetv.ReadBounded(upstream.Body, livetv.MaxManifest)
+	serialized, err := upstream.ReadBounded(livetv.MaxManifest)
 	if err != nil {
 		if refusal := check(); refusal != nil {
 			return "", upstream, refusal
@@ -402,7 +402,7 @@ func (l *liveRoutes) catchupMedia(r *api.Request, session *liveSession, where st
 		finish()
 		return api.Response{}, api.Fail(502, "This part of the archive is unavailable. Try again later.")
 	}
-	if !catchupTransportMedia.MatchString(strings.ToLower(jsstring.Trim(upstream.Type()))) {
+	if upstream.Encoded() || !catchupTransportMedia.MatchString(strings.ToLower(jsstring.Trim(upstream.Type()))) {
 		finish()
 		return api.Response{}, api.Fail(502, livetv.CatchupMediaType.Error())
 	}

@@ -664,7 +664,7 @@ func (a *acquisitionRoutes) downloadArtifact(ctx context.Context, release *jsjso
 			response.Body.Close()
 			return out, api.Fail(502, "Prowlarr could not retrieve this release.")
 		default:
-			out.body, err = downloadBounded(response, 4000000)
+			out.body, err = downloadRead(response, 4000000, "Prowlarr could not retrieve this release.")
 			if err != nil {
 				return out, err
 			}

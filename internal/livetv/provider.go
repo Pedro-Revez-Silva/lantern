@@ -2,6 +2,7 @@ package livetv
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"lantern/internal/api"
+	"lantern/internal/httpbody"
 	"lantern/internal/jsstring"
 	"lantern/internal/origin"
 	"lantern/internal/tvsource"
@@ -150,6 +152,26 @@ func (r Result) Manifest() bool {
 
 func (r Result) Media() bool {
 	return mediaType.MatchString(r.Type())
+}
+
+func (r Result) Encoded() bool {
+	for _, header := range r.Headers.Values("Content-Encoding") {
+		for value := range strings.SplitSeq(header, ",") {
+			coding := strings.TrimSpace(value)
+			if coding != "" && !strings.EqualFold(coding, "identity") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (r Result) ReadBounded(maxBytes int64) ([]byte, error) {
+	data, err := httpbody.ReadEncoded(r.Body, r.Headers, maxBytes)
+	if errors.Is(err, httpbody.ErrOversize) {
+		return nil, api.Fail(400, "The IPTV source exceeds its size limit.")
+	}
+	return data, err
 }
 
 func ReadBounded(reader io.Reader, maxBytes int64) ([]byte, error) {

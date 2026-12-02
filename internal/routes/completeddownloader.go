@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"io"
 	"math"
 	"math/big"
 	"net/http"
@@ -18,6 +17,7 @@ import (
 	"time"
 
 	"lantern/internal/api"
+	"lantern/internal/httpbody"
 	"lantern/internal/jsjson"
 	"lantern/internal/jsstring"
 	"lantern/internal/nodeenv"
@@ -330,6 +330,7 @@ func sendAcquisitionHTTP(ctx context.Context, client *http.Client, method, addre
 	if err != nil {
 		return nil, api.ErrUnproven
 	}
+	req.Header.Set("Accept-Encoding", httpbody.AcceptEncoding)
 	for i := 0; i < len(headers); i += 2 {
 		req.Header.Set(headers[i], headers[i+1])
 	}
@@ -341,9 +342,18 @@ func downloadBounded(response *http.Response, limit int64) ([]byte, error) {
 	if response.ContentLength > limit {
 		return nil, api.Fail(502, "The acquisition service response is too large.")
 	}
-	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
-	if int64(len(data)) > limit {
+	data, err := httpbody.Read(response, limit)
+	if errors.Is(err, httpbody.ErrOversize) {
 		return nil, api.Fail(502, "The acquisition service response is too large.")
+	}
+	return data, err
+}
+
+func downloadRead(response *http.Response, limit int64, invalid string) ([]byte, error) {
+	data, err := downloadBounded(response, limit)
+	var failure *api.Error
+	if err != nil && !errors.As(err, &failure) {
+		return nil, api.Fail(502, invalid)
 	}
 	return data, err
 }
@@ -390,7 +400,7 @@ func (d *completedDownloader) qbRequest(ctx context.Context, target downloadEndp
 				token = match[1]
 			}
 		}
-		reply, err := downloadBounded(response, 4096)
+		reply, err := downloadRead(response, 4096, "qBittorrent sign-in failed. Check the server credentials.")
 		if err != nil {
 			return "", err
 		}
@@ -436,11 +446,11 @@ func (d *completedDownloader) qbJSON(ctx context.Context, target downloadEndpoin
 	if err != nil {
 		return nil, err
 	}
-	raw, err := downloadBounded(response, 3000000)
+	const invalid = "qBittorrent returned invalid metadata."
+	raw, err := downloadRead(response, 3000000, invalid)
 	if err != nil {
 		return nil, err
 	}
-	const invalid = "qBittorrent returned invalid metadata."
 	data, err := downloadParse(raw, invalid)
 	if err != nil {
 		return nil, err

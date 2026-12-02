@@ -153,8 +153,7 @@ func reserveBytes(result Result, resource Resource) int64 {
 	if len(result.Headers.Values("Set-Cookie")) > 0 || privateCache.MatchString(result.Headers.Get("Cache-Control")) {
 		return 0
 	}
-	encoding := strings.ToLower(strings.TrimSpace(result.Headers.Get("Content-Encoding")))
-	if encoding != "" && encoding != "identity" {
+	if result.Encoded() {
 		return 0
 	}
 	if vary := result.Headers.Get("Vary"); vary != "" {

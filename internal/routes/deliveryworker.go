@@ -2,9 +2,6 @@ package routes
 
 import (
 	"bytes"
-	"compress/flate"
-	"compress/gzip"
-	"compress/zlib"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -13,7 +10,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
-	"io"
 	"log/slog"
 	"math"
 	"net"
@@ -28,6 +24,7 @@ import (
 
 	"lantern/internal/api"
 	"lantern/internal/delivery"
+	"lantern/internal/httpbody"
 	"lantern/internal/jsdate"
 	"lantern/internal/jsjson"
 	"lantern/internal/jsstring"
@@ -51,7 +48,6 @@ var (
 	jsonType      = regexp.MustCompile(`(?i)^application/json(?:\s*;|$)`)
 	digitsOnly    = regexp.MustCompile(`^\d+$`)
 	errTopic      = errors.New("routes: the ntfy server acknowledged another topic")
-	errBrotli     = errors.New("routes: a brotli-encoded acknowledgement cannot be decoded without a brotli decoder")
 )
 
 type DeliveryWorker struct {
@@ -696,7 +692,7 @@ func (d *DeliveryWorker) request(ctx context.Context, c *claimedDelivery, text s
 		return nil, err
 	}
 	headers = append(headers, [2]string{"Connection", "keep-alive"}, [2]string{"Accept", "*/*"}, [2]string{"Accept-Language", "*"}, [2]string{"Sec-Fetch-Mode", "cors"},
-		[2]string{"Pragma", "no-cache"}, [2]string{"Cache-Control", "no-cache"}, [2]string{"Accept-Encoding", "br, gzip, deflate"})
+		[2]string{"Pragma", "no-cache"}, [2]string{"Cache-Control", "no-cache"}, [2]string{"Accept-Encoding", httpbody.AcceptEncoding})
 	for _, h := range headers {
 		req.Header.Set(h[0], h[1])
 	}
@@ -767,45 +763,6 @@ func retryAfter(values []string, now int64) *float64 {
 	return &ms
 }
 
-func decodedBody(response *http.Response) (io.Reader, error) {
-	var reader io.Reader = response.Body
-	for _, coding := range strings.Split(response.Header.Get("Content-Encoding"), ",") {
-		switch strings.ToLower(strings.TrimSpace(coding)) {
-		case "gzip", "x-gzip":
-			gz, err := gzip.NewReader(reader)
-			if err != nil {
-				return nil, err
-			}
-			reader = gz
-		case "br":
-			return nil, errBrotli
-		case "deflate":
-			buffered := &peekReader{source: reader}
-			if z, err := zlib.NewReader(buffered); err == nil {
-				reader = z
-			} else {
-				reader = flate.NewReader(buffered.replay())
-			}
-		}
-	}
-	return reader, nil
-}
-
-type peekReader struct {
-	source io.Reader
-	seen   bytes.Buffer
-}
-
-func (p *peekReader) Read(b []byte) (int, error) {
-	n, err := p.source.Read(b)
-	p.seen.Write(b[:n])
-	return n, err
-}
-
-func (p *peekReader) replay() io.Reader {
-	return io.MultiReader(bytes.NewReader(p.seen.Bytes()), p.source)
-}
-
 func (d *DeliveryWorker) acknowledged(response *http.Response, text string) (bool, error) {
 	if !jsonType.MatchString(strings.Join(response.Header.Values("Content-Type"), ", ")) {
 		return false, nil
@@ -815,12 +772,8 @@ func (d *DeliveryWorker) acknowledged(response *http.Response, text string) (boo
 			return false, nil
 		}
 	}
-	reader, err := decodedBody(response)
-	if err != nil {
-		return false, nil
-	}
-	raw, err := io.ReadAll(io.LimitReader(reader, ntfyMaximumBytes+1))
-	if err != nil || len(raw) > ntfyMaximumBytes || !utf8.Valid(raw) {
+	raw, err := httpbody.Read(response, ntfyMaximumBytes)
+	if err != nil || !utf8.Valid(raw) {
 		return false, nil
 	}
 	value, err := jsjson.Parse(strings.TrimPrefix(string(raw), "\uFEFF"))

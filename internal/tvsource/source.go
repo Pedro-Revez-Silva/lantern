@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"lantern/internal/httpbody"
 	"lantern/internal/jsstring"
 )
 
@@ -142,6 +143,7 @@ func (s Source) Read(ctx context.Context, address string, limit int) (string, *u
 				req.SetBasicAuth(current.User.Username(), password)
 			}
 		}
+		req.Header.Set("Accept-Encoding", httpbody.AcceptEncoding)
 		response, err := s.client.Do(req)
 		if err != nil {
 			return "", nil, err
@@ -163,7 +165,14 @@ func (s Source) Read(ctx context.Context, address string, limit int) (string, *u
 		if response.StatusCode < 200 || response.StatusCode >= 300 || response.ContentLength > int64(limit) {
 			return "", nil, errors.New("IPTV source could not be read")
 		}
-		text, err := readDocument(response.Body, limit)
+		data, err := httpbody.Read(response, int64(limit))
+		if errors.Is(err, httpbody.ErrOversize) {
+			return "", nil, errors.New("IPTV source exceeds its size limit")
+		}
+		if err != nil {
+			return "", nil, errors.New("IPTV source could not be read")
+		}
+		text, err := decodeDocument(data, limit)
 		return text, current, err
 	}
 	return "", nil, errors.New("too many IPTV redirects")
@@ -174,6 +183,10 @@ func readDocument(reader io.Reader, limit int) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return decodeDocument(data, limit)
+}
+
+func decodeDocument(data []byte, limit int) (string, error) {
 	if len(data) >= 2 && data[0] == 0x1f && data[1] == 0x8b {
 		compressed, err := gzip.NewReader(bytes.NewReader(data))
 		if err != nil {

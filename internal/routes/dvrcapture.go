@@ -448,6 +448,10 @@ func (p *captureProvider) openProvider(ctx context.Context) (*url.URL, string, e
 		return nil, "", api.Fail(409, tvProgrammeProvider)
 	}
 	if nativeStreamType.MatchString(result.Type()) {
+		if result.Encoded() {
+			done()
+			return nil, "", api.Fail(502, "The recording source is unavailable.")
+		}
 		stop()
 		output, started, err := r.live.beginTransport(p.slot, func(context.Context) (livetv.Result, func(), error) {
 			return result, done, nil
@@ -461,7 +465,7 @@ func (p *captureProvider) openProvider(ctx context.Context) (*url.URL, string, e
 		return p.openTransport(ctx, output)
 	}
 	defer done()
-	bytes, err := livetv.ReadBounded(result.Body, dvr.MaxPlaylist)
+	bytes, err := result.ReadBounded(dvr.MaxPlaylist)
 	if err == nil {
 		err = r.check(ctx)
 	}
@@ -533,7 +537,7 @@ func (p captureProvider) fetch(ctx context.Context, target string, span *dvr.Ran
 		if result.Status < 200 || result.Status >= 300 || span != nil && result.Status != 206 {
 			return result, nil, api.Fail(502, "A recording resource is unavailable or does not support its byte range.")
 		}
-		bytes, err := livetv.ReadBounded(result.Body, media.ArchiveAssetLimit)
+		bytes, err := result.ReadBounded(media.ArchiveAssetLimit)
 		if err == nil && span != nil && int64(len(bytes)) != span.Length {
 			err = api.Fail(502, "A recording resource returned an incomplete byte range.")
 		}

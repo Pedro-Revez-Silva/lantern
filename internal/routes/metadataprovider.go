@@ -1,14 +1,9 @@
 package routes
 
 import (
-	"bufio"
-	"compress/flate"
-	"compress/gzip"
-	"compress/zlib"
 	"context"
 	"crypto/tls"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -18,6 +13,7 @@ import (
 	"time"
 
 	"lantern/internal/api"
+	"lantern/internal/httpbody"
 	"lantern/internal/jsjson"
 	"lantern/internal/jsstring"
 )
@@ -194,8 +190,8 @@ func (t *tmdbClient) fetch(ctx context.Context, key string) (*jsjson.Object, err
 	if response.StatusCode >= 300 || response.StatusCode < 200 {
 		return nil, api.Fail(502, "The metadata provider could not complete this request. Check the server configuration.")
 	}
-	data, err := readMetadataBody(response, tmdbResponseBytes)
-	if errors.Is(err, errMetadataOversize) {
+	data, err := httpbody.Read(response, tmdbResponseBytes)
+	if errors.Is(err, httpbody.ErrOversize) {
 		return nil, api.Fail(502, "The metadata response is too large.")
 	}
 	if err != nil {
@@ -215,7 +211,7 @@ func metadataHeaders(r *http.Request, authorization, accept string) {
 	r.Header.Set("Accept-Language", "*")
 	r.Header.Set("Sec-Fetch-Mode", "cors")
 	r.Header.Set("User-Agent", "node")
-	r.Header.Set("Accept-Encoding", "gzip, deflate")
+	r.Header.Set("Accept-Encoding", httpbody.AcceptEncoding)
 }
 
 func metadataHTTPClient(lookup func(string) (string, bool)) *http.Client {
@@ -230,43 +226,4 @@ func metadataHTTPClient(lookup func(string) (string, bool)) *http.Client {
 			return http.ErrUseLastResponse
 		},
 	}
-}
-
-var errMetadataOversize = errors.New("metadata response too large")
-
-func readMetadataBody(response *http.Response, limit int64) ([]byte, error) {
-	var reader io.Reader = response.Body
-	encodings := strings.Split(response.Header.Get("Content-Encoding"), ",")
-	for i := len(encodings) - 1; i >= 0; i-- {
-		encoding := strings.ToLower(strings.TrimSpace(encodings[i]))
-		var decoded io.ReadCloser
-		var err error
-		switch encoding {
-		case "gzip", "x-gzip":
-			decoded, err = gzip.NewReader(reader)
-		case "deflate":
-			buffered := bufio.NewReader(reader)
-			prefix, readErr := buffered.Peek(1)
-			if readErr != nil {
-				return nil, readErr
-			}
-			if prefix[0]&0x0f == 8 {
-				decoded, err = zlib.NewReader(buffered)
-			} else {
-				decoded = flate.NewReader(buffered)
-			}
-		}
-		if err != nil {
-			return nil, err
-		}
-		if decoded != nil {
-			defer decoded.Close()
-			reader = decoded
-		}
-	}
-	data, err := io.ReadAll(io.LimitReader(reader, limit+1))
-	if int64(len(data)) > limit {
-		return nil, errMetadataOversize
-	}
-	return data, err
 }

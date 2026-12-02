@@ -100,3 +100,24 @@ func TestXMLTVPreservesEvidenceAndInfersOnlyUndeclaredEnds(t *testing.T) {
 		}
 	}
 }
+
+func TestHTTPSourceRefusesShortAndUnsolicitedBrotliDocuments(t *testing.T) {
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(strings.ToLower(r.Header.Get("Accept-Encoding")), "br") {
+			t.Error("IPTV source request advertised Brotli")
+		}
+		if r.URL.Path == "/short" {
+			w.Header().Set("Content-Length", "64")
+		} else {
+			w.Header().Set("Content-Encoding", "br")
+		}
+		w.Write([]byte("#EXTM3U\n"))
+	}))
+	defer provider.Close()
+	source := NewSource(provider.URL)
+	for _, path := range []string{"/short", "/brotli"} {
+		if data, _, err := source.Read(t.Context(), provider.URL+path, 100); err == nil || data != "" {
+			t.Fatalf("%s produced data %q and error %v", path, data, err)
+		}
+	}
+}
