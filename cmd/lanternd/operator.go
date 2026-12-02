@@ -13,12 +13,16 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"golang.org/x/sys/unix"
 	"golang.org/x/text/encoding/unicode"
+	"modernc.org/sqlite"
 
 	"lantern/internal/api"
+	"lantern/internal/jsjson"
+	"lantern/internal/jsstring"
 	"lantern/internal/operations"
 	"lantern/internal/routes"
 	"lantern/internal/store"
@@ -49,7 +53,7 @@ func operatorCommand(args []string, in *os.File, out, problems io.Writer) int {
 	}
 	result, code, err := runOperations(ctx, args[1:], env)
 	if err != nil {
-		fmt.Fprintln(problems, err)
+		fmt.Fprintln(problems, operatorDiagnostic(err))
 		return 1
 	}
 	encoder := json.NewEncoder(out)
@@ -168,9 +172,10 @@ func parseOperatorArgs(args []string) ([]string, map[string]string, error) {
 			if strings.HasPrefix(arg, "--") {
 				arg, _, _ = strings.Cut(arg, "=")
 			} else {
-				arg = string([]rune(arg)[:2])
+				arg = jsstring.FromUnits(jsstring.Units(arg)[:2])
 			}
-			return nil, nil, fmt.Errorf("Unknown option '%[1]s'. To specify a positional argument starting with a '-', place it at the end of the command after '--', as in '-- \"%[1]s\"", arg)
+			return nil, nil, fmt.Errorf("Unknown option '%s'. To specify a positional argument starting with a '-', place it at the end of the command after '--', as in '-- %s",
+				jsstring.WellFormed(arg), jsjson.AppendString(nil, arg))
 		}
 		if !assigned {
 			if len(args) == 0 {
@@ -189,16 +194,16 @@ func parseOperatorArgs(args []string) ([]string, map[string]string, error) {
 	return positionals, values, nil
 }
 
-func runOperations(ctx context.Context, args []string, env operatorEnv) (any, int, error) {
+func runOperations(ctx context.Context, args []string, env operatorEnv) (_ any, _ int, operationErr error) {
 	positionals, values, err := parseOperatorArgs(args)
 	if err != nil {
 		return nil, 1, err
 	}
+	if _, exists := values["asset"]; exists && (len(positionals) == 0 || positionals[0] != "inspect-orphans") {
+		return nil, 1, errors.New("--asset is only used by inspect-orphans.")
+	}
 	if len(positionals) == 0 {
 		return nil, 1, errors.New(operationsUsage)
-	}
-	if _, exists := values["asset"]; exists && positionals[0] != "inspect-orphans" {
-		return nil, 1, errors.New("--asset is only used by inspect-orphans.")
 	}
 	database, recordings := env.database, env.recordings
 	if path := values["database"]; path != "" {
@@ -207,6 +212,13 @@ func runOperations(ctx context.Context, args []string, env operatorEnv) (any, in
 	if path := values["recordings"]; path != "" {
 		recordings = path
 	}
+	defer func() {
+		archivePath := recordings
+		if positionals[0] == "inspect-orphans" {
+			archivePath = ""
+		}
+		operationErr = operatorFilesystemError(operationErr, archivePath)
+	}()
 	source, destination := values["source"], values["destination"]
 	switch positionals[0] {
 	case "backup":
@@ -232,12 +244,12 @@ func runOperations(ctx context.Context, args []string, env operatorEnv) (any, in
 	case "repair":
 		if recordings != "" {
 			result, err := operations.RepairArchive(ctx, database, recordings, source)
-			return result, 0, operatorFilesystemError(err, recordings)
+			return result, 0, err
 		}
 	case "recover":
 		if quarantine := values["quarantine"]; recordings != "" && source != "" && quarantine != "" {
 			result, err := operations.RecoverArchive(ctx, database, recordings, source, quarantine)
-			return result, 0, operatorFilesystemError(err, recordings)
+			return result, 0, err
 		}
 	case "inspect-orphans":
 		if recordings != "" {
@@ -270,6 +282,20 @@ func runOperations(ctx context.Context, args []string, env operatorEnv) (any, in
 	return nil, 1, errors.New(operationsUsage)
 }
 
+func operatorDiagnostic(err error) string {
+	var driverErr *sqlite.Error
+	if !errors.As(err, &driverErr) {
+		return err.Error()
+	}
+	raw := driverErr.Error()
+	message := strings.TrimSuffix(raw, " (SQLITE_BUSY)")
+	message = strings.TrimSuffix(message, " ("+strconv.Itoa(driverErr.Code())+")")
+	if _, detail, ok := strings.Cut(message, ": "); ok {
+		message = detail
+	}
+	return strings.Replace(err.Error(), raw, message, 1)
+}
+
 func operatorFilesystemError(err error, recordings string) error {
 	var path *os.PathError
 	if !errors.As(err, &path) {
@@ -291,7 +317,7 @@ func operatorFilesystemError(err error, recordings string) error {
 		description = "illegal operation on a directory"
 	}
 	name := path.Path
-	if !filepath.IsAbs(recordings) && filepath.IsAbs(name) {
+	if recordings != "" && !filepath.IsAbs(recordings) && filepath.IsAbs(name) {
 		if root, err := filepath.Abs(recordings); err == nil {
 			if relative, err := filepath.Rel(root, name); err == nil && filepath.IsLocal(relative) {
 				name = filepath.Join(recordings, relative)

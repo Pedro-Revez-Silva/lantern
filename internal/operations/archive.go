@@ -9,6 +9,9 @@ import (
 	"syscall"
 
 	"golang.org/x/sys/unix"
+
+	"lantern/internal/jsjson"
+	"lantern/internal/jsstring"
 )
 
 const archiveFormat = "lantern-recordings-v1"
@@ -30,13 +33,10 @@ type archiveLock struct {
 	staging *os.File
 }
 
-func readArchiveMarker(data []byte, identity *string, strict bool) bool {
+func matchesLockedArchiveMarker(data []byte, identity *string) bool {
 	var marker archiveMarker
 	if json.Unmarshal(data, &marker) != nil || marker.Format != archiveFormat || !sameIdentity(marker.ID, identity) {
 		return false
-	}
-	if !strict {
-		return true
 	}
 	var fields map[string]json.RawMessage
 	return json.Unmarshal(data, &fields) == nil && len(fields) == 2 && fields["id"] != nil && fields["format"] != nil
@@ -56,7 +56,20 @@ func checkArchiveLayout(path string, id *string) error {
 	if err != nil {
 		return err
 	}
-	if !readArchiveMarker(data, id, false) {
+	value, err := jsjson.ParseWithDiagnostics(jsstring.Decode(data))
+	if err != nil {
+		return err
+	}
+	if value == nil {
+		return errors.New("Cannot read properties of null (reading 'format')")
+	}
+	marker, ok := value.(*jsjson.Object)
+	if !ok {
+		return errors.New("The archive does not belong to this database.")
+	}
+	format, _ := marker.Get("format")
+	markerID, present := marker.Get("id")
+	if format != archiveFormat || !present || (id == nil && markerID != nil) || (id != nil && markerID != *id) {
 		return errors.New("The archive does not belong to this database.")
 	}
 	return nil
@@ -150,7 +163,7 @@ func (a *archiveLock) check() error {
 		return errArchiveOwnership
 	}
 	data := make([]byte, info.Size())
-	if _, err := a.marker.ReadAt(data, 0); err != nil || !readArchiveMarker(data, a.id, true) {
+	if _, err := a.marker.ReadAt(data, 0); err != nil || !matchesLockedArchiveMarker(data, a.id) {
 		return errArchiveOwnership
 	}
 	if a.assets != nil && !sameFile(a.assets, filepath.Join(a.path, "assets")) ||

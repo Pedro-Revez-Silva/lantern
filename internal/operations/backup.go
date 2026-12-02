@@ -13,6 +13,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"lantern/internal/jsjson"
+	"lantern/internal/jsstring"
 	"lantern/internal/media"
 )
 
@@ -195,7 +197,7 @@ func backupAssets(ctx context.Context, archive *archiveLock, target string, hash
 		file := hash + ".bin"
 		data, err := readRegular(archive.assets, file, maxAsset)
 		if err != nil {
-			return nil, err
+			return nil, archivePathError(err, archive.assets, file)
 		}
 		if err := archive.check(); err != nil {
 			return nil, err
@@ -242,12 +244,24 @@ func VerifyBackup(ctx context.Context, directory string) (VerifyResult, error) {
 }
 
 func verifyBackup(ctx context.Context, directory string) (manifest, error) {
+	return withVerifiedBackup(ctx, directory, func(doc manifest, _ string) (manifest, error) {
+		return doc, nil
+	})
+}
+
+func withVerifiedBackup[T any](ctx context.Context, directory string, use func(manifest, string) (T, error)) (T, error) {
+	var zero T
 	staging, err := os.MkdirTemp("", "lantern-verify-")
 	if err != nil {
-		return manifest{}, err
+		return zero, err
 	}
 	defer os.RemoveAll(staging)
-	return verifyBackupInto(ctx, directory, filepath.Join(staging, sqliteName))
+	database := filepath.Join(staging, sqliteName)
+	doc, err := verifyBackupInto(ctx, directory, database)
+	if err != nil {
+		return zero, err
+	}
+	return use(doc, database)
 }
 
 func readBackupManifest(directory string) (manifest, json.RawMessage, error) {
@@ -260,8 +274,16 @@ func readBackupManifest(directory string) (manifest, json.RawMessage, error) {
 	var fields map[string]json.RawMessage
 	var database map[string]json.RawMessage
 	var assets []map[string]json.RawMessage
-	if json.Unmarshal(data, &fields) != nil ||
-		json.Unmarshal(fields["format"], &doc.Format) != nil ||
+	if err := json.Unmarshal(data, &fields); err != nil {
+		var syntax *json.SyntaxError
+		if errors.As(err, &syntax) {
+			if _, err := jsjson.ParseWithDiagnostics(jsstring.Decode(data)); err != nil {
+				return doc, nil, err
+			}
+		}
+		return doc, nil, incomplete
+	}
+	if json.Unmarshal(fields["format"], &doc.Format) != nil ||
 		(doc.Format != backupV1 && doc.Format != backupV2) ||
 		json.Unmarshal(fields["database"], &database) != nil || database == nil ||
 		json.Unmarshal(fields["assets"], &assets) != nil || assets == nil {
@@ -279,8 +301,11 @@ func readBackupManifest(directory string) (manifest, json.RawMessage, error) {
 	doc.Assets = make([]asset, 0, len(assets))
 	for _, fields := range assets {
 		var entry asset
-		if json.Unmarshal(fields["hash"], &entry.Hash) != nil || !decodeBackupChecksum(fields, &entry.checksum) {
+		if err := json.Unmarshal(fields["hash"], &entry.Hash); err != nil && fields["hash"] != nil {
 			return doc, nil, errors.New("Invalid backup asset reference.")
+		}
+		if !decodeBackupChecksum(fields, &entry.checksum) {
+			entry.Bytes = -1
 		}
 		doc.Assets = append(doc.Assets, entry)
 	}
@@ -401,13 +426,19 @@ func validRecordingMedia(raw json.RawMessage, value *recordingMedia, expected []
 }
 
 func RestoreBackup(ctx context.Context, source, destination string) (RestoreResult, error) {
+	return withVerifiedBackup(ctx, source, func(doc manifest, database string) (RestoreResult, error) {
+		return restoreVerifiedBackup(ctx, source, destination, database, doc)
+	})
+}
+
+func restoreVerifiedBackup(ctx context.Context, source, destination, verifiedDatabase string, doc manifest) (RestoreResult, error) {
 	var result RestoreResult
 	target, err := destinationPath(destination, []string{source})
 	if err != nil {
 		return result, err
 	}
 	if _, err := os.Lstat(target); err == nil {
-		return result, &os.PathError{Op: "mkdir", Path: target, Err: os.ErrExist}
+		return result, &os.PathError{Op: "mkdir", Path: target, Err: unix.EEXIST}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return result, err
 	}
@@ -418,9 +449,12 @@ func RestoreBackup(ctx context.Context, source, destination string) (RestoreResu
 	}
 	defer os.RemoveAll(staging)
 	database := filepath.Join(staging, sqliteName)
-	doc, err := verifyBackupInto(ctx, source, database)
+	copied, err := checksumFile(verifiedDatabase, database)
 	if err != nil {
 		return result, err
+	}
+	if copied != doc.Database {
+		return result, errors.New("The backup database changed during restore.")
 	}
 	if doc.ArchiveID != nil {
 		if err := restoreArchive(ctx, filepath.Join(staging, "recordings"), source, doc); err != nil {
@@ -433,7 +467,7 @@ func RestoreBackup(ctx context.Context, source, destination string) (RestoreResu
 		return result, err
 	}
 	if err := unix.Renameat2(unix.AT_FDCWD, staging, unix.AT_FDCWD, target, unix.RENAME_NOREPLACE); err != nil {
-		return RestoreResult{}, &os.PathError{Op: "publish restored directory", Path: target, Err: err}
+		return RestoreResult{}, &os.PathError{Op: "mkdir", Path: target, Err: err}
 	}
 	result.Database = filepath.Join(target, sqliteName)
 	return result, nil

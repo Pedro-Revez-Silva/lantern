@@ -11,7 +11,15 @@ import (
 var ErrSyntax = errors.New("not valid JSON text")
 
 func Parse(text string) (any, error) {
-	p := parser{text: text}
+	return parse(text, false)
+}
+
+func ParseWithDiagnostics(text string) (any, error) {
+	return parse(text, true)
+}
+
+func parse(text string, diagnostics bool) (any, error) {
+	p := parser{text: text, diagnostics: diagnostics}
 	p.skipSpace()
 	value, err := p.value()
 	if err != nil {
@@ -19,14 +27,15 @@ func Parse(text string) (any, error) {
 	}
 	p.skipSpace()
 	if p.at < len(p.text) {
-		return nil, ErrSyntax
+		return nil, p.syntax("Unexpected non-whitespace character after JSON", p.at)
 	}
 	return value, nil
 }
 
 type parser struct {
-	text string
-	at   int
+	text        string
+	at          int
+	diagnostics bool
 }
 
 func (p *parser) skipSpace() {
@@ -42,9 +51,10 @@ func (p *parser) skipSpace() {
 
 func (p *parser) value() (any, error) {
 	if p.at >= len(p.text) {
-		return nil, ErrSyntax
+		return nil, p.unexpected()
 	}
-	switch c := p.text[p.at]; {
+	c := p.text[p.at]
+	switch {
 	case c == '{':
 		return p.object()
 	case c == '[':
@@ -58,12 +68,16 @@ func (p *parser) value() (any, error) {
 		word  string
 		value any
 	}{{"true", true}, {"false", false}, {"null", nil}} {
-		if len(p.text)-p.at >= len(literal.word) && p.text[p.at:p.at+len(literal.word)] == literal.word {
-			p.at += len(literal.word)
+		if c == literal.word[0] {
+			for i := range len(literal.word) {
+				if !p.consume(literal.word[i]) {
+					return nil, p.unexpected()
+				}
+			}
 			return literal.value, nil
 		}
 	}
-	return nil, ErrSyntax
+	return nil, p.unexpected()
 }
 
 func (p *parser) object() (any, error) {
@@ -73,10 +87,11 @@ func (p *parser) object() (any, error) {
 	if p.consume('}') {
 		return object, nil
 	}
+	keyError := "Expected property name or '}' in JSON"
 	for {
 		p.skipSpace()
 		if p.at >= len(p.text) || p.text[p.at] != '"' {
-			return nil, ErrSyntax
+			return nil, p.syntax(keyError, p.at)
 		}
 		key, err := p.string()
 		if err != nil {
@@ -84,7 +99,7 @@ func (p *parser) object() (any, error) {
 		}
 		p.skipSpace()
 		if !p.consume(':') {
-			return nil, ErrSyntax
+			return nil, p.syntax("Expected ':' after property name in JSON", p.at)
 		}
 		p.skipSpace()
 		value, err := p.value()
@@ -97,8 +112,9 @@ func (p *parser) object() (any, error) {
 			return object, nil
 		}
 		if !p.consume(',') {
-			return nil, ErrSyntax
+			return nil, p.syntax("Expected ',' or '}' after property value in JSON", p.at)
 		}
+		keyError = "Expected double-quoted property name in JSON"
 	}
 }
 
@@ -121,7 +137,7 @@ func (p *parser) array() (any, error) {
 			return items, nil
 		}
 		if !p.consume(',') {
-			return nil, ErrSyntax
+			return nil, p.syntax("Expected ',' or ']' after array element in JSON", p.at)
 		}
 	}
 }
@@ -139,7 +155,7 @@ func (p *parser) string() (string, error) {
 	var units []uint16
 	for {
 		if p.at >= len(p.text) {
-			return "", ErrSyntax
+			return "", p.syntax("Unterminated string in JSON", p.at)
 		}
 		c := p.text[p.at]
 		switch {
@@ -147,7 +163,7 @@ func (p *parser) string() (string, error) {
 			p.at++
 			return jsstring.FromUnits(units), nil
 		case c < 0x20:
-			return "", ErrSyntax
+			return "", p.syntax("Bad control character in string literal in JSON", p.at)
 		case c == '\\':
 			unit, err := p.escape()
 			if err != nil {
@@ -168,9 +184,14 @@ func (p *parser) string() (string, error) {
 func (p *parser) escape() (uint16, error) {
 	p.at++
 	if p.at >= len(p.text) {
-		return 0, ErrSyntax
+		return 0, p.unexpected()
 	}
 	c := p.text[p.at]
+	if c >= utf8.RuneSelf {
+		if r, _ := jsstring.DecodeRune(p.text[p.at:]); r > 0xff {
+			return 0, p.unexpected()
+		}
+	}
 	p.at++
 	switch c {
 	case '"', '\\', '/':
@@ -186,27 +207,21 @@ func (p *parser) escape() (uint16, error) {
 	case 't':
 		return '\t', nil
 	case 'u':
-		if len(p.text)-p.at < 4 {
-			return 0, ErrSyntax
+		start := p.at
+		for range 4 {
+			if p.at == len(p.text) || !isHexDigit(p.text[p.at]) {
+				return 0, p.syntax("Bad Unicode escape in JSON", p.at)
+			}
+			p.at++
 		}
-		value, err := strconv.ParseUint(p.text[p.at:p.at+4], 16, 16)
-		if err != nil || !hexDigits(p.text[p.at:p.at+4]) {
-			return 0, ErrSyntax
-		}
-		p.at += 4
+		value, _ := strconv.ParseUint(p.text[start:p.at], 16, 16)
 		return uint16(value), nil
 	}
-	return 0, ErrSyntax
+	return 0, p.syntax("Bad escaped character in JSON", p.at-1)
 }
 
-func hexDigits(s string) bool {
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') && !(c >= 'A' && c <= 'F') {
-			return false
-		}
-	}
-	return true
+func isHexDigit(c byte) bool {
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
 }
 
 func (p *parser) number() (any, error) {
@@ -214,18 +229,21 @@ func (p *parser) number() (any, error) {
 	p.consume('-')
 	switch {
 	case p.consume('0'):
+		if p.at < len(p.text) && p.text[p.at] >= '0' && p.text[p.at] <= '9' {
+			return nil, p.unexpected()
+		}
 	case p.digits() == 0:
-		return nil, ErrSyntax
+		return nil, p.syntax("No number after minus sign in JSON", p.at)
 	}
 	if p.consume('.') && p.digits() == 0 {
-		return nil, ErrSyntax
+		return nil, p.syntax("Unterminated fractional number in JSON", p.at)
 	}
 	if p.consume('e') || p.consume('E') {
 		if !p.consume('+') {
 			p.consume('-')
 		}
 		if p.digits() == 0 {
-			return nil, ErrSyntax
+			return nil, p.syntax("Exponent part is missing a number in JSON", p.at)
 		}
 	}
 	value, err := strconv.ParseFloat(p.text[start:p.at], 64)

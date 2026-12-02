@@ -115,10 +115,7 @@ func inspectArchive(ctx context.Context, database, recordingsRoot, repairFrom st
 			continue
 		}
 		if err != nil {
-			if repairFrom != "" {
-				return result, archivePathError(err, archive.assets, name)
-			}
-			return result, err
+			return result, archivePathError(err, archive.assets, name)
 		}
 		if err := archive.check(); err != nil {
 			return result, err
@@ -193,18 +190,22 @@ func RuntimeStatus(ctx context.Context, database, recordingsRoot, backupSource s
 	if err != nil {
 		return result, err
 	}
-	identity, err := readArchiveIdentity(ctx, db)
-	if err != nil {
-		return result, err
-	}
-	refs, err := recordingReferences(ctx, db)
-	if err != nil {
-		return result, err
-	}
 	result.ArchiveState = "not-configured"
 	if recordingsRoot != "" {
 		result.ArchiveState = "uninitialized"
-		if identity != nil || len(refs.hashes) != 0 {
+		identity, err := readArchiveIdentity(ctx, db)
+		if err != nil {
+			return result, err
+		}
+		inspect := identity != nil
+		if !inspect {
+			refs, err := recordingReferences(ctx, db)
+			if err != nil {
+				return result, err
+			}
+			inspect = len(refs.hashes) != 0
+		}
+		if inspect {
 			archive, err := InspectArchive(ctx, database, recordingsRoot)
 			if err != nil {
 				return result, err
@@ -214,6 +215,10 @@ func RuntimeStatus(ctx context.Context, database, recordingsRoot, backupSource s
 	}
 	if backupSource != "" {
 		doc, err := verifyBackup(ctx, backupSource)
+		if err != nil {
+			return result, err
+		}
+		identity, err := readArchiveIdentity(ctx, db)
 		if err != nil {
 			return result, err
 		}
@@ -238,6 +243,10 @@ func RuntimeStatus(ctx context.Context, database, recordingsRoot, backupSource s
 	var stats unix.Statfs_t
 	if err := unix.Statfs(disk, &stats); err != nil {
 		return result, &os.PathError{Op: "statfs", Path: disk, Err: err}
+	}
+	refs, err := recordingReferences(ctx, db)
+	if err != nil {
+		return result, err
 	}
 	result.FreeBytes = float64(stats.Bavail) * float64(stats.Bsize)
 	result.Healthy = (len(refs.hashes) == 0 || result.Archive != nil) &&

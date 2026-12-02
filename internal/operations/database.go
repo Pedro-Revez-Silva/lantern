@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -245,7 +244,7 @@ func sanitizeRestore(ctx context.Context, path string) error {
 			args = []any{time.Now().UnixMilli()}
 		}
 		if _, err := tx.ExecContext(ctx, step.statement, args...); err != nil {
-			return fmt.Errorf("Could not reset restored database state: %w", err)
+			return err
 		}
 	}
 	if err := tx.Commit(); err != nil {
