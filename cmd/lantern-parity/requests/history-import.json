@@ -1,0 +1,907 @@
+{
+  "normalized": {
+    "sourceUser": " House Viewer ",
+    "snapshot": {
+      "format": "lantern.history-snapshot.v1",
+      "source": {
+        "kind": "jellyfin",
+        "server": "household-source",
+        "user": "house viewer",
+        "exportedAt": "2025-04-04T00:00:00Z"
+      },
+      "items": [
+        {
+          "key": "matched film",
+          "type": "movie",
+          "name": "Matched 🎥 film",
+          "providerIds": {
+            "tmdb": "00701"
+          },
+          "userData": {
+            "played": true,
+            "playCount": 3,
+            "positionTicks": 0,
+            "favorite": true,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          }
+        },
+        {
+          "key": "matched film",
+          "type": "movie",
+          "name": "Matched 🎥 film",
+          "providerIds": {
+            "tmdb": "00701"
+          },
+          "userData": {
+            "played": true,
+            "playCount": 3,
+            "positionTicks": 0,
+            "favorite": true,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          }
+        },
+        {
+          "key": "overridable",
+          "type": "movie",
+          "name": "overridable",
+          "providerIds": {
+            "tmdb": 702
+          },
+          "userData": {
+            "played": false,
+            "playCount": 3,
+            "positionTicks": 1200000000,
+            "favorite": false,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          },
+          "runtimeTicks": 1800000000
+        },
+        {
+          "key": "native newer",
+          "type": "movie",
+          "name": "native newer",
+          "providerIds": {
+            "tmdb": 703
+          },
+          "userData": {
+            "played": false,
+            "playCount": 3,
+            "positionTicks": 10000000,
+            "favorite": false,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          },
+          "runtimeTicks": 1800000000
+        },
+        {
+          "key": "restricted",
+          "type": "movie",
+          "name": "restricted",
+          "providerIds": {
+            "tmdb": 704
+          },
+          "userData": {
+            "played": true,
+            "playCount": 3,
+            "positionTicks": 0,
+            "favorite": false,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          }
+        },
+        {
+          "key": "missing",
+          "type": "movie",
+          "name": "missing",
+          "providerIds": {
+            "tmdb": 8888
+          },
+          "userData": {
+            "played": true,
+            "playCount": 3,
+            "positionTicks": 0,
+            "favorite": false,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          }
+        },
+        {
+          "key": "tvdb only",
+          "type": "movie",
+          "name": "tvdb only",
+          "userData": {
+            "played": true,
+            "playCount": 3,
+            "positionTicks": 0,
+            "favorite": false,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          },
+          "providerIds": {
+            "tvdb": 42
+          }
+        },
+        {
+          "key": "no identity",
+          "type": "movie",
+          "name": "no identity",
+          "userData": {
+            "played": true,
+            "playCount": 3,
+            "positionTicks": 0,
+            "favorite": false,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          }
+        },
+        {
+          "key": "same provider identity",
+          "type": "movie",
+          "name": "same provider identity",
+          "providerIds": {
+            "tmdb": 705
+          },
+          "userData": {
+            "played": true,
+            "playCount": 3,
+            "positionTicks": 0,
+            "favorite": false,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          }
+        },
+        {
+          "key": "conflicting provider identities",
+          "type": "movie",
+          "name": "conflicting provider identities",
+          "userData": {
+            "played": true,
+            "playCount": 3,
+            "positionTicks": 0,
+            "favorite": false,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          },
+          "providerIds": {
+            "tmdb": 703,
+            "imdb": "TT0012305"
+          }
+        },
+        {
+          "key": "conflicting duplicate",
+          "type": "movie",
+          "name": "conflicting duplicate",
+          "providerIds": {
+            "tmdb": 701
+          },
+          "userData": {
+            "played": true,
+            "playCount": 3,
+            "positionTicks": 0,
+            "favorite": false,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          }
+        },
+        {
+          "key": "conflicting duplicate",
+          "type": "movie",
+          "name": "changed duplicate",
+          "providerIds": {
+            "tmdb": 701
+          },
+          "userData": {
+            "played": true,
+            "playCount": 3,
+            "positionTicks": 0,
+            "favorite": false,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          }
+        },
+        {
+          "key": "too early",
+          "type": "movie",
+          "name": "too early",
+          "providerIds": {
+            "tmdb": 701
+          },
+          "userData": {
+            "played": true,
+            "playCount": 3,
+            "positionTicks": 0,
+            "favorite": false,
+            "lastPlayedAt": "1989-12-31T23:59:59Z"
+          }
+        },
+        {
+          "key": "future",
+          "type": "movie",
+          "name": "future",
+          "providerIds": {
+            "tmdb": 701
+          },
+          "userData": {
+            "played": true,
+            "playCount": 3,
+            "positionTicks": 0,
+            "favorite": false,
+            "lastPlayedAt": "2025-05-01T00:00:00Z"
+          }
+        },
+        {
+          "key": "bad date",
+          "type": "movie",
+          "name": "bad date",
+          "providerIds": {
+            "tmdb": 701
+          },
+          "userData": {
+            "played": true,
+            "playCount": 3,
+            "positionTicks": 0,
+            "favorite": false,
+            "lastPlayedAt": "2025-02-31T00:00:00Z"
+          }
+        },
+        {
+          "key": "bad play count",
+          "type": "movie",
+          "name": "bad play count",
+          "providerIds": {
+            "tmdb": 701
+          },
+          "userData": {
+            "played": true,
+            "playCount": -1,
+            "positionTicks": 0,
+            "favorite": false,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          }
+        },
+        {
+          "key": "past source runtime",
+          "type": "movie",
+          "name": "past source runtime",
+          "providerIds": {
+            "tmdb": 701
+          },
+          "userData": {
+            "played": false,
+            "playCount": 3,
+            "positionTicks": 1210000000,
+            "favorite": false,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          },
+          "runtimeTicks": 1000000000
+        },
+        {
+          "key": "past native runtime",
+          "type": "movie",
+          "name": "past native runtime",
+          "providerIds": {
+            "tmdb": 712
+          },
+          "userData": {
+            "played": false,
+            "playCount": 3,
+            "positionTicks": 1210000000,
+            "favorite": false,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          }
+        },
+        {
+          "key": "unknown runtime",
+          "type": "movie",
+          "name": "unknown runtime",
+          "providerIds": {
+            "tmdb": 711
+          },
+          "userData": {
+            "played": false,
+            "playCount": 3,
+            "positionTicks": 10000000,
+            "favorite": false,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          }
+        },
+        {
+          "key": "UPGRADE",
+          "type": "movie",
+          "name": "UPGRADE",
+          "providerIds": {
+            "tmdb": 709
+          },
+          "userData": {
+            "played": false,
+            "playCount": 3,
+            "positionTicks": 300000000,
+            "favorite": false,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          },
+          "runtimeTicks": 2000000000
+        },
+        {
+          "key": "watched without time",
+          "type": "movie",
+          "name": "watched without time",
+          "providerIds": {
+            "tmdb": 710
+          },
+          "userData": {
+            "played": true,
+            "playCount": 3,
+            "positionTicks": 0,
+            "favorite": false,
+            "lastPlayedAt": "0001-01-01T00:00:00Z"
+          }
+        },
+        {
+          "key": "ignored",
+          "type": "movie",
+          "name": "ignored",
+          "providerIds": {
+            "tmdb": 701
+          },
+          "userData": {
+            "played": false,
+            "playCount": 3,
+            "positionTicks": 0,
+            "favorite": false,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          }
+        },
+        {
+          "key": "duplicate favourite",
+          "type": "movie",
+          "name": "duplicate favourite",
+          "providerIds": {
+            "tmdb": 701
+          },
+          "userData": {
+            "played": false,
+            "playCount": 3,
+            "positionTicks": 0,
+            "favorite": true,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          }
+        },
+        {
+          "key": "series favourite",
+          "type": "series",
+          "name": "series favourite",
+          "providerIds": {
+            "tmdb": 800
+          },
+          "userData": {
+            "played": true,
+            "playCount": 3,
+            "positionTicks": 0,
+            "favorite": true,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          }
+        },
+        {
+          "key": "automatic",
+          "type": "episode",
+          "name": "automatic",
+          "userData": {
+            "played": true,
+            "playCount": 3,
+            "positionTicks": 0,
+            "favorite": true,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          },
+          "series": {
+            "name": "Source series",
+            "providerIds": {
+              "tmdb": 800
+            },
+            "displayOrder": null
+          },
+          "season": 1,
+          "episode": 1
+        },
+        {
+          "key": "special",
+          "type": "episode",
+          "name": "special",
+          "userData": {
+            "played": true,
+            "playCount": 3,
+            "positionTicks": 0,
+            "favorite": false,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          },
+          "series": {
+            "name": "Source series",
+            "providerIds": {
+              "tmdb": 800
+            },
+            "displayOrder": null
+          },
+          "season": 0,
+          "episode": 1
+        },
+        {
+          "key": "DVD order",
+          "type": "episode",
+          "name": "DVD order",
+          "userData": {
+            "played": true,
+            "playCount": 3,
+            "positionTicks": 0,
+            "favorite": false,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          },
+          "series": {
+            "name": "Source series",
+            "providerIds": {
+              "tmdb": 800
+            },
+            "displayOrder": "dvd"
+          },
+          "season": 1,
+          "episode": 2
+        },
+        {
+          "key": "imdb episode",
+          "type": "episode",
+          "name": "imdb episode",
+          "userData": {
+            "played": true,
+            "playCount": 3,
+            "positionTicks": 0,
+            "favorite": false,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          },
+          "series": {
+            "name": "Source series",
+            "providerIds": {
+              "imdb": "TT9000080"
+            },
+            "displayOrder": null
+          },
+          "season": 1,
+          "episode": 2
+        },
+        {
+          "key": "missing loaded episode",
+          "type": "episode",
+          "name": "missing loaded episode",
+          "userData": {
+            "played": true,
+            "playCount": 3,
+            "positionTicks": 0,
+            "favorite": false,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          },
+          "series": {
+            "name": "Source series",
+            "providerIds": {
+              "tmdb": 800
+            },
+            "displayOrder": null
+          },
+          "season": 1,
+          "episode": 90
+        },
+        {
+          "key": "unloaded season",
+          "type": "episode",
+          "name": "unloaded season",
+          "userData": {
+            "played": true,
+            "playCount": 3,
+            "positionTicks": 0,
+            "favorite": false,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          },
+          "series": {
+            "name": "Source series",
+            "providerIds": {
+              "tmdb": 800
+            },
+            "displayOrder": null
+          },
+          "season": 99,
+          "episode": 1
+        },
+        {
+          "key": "missing numbering",
+          "type": "episode",
+          "name": "missing numbering",
+          "userData": {
+            "played": true,
+            "playCount": 3,
+            "positionTicks": 0,
+            "favorite": false,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          },
+          "series": {
+            "name": "Source series",
+            "providerIds": {
+              "tmdb": 800
+            },
+            "displayOrder": null
+          },
+          "season": null,
+          "episode": 5
+        },
+        {
+          "key": "episode range",
+          "type": "episode",
+          "name": "episode range",
+          "userData": {
+            "played": true,
+            "playCount": 3,
+            "positionTicks": 0,
+            "favorite": false,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          },
+          "series": {
+            "name": "Source series",
+            "providerIds": {
+              "tmdb": 800
+            },
+            "displayOrder": null
+          },
+          "season": 1,
+          "episode": 1,
+          "episodeEnd": 2
+        },
+        {
+          "key": "reviewed attachment",
+          "type": "episode",
+          "name": "reviewed attachment",
+          "userData": {
+            "played": true,
+            "playCount": 3,
+            "positionTicks": 0,
+            "favorite": false,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          },
+          "series": {
+            "name": "Source series",
+            "providerIds": {
+              "tmdb": 802
+            },
+            "displayOrder": null
+          },
+          "season": 1,
+          "episode": 1
+        },
+        {
+          "key": "range partial",
+          "type": "episode",
+          "name": "range partial",
+          "userData": {
+            "played": false,
+            "playCount": 3,
+            "positionTicks": 50000000,
+            "favorite": false,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          },
+          "series": {
+            "name": "Source series",
+            "providerIds": {
+              "tmdb": 800
+            },
+            "displayOrder": null
+          },
+          "season": 1,
+          "episode": 3,
+          "runtimeTicks": 1000000000
+        },
+        {
+          "key": "range watched",
+          "type": "episode",
+          "name": "range watched",
+          "userData": {
+            "played": true,
+            "playCount": 3,
+            "positionTicks": 0,
+            "favorite": false,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          },
+          "series": {
+            "name": "Source series",
+            "providerIds": {
+              "tmdb": 800
+            },
+            "displayOrder": null
+          },
+          "season": 1,
+          "episode": 3,
+          "runtimeTicks": 1000000000
+        },
+        {
+          "key": "parts partial",
+          "type": "episode",
+          "name": "parts partial",
+          "userData": {
+            "played": false,
+            "playCount": 3,
+            "positionTicks": 50000000,
+            "favorite": false,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          },
+          "series": {
+            "name": "Source series",
+            "providerIds": {
+              "tmdb": 800
+            },
+            "displayOrder": null
+          },
+          "season": 1,
+          "episode": 4,
+          "runtimeTicks": 1000000000
+        },
+        {
+          "key": "parts watched",
+          "type": "episode",
+          "name": "parts watched",
+          "userData": {
+            "played": true,
+            "playCount": 3,
+            "positionTicks": 0,
+            "favorite": false,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          },
+          "series": {
+            "name": "Source series",
+            "providerIds": {
+              "tmdb": 800
+            },
+            "displayOrder": null
+          },
+          "season": 1,
+          "episode": 4,
+          "runtimeTicks": 1000000000
+        },
+        {
+          "key": "without series",
+          "type": "episode",
+          "name": "without series",
+          "userData": {
+            "played": true,
+            "playCount": 3,
+            "positionTicks": 0,
+            "favorite": false,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          }
+        },
+        {
+          "key": "native title via title metadata",
+          "type": "movie",
+          "name": "native title via title metadata",
+          "providerIds": {
+            "tmdb": 716
+          },
+          "userData": {
+            "played": true,
+            "playCount": 3,
+            "positionTicks": 0,
+            "favorite": false,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          }
+        },
+        {
+          "key": "another ref to existing native title",
+          "type": "movie",
+          "name": "another ref to existing native title",
+          "providerIds": {
+            "tmdb": 715
+          },
+          "userData": {
+            "played": false,
+            "playCount": 3,
+            "positionTicks": 10000000,
+            "favorite": false,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          },
+          "runtimeTicks": 1200000000
+        },
+        {
+          "key": "native title duplicate",
+          "type": "movie",
+          "name": "native title duplicate",
+          "providerIds": {
+            "tmdb": 715
+          },
+          "userData": {
+            "played": false,
+            "playCount": 3,
+            "positionTicks": 30000000,
+            "favorite": false,
+            "lastPlayedAt": "2025-03-02T10:20:30.1234567+01:00"
+          },
+          "runtimeTicks": 1200000000
+        }
+      ]
+    }
+  },
+  "jellyfin": {
+    "sourceUser": "Raw Viewer",
+    "snapshot": {
+      "Items": [
+        {
+          "Id": "film",
+          "ServerId": "raw-household",
+          "Name": "film",
+          "Type": "Movie",
+          "ProviderIds": {
+            "Tmdb": "0712"
+          },
+          "UserData": {
+            "Played": false,
+            "PlayCount": 3,
+            "PlaybackPositionTicks": 1010000000,
+            "IsFavorite": false,
+            "LastPlayedDate": "2025-01-02T00:00:00Z"
+          }
+        },
+        {
+          "Id": "show",
+          "ServerId": "raw-household",
+          "Name": "show",
+          "Type": "Series",
+          "ProviderIds": {
+            "TMDB": 800,
+            "IMDB": "TT9000080"
+          },
+          "UserData": {
+            "Played": true,
+            "PlayCount": 3,
+            "PlaybackPositionTicks": 0,
+            "IsFavorite": true,
+            "LastPlayedDate": "2025-03-02T10:20:30.1234567+01:00"
+          }
+        },
+        {
+          "Id": "ep-4",
+          "ServerId": "raw-household",
+          "Name": "ep-4",
+          "Type": "Episode",
+          "SeriesId": "show",
+          "ParentIndexNumber": 1,
+          "IndexNumber": 4,
+          "RunTimeTicks": 1000000000,
+          "UserData": {
+            "Played": true,
+            "PlayCount": 3,
+            "PlaybackPositionTicks": 0,
+            "IsFavorite": false,
+            "LastPlayedDate": "2025-03-02T10:20:30.1234567+01:00"
+          }
+        },
+        {
+          "Id": "missing-series",
+          "ServerId": "raw-household",
+          "Name": "missing-series",
+          "Type": "Episode",
+          "SeriesId": "other",
+          "ParentIndexNumber": 1,
+          "IndexNumber": 1,
+          "UserData": {
+            "Played": true,
+            "PlayCount": 3,
+            "PlaybackPositionTicks": 0,
+            "IsFavorite": false,
+            "LastPlayedDate": "2025-03-02T10:20:30.1234567+01:00"
+          }
+        },
+        {
+          "Id": "ignored",
+          "ServerId": "raw-household",
+          "Name": "ignored",
+          "Type": "Video",
+          "UserData": {
+            "Played": true,
+            "PlayCount": 3,
+            "PlaybackPositionTicks": 0,
+            "IsFavorite": false,
+            "LastPlayedDate": "2025-03-02T10:20:30.1234567+01:00"
+          }
+        },
+        {
+          "Id": "no-state",
+          "ServerId": "raw-household",
+          "Name": "no-state",
+          "Type": "Movie",
+          "ProviderIds": {
+            "Tmdb": 712
+          }
+        },
+        {
+          "Id": "array-state",
+          "ServerId": "raw-household",
+          "Name": "array-state",
+          "Type": "Movie",
+          "UserData": []
+        },
+        {
+          "Id": "unknown",
+          "ServerId": "raw-household",
+          "Name": "unknown",
+          "Type": "Movie",
+          "ProviderIds": {
+            "Tvdb": 100
+          },
+          "UserData": {
+            "Played": true,
+            "PlayCount": 3,
+            "PlaybackPositionTicks": 0,
+            "IsFavorite": false,
+            "LastPlayedDate": "2025-03-02T10:20:30.1234567+01:00"
+          }
+        },
+        {
+          "Id": "row flag",
+          "ServerId": "raw-household",
+          "Name": "row flag",
+          "Type": "Movie",
+          "ProviderIds": {
+            "Tmdb": 712
+          },
+          "UserData": {
+            "Played": "true",
+            "PlayCount": 3,
+            "PlaybackPositionTicks": 0,
+            "IsFavorite": false,
+            "LastPlayedDate": "2025-03-02T10:20:30.1234567+01:00"
+          }
+        },
+        {
+          "Id": "non-int position",
+          "ServerId": "raw-household",
+          "Name": "non-int position",
+          "Type": "Movie",
+          "ProviderIds": {
+            "Tmdb": 712
+          },
+          "UserData": {
+            "Played": true,
+            "PlayCount": 3,
+            "PlaybackPositionTicks": 0.25,
+            "IsFavorite": false,
+            "LastPlayedDate": "2025-03-02T10:20:30.1234567+01:00"
+          }
+        },
+        {
+          "Id": "same-state",
+          "ServerId": "raw-household",
+          "Name": "same-state",
+          "Type": "Movie",
+          "ProviderIds": {
+            "Tmdb": 716
+          },
+          "UserData": {
+            "Played": true,
+            "PlayCount": 3,
+            "PlaybackPositionTicks": 0,
+            "IsFavorite": false,
+            "LastPlayedDate": "2025-03-02T10:20:30.1234567+01:00"
+          }
+        }
+      ],
+      "TotalRecordCount": 19
+    }
+  },
+  "jellyfinNext": {
+    "sourceUser": "raw viewer",
+    "snapshot": {
+      "Items": [
+        {
+          "Id": "film",
+          "ServerId": "raw-household",
+          "Name": "film",
+          "Type": "Movie",
+          "ProviderIds": {
+            "Tmdb": "0712"
+          },
+          "RunTimeTicks": 1200000000,
+          "UserData": {
+            "Played": false,
+            "PlayCount": 3,
+            "PlaybackPositionTicks": 120000000,
+            "IsFavorite": false,
+            "LastPlayedDate": "2025-02-02T00:00:00Z"
+          }
+        }
+      ],
+      "TotalRecordCount": 1
+    }
+  }
+}

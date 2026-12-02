@@ -59,6 +59,7 @@ export type StoreOptions = {
   jellyfinCompat?: JellyfinCompatOptions
   seerrMigration?: SeerrMigrationOptions
   nativeSeerrMigration?: boolean
+  nativeHistoryImport?: boolean
   arr?: ArrOptions
   nativeArr?: boolean
   nativeAcquisition?: boolean

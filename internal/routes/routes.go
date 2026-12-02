@@ -79,6 +79,7 @@ func (s *Services) Routes(env nodeenv.Options) []api.Route {
 	seerr := newSeerrRoutes(s.arr)
 	registered = append(registered, seerr.watchRoutes()...)
 	registered = append(registered, seerr.migrationRoutes()...)
+	registered = append(registered, historyImportRoutes()...)
 	registered = append(registered, s.jobs.overviewRoutes(env)...)
 	registered = append(registered, jobEventExportRoutes()...)
 	migrationWithheld := ""

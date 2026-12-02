@@ -94,7 +94,7 @@ var acquisitionSearchFamily = rateFamily{Bucket: "acquisition-search:", Limit: 1
 	{Node: "http.ts: if (action === 'search' && method === 'POST') { / if (acquisitionMatch) {", Routes: []string{"POST acquisition/:title/search"}},
 }}
 
-var rateFamilies = []*rateFamily{&seerrReadFamily, &seerrWriteFamily, &acquisitionSearchFamily, &pairingFamily, &approvalFamily, &codeLookupFamily, &profileFamily, &loginFamily, &registrationFamily, &manageFamily, &historyExportFamily, &viewerFamily, &playbackFamily, &capabilitiesFamily, &ownershipFamily, &encoderCheckFamily, &coordinateFamily, &programmeSearchFamily, &setupGlobalFamily, &setupTokenFamily, &setupManagementFamily, &operationalMetricsFamily, &overviewFamily, &jobEventExportFamily, &jobEventRetentionFamily}
+var rateFamilies = []*rateFamily{&historyImportFamily, &seerrReadFamily, &seerrWriteFamily, &acquisitionSearchFamily, &pairingFamily, &approvalFamily, &codeLookupFamily, &profileFamily, &loginFamily, &registrationFamily, &manageFamily, &historyExportFamily, &viewerFamily, &playbackFamily, &capabilitiesFamily, &ownershipFamily, &encoderCheckFamily, &coordinateFamily, &programmeSearchFamily, &setupGlobalFamily, &setupTokenFamily, &setupManagementFamily, &operationalMetricsFamily, &overviewFamily, &jobEventExportFamily, &jobEventRetentionFamily}
 
 var overviewFamily = rateFamily{Bucket: "overview:", Limit: 30, Group: OperatorStatusGroup, Members: []familyMember{
 	{Node: "http.ts: if (path === 'manage/status' && method === 'GET') {", Routes: []string{"GET manage/status"}},
@@ -106,6 +106,12 @@ var jobEventExportFamily = rateFamily{Bucket: "job-event-export:", Limit: 6, Gro
 
 var jobEventRetentionFamily = rateFamily{Bucket: "job-event-retention:", Limit: 20, Group: BackgroundWorkGroup, Members: []familyMember{
 	{Node: "http.ts: if (method !== 'GET') / if (path === 'manage/job-event-retention' || path.startsWith('manage/job-event-retention/')) {", Routes: []string{"* manage/job-event-retention/*"}},
+}}
+
+var historyImportFamily = rateFamily{Bucket: "history-import:", Limit: 30, Group: HistoryImportGroup, Members: []familyMember{
+	{Node: "http.ts: if (method !== 'GET') / if (path === 'history-import' || path.startsWith('history-import/')) {", Routes: []string{
+		"* " + HistoryImportGroup, "* " + HistoryImportGroup + "/...rest",
+	}},
 }}
 
 var seerrReadFamily = rateFamily{Bucket: "seerr-migration:read:", Limit: 240, Group: SeerrGroup, Members: []familyMember{

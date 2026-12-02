@@ -81,6 +81,7 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 	env.NativeUpgrades = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.AcquisitionUpgradesGroup)
 	env.NativeArr = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.ArrGroup)
 	env.NativeSeerrMigration = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.SeerrGroup)
+	env.NativeHistoryImport = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.HistoryImportGroup)
 	env.NativeDownloadReview = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.CombinedReviewGroup)
 	env.NativeRecordingCleanup = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.RecordingCleanupGroup)
 	env.NativeLibraryCleanup = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.LibraryCleanupGroup)
@@ -344,6 +345,9 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 	}
 	if env.NativeUpgrades && !slices.Contains(router.Enabled(), routes.AcquisitionUpgradesGroup) {
 		return nil, nil, errors.New("native acquisition upgrade schema is unavailable")
+	}
+	if env.NativeHistoryImport && !slices.Contains(router.Enabled(), routes.HistoryImportGroup) {
+		return nil, nil, errors.New("native history import schema is unavailable")
 	}
 	if env.NativeArr && !slices.Contains(router.Enabled(), routes.ArrGroup) {
 		return nil, nil, errors.New("native Arr schema is unavailable")

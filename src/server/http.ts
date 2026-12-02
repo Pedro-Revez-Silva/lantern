@@ -706,6 +706,8 @@ async function handleApiRequest(
       if (result) return json(result.body, result.status)
     }
     if (path === 'history-import' || path.startsWith('history-import/')) {
+      if (store.options.nativeHistoryImport)
+        fail(503, 'History import is served by Lantern’s native backend.')
       if (method !== 'GET') rateLimit(`history-import:${device}`, 30)
       const result = await routeHistoryImport({
         store,
@@ -2425,11 +2427,15 @@ export function getStore() {
       const nativeSeerrMigration = process.env.LANTERN_NATIVE_ROUTES?.split(',').some(
         (name) => name.trim() === 'seerr-migration',
       )
+      const nativeHistoryImport = process.env.LANTERN_NATIVE_ROUTES?.split(',').some(
+        (name) => name.trim() === 'history-import',
+      )
       const options: StoreOptions = {
         demo,
         backgroundWorkOwner,
         nativeArr,
         nativeSeerrMigration,
+        nativeHistoryImport,
         nativeAcquisition: acquisitionOwnedByGo(process.env),
         nativeUpgrades: upgradesOwnedByGo(process.env),
         fileRecordOwner: fileOwner,

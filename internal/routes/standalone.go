@@ -43,8 +43,6 @@ var nodeOnlyFeatures = []nodeOnlyFeature{
 		routePattern("manage/jellyfin-migration/(?:migrations(?:/" + routeID + "/(?:steps|confirm|cancel|options|attachments(?:/preview)?|users/" + routeID + "))?|activations/" + routeID + "/revoke)"), true, true},
 	{"Jellyfin organisation", routePattern("manage/jellyfin-organisation(?:/runs/" + routeID + "(?:/groups(?:/" + routeID + "/members)?)?)?"),
 		routePattern("manage/jellyfin-organisation/runs(?:/" + routeID + "/(?:steps|confirm|cancel|people/" + routeID + "|groups/" + routeID + "/plans/" + routeID + "))?"), true, true},
-	{"viewing history import", routePattern("history-import(?:/previews/" + routeID + ")?"),
-		routePattern("history-import/(?:previews(?:/" + routeID + "/(?:decisions|commit|discard))?|sources/[a-f0-9]{64}/unlink)"), false, false},
 }
 
 var migratedArtwork = routePattern("jellyfin-migration/(?:episode-art/[a-zA-Z0-9._:-]{1,100}/" + routeID + "|person-art/[a-zA-Z0-9._:-]{1,100}/" + routeID + "/" + routeID + ")")

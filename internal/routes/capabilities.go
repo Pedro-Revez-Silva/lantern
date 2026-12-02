@@ -25,6 +25,6 @@ func capabilities(env nodeenv.Options) serverCapabilities {
 		JellyfinMigration:       available || env.NativeJellyfinMigration,
 		JellyfinOrganisation:    available || env.NativeJellyfinOrganisation,
 		SeerrMigration:          available || env.NativeSeerrMigration,
-		HistoryImport:           available,
+		HistoryImport:           available || env.NativeHistoryImport,
 	}
 }
