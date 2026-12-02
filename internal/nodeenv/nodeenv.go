@@ -60,6 +60,7 @@ type Options struct {
 	ArrPathMaps          string
 	SeerrImport          SeerrImport
 	MetadataConfigured   bool
+	MetadataCountry      string
 	Standalone           bool
 	SecureCookies        bool
 	SingleSignOnDefined  bool
@@ -202,6 +203,7 @@ func Load(lookup func(string) (string, bool)) Options {
 			Instance: text("LANTERN_SEERR_IMPORT_INSTANCE"), JellyfinServer: text("LANTERN_SEERR_IMPORT_JELLYFIN_SERVER"),
 		},
 		MetadataConfigured:  set("LANTERN_TMDB_TOKEN"),
+		MetadataCountry:     text("LANTERN_METADATA_COUNTRY"),
 		SecureCookies:       text("LANTERN_SECURE_COOKIES") == "true",
 		SingleSignOnDefined: singleSignOn,
 		SingleSignOn:        identityprovider.Load(lookup),

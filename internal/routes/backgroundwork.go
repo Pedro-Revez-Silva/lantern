@@ -62,6 +62,7 @@ type Services struct {
 	cleanup        recordingCleanup
 	libraryCleanup libraryCleanup
 	sourceLogin    jellyfinSourceLogin
+	jellyfinMove   *jellyfinMigration
 }
 
 func NewServices(env nodeenv.Options) *Services {
@@ -77,8 +78,10 @@ func NewServices(env nodeenv.Options) *Services {
 		acquisition.arr = arr
 	}
 	viewers := newViewerRegistry()
+	sourceLogin := newJellyfinSourceLogin(env)
 	return &Services{
-		sourceLogin:    newJellyfinSourceLogin(env),
+		sourceLogin:    sourceLogin,
+		jellyfinMove:   &jellyfinMigration{source: sourceLogin.importOptions, media: env.Media, country: env.MetadataCountry, oidc: env.SingleSignOn.Config},
 		acquisition:    acquisition,
 		upgrades:       upgrades,
 		arr:            arr,

@@ -1,0 +1,174 @@
+{
+  "requests": [
+    {
+      "name": "migration status",
+      "path": "/api/manage/jellyfin-migration",
+      "status": 200
+    },
+    {
+      "name": "start household inventory",
+      "path": "/api/manage/jellyfin-migration/migrations",
+      "status": 201,
+      "method": "POST",
+      "json": {
+        "libraries": [
+          "media"
+        ],
+        "classification": true
+      }
+    },
+    {
+      "name": "step order rejects future step",
+      "path": "/api/manage/jellyfin-migration/migrations/{{run}}/steps",
+      "status": 409,
+      "method": "POST",
+      "json": {
+        "step": 3
+      }
+    },
+    {
+      "name": "inventory step 1",
+      "path": "/api/manage/jellyfin-migration/migrations/{{run}}/steps",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "step": 1
+      }
+    },
+    {
+      "name": "repeat committed step",
+      "path": "/api/manage/jellyfin-migration/migrations/{{run}}/steps",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "step": 1
+      }
+    },
+    {
+      "name": "inventory step 2",
+      "path": "/api/manage/jellyfin-migration/migrations/{{run}}/steps",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "step": 2
+      }
+    },
+    {
+      "name": "inventory step 3",
+      "path": "/api/manage/jellyfin-migration/migrations/{{run}}/steps",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "step": 3
+      }
+    },
+    {
+      "name": "inventory step 4",
+      "path": "/api/manage/jellyfin-migration/migrations/{{run}}/steps",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "step": 4
+      }
+    },
+    {
+      "name": "inventory step 5",
+      "path": "/api/manage/jellyfin-migration/migrations/{{run}}/steps",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "step": 5
+      }
+    },
+    {
+      "name": "inventory step 6",
+      "path": "/api/manage/jellyfin-migration/migrations/{{run}}/steps",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "step": 6
+      }
+    },
+    {
+      "name": "inventory step 7",
+      "path": "/api/manage/jellyfin-migration/migrations/{{run}}/steps",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "step": 7
+      }
+    },
+    {
+      "name": "filtered item review",
+      "path": "/api/manage/jellyfin-migration/migrations/{{run}}/items?kind=movie&offset=0",
+      "status": 200
+    },
+    {
+      "name": "invalid item filter",
+      "path": "/api/manage/jellyfin-migration/migrations/{{run}}/items?match=bad",
+      "status": 400
+    },
+    {
+      "name": "review report",
+      "path": "/api/manage/jellyfin-migration/migrations/{{run}}/report",
+      "status": 200
+    },
+    {
+      "name": "choose reviewed household profile",
+      "path": "/api/manage/jellyfin-migration/migrations/{{run}}/users/{{kid}}",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "decision": {
+          "kind": "profile",
+          "profileId": "{{kidProfile}}",
+          "acknowledge": true
+        }
+      }
+    },
+    {
+      "name": "review viewing preferences",
+      "path": "/api/manage/jellyfin-migration/migrations/{{run}}/options",
+      "status": 200,
+      "method": "POST",
+      "json": {
+        "options": {
+          "details": true,
+          "artwork": true,
+          "people": true,
+          "providerIds": true,
+          "subtitles": true,
+          "viewing": true,
+          "favourites": true,
+          "replaceOlderNative": false,
+          "classification": true,
+          "likes": true
+        }
+      }
+    },
+    {
+      "name": "view review",
+      "path": "/api/manage/jellyfin-migration/migrations/{{run}}",
+      "status": 200
+    },
+    {
+      "name": "read status while reviewing",
+      "path": "/api/manage/jellyfin-migration",
+      "status": 200
+    },
+    {
+      "name": "cancel review",
+      "path": "/api/manage/jellyfin-migration/migrations/{{run}}/cancel",
+      "status": 200,
+      "method": "POST",
+      "json": {}
+    },
+    {
+      "name": "cancel is rejected after completion",
+      "path": "/api/manage/jellyfin-migration/migrations/{{run}}/cancel",
+      "status": 409,
+      "method": "POST",
+      "json": {}
+    }
+  ]
+}

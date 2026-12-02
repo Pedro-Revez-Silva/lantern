@@ -78,6 +78,11 @@ func (s *Services) Routes(env nodeenv.Options) []api.Route {
 	registered = append(registered, s.arr.administration()...)
 	registered = append(registered, s.jobs.overviewRoutes(env)...)
 	registered = append(registered, jobEventExportRoutes()...)
+	migrationWithheld := ""
+	if !env.Standalone {
+		migrationWithheld = "Native Jellyfin migration requires standalone ownership"
+	}
+	registered = append(registered, s.jellyfinMove.routes(migrationWithheld)...)
 	registered = append(registered, jellyfinRouteWithVOD(env, &s.vod, s.sourceLogin), jellyfinRetiredPlayRoute())
 	return slices.Concat(versionLabelsRoutes(env, withheld), []api.Route{
 		APIFallbackRoute(),
