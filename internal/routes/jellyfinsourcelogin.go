@@ -85,6 +85,9 @@ func (c sourceCredentialClient) post(ctx context.Context, endpoint, body, accept
 		return reply.StatusCode, nil, nil
 	}
 	data, err := httpbody.Read(reply, 1048576)
+	if errors.Is(err, httpbody.ErrOversize) {
+		return reply.StatusCode, nil, err
+	}
 	if err != nil {
 		return 0, nil, err
 	}
