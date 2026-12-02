@@ -285,7 +285,7 @@ func (c *libraryCleanup) inspectRetention(s *api.Scope, policy media.Row, file c
 		add("scope-overflow")
 	}
 	cutoff := api.RetentionCutoff(at, retentionDays(policy))
-	if math.IsNaN(cutoff) {
+	if math.IsNaN(cutoff) || cutoff > 1<<53-1 {
 		return res, api.Fail(503, "Library retention settings are unreadable. Nothing was changed.")
 	}
 	relevant := map[string]bool{}

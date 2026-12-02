@@ -104,7 +104,7 @@ func TestStoredNumericArithmeticMatchesNode(t *testing.T) {
 		{float64(1 << 53), 1 << 53, -7.7822201560782171e23, 1 << 53},
 		{1e308, 1e308, math.Inf(-1), 1e308},
 		{math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(1)},
-		{math.Inf(-1), math.Inf(-1), math.NaN(), math.Inf(-1)},
+		{math.Inf(-1), math.Inf(-1), math.Inf(1), math.Inf(-1)},
 		{math.NaN(), math.NaN(), math.NaN(), math.NaN()},
 		{"0x1", 1, now - 86400000, 17},
 		{"", 0, now, 1},

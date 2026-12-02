@@ -125,13 +125,8 @@ func AddNumber(value any, number float64) any {
 
 func RetentionCutoff(now int64, days float64) float64 {
 	const day = 86400000
-	const maxSafeInteger = 1<<53 - 1
 	milliseconds := float64(days * day)
-	cutoff := float64(now) - milliseconds
-	if cutoff > maxSafeInteger {
-		return math.NaN()
-	}
-	return cutoff
+	return float64(now) - milliseconds
 }
 
 func ParseColumn(value any) (any, error) {

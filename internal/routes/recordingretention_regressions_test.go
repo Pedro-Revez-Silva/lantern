@@ -1,11 +1,52 @@
 package routes
 
 import (
+	"math"
 	"testing"
 	"time"
 
 	"lantern/internal/store/storetest"
 )
+
+func TestRecordingRetentionProposesAtStoredCutoff(t *testing.T) {
+	tests := []struct {
+		name     string
+		days     float64
+		offset   int64
+		proposed int
+	}{
+		{"before cutoff", 14, -1, 1},
+		{"at cutoff", 14, 0, 0},
+		{"after cutoff", 14, 1, 0},
+		{"half-millisecond older cutoff", 14 + 0.5/recordingRetentionDay, 0, 0},
+		{"half-millisecond newer cutoff", 14 - 0.5/recordingRetentionDay, 0, 1},
+		{"overflowing future cutoff", -1e308, 1, 1},
+		{"infinite future cutoff", math.Inf(-1), 1, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f, services, lifecycle := cleanupFixture(t)
+			req := func(method, path, token, body string) (int, string) {
+				return f.send(method, "/api/"+recordingRetentionPath+"/"+path, token, body)
+			}
+			policy, ack := cleanupReview(t, lifecycle, "policy-previews", `{"action":"enable","expectedRevision":0}`)
+			status, body := lifecycle("POST", "policy-previews/"+policy+"/confirm", ownerToken, ack)
+			cleanupObject(t, status, body, 200)
+			policy, ack = cleanupReview(t, req, "policy-previews", `{"action":"configure","expectedRevision":0,"basis":"completion","days":14,"mode":"propose","owners":["owner"]}`)
+			status, body = req("POST", "policy-previews/"+policy+"/confirm", ownerToken, ack)
+			cleanupObject(t, status, body, 200)
+			storetest.Exec(t, f.raw, "UPDATE recording_retention_policy SET days=? WHERE id='recordings'", tt.days)
+			storetest.Exec(t, f.raw, "INSERT INTO dvr_progress(profile_id,recording_id,position,duration,completed,updated_at) VALUES ('owner',?,100,100,1,?)", writeRecording, now-14*recordingRetentionDay+tt.offset)
+			pass, err := services.cleanup.runRetentionPass(t.Context(), f.kernel)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if proposed := count(t, f, "SELECT COUNT(*) FROM recording_retention_proposal_items"); proposed != tt.proposed || pass.Proposed != tt.proposed {
+				t.Fatalf("proposal rows %d, pass proposed %d, want %d", proposed, pass.Proposed, tt.proposed)
+			}
+		})
+	}
+}
 
 func TestRecordingRetentionUsesStoredCutoffsAndExactCompletion(t *testing.T) {
 	for _, tt := range []struct {
