@@ -129,6 +129,14 @@ type watchCursor struct {
 	Pass  int    `json:"pass,omitempty"`
 }
 
+func (c watchCursor) json() string {
+	value := seerrObject("phase", c.Phase, "index", c.Index, "page", c.Page)
+	if c.Pass != 0 {
+		value.Set("pass", c.Pass)
+	}
+	return seerrJSON(value)
+}
+
 func watchCursorAt(phase string, index int) watchCursor {
 	return watchCursor{Phase: phase, Index: index, Page: 1}
 }
@@ -249,7 +257,7 @@ func (h *seerrRoutes) startWatch(r *api.Request, create bool) (api.Response, err
 		if _, err := w.Exec(`INSERT INTO seerr_watchlist_moves
 		  (id,state,active,instance_id,config_revision,server_name,step,cursor,created_by,created_at,updated_at,create_titles,country)
 		  VALUES (?,'reading',1,?,?,?,0,?,?,?,?,?,?)`, id, config.instance, config.revision, name,
-			seerrJSON(watchCursorAt("read", 0)), w.Profile.ID, now, now, flag(create), country); err != nil {
+			watchCursorAt("read", 0).json(), w.Profile.ID, now, now, flag(create), country); err != nil {
 			return err
 		}
 		for position, p := range people {

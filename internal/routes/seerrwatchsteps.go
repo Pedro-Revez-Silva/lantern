@@ -79,7 +79,7 @@ func (h *seerrRoutes) watchStep(r *api.Request, id string) (api.Response, error)
 			active, completed = nil, now
 		}
 		if _, err := w.Exec(`UPDATE seerr_watchlist_moves SET step=?,cursor=?,state=?,active=?,updated_at=?,completed_at=? WHERE id=?`,
-			step, seerrJSON(next), nextState, active, now, completed, id); err != nil {
+			step, next.json(), nextState, active, now, completed, id); err != nil {
 			return err
 		}
 		_, err = w.Exec("INSERT INTO seerr_watchlist_steps (move_id,step,message,created_at) VALUES (?,?,?,?)", id, step, prepared.message, now)
@@ -493,7 +493,7 @@ func (h *seerrRoutes) commitWatchReview(w *api.Writing, id string, config arrSee
 		}
 	}
 	_, err = w.Exec("UPDATE seerr_watchlist_moves SET state='applying',reviewed_digest=?,confirmed_by=?,cursor=?,updated_at=? WHERE id=?",
-		digest, w.Profile.ID, seerrJSON(watchCursorAt("apply", 0)), w.Now(), id)
+		digest, w.Profile.ID, watchCursorAt("apply", 0).json(), w.Now(), id)
 	return err
 }
 
