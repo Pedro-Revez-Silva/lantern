@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"strings"
 	"time"
@@ -31,8 +32,8 @@ type captureRun struct {
 	token     string
 	run       string
 	channel   string
-	starts    int64
-	ends      int64
+	starts    float64
+	ends      float64
 	binding   string
 	source    liveSource
 	media     *api.Claim
@@ -44,7 +45,7 @@ type captureRun struct {
 type captureHolder struct {
 	ctx   context.Context
 	check func(context.Context) error
-	ends  int64
+	ends  float64
 }
 
 func (r *captureRun) claimCaptureLocked(ctx context.Context) (*liveSlot, func(), error) {
@@ -310,8 +311,11 @@ func (r *captureRun) admit(ctx context.Context) (*liveSlot, func(), error) {
 }
 
 func (r *captureRun) capture(ctx context.Context) error {
-	window := time.Duration(max(0, r.ends+8000-r.kernel.Now())) * time.Millisecond
-	work, stop := context.WithTimeout(ctx, window)
+	window := r.ends + 8000 - float64(r.kernel.Now())
+	work, stop := ctx, func() {}
+	if window < float64(math.MaxInt64/time.Millisecond) {
+		work, stop = context.WithTimeout(ctx, time.Duration(max(0, window)*float64(time.Millisecond)))
+	}
 	defer stop()
 	err := r.captureWithinWindow(work, ctx)
 	if work.Err() == context.DeadlineExceeded && ctx.Err() == nil && captureCancelled(err) {
@@ -342,7 +346,7 @@ func (r *captureRun) captureWithinWindow(ctx, parent context.Context) error {
 		return err
 	}
 	last := r.kernel.Now()
-	for r.kernel.Now() < r.ends+8000 {
+	for float64(r.kernel.Now()) < r.ends+8000 {
 		added, ended, err := r.captureTracks(ctx, source, root, tracks, text)
 		text = ""
 		if err != nil {
@@ -355,7 +359,7 @@ func (r *captureRun) captureWithinWindow(ctx, parent context.Context) error {
 		if added {
 			last = now
 		}
-		if now-last > 30000 && now < r.ends {
+		if now-last > 30000 && float64(now) < r.ends {
 			return api.Fail(502, "The source stopped providing new recording fragments.")
 		}
 		if err := captureDelay(ctx, 500*time.Millisecond); err != nil {
@@ -619,8 +623,8 @@ func (r *captureRun) captureTracks(ctx context.Context, source captureProvider, 
 		}
 		ended = ended && done
 		for _, part := range parts {
-			if part.At != nil && (*part.At < float64(r.starts) || *part.At+part.Duration*1000 > float64(r.ends)) ||
-				part.At == nil && r.kernel.Now() > r.ends {
+			if part.At != nil && (*part.At < r.starts || *part.At+part.Duration*1000 > r.ends) ||
+				part.At == nil && float64(r.kernel.Now()) > r.ends {
 				continue
 			}
 			saved, err := r.capturePart(ctx, source, target, dvr.TrackID(r.recording, i), part)

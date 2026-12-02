@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"math"
 	"net/http"
 	"regexp"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"lantern/internal/api"
 	"lantern/internal/jsjson"
 	"lantern/internal/media"
+	"lantern/internal/store"
 )
 
 const tunerPolicyPausedMessage = "Paused because the administrator who confirmed it can no longer manage this server. Recordings and live TV share tuners first come, first served. Review and confirm again to resume."
@@ -20,6 +22,13 @@ var tunerPreviewID = regexp.MustCompile(`^[a-f0-9]{32}$`)
 func tunerRowInt(row media.Row, key string) int64 {
 	v, _ := row[key].JS().(float64)
 	return int64(v)
+}
+
+func tunerNumber(value any) float64 {
+	if number, ok := value.(float64); ok {
+		return number
+	}
+	return math.NaN()
 }
 
 func tunerRowText(row media.Row, key string) string {
@@ -41,17 +50,18 @@ func readDVRTunerPolicy(q recordingQueries) (savedTunerPolicy, error) {
 	if err != nil || table == nil {
 		return p, err
 	}
+	var lead store.Value
 	err = q.QueryRow(`SELECT t.state,t.mode,t.lead_seconds,t.actor_id,t.actor_account_id,t.revision,t.message,t.confirmed_at,
 		EXISTS (SELECT 1 FROM profiles p JOIN accounts a ON a.id=p.account_id
 			WHERE p.id=t.actor_id AND a.id=t.actor_account_id AND p.disabled=0 AND a.disabled=0
 				AND p.is_manager=1 AND a.is_admin=1 AND a.id<>'demo-household')
 		FROM dvr_tuner_policy t WHERE t.id=1`).
-		Scan(&p.state, &p.mode, &p.lead, &p.actor, &p.account, &p.revision, &p.message, &p.confirmed, &p.actorLive)
+		Scan(&p.state, &p.mode, &lead, &p.actor, &p.account, &p.revision, &p.message, &p.confirmed, &p.actorLive)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, nil
 	}
-	if p.lead < 0 || p.lead > 300 {
-		p.lead = 120
+	if seconds, ok := cleanupRevision(lead.JS()); ok && seconds <= 300 {
+		p.lead = seconds
 	}
 	return p, err
 }
@@ -166,16 +176,18 @@ func (l *liveRoutes) eligibleTunerCapture(s *api.Scope, catalog tvCatalog, now i
 	if err != nil || !found || !owner.CanRecord {
 		return dvrForecast{}, false
 	}
-	start := tunerRowInt(row, "starts_at")
-	end := tunerRowInt(row, "ends_at")
-	active := jsEqual(row["state"], "recording") && tunerRowInt(row, "lease_until") >= now
+	start := api.Number(row["starts_at"].JS())
+	end := row["ends_at"].JS()
+	active := jsEqual(row["state"], "recording") && api.Number(row["lease_until"].JS()) >= float64(now)
+	var extra float64
 	if active {
-		end += 8000
+		extra = 8000
+		start = tunerNumber(row["starts_at"].JS())
 	} else {
-		start = max(start, tunerRowInt(row, "retry_at"))
+		start = max(start, api.Number(row["retry_at"].JS()))
 	}
 	act := s.As(owner)
-	if start <= now || active {
+	if start <= float64(now) || active {
 		sample, err := l.checkScope(act, channel)
 		if err != nil || sample {
 			return dvrForecast{}, false
@@ -202,7 +214,8 @@ func (l *liveRoutes) eligibleTunerCapture(s *api.Scope, catalog tvCatalog, now i
 		}
 	}
 	return dvrForecast{id: id, channel: channel, source: tunerSource(source), group: source.group.ID,
-		start: start, end: end, active: active, created: tunerRowInt(row, "created_at"), priority: tunerRowInt(row, "priority")}, true
+		start: start, end: tunerNumber(api.AddNumber(end, extra)), active: active,
+		created: tunerNumber(row["created_at"].JS()), priority: tunerNumber(row["priority"].JS())}, true
 }
 
 func (l *liveRoutes) admitNewViewer(r *api.Request, source liveSource, snapshot tunerSnapshot) error {
@@ -496,7 +509,7 @@ func (d *DVRCapture) confirmTunerPolicy(r *api.Request, id string) (api.Response
 			replayed, superseded = true, p.revision != tunerRowInt(row, "confirmed_revision")
 			return nil
 		}
-		if tunerRowInt(row, "expires_at") <= w.Now() {
+		if api.Number(row["expires_at"].JS()) <= float64(w.Now()) {
 			return api.Fail(409, "This review expired. Review the tuner policy again.")
 		}
 		if p.revision != tunerRowInt(row, "base_revision") {

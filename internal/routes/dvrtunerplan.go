@@ -11,7 +11,8 @@ import (
 type tunerOccupancy struct {
 	key, channel, source, group string
 	viewers                     int
-	created, release            int64
+	created                     int64
+	release                     float64
 	protected, closing          bool
 }
 
@@ -52,10 +53,11 @@ func (s tunerSnapshot) valid(candidate liveSource) bool {
 	sources := make(map[[2]string]bool)
 	for _, slot := range s.slots {
 		identity := [2]string{slot.channel, slot.source}
+		_, validRelease := cleanupRevision(slot.release)
 		if !tunerText(slot.key) || !tunerText(slot.channel) || !tunerText(slot.source) ||
 			keys[slot.key] || sources[identity] || !s.validGroup(slot.group) ||
 			slot.viewers < 0 || slot.viewers > 256 || !tunerInstant(slot.created) ||
-			slot.release != 0 && (!tunerInstant(slot.release) || slot.release <= s.now || slot.closing) ||
+			slot.release != 0 && (!validRelease || slot.release <= float64(s.now) || slot.closing) ||
 			slot.channel == candidate.channel && slot.source == tunerSource(candidate) && slot.group != candidate.group.ID {
 			return false
 		}
@@ -83,13 +85,17 @@ func tunerReservation(s tunerSnapshot, captures []dvrForecast, candidate liveSou
 		groups[[2]string{slot.channel, slot.source}] = slot.group
 	}
 	ids := make(map[string]bool)
-	end := s.now + 1
+	now := float64(s.now)
+	end := now + 1
 	for _, row := range captures {
 		identity := [2]string{row.channel, row.source}
 		group, assigned := groups[identity]
+		_, starts := cleanupRevision(row.start)
+		_, ends := cleanupRevision(row.end)
+		_, created := cleanupRevision(row.created)
+		_, priority := cleanupRevision(row.priority)
 		if !tunerText(row.id) || ids[row.id] || !tunerText(row.channel) || !tunerText(row.source) ||
-			!s.validGroup(row.group) || !tunerInstant(row.start) || !tunerInstant(row.end) ||
-			row.end <= row.start || !tunerInstant(row.created) || row.priority < 0 || row.priority > 100 ||
+			!s.validGroup(row.group) || !starts || !ends || row.end <= row.start || !created || !priority || row.priority > 100 ||
 			assigned && group != row.group {
 			return tunerIncomplete
 		}
@@ -113,19 +119,19 @@ func tunerReservation(s tunerSnapshot, captures []dvrForecast, candidate liveSou
 		}
 		occupied = append(occupied, dvrForecast{
 			id: "\x00occupied:" + string(rune(index)), channel: slot.channel, source: slot.source, group: slot.group,
-			start: s.now, end: release, created: slot.created, priority: 100, active: true,
+			start: now, end: release, created: float64(slot.created), priority: 100, active: true,
 		})
 	}
-	original := forecastDVR(occupied, s.limit, s.groups, s.now)
+	original := forecastDVR(occupied, s.limit, s.groups, now)
 	occupied = append(occupied, dvrForecast{
 		id: "\x00candidate", channel: candidate.channel, source: tunerSource(candidate), group: candidate.group.ID,
-		start: s.now, end: end, created: s.now, priority: 100, active: true,
+		start: now, end: end, created: now, priority: 100, active: true,
 	})
-	proposed := forecastDVR(occupied, s.limit, s.groups, s.now)
+	proposed := forecastDVR(occupied, s.limit, s.groups, now)
 	for _, row := range captures {
 		before, wasPossible := original[row.id]
 		after, isPossible := proposed[row.id]
-		if !row.active && row.end > s.now && wasPossible && (!isPossible || after > before) {
+		if !row.active && row.end > now && wasPossible && (!isPossible || after > before) {
 			return tunerReserveRefusal
 		}
 	}

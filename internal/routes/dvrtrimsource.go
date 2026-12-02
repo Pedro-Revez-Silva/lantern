@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -324,9 +325,12 @@ func prepareTrimWork(parent *os.Root, marker, name string) (trimWork, error) {
 }
 
 func (t *dvrTrim) trimSourceBudget() int64 {
-	value := api.Number(t.dvr.live.env.tv.RecordingEditsSourceMB)
-	if value > 0 && value <= (1<<53-1)>>20 {
-		return int64(value * 1048576)
+	bytes := api.Number(t.dvr.live.env.tv.RecordingEditsSourceMB) * 1048576
+	if bytes >= float64(math.MaxInt64) {
+		return math.MaxInt64
+	}
+	if bytes > 0 {
+		return int64(bytes)
 	}
 	return 8 << 30
 }

@@ -78,16 +78,19 @@ type vodRuntime struct {
 
 func playbackSlotLimit(configured string) int {
 	n := api.Number(configured)
-	if n == 0 || math.IsNaN(n) {
+	if n == 0 || math.IsNaN(n) || math.IsInf(n, 0) {
 		return mediaproc.DefaultSlots
 	}
 	return int(math.Max(1, math.Min(4, math.Floor(n))))
 }
 
 func playbackCacheBytes(configured string) int64 {
-	n := api.Number(configured)
-	if n > 0 {
-		return int64(n * 1048576)
+	bytes := api.Number(configured) * 1048576
+	if bytes > 0 && !math.IsInf(bytes, 0) {
+		if bytes >= float64(math.MaxInt64/2) {
+			return math.MaxInt64 / 2
+		}
+		return int64(max(65536, bytes))
 	}
 	return 0
 }

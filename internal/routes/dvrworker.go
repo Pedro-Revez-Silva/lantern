@@ -10,6 +10,7 @@ import (
 
 	"lantern/internal/api"
 	"lantern/internal/media"
+	"lantern/internal/store"
 )
 
 const (
@@ -115,11 +116,14 @@ func (w *captureWorker) Dispatch(ctx context.Context, recording string) (bool, e
 	run := captureRun{kernel: w.kernel, live: w.live, archive: &w.archive, token: newID(), run: newID()}
 	err := w.kernel.BackgroundRead(ctx, func(b *api.Background) error {
 		now := b.Now()
-		return b.QueryRow(`SELECT id,channel_id,starts_at,ends_at,source_key FROM dvr_recordings
+		var start, end store.Value
+		err := b.QueryRow(`SELECT id,channel_id,starts_at,ends_at,source_key FROM dvr_recordings
 			WHERE (?='' OR id=?) AND `+captureDue+`
 			ORDER BY priority DESC,starts_at,created_at,id LIMIT 1`,
 			recording, recording, now, now, now, now).
-			Scan(&run.recording, &run.channel, &run.starts, &run.ends, &run.binding)
+			Scan(&run.recording, &run.channel, &start, &end, &run.binding)
+		run.starts, run.ends = api.Number(start.JS()), api.Number(end.JS())
+		return err
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
@@ -352,12 +356,12 @@ type captureOutcome struct {
 	retry   int64
 }
 
-func captureResult(err error, interrupted, mediaExists bool, now, ends int64) captureOutcome {
+func captureResult(err error, interrupted, mediaExists bool, now int64, ends float64) captureOutcome {
 	if err == nil || !mediaExists && errors.Is(err, errCaptureWindowElapsed) {
 		switch {
 		case !mediaExists:
 			return captureOutcome{state: "failed", message: "No usable media was captured."}
-		case now < ends-2000:
+		case float64(now) < ends-2000:
 			return captureOutcome{state: "partial", message: "The source ended early. Captured media is retained."}
 		default:
 			return captureOutcome{state: "complete", message: "Recording finished."}
@@ -372,7 +376,7 @@ func captureResult(err error, interrupted, mediaExists bool, now, ends int64) ca
 	switch {
 	case refusal.Status == 409 && strings.Contains(refusal.Message, "tuners") ||
 		refusal.Status == 503 && strings.Contains(refusal.Message, "stopping") || refusal.Status == 409 && strings.Contains(refusal.Message, "stopping"):
-		if now < ends {
+		if float64(now) < ends {
 			out.state, out.retry = "scheduled", now+captureRetryMillis
 			return out
 		}
@@ -395,7 +399,7 @@ func (r *captureRun) finish(ctx context.Context, reason error, interrupted bool)
 		if err := r.live.checkOwner(); err != nil {
 			return err
 		}
-		var ends int64
+		var ends store.Value
 		var hasMedia bool
 		err := b.QueryRow(`SELECT ends_at,EXISTS(SELECT 1 FROM dvr_fragments f JOIN dvr_tracks t ON t.id=f.track_id WHERE t.recording_id=dvr_recordings.id)
 			FROM dvr_recordings WHERE id=? AND state='recording' AND lease_owner=? AND lease_until>=?`,
@@ -406,7 +410,7 @@ func (r *captureRun) finish(ctx context.Context, reason error, interrupted bool)
 		if err != nil {
 			return err
 		}
-		out := captureResult(reason, interrupted, hasMedia, b.Now(), ends)
+		out := captureResult(reason, interrupted, hasMedia, b.Now(), api.Number(ends.JS()))
 		if reason == nil {
 			_, err = b.Exec(`UPDATE dvr_recordings SET state=?,message=?,lease_owner=NULL,lease_until=0,updated_at=? WHERE id=?`,
 				out.state, out.message, b.Now(), r.recording)

@@ -13,18 +13,30 @@ import (
 
 type dvrForecast struct {
 	id, source, channel, group string
-	start, end, created        int64
-	priority                   int64
+	start, end, created        float64
+	priority                   float64
 	active                     bool
 }
 
-func forecastDVR(captures []dvrForecast, limit int, budget map[string]int, now int64) map[string]int64 {
-	slices.SortFunc(captures, func(a, b dvrForecast) int {
-		return cmp.Or(cmp.Compare(b.priority, a.priority), cmp.Compare(a.start, b.start),
-			cmp.Compare(a.created, b.created), cmp.Compare(a.id, b.id))
+func compareDVRNumber(a, b float64) int {
+	switch {
+	case a < b:
+		return -1
+	case a > b:
+		return 1
+	default:
+		return 0
+	}
+}
+
+func forecastDVR(captures []dvrForecast, limit int, budget map[string]int, now float64) map[string]float64 {
+	captures = slices.DeleteFunc(slices.Clone(captures), func(c dvrForecast) bool { return !(c.end > now) })
+	slices.SortStableFunc(captures, func(a, b dvrForecast) int {
+		return cmp.Or(compareDVRNumber(b.priority, a.priority), compareDVRNumber(a.start, b.start),
+			compareDVRNumber(a.created, b.created), cmp.Compare(a.id, b.id))
 	})
-	times := []int64{now}
-	started := make(map[string]int64)
+	times := []float64{now}
+	started := make(map[string]float64)
 	running := make(map[string]dvrForecast)
 	for _, c := range captures {
 		if c.active {
@@ -83,16 +95,16 @@ type dvrPlanResult struct {
 }
 
 type dvrPlanItem struct {
-	ID           string `json:"id"`
-	CaptureStart *int64 `json:"captureStartsAt"`
-	State        string `json:"state"`
-	Title        string `json:"title"`
-	Channel      string `json:"channelName"`
-	Start        int64  `json:"startsAt"`
-	End          int64  `json:"endsAt"`
-	Priority     int64  `json:"priority"`
-	Restricted   bool   `json:"restricted"`
-	CanEdit      bool   `json:"canEdit"`
+	ID           string   `json:"id"`
+	CaptureStart *float64 `json:"captureStartsAt"`
+	State        string   `json:"state"`
+	Title        string   `json:"title"`
+	Channel      string   `json:"channelName"`
+	Start        any      `json:"startsAt"`
+	End          any      `json:"endsAt"`
+	Priority     any      `json:"priority"`
+	Restricted   bool     `json:"restricted"`
+	CanEdit      bool     `json:"canEdit"`
 }
 
 func (d *DVRCapture) plan(r *api.Request) (api.Response, error) {
@@ -146,9 +158,9 @@ func (d *DVRCapture) forecast(s *api.Scope) (dvrPlanResult, error) {
 	list := make([]dvrForecast, len(rows))
 	for i, row := range rows {
 		c := dvrForecast{id: api.JSString(row["id"].JS()), source: api.JSString(row["source_key"].JS()),
-			channel: api.JSString(row["channel_id"].JS()), start: int64(api.Number(row["starts_at"].JS())),
-			end: int64(api.Number(row["ends_at"].JS())), created: int64(api.Number(row["created_at"].JS())),
-			priority: int64(api.Number(row["priority"].JS())), active: jsEqual(row["state"], "recording") && api.Number(row["lease_until"].JS()) > float64(now)}
+			channel: api.JSString(row["channel_id"].JS()), start: api.Number(row["starts_at"].JS()),
+			end: api.Number(row["ends_at"].JS()), created: api.Number(row["created_at"].JS()),
+			priority: api.Number(row["priority"].JS()), active: jsEqual(row["state"], "recording") && api.Number(row["lease_until"].JS()) > float64(now)}
 		if hasGroups {
 			item := catalogue.channels[c.channel]
 			if item.URL == nil || l.recordingBinding(item, l.providerSource(item)) != c.source {
@@ -159,7 +171,7 @@ func (d *DVRCapture) forecast(s *api.Scope) (dvrPlanResult, error) {
 		}
 		list[i] = c
 	}
-	forecasts := forecastDVR(slices.Clone(list), policy.Limit, budget, now)
+	forecasts := forecastDVR(list, policy.Limit, budget, float64(now))
 	for i, row := range rows {
 		canManage, err := canManageRecording(s, s.Profile, row)
 		if err != nil {
@@ -177,11 +189,12 @@ func (d *DVRCapture) forecast(s *api.Scope) (dvrPlanResult, error) {
 	return out, nil
 }
 
-func (d *DVRCapture) forecastItem(s *api.Scope, row media.Row, c dvrForecast, forecasts map[string]int64, now int64) (dvrPlanItem, error) {
+func (d *DVRCapture) forecastItem(s *api.Scope, row media.Row, c dvrForecast, forecasts map[string]float64, now int64) (dvrPlanItem, error) {
 	age, err := d.live.env.classification(s, row)
 	restricted := !recordingAllowed(s.Profile, age)
 	item := dvrPlanItem{ID: c.id, Title: api.JSString(row["title"].JS()), Channel: api.JSString(row["channel_name"].JS()),
-		Start: c.start, End: c.end, Priority: c.priority, Restricted: restricted, CanEdit: !restricted && jsEqual(row["state"], "scheduled")}
+		Start: row["starts_at"].JS(), End: row["ends_at"].JS(), Priority: row["priority"].JS(),
+		Restricted: restricted, CanEdit: !restricted && jsEqual(row["state"], "scheduled")}
 	if restricted {
 		item.Title = restrictedRecording
 	}
@@ -194,7 +207,7 @@ func (d *DVRCapture) forecastItem(s *api.Scope, row media.Row, c dvrForecast, fo
 		item.State = "capturing"
 	case !scheduled:
 		item.State = "conflict"
-	case start > max(now, c.start):
+	case start > max(float64(now), c.start):
 		item.State = "delayed"
 	default:
 		item.State = "ready"

@@ -575,9 +575,6 @@ func (w *dvrRuleWorker) applyCandidate(act *api.Writing, rule media.Row, eligibl
 
 func (w *dvrRuleWorker) insertRuleSchedule(act *api.Writing, rule media.Row, eligible ruleEligibility, programme, recording, namespace, source string) error {
 	priority := rule["priority"].JS()
-	if priority == nil {
-		priority = 50
-	}
 	options := jsjson.NewObject()
 	options.Set("programmeId", programme)
 	options.Set("paddingBeforeSeconds", rule["padding_before"].JS())
@@ -620,8 +617,9 @@ func coveringRuleRecordings(w *api.Writing, rule media.Row, programme string, st
 	for _, row := range rows {
 		same := jsEqual(row["programme_id"], programme)
 		from, until := api.Number(row["starts_at"].JS()), api.Number(row["ends_at"].JS())
-		if !same && (from+api.Number(row["padding_before"].JS())*1000 >= end ||
-			start >= until-api.Number(row["padding_after"].JS())*1000) {
+		withoutBefore := api.Number(api.AddNumber(row["starts_at"].JS(), api.Number(row["padding_before"].JS())*1000))
+		withoutAfter := until - api.Number(row["padding_after"].JS())*1000
+		if !same && !(withoutBefore < end && start < withoutAfter) {
 			continue
 		}
 		if row["match_id"].Truthy() && mayStopRuleRecording(row, w.Now()) && row["programme_id"].Truthy() &&
@@ -635,7 +633,7 @@ func coveringRuleRecordings(w *api.Writing, rule media.Row, programme string, st
 }
 
 func mayStopRuleRecording(row media.Row, now int64) bool {
-	return jsEqual(row["state"], "scheduled") && row["lease_owner"].IsNull() && tunerRowInt(row, "starts_at") > now
+	return jsEqual(row["state"], "scheduled") && row["lease_owner"].IsNull() && api.Number(row["starts_at"].JS()) > float64(now)
 }
 
 func stopRuleRecording(w *api.Writing, row media.Row) (bool, error) {

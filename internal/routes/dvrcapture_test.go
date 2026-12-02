@@ -127,7 +127,7 @@ func TestCaptureWritesPaddedHLSAndProducesPlayableArchive(t *testing.T) {
 	}
 	defer claim.Release()
 	run := captureRun{kernel: f.kernel, live: f.live, archive: &media.ArchiveWriter{}, recording: dvrTestRecording,
-		token: "worker", run: "run", channel: f.channel, starts: now - 2000, ends: now + 1500, binding: f.binding, media: claim}
+		token: "worker", run: "run", channel: f.channel, starts: float64(now - 2000), ends: float64(now + 1500), binding: f.binding, media: claim}
 	if err := run.capture(t.Context()); err != nil {
 		t.Fatal(err)
 	}

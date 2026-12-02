@@ -21,7 +21,7 @@ func (r *captureRun) verifyAdmission(b *api.Background) error {
 	if _, err := r.authority(b); err != nil {
 		return err
 	}
-	if r.starts > b.Now() || r.ends <= b.Now() {
+	if now := float64(b.Now()); r.starts > now || r.ends <= now {
 		return api.Fail(409, "The recording window changed.")
 	}
 	return nil

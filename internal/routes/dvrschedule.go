@@ -17,6 +17,12 @@ var scheduleFields = []api.Field{
 	{Name: "review", Check: api.Text(api.Matches(dvrReview)), Optional: true},
 }
 
+func validRecordingPadding(before, after any) bool {
+	b, validBefore := cleanupRevision(before)
+	a, validAfter := cleanupRevision(after)
+	return validBefore && b <= 1800 && validAfter && a <= 3600
+}
+
 func (d *DVRCapture) schedule(r *api.Request) (api.Response, error) {
 	input, err := shaped(r, true, scheduleFields)
 	if err != nil {
@@ -153,11 +159,26 @@ func (d *DVRCapture) insertSchedule(w *api.Writing, id, binding string, input fi
 	if err != nil {
 		return err
 	}
-	before, after := api.Number(input.value("paddingBeforeSeconds")), api.Number(input.value("paddingAfterSeconds"))
-	priority := 50.0
-	if input.present("priority") {
-		priority = api.Number(input.value("priority"))
+	beforeValue := valueOr(input, "paddingBeforeSeconds", float64(0))
+	afterValue := valueOr(input, "paddingAfterSeconds", float64(0))
+	priorityValue := valueOr(input, "priority", float64(50))
+	if priorityValue == nil {
+		priorityValue = float64(50)
 	}
+	priority, valid := cleanupRevision(priorityValue)
+	if !valid || priority > 100 {
+		return api.Fail(400, "Choose a recording priority from 0 to 100.")
+	}
+	if beforeValue == nil {
+		beforeValue = float64(0)
+	}
+	if afterValue == nil {
+		afterValue = float64(0)
+	}
+	if !validRecordingPadding(beforeValue, afterValue) {
+		return api.Fail(400, "Padding must be up to 30 minutes before and 60 minutes after a programme.")
+	}
+	before, after := api.Number(beforeValue), api.Number(afterValue)
 	now := float64(w.Now())
 	start, end := now, now+1800000
 	title, description := channel["name"].JS(), any("Manual live TV recording")

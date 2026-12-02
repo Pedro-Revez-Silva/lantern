@@ -93,7 +93,7 @@ func (m *liveRegistry) tunerSnapshotLocked(now int64, ignoreHold bool) tunerSnap
 		}
 		if !occupancy.closing && occupancy.viewers == 0 && !held {
 			for capture := range slot.captures {
-				if end := capture.ends + 8000; end > now {
+				if end := capture.ends + 8000; end > float64(now) {
 					occupancy.release = max(occupancy.release, end)
 				}
 			}

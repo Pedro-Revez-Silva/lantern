@@ -381,7 +381,7 @@ func (d *DVRCapture) applyRuleEdit(w *api.Writing, row media.Row, input fields, 
 	policy := valueOr(input, "airingPolicy", priorPolicy).(string)
 	before := valueOr(input, "paddingBeforeSeconds", row["padding_before"].JS())
 	after := valueOr(input, "paddingAfterSeconds", row["padding_after"].JS())
-	if before == nil || after == nil || api.Number(before) < 0 || api.Number(before) > 1800 || api.Number(after) < 0 || api.Number(after) > 3600 {
+	if !validRecordingPadding(before, after) {
 		return false, api.Fail(400, "Padding must be up to 30 minutes before and 60 minutes after a programme.")
 	}
 	_, err := w.Exec(`UPDATE dvr_rules SET title=?,title_key=?,padding_before=?,padding_after=?,priority=?,airing_policy=?,enabled=?,
