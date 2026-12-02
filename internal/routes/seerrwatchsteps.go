@@ -298,7 +298,7 @@ func commitWatchPages(w *api.Writing, move media.Row, user string, cursor, next 
 		}
 		unreadable, duplicates, plex = 0, 0, false
 	}
-	position, err := bindingCount(w, "SELECT COUNT(*) FROM "+cols.table+" WHERE move_id=? AND source_user_id=?", id, user)
+	position, err := bindingCount(w, "SELECT COUNT(*) n FROM "+cols.table+" WHERE move_id=? AND source_user_id=?", id, user)
 	if err != nil {
 		return next, err
 	}
@@ -382,11 +382,11 @@ func watchSnapshotsAgree(w *api.Writing, id, user any, person media.Row, total, 
 		duplicate != scanInt(person, "duplicate_items") || plex != person["from_plex"].Truthy() {
 		return false, nil
 	}
-	first, err := bindingCount(w, "SELECT COUNT(*) FROM seerr_watchlist_items WHERE move_id=? AND source_user_id=?", id, user)
+	first, err := bindingCount(w, "SELECT COUNT(*) n FROM seerr_watchlist_items WHERE move_id=? AND source_user_id=?", id, user)
 	if err != nil || first != second {
 		return false, err
 	}
-	count, err := bindingCount(w, `SELECT COUNT(*) FROM seerr_watchlist_items i JOIN seerr_watchlist_verify v
+	count, err := bindingCount(w, `SELECT COUNT(*) n FROM seerr_watchlist_items i JOIN seerr_watchlist_verify v
 		ON v.move_id=i.move_id AND v.source_user_id=i.source_user_id AND v.kind=i.kind AND v.tmdb_id=i.tmdb_id
 		WHERE i.move_id=? AND i.source_user_id=?`, id, user)
 	return count == first, err

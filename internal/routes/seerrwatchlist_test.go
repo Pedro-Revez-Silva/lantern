@@ -33,9 +33,9 @@ func TestSeerrWatchlistKeepsNativeChoicesAndWithdrawsVerifiedRemovals(t *testing
 		case "/api/v1/user/1/watchlist":
 			reads.Add(1)
 			if initial.Load() {
-				fmt.Fprint(w, `{"page":1,"totalPages":1,"totalResults":2,"results":[{"tmdbId":50,"mediaType":"movie","createdAt":0},{"tmdbId":51,"mediaType":"movie","createdAt":0}]}`)
+				fmt.Fprint(w, `{"page":1,"totalPages":1,"totalResults":3,"results":[{"tmdbId":50,"mediaType":"movie","createdAt":0},{"tmdbId":51,"mediaType":"movie","createdAt":0},{"tmdbId":52,"mediaType":"movie","createdAt":0}]}`)
 			} else {
-				fmt.Fprint(w, `{"page":1,"totalPages":0,"totalResults":0,"results":[]}`)
+				fmt.Fprint(w, `{"page":1,"totalPages":1,"totalResults":1,"results":[{"tmdbId":52,"mediaType":"movie","createdAt":0}]}`)
 			}
 		default:
 			t.Errorf("unexpected source path %s", r.URL.Path)
@@ -51,7 +51,8 @@ func TestSeerrWatchlistKeepsNativeChoicesAndWithdrawsVerifiedRemovals(t *testing
 		PRIMARY KEY(source,server_id,kind,external_id))`)
 	storetest.Exec(t, f.raw, "INSERT INTO external_identities (source,server_id,kind,external_id,native_id) VALUES ('seerr',?,'user','1','owner')", instance)
 	storetest.Exec(t, f.raw, `INSERT INTO titles (id,name,kind,external_ids)
-		VALUES ('ordinary','Ordinary','movie','{"tmdb":50}'),('local-choice','Local choice','movie','{"tmdb":51}')`)
+		VALUES ('ordinary','Ordinary','movie','{"tmdb":50}'),('local-choice','Local choice','movie','{"tmdb":51}'),
+		('still-listed','Still listed','movie','{"tmdb":52}')`)
 	h := newSeerrRoutes(newArrRoutes(env))
 	kernel := api.NewKernel(api.Options{Store: f.store, Standalone: true, Clock: func() time.Time { return time.UnixMilli(now) }})
 	t.Cleanup(kernel.Close)
@@ -100,7 +101,7 @@ func TestSeerrWatchlistKeepsNativeChoicesAndWithdrawsVerifiedRemovals(t *testing
 		step(next)
 		return step(next + 1)
 	}
-	if result := move(); result["counts"].(map[string]any)["added"] != float64(2) || reads.Load() != 1 {
+	if result := move(); result["counts"].(map[string]any)["added"] != float64(3) || reads.Load() != 1 {
 		t.Fatalf("initial move: %v, reads %d", result, reads.Load())
 	}
 	status, body := f.send("POST", "/api/titles/local-choice/watch-later", ownerToken, `{"saved":true}`)
@@ -114,7 +115,7 @@ func TestSeerrWatchlistKeepsNativeChoicesAndWithdrawsVerifiedRemovals(t *testing
 		t.Fatal(err)
 	}
 	defer rows.Close()
-	for _, want := range [][2]string{{"local-choice", "released"}, {"ordinary", "withdrawn"}} {
+	for _, want := range [][2]string{{"local-choice", "released"}, {"ordinary", "withdrawn"}, {"still-listed", "owned"}} {
 		var title, state string
 		if !rows.Next() || rows.Scan(&title, &state) != nil || title != want[0] || state != want[1] {
 			t.Fatalf("ownership %q %q, want %v", title, state, want)
