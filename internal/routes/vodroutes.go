@@ -264,10 +264,14 @@ func (v vodRoutes) status(r *api.Request) (api.Response, error) {
 	}
 	v.metricsCache.Store(v.cache)
 	stats := v.cache.stats()
+	maximum := configuredPlaybackCacheBytes(v.playback.CacheMB)
+	if maximum == 0 {
+		maximum = defaultPlaybackCacheSize
+	}
 	active, queued := v.runner.Load()
 	result := jsjson.NewObject()
 	result.Set("bytes", stats.Used)
-	result.Set("maximum", stats.Maximum)
+	result.Set("maximum", maximum)
 	result.Set("files", stats.Entries)
 	result.Set("active", active)
 	result.Set("queued", queued)

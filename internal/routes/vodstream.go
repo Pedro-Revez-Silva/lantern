@@ -84,15 +84,20 @@ func playbackSlotLimit(configured string) int {
 	return int(math.Max(1, math.Min(4, math.Floor(n))))
 }
 
-func playbackCacheBytes(configured string) int64 {
+func configuredPlaybackCacheBytes(configured string) float64 {
 	bytes := api.Number(configured) * 1048576
 	if bytes > 0 && !math.IsInf(bytes, 0) {
-		if bytes >= float64(math.MaxInt64/2) {
-			return math.MaxInt64 / 2
-		}
-		return int64(max(65536, bytes))
+		return max(65536, bytes)
 	}
 	return 0
+}
+
+func playbackCacheBytes(configured string) int64 {
+	bytes := configuredPlaybackCacheBytes(configured)
+	if bytes >= float64(math.MaxInt64/2) {
+		return math.MaxInt64 / 2
+	}
+	return int64(bytes)
 }
 
 func (v vodRoutes) open(kernel *api.Kernel) string {
