@@ -58,6 +58,7 @@ export type StoreOptions = {
   metadataSources?: MetadataSourcesOptions
   jellyfinCompat?: JellyfinCompatOptions
   seerrMigration?: SeerrMigrationOptions
+  nativeSeerrMigration?: boolean
   arr?: ArrOptions
   nativeArr?: boolean
   nativeAcquisition?: boolean

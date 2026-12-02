@@ -81,6 +81,10 @@ import { routeLibraryAccess } from './library-access.ts'
 import { ensureTitleConsolidationSchema, routeTitleConsolidation } from './title-consolidation.ts'
 import { migratedSubtitle, routeJellyfinMigrationMedia } from './jellyfin-migration-presentation.ts'
 import { routeSeerrMigration } from './seerr-migration.ts'
+import { ensureSeerrMigrationSchema } from './seerr-migration-store.ts'
+import { ensureSeerrWatchlistSchema } from './seerr-watchlist.ts'
+import { ensureExternalIdentitiesSchema } from './external-identities.ts'
+import { ensureRequestImportHoldsSchema } from './request-import-holds.ts'
 import { recordNativeWatchLater } from './watch-later-ledger.ts'
 import { routeJellyfinOrganisation } from './jellyfin-organisation.ts'
 import { routeAccountSetup, routeAccountSetupManagement } from './account-setup.ts'
@@ -677,6 +681,11 @@ async function handleApiRequest(
       if (fresh.id !== current.id) fail(409, 'The active profile changed.')
       return fresh
     }
+    if (
+      store.options.nativeSeerrMigration &&
+      (path === 'manage/seerr-migration' || path.startsWith('manage/seerr-migration/'))
+    )
+      fail(503, 'Seerr migration is served by Lantern’s native backend.')
     if (store.options.nativeMetadata && nativeMetadataPath(method, path)) fail(503, metadataMoved)
     if (
       store.options.nativeMetadata &&
@@ -1278,10 +1287,11 @@ async function handleApiRequest(
       if (result) return json(result.body, result.status, { 'Cache-Control': 'private, no-store' })
     }
     if (path === 'manage/seerr-migration' || path.startsWith('manage/seerr-migration/')) {
-      rateLimit(
-        `seerr-migration:${method === 'GET' ? 'read' : 'write'}:${device}`,
-        method === 'GET' ? 240 : 600,
-      )
+      if (method === 'GET') {
+        rateLimit(`seerr-migration:read:${device}`, 240)
+      } else {
+        rateLimit(`seerr-migration:write:${device}`, 600)
+      }
       const result = await routeSeerrMigration({
         store,
         fresh: checkedProfile,
@@ -2412,10 +2422,14 @@ export function getStore() {
       const database = process.env.LANTERN_DB || resolve('.data/lantern.sqlite')
       const nativeMetadata = metadataOwnedByGo(process.env.LANTERN_NATIVE_ROUTES)
       const nativeArr = arrOwnedByGo(process.env)
+      const nativeSeerrMigration = process.env.LANTERN_NATIVE_ROUTES?.split(',').some(
+        (name) => name.trim() === 'seerr-migration',
+      )
       const options: StoreOptions = {
         demo,
         backgroundWorkOwner,
         nativeArr,
+        nativeSeerrMigration,
         nativeAcquisition: acquisitionOwnedByGo(process.env),
         nativeUpgrades: upgradesOwnedByGo(process.env),
         fileRecordOwner: fileOwner,
@@ -2534,6 +2548,12 @@ export function getStore() {
           ensureAttachmentSchema(store)
           ensureExtensionSchema(store)
           ensureMetadataSourcesSchema(store)
+        }
+        if (nativeSeerrMigration) {
+          ensureExternalIdentitiesSchema(store)
+          ensureSeerrMigrationSchema(store)
+          ensureSeerrWatchlistSchema(store)
+          ensureRequestImportHoldsSchema(store)
         }
         if (nativeArr) {
           ensureArrSchema(store)

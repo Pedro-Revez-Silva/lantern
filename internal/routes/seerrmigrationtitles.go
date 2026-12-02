@@ -216,3 +216,35 @@ func (p *seerrPlanner) planDescribedTitle(key seerrWatchItem, desc media.Row) (s
 	return seerrTitlePlan{state: "new", provider: provider, row: desc, newTitle: &seerrNewTitle{key.kind, key.id, scanText(desc, "fingerprint")},
 		seasons: seasons, age: classification}, nil
 }
+
+func (h *seerrRoutes) createMigratedSeerrTitle(w *api.Writing, m media.Row, p seerrPlannedRequest, now int64) (string, error) {
+	s := &w.Scope
+	key := seerrWatchItem{p.request.Kind, p.request.TMDB}
+	index, err := h.seerrExactIdentities(s)
+	if err != nil {
+		return "", err
+	}
+	planner := seerrPlanner{s: s, m: m, country: h.country, identities: index}
+	title, err := planner.planTitle(key)
+	if err != nil || title.state != "new" || title.newTitle.Fingerprint != p.newTitle.Fingerprint ||
+		arrNumber(title.provider, "id") != float64(key.id) {
+		return "", err
+	}
+	desc := title.row
+	imdb := scanText(desc, "imdb_id")
+	if imdb == "" {
+		imdb = strings.ToLower(metadataText(arrValue(arrValue(title.provider, "external_ids"), "imdb_id"), 30))
+	}
+	var tvdb any
+	if scanText(desc, "tvdb_state") == "validated" {
+		tvdb = desc["tvdb_id"].JS()
+	}
+	name := watchDescriptorName(key.kind, title.provider)
+	id, err := insertSeerrNativeTitle(w, key.kind, h.country, name, title.provider, imdb, tvdb, metadataSeasons(title.provider), now)
+	if err != nil {
+		return "", err
+	}
+	_, err = w.Exec(`INSERT INTO seerr_imported_titles (instance_id,kind,tmdb_id,title_id,migration_id,created_at)
+		VALUES (?,?,?,?,?,?)`, m["instance_id"].JS(), key.kind, key.id, id, m["id"].JS(), now)
+	return id, err
+}

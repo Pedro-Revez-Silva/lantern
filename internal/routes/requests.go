@@ -43,7 +43,7 @@ func requestRoutes(env nodeenv.Options, acquisition *acquisitionRoutes) []api.Ro
 	var reviewInspect func(*api.Request) (bool, error)
 	if !env.NativeAcquisition {
 		acquisition = nil
-		if !env.Standalone {
+		if !env.Standalone && !env.NativeSeerrMigration {
 			reviewInspect = reviewHeld
 		}
 	}
@@ -52,7 +52,7 @@ func requestRoutes(env nodeenv.Options, acquisition *acquisitionRoutes) []api.Ro
 		{Group: "request-review", Method: "GET", Path: "manage/households", Tables: requestTables, Handle: requestHouseholds},
 		{Group: "request-review", Method: "POST", Path: "manage/policy/...target", Tables: requestTables, Handle: setRequestPolicy},
 		{Group: "request-review", Method: "POST", Path: "manage/review/...target", Tables: requestTables, Inspect: reviewInspect, Handle: func(r *api.Request) (api.Response, error) {
-			return reviewRequest(r, env.NativeAcquisition || env.Standalone)
+			return reviewRequest(r, env.NativeAcquisition || env.NativeSeerrMigration || env.Standalone)
 		}},
 	}, requestItemsRoutes(env, acquisition)...)
 }
@@ -256,7 +256,7 @@ func reviewHeld(r *api.Request) (bool, error) {
 	return held, err
 }
 
-func reviewRequest(r *api.Request, nativeAcquisition bool) (api.Response, error) {
+func reviewRequest(r *api.Request, nativeHolds bool) (api.Response, error) {
 	input, err := shaped(r, false, reviewFields)
 	if err != nil {
 		return api.Response{}, err
@@ -293,7 +293,7 @@ func reviewRequest(r *api.Request, nativeAcquisition bool) (api.Response, error)
 		if err == nil && previousState.JS() == any(state) && previousNote.JS() == any(note) {
 			return nil
 		}
-		if !nativeAcquisition {
+		if !nativeHolds {
 			held, err := pendingHold(&w.Scope, interestID)
 			if err != nil {
 				return err
@@ -305,7 +305,7 @@ func reviewRequest(r *api.Request, nativeAcquisition bool) (api.Response, error)
 		if _, err := w.Exec(`INSERT INTO request_decisions (interest_id,state,note,reviewed_by) VALUES (?,?,?,?) ON CONFLICT(interest_id) DO UPDATE SET state=excluded.state,note=excluded.note,reviewed_by=excluded.reviewed_by,updated_at=CURRENT_TIMESTAMP`, interestID, state, note, w.Profile.ID); err != nil {
 			return err
 		}
-		if nativeAcquisition && state == "approved" {
+		if nativeHolds && state == "approved" {
 			if err := releaseAcquisitionHoldOnApproval(w, interestID); err != nil {
 				return err
 			}

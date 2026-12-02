@@ -43,8 +43,6 @@ var nodeOnlyFeatures = []nodeOnlyFeature{
 		routePattern("manage/jellyfin-migration/(?:migrations(?:/" + routeID + "/(?:steps|confirm|cancel|options|attachments(?:/preview)?|users/" + routeID + "))?|activations/" + routeID + "/revoke)"), true, true},
 	{"Jellyfin organisation", routePattern("manage/jellyfin-organisation(?:/runs/" + routeID + "(?:/groups(?:/" + routeID + "/members)?)?)?"),
 		routePattern("manage/jellyfin-organisation/runs(?:/" + routeID + "/(?:steps|confirm|cancel|people/" + routeID + "|groups/" + routeID + "/plans/" + routeID + "))?"), true, true},
-	{"Seerr migration and watchlist sync", routePattern("manage/seerr-migration(?:/holds|/migrations/[^/]+(?:/requests|/report)?|/watchlists(?:/[^/]+(?:/items)?)?)?"),
-		routePattern("manage/seerr-migration/(?:migrations(?:/[^/]+/(?:steps|users/[^/]+|confirm|titles/[^/]+/[^/]+/unavailable|cancel))?|holds/" + routeID + "/allow|watchlists(?:/[^/]+/(?:steps|confirm|titles/[^/]+/[^/]+/leave-out|cancel))?)"), true, false},
 	{"viewing history import", routePattern("history-import(?:/previews/" + routeID + ")?"),
 		routePattern("history-import/(?:previews(?:/" + routeID + "/(?:decisions|commit|discard))?|sources/[a-f0-9]{64}/unlink)"), false, false},
 }

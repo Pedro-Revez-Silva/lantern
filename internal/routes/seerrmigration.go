@@ -41,14 +41,20 @@ func (h *seerrRoutes) migrationRoutes() []api.Route {
 	nested := base
 	nested.Path = seerrMigrationPath + "/...rest"
 	nested.Handle = h.migrationDispatch
-	return []api.Route{base, start, nested}
+	list := base
+	list.Method, list.Path, list.Handle = http.MethodGet, seerrPath+"/holds", h.source.acquisition.listHolds
+	allow := base
+	allow.Method, allow.Path, allow.Handle = http.MethodPost, seerrPath+"/holds/:interest/allow", h.source.acquisition.allowHold
+	fallback := base
+	fallback.Path = seerrPath + "/...rest"
+	return []api.Route{base, start, nested, list, allow, fallback}
 }
 
 func (h *seerrRoutes) migrationStatusRoute(r *api.Request) (api.Response, error) {
 	if err := countSeerr(r); err != nil {
 		return api.Response{}, err
 	}
-	if r.HTTP.Method == http.MethodGet {
+	if r.HTTP.Method == http.MethodGet && r.Param("rest") == "" {
 		return h.migrationStatus(r)
 	}
 	return api.Response{}, api.Fail(404, "Unknown endpoint.")
@@ -81,6 +87,9 @@ func (h *seerrRoutes) migrationDispatch(r *api.Request) (api.Response, error) {
 		if len(parts) == 2 && parts[1] == "requests" {
 			return h.migrationRequests(r, id)
 		}
+		if len(parts) == 2 && parts[1] == "report" {
+			return h.migrationReport(r, id)
+		}
 	case http.MethodPost:
 		if len(parts) == 2 {
 			switch parts[1] {
@@ -88,6 +97,8 @@ func (h *seerrRoutes) migrationDispatch(r *api.Request) (api.Response, error) {
 				return h.migrationStep(r, id)
 			case "cancel":
 				return h.cancelMigration(r, id)
+			case "confirm":
+				return h.confirmMigration(r, id)
 			}
 		}
 		if len(parts) == 3 && parts[1] == "users" {
@@ -347,6 +358,13 @@ func (h *seerrRoutes) prepareMigrationStep(r *api.Request, m media.Row, c seerrM
 		return h.readMigrationRequests(r, m, c, config)
 	case "titles":
 		return h.readMigrationTitles(r, m, c, config)
+	case "people":
+		return seerrPreparedStep{"Linked the chosen Seerr people to their Lantern profiles.", func(w *api.Writing, m media.Row) (seerrMigrationCursor, string, error) {
+			c.Phase = "apply"
+			return c, "", bindSeerrPeople(w, m, seerrScopeOf(config))
+		}}, nil
+	case "apply":
+		return h.applyMigrationRequests(r, m, c, config)
 	default:
 		return seerrPreparedStep{}, api.Fail(409, watchNoWork)
 	}

@@ -24,7 +24,7 @@ func capabilities(env nodeenv.Options) serverCapabilities {
 		RecordingLifecycle:      available || env.NativeRecordingCleanup,
 		JellyfinMigration:       available || env.NativeJellyfinMigration,
 		JellyfinOrganisation:    available || env.NativeJellyfinOrganisation,
-		SeerrMigration:          available,
+		SeerrMigration:          available || env.NativeSeerrMigration,
 		HistoryImport:           available,
 	}
 }

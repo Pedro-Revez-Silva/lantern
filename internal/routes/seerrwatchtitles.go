@@ -464,18 +464,29 @@ func createWatchNativeTitle(w *api.Writing, move, desc media.Row, provider any, 
 		}
 		seen[season.number] = true
 	}
-	country := scanText(move, "country")
+	imdb := metadataText(arrValue(arrValue(provider, "external_ids"), "imdb_id"), 30)
+	title, err := insertSeerrNativeTitle(w, kind, scanText(move, "country"), name, provider, imdb, desc["tvdb_id"].JS(), seasons, now)
+	if err != nil {
+		return "", err
+	}
+	_, err = w.Exec(`INSERT INTO seerr_watchlist_creation_events
+		(instance_id,move_id,kind,tmdb_id,title_id,fingerprint,actor_id,created_at) VALUES (?,?,?,?,?,?,?,?)`,
+		move["instance_id"].JS(), move["id"].JS(), kind, desc["tmdb_id"].JS(), title, desc["fingerprint"].JS(), w.Profile.ID, now)
+	return title, err
+}
+
+func insertSeerrNativeTitle(w *api.Writing, kind, country, name string, provider any, imdb string, tvdb any, seasons []metadataSeason, now int64) (string, error) {
 	label, age, err := metadataCertification(provider, kind, country)
 	if err != nil {
 		return "", err
 	}
 	details := buildMetadataDetails(provider, country, label, now)
 	external := seerrObject("tmdb", arrValue(provider, "id"))
-	if imdb := metadataText(arrValue(arrValue(provider, "external_ids"), "imdb_id"), 30); imdb != "" {
+	if imdb != "" {
 		external.Set("imdb", imdb)
 	}
-	if kind == "series" && !desc["tvdb_id"].IsNull() {
-		external.Set("tvdb", desc["tvdb_id"].JS())
+	if kind == "series" && tvdb != nil {
+		external.Set("tvdb", tvdb)
 	}
 	duration := float64(0)
 	if kind == "movie" {
@@ -501,8 +512,5 @@ func createWatchNativeTitle(w *api.Writing, move, desc media.Row, provider any, 
 			}
 		}
 	}
-	_, err = w.Exec(`INSERT INTO seerr_watchlist_creation_events
-		(instance_id,move_id,kind,tmdb_id,title_id,fingerprint,actor_id,created_at) VALUES (?,?,?,?,?,?,?,?)`,
-		move["instance_id"].JS(), move["id"].JS(), kind, desc["tmdb_id"].JS(), title, desc["fingerprint"].JS(), w.Profile.ID, now)
-	return title, err
+	return title, nil
 }

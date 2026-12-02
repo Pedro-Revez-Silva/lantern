@@ -279,7 +279,7 @@ func releaseAcquisitionHoldOnApproval(w *api.Writing, id string) error {
 }
 
 func (a *acquisitionRoutes) allowHold(r *api.Request) (api.Response, error) {
-	if err := r.RateLimit("seerr-migration:write:"+r.Device, 600); err != nil {
+	if err := seerrWriteFamily.hit(r, r.Device); err != nil {
 		return api.Response{}, err
 	}
 	input, err := shaped(r, true, []api.Field{
@@ -346,7 +346,7 @@ func (a *acquisitionRoutes) allowHold(r *api.Request) (api.Response, error) {
 }
 
 func (a *acquisitionRoutes) listHolds(r *api.Request) (api.Response, error) {
-	if err := r.RateLimit("seerr-migration:read:"+r.Device, 240); err != nil {
+	if err := seerrReadFamily.hit(r, r.Device); err != nil {
 		return api.Response{}, err
 	}
 	out := struct {

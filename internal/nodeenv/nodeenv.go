@@ -84,6 +84,7 @@ type Options struct {
 	NativeAcquisition         bool
 	NativeUpgrades            bool
 	NativeArr                 bool
+	NativeSeerrMigration      bool
 	AcquisitionMissing        []string
 	ProwlarrURLDefined        bool
 	DownloadRootDefined       bool

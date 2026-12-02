@@ -80,6 +80,7 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 	env.NativeAcquisition = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.AcquisitionGroup)
 	env.NativeUpgrades = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.AcquisitionUpgradesGroup)
 	env.NativeArr = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.ArrGroup)
+	env.NativeSeerrMigration = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.SeerrGroup)
 	env.NativeDownloadReview = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.CombinedReviewGroup)
 	env.NativeRecordingCleanup = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.RecordingCleanupGroup)
 	env.NativeLibraryCleanup = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.LibraryCleanupGroup)
@@ -104,8 +105,8 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 	if err := chosen.Validate(all, env.Standalone); err != nil {
 		return nil, nil, err
 	}
-	if slices.Contains(chosen.Groups, routes.SeerrGroup) && !slices.Contains(chosen.Groups, routes.MetadataGroup) {
-		return nil, nil, errors.New("seerr-migration requires the native metadata group")
+	if env.NativeSeerrMigration && (!slices.Contains(chosen.Groups, routes.MetadataGroup) || !slices.Contains(chosen.Groups, "request-review")) {
+		return nil, nil, errors.New("seerr-migration requires the native metadata and request-review groups")
 	}
 	if slices.Contains(chosen.Groups, routes.VersionLabelsGroup) && !chosen.All && !slices.Contains(chosen.Groups, "household-management") {
 		return nil, nil, errors.New("version-labels requires household-management for their shared request limit")

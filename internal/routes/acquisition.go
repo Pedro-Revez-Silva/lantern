@@ -89,12 +89,6 @@ func (a *acquisitionRoutes) routes() []api.Route {
 		{Group: AcquisitionGroup, Method: http.MethodPost, Path: "downloads/:job/policy", Handle: a.reviewPolicy},
 		{Group: AcquisitionGroup, Method: http.MethodPost, Path: "downloads/:job/import", Handle: a.importDownload},
 	}
-	if a.env.Standalone {
-		routes = append(routes,
-			api.Route{Group: AcquisitionGroup, Method: http.MethodGet, Path: "manage/seerr-migration/holds", Handle: a.listHolds},
-			api.Route{Group: AcquisitionGroup, Method: http.MethodPost, Path: "manage/seerr-migration/holds/:interest/allow", Handle: a.allowHold},
-		)
-	}
 	return routes
 }
 

@@ -64,9 +64,9 @@ func (h *seerrRoutes) watchRoutes() []api.Route {
 
 func countSeerr(r *api.Request) error {
 	if r.HTTP.Method == http.MethodGet {
-		return r.RateLimit("seerr-migration:read:"+r.Device, 240)
+		return seerrReadFamily.hit(r, r.Device)
 	}
-	return r.RateLimit("seerr-migration:write:"+r.Device, 600)
+	return seerrWriteFamily.hit(r, r.Device)
 }
 
 func seerrResponse(status int, body any) api.Response {

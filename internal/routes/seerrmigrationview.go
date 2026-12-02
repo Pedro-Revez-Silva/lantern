@@ -345,7 +345,7 @@ func seerrMigrationCounts(s *api.Scope, m media.Row, people []media.Row, plan []
 func seerrMigrationRouteSummary(s *api.Scope, m media.Row, published bool) (*jsjson.Object, error) {
 	query := "SELECT route FROM seerr_migration_requests WHERE migration_id=? AND data<>'null'"
 	if published {
-		query = "SELECT route FROM seerr_request_imports WHERE migration_id=?"
+		query = "SELECT route_state FROM seerr_request_imports WHERE migration_id=? AND outcome='imported'"
 	}
 	rows, err := scanAll(s, query, m["id"].JS())
 	if err != nil {
@@ -353,6 +353,14 @@ func seerrMigrationRouteSummary(s *api.Scope, m media.Row, published bool) (*jsj
 	}
 	counts := map[string]int{}
 	for _, row := range rows {
+		if published {
+			state := scanText(row, "route_state")
+			if state == "" {
+				state = "not-recorded"
+			}
+			counts[state]++
+			continue
+		}
 		raw := scanText(row, "route")
 		if raw == "" {
 			counts["not-recorded"]++

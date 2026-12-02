@@ -1,0 +1,200 @@
+{
+  "requests": [
+    {
+      "name": "report before confirmation",
+      "method": "GET",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/report",
+      "status": 200
+    },
+    {
+      "name": "reject stale digest",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/confirm",
+      "status": 409,
+      "json": {
+        "digest": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "confirm the exact Node review digest",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/confirm",
+      "status": 200,
+      "json": {
+        "digest": "{{digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "repeat confirmation idempotently",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/confirm",
+      "status": 200,
+      "json": {
+        "digest": "{{digest}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "link people and create reviewed local targets",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/steps",
+      "status": 200,
+      "restart": "people",
+      "json": {
+        "step": 8
+      }
+    },
+    {
+      "name": "repeat people step after kill and restart",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/steps",
+      "status": 200,
+      "json": {
+        "step": 8
+      }
+    },
+    {
+      "name": "project pending household activation",
+      "method": "GET",
+      "path": "/api/manage/seerr-migration",
+      "status": 200
+    },
+    {
+      "name": "apply grouped requests and durable holds",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/steps",
+      "status": 200,
+      "restart": "requests",
+      "json": {
+        "step": 9
+      }
+    },
+    {
+      "name": "repeat request step after kill and restart",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/steps",
+      "status": 200,
+      "json": {
+        "step": 9
+      }
+    },
+    {
+      "name": "finish migration",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/steps",
+      "status": 200,
+      "json": {
+        "step": 10
+      }
+    },
+    {
+      "name": "completed status",
+      "method": "GET",
+      "path": "/api/manage/seerr-migration",
+      "status": 200
+    },
+    {
+      "name": "report with provenance and availability",
+      "method": "GET",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/report",
+      "status": 200
+    },
+    {
+      "name": "request page with imported and refused entries",
+      "method": "GET",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/requests",
+      "status": 200
+    },
+    {
+      "name": "reject negative hold offset",
+      "method": "GET",
+      "path": "/api/manage/seerr-migration/holds?offset=-1",
+      "status": 400
+    },
+    {
+      "name": "list durable holds and reviewed routing",
+      "method": "GET",
+      "path": "/api/manage/seerr-migration/holds",
+      "status": 200,
+      "bind": "holds"
+    },
+    {
+      "name": "deny release without route acknowledgement",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/holds/{{seriesHold}}/allow",
+      "status": 409,
+      "json": {}
+    },
+    {
+      "name": "deny acknowledgement with stale route digest",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/holds/{{seriesHold}}/allow",
+      "status": 409,
+      "json": {
+        "acknowledgeRoute": true,
+        "routeDigest": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      }
+    },
+    {
+      "name": "accept acknowledgement of exact stored route",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/holds/{{seriesHold}}/allow",
+      "status": 200,
+      "json": {
+        "acknowledgeRoute": true,
+        "routeDigest": "{{seriesRoute}}"
+      }
+    },
+    {
+      "name": "reject duplicate release",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/holds/{{seriesHold}}/allow",
+      "status": 409,
+      "json": {}
+    },
+    {
+      "name": "hold release cannot bypass profile request rights",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/holds/{{historyHold}}/allow",
+      "status": 409,
+      "json": {}
+    },
+    {
+      "name": "moderator can approve a grouped movie request",
+      "method": "POST",
+      "path": "/api/manage/review/{{normalHold}}",
+      "status": 200,
+      "json": {
+        "state": "approved",
+        "note": ""
+      }
+    },
+    {
+      "name": "show request history and a remaining held route",
+      "method": "GET",
+      "path": "/api/requests/normal",
+      "status": 200
+    },
+    {
+      "name": "show report after releasing a hold",
+      "method": "GET",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/report",
+      "status": 200
+    },
+    {
+      "name": "reject direct hold management for non admin",
+      "method": "GET",
+      "path": "/api/manage/seerr-migration/holds",
+      "status": 403,
+      "actor": "limited"
+    },
+    {
+      "name": "unknown route under Seerr namespace",
+      "method": "GET",
+      "path": "/api/manage/seerr-migration/unknown",
+      "status": 404
+    }
+  ]
+}
