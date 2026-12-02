@@ -109,6 +109,10 @@ func upgradeChannelLabel(value any) string {
 	case value == 1.0:
 		return "Mono"
 	default:
+		if array, ok := value.([]any); ok {
+			text, _ := api.ArrayString(array)
+			return text + " channels"
+		}
 		return api.JSString(value) + " channels"
 	}
 }

@@ -31,7 +31,7 @@ func NumberChecked(value any) (float64, error) {
 	case jsjson.Uint8Array:
 		return jsstring.ToNumber(blobText(v)), nil
 	case []any:
-		text, err := arrayText(v)
+		text, err := ArrayString(v)
 		if err != nil {
 			return math.NaN(), err
 		}
@@ -52,7 +52,7 @@ func objectText(object *jsjson.Object) (string, error) {
 	return "[object Object]", nil
 }
 
-func arrayText(array []any) (string, error) {
+func ArrayString(array []any) (string, error) {
 	var text strings.Builder
 	for index, item := range array {
 		if index > 0 {
@@ -64,7 +64,7 @@ func arrayText(array []any) (string, error) {
 		case nil:
 			continue
 		case []any:
-			part, err = arrayText(v)
+			part, err = ArrayString(v)
 		case *jsjson.Object:
 			part, err = objectText(v)
 		default:
@@ -158,9 +158,6 @@ func JSString(value any) string {
 		return jsjson.FormatNumber(v)
 	case jsjson.Uint8Array:
 		return blobText(v)
-	case []any:
-		text, _ := arrayText(v)
-		return text
 	}
 	return ""
 }
