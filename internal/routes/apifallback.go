@@ -147,6 +147,7 @@ var unknownEndpointPrefixes = []struct {
 	countGet              bool
 }{
 	{"notification-delivery", "Unknown notification delivery endpoint.", "notification-delivery", 20, false},
+	{"history-import", "Unknown history import endpoint.", "history-import", 30, false},
 	{"recording-edits", "Unknown trim endpoint.", "recording-edits", 10, false},
 	{"dvr-episodes", "Unknown native-episode endpoint.", "dvr-episodes", 30, true},
 	{"manage/tuner-policy", "Unknown tuner policy endpoint.", "tuner-policy", 20, false},
