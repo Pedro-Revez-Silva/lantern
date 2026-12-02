@@ -74,24 +74,9 @@ func Serve(ctx context.Context, server *http.Server, listener net.Listener, grac
 		_ = server.Close()
 		err = ErrShutdownForced
 	}
-	settled := make(chan struct{})
-	go func() {
-		pending.Wait()
-		close(settled)
-	}()
-	end, stop := context.WithDeadline(context.Background(), drain.Deadline())
-	defer stop()
-	select {
-	case <-settled:
-	case <-end.Done():
-		return ErrShutdownForced
-	}
+	pending.Wait()
 	if !alreadyStopped {
-		select {
-		case serveErr = <-served:
-		case <-end.Done():
-			return ErrShutdownForced
-		}
+		serveErr = <-served
 	}
 	if err == nil && (alreadyStopped || !errors.Is(serveErr, http.ErrServerClosed)) {
 		err = serveErr
