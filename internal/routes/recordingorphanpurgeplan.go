@@ -387,14 +387,17 @@ func (c *recordingCleanup) previewOrphanPurge(r *api.Request, input *jsjson.Obje
 		if err := orphanPurgeFence(&w.Scope, archive, snapshot, nil, nil, nil); err != nil {
 			return err
 		}
-		view.WindowDays = snapshot.Policy.WindowDays
-		for _, e := range snapshot.Items {
-			view.Items = append(view.Items, orphanPurgeReviewItem{e.Item.Hash, e.Bytes, e.StagedAt, e.PublishedCopy})
-			view.TotalBytes += e.Bytes
-		}
 		return createOrphanPurgeReview(w, &view, snapshot)
 	})
-	return purgeResponse(201, view, err)
+	if err != nil {
+		return api.Response{}, err
+	}
+	view.WindowDays = snapshot.Policy.WindowDays
+	for _, e := range snapshot.Items {
+		view.Items = append(view.Items, orphanPurgeReviewItem{e.Item.Hash, e.Bytes, e.StagedAt, e.PublishedCopy})
+		view.TotalBytes += e.Bytes
+	}
+	return purgeResponse(201, view, nil)
 }
 
 func assessOrphanPurgeItem(archive *recordingcleanup.Archive, hash string, item recordingcleanup.JournalItem, known bool, stagedAt float64) (orphanPurgePlanEvidence, string, error) {

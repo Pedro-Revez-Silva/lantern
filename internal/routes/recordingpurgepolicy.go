@@ -220,7 +220,9 @@ func (c *recordingCleanup) previewPurgePolicy(r *api.Request, input any) (api.Re
 	if err := c.settlePurgePolicy(r); err != nil {
 		return api.Response{}, err
 	}
-	var preview purgePolicyPreview
+	var key, digest string
+	var dwell float64
+	var expires int64
 	err := r.Write(func(w *api.Writing) error {
 		if err := recordingAdmin(&w.Scope); err != nil {
 			return err
@@ -241,9 +243,10 @@ func (c *recordingCleanup) previewPurgePolicy(r *api.Request, input any) (api.Re
 		if err := purgePendingReviews(w); err != nil {
 			return err
 		}
-		key, at, dwell, explanation := newID(), w.Now(), float64(days*purgeDay), purgeEnable
+		at := w.Now()
+		key, dwell, expires = newID(), float64(days*purgeDay), at+recordingCleanupReviewMs
 		if action == "disable" {
-			dwell, explanation = purgeDwell(row), purgeDisable
+			dwell = purgeDwell(row)
 		}
 		evidence := jsjson.NewObject()
 		evidence.Set("key", key)
@@ -256,16 +259,22 @@ func (c *recordingCleanup) previewPurgePolicy(r *api.Request, input any) (api.Re
 		}
 		evidence.Set("dwell", dwell)
 		evidence.Set("at", at)
-		digest, err := cleanupDigest(evidence)
+		digest, err = cleanupDigest(evidence)
 		if err != nil {
 			return err
 		}
-		expires := at + recordingCleanupReviewMs
 		_, err = w.Exec("INSERT INTO recording_purge_policy_previews VALUES (?,?,?,?,?,?,?,?,?,NULL,NULL)", key, w.Profile.ID, w.Profile.AccountID, action, expected, dwell, digest, at, expires)
-		preview = purgePolicyPreview{key, action, expected, math.Floor(dwell/purgeDay + 0.5), digest, expires, explanation}
 		return err
 	})
-	return purgeResponse(201, preview, err)
+	if err != nil {
+		return api.Response{}, err
+	}
+	explanation := purgeEnable
+	if action == "disable" {
+		explanation = purgeDisable
+	}
+	preview := purgePolicyPreview{key, action, expected, math.Floor(dwell/purgeDay + 0.5), digest, expires, explanation}
+	return purgeResponse(201, preview, nil)
 }
 
 func (c *recordingCleanup) confirmPurgePolicy(r *api.Request, id, digest string) (api.Response, error) {

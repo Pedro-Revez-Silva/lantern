@@ -509,13 +509,17 @@ func (c *recordingCleanup) previewPurge(r *api.Request, action string, input any
 		if !slices.Equal(again.Recordings, snapshot.Recordings) || again.Graph != snapshot.Graph || again.Policy != snapshot.Policy {
 			return api.Fail(409, "This recording or its shared media changed while the review was prepared. Review again.")
 		}
-		view.Counts = purgeReviewCounts{again.Removable, again.Shared, again.Bytes}
-		for _, item := range again.Recordings {
-			view.Items = append(view.Items, purgeReviewItem{item.ID, item.Title, item.Revision})
-		}
-		return createPurgeReview(w, &view, again)
+		snapshot = again
+		return createPurgeReview(w, &view, snapshot)
 	})
-	return purgeResponse(201, view, err)
+	if err != nil {
+		return api.Response{}, err
+	}
+	view.Counts = purgeReviewCounts{snapshot.Removable, snapshot.Shared, snapshot.Bytes}
+	for _, item := range snapshot.Recordings {
+		view.Items = append(view.Items, purgeReviewItem{item.ID, item.Title, item.Revision})
+	}
+	return purgeResponse(201, view, nil)
 }
 
 func (c *recordingCleanup) previewPurgeContinuation(r *api.Request, op, note string) (api.Response, error) {
@@ -532,15 +536,20 @@ func (c *recordingCleanup) previewPurgeContinuation(r *api.Request, op, note str
 		return api.Response{}, err
 	}
 	view := freshPurgeReview("continue", note, &op, purgeContinueExplanation)
+	var snapshot purgeContinueSnapshot
 	err := r.Write(func(w *api.Writing) error {
-		snapshot, _, _, err := c.continuationPurgeSnapshot(&w.Scope, op, true)
+		var err error
+		snapshot, _, _, err = c.continuationPurgeSnapshot(&w.Scope, op, true)
 		if err != nil {
 			return err
 		}
-		view.Counts = purgeReviewCounts{Removable: snapshot.Removable, Bytes: snapshot.Bytes}
 		return createPurgeReview(w, &view, snapshot)
 	})
-	return purgeResponse(201, view, err)
+	if err != nil {
+		return api.Response{}, err
+	}
+	view.Counts = purgeReviewCounts{Removable: snapshot.Removable, Bytes: snapshot.Bytes}
+	return purgeResponse(201, view, nil)
 }
 
 func loadPurgeReview(s *api.Scope, action, id, digest string) (media.Row, error) {

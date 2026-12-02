@@ -334,7 +334,7 @@ func (c *libraryCleanup) previewRetentionMove(r *api.Request, input any) (api.Re
 	if len(files) > 8 {
 		return api.Response{}, api.Fail(413, "Choose groups with at most 8 catalogue files in total.")
 	}
-	if err := r.Write(limitLibraryRetentionReviews); err != nil {
+	if err := scoped.Write(limitLibraryRetentionReviews); err != nil {
 		return api.Response{}, err
 	}
 	response, err := c.previewQuarantine(scoped, files, "Library retention proposal")
@@ -354,7 +354,7 @@ func (c *libraryCleanup) previewRetentionMove(r *api.Request, input any) (api.Re
 	if !slices.Equal(reviewed, files) {
 		return api.Response{}, api.Fail(409, "The move review found physical links outside these proposed files. Nothing was changed.")
 	}
-	var reply any
+	var review media.Row
 	err = scoped.Write(func(w *api.Writing) error {
 		if err := limitLibraryRetentionReviews(w); err != nil {
 			return err
@@ -389,12 +389,12 @@ func (c *libraryCleanup) previewRetentionMove(r *api.Request, input any) (api.Re
 		if err := writeLibraryRetentionAudit(w, "reviewed", binding.revision, key, proposalID, nil, nil, w.Profile.ID); err != nil {
 			return err
 		}
-		row, err := libraryRetentionReviewRow(w, w.Profile, key)
-		if err != nil {
-			return err
-		}
-		reply, err = libraryRetentionReviewDTO(row)
+		review, err = libraryRetentionReviewRow(w, w.Profile, key)
 		return err
 	})
+	if err != nil {
+		return api.Response{}, err
+	}
+	reply, err := libraryRetentionReviewDTO(review)
 	return purgeResponse(201, reply, err)
 }

@@ -224,7 +224,7 @@ func (c *libraryCleanup) previewRetentionPolicy(r *api.Request, input any) (api.
 			return api.Response{}, err
 		}
 	}
-	var reply any
+	var review media.Row
 	err = r.Write(func(w *api.Writing) error {
 		if err := libraryRetentionAdmin(&w.Scope); err != nil {
 			return err
@@ -292,14 +292,14 @@ func (c *libraryCleanup) previewRetentionPolicy(r *api.Request, input any) (api.
 			value.revision, days, string(libraries), fingerprint, participants, profiles, households, lifecycleRevision, digest, at, at+libraryReviewMS, nil, nil); err != nil {
 			return err
 		}
-		review, err := readLibraryRetentionPolicyPreview(w, w.Profile, key)
-		if err != nil {
-			return err
-		}
-		reply, err = c.retentionPolicyReviewDTO(review)
+		review, err = readLibraryRetentionPolicyPreview(w, w.Profile, key)
 		return err
 	})
-	return api.Response{Status: http.StatusCreated, Body: reply}, err
+	if err != nil {
+		return api.Response{}, err
+	}
+	reply, err := c.retentionPolicyReviewDTO(review)
+	return purgeResponse(http.StatusCreated, reply, err)
 }
 
 func readLibraryRetentionPolicyPreview(q recordingQueries, profile api.Profile, id string) (media.Row, error) {

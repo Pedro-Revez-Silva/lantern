@@ -113,7 +113,8 @@ func (c *recordingCleanup) previewOrphanPolicy(r *api.Request) (api.Response, er
 	if err := c.settleOrphanPolicy(r); err != nil {
 		return api.Response{}, err
 	}
-	var preview lifecyclePolicyPreview
+	var key, digest string
+	var expires int64
 	err = r.Write(func(w *api.Writing) error {
 		if err := recordingAdmin(&w.Scope); err != nil {
 			return err
@@ -138,8 +139,9 @@ func (c *recordingCleanup) previewOrphanPolicy(r *api.Request) (api.Response, er
 		if err != nil {
 			return err
 		}
-		key, now := newID(), w.Now()
-		digest, err := cleanupDigest(struct {
+		now := w.Now()
+		key, expires = newID(), now+recordingCleanupReviewMs
+		digest, err = cleanupDigest(struct {
 			Key      string `json:"key"`
 			Actor    string `json:"actor"`
 			Account  string `json:"account"`
@@ -151,16 +153,19 @@ func (c *recordingCleanup) previewOrphanPolicy(r *api.Request) (api.Response, er
 		if err != nil {
 			return err
 		}
-		explanation := orphanDisableExplanation
-		if action == "enable" {
-			explanation = orphanEnableExplanation
-		}
-		preview = lifecyclePolicyPreview{key, action, expected, digest, now + recordingCleanupReviewMs, explanation}
 		_, err = w.Exec("INSERT INTO recording_orphan_policy_previews VALUES (?,?,?,?,?,?,?,?,NULL,NULL)",
-			key, w.Profile.ID, w.Profile.AccountID, action, expected, digest, now, preview.ExpiresAt)
+			key, w.Profile.ID, w.Profile.AccountID, action, expected, digest, now, expires)
 		return err
 	})
-	return api.Response{Status: 201, Body: preview}, err
+	if err != nil {
+		return api.Response{}, err
+	}
+	explanation := orphanDisableExplanation
+	if action == "enable" {
+		explanation = orphanEnableExplanation
+	}
+	preview := lifecyclePolicyPreview{key, action, expected, digest, expires, explanation}
+	return purgeResponse(201, preview, nil)
 }
 
 func (c *recordingCleanup) confirmOrphanPolicy(r *api.Request) (api.Response, error) {

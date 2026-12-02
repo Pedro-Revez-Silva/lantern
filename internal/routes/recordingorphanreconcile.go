@@ -276,16 +276,19 @@ func (c *recordingCleanup) previewOrphanReconcile(r *api.Request) (api.Response,
 		}
 		return api.Response{}, api.Fail(409, message)
 	}
-	var view orphanReconcilePreview
+	view := orphanReconcilePreview{Action: "reconcile", Note: note}
 	err = r.Write(func(w *api.Writing) error {
 		if err := recordingAdmin(&w.Scope); err != nil {
 			return err
 		}
-		view = orphanReconcilePreview{Action: "reconcile", Items: []any{}, Skipped: []any{}, Findings: snapshot.findings(),
-			More: snapshot.More, Note: note, Explanation: orphanReconcileExplanation}
 		return saveOrphanReview(w, &view, snapshot)
 	})
-	return api.Response{Status: http.StatusCreated, Body: view}, err
+	if err != nil {
+		return api.Response{}, err
+	}
+	view.Items, view.Skipped = []any{}, []any{}
+	view.Findings, view.More, view.Explanation = snapshot.findings(), snapshot.More, orphanReconcileExplanation
+	return purgeResponse(http.StatusCreated, view, nil)
 }
 
 type orphanReconcilePreview struct {

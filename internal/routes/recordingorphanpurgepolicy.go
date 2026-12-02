@@ -332,7 +332,8 @@ func (c *recordingCleanup) previewOrphanPurgePolicy(r *api.Request, input *jsjso
 	if err := c.settleOrphanPurgePolicy(r); err != nil {
 		return api.Response{}, err
 	}
-	var result orphanPurgePolicyPreview
+	var key, digest string
+	var expires int64
 	err := r.Write(func(w *api.Writing) error {
 		if err := recordingAdmin(&w.Scope); err != nil {
 			return err
@@ -371,13 +372,11 @@ func (c *recordingCleanup) previewOrphanPurgePolicy(r *api.Request, input *jsjso
 		if value := scanText(id, "value"); fileeffects.ValidID(value) {
 			archive = value
 		}
-		explanation := orphanPurgeDisable
 		if action == "disable" {
 			days = facts.WindowDays
-		} else {
-			explanation = fmt.Sprintf("%s Recovery window: %s day%s after staging.", orphanPurgeEnable, api.JSString(days), purgePlural(int(days)))
 		}
-		key, at := newID(), w.Now()
+		at := w.Now()
+		key, expires = newID(), at+recordingCleanupReviewMs
 		proof := jsjson.NewObject()
 		proof.Set("key", key)
 		proof.Set("actor", w.Profile.ID)
@@ -390,17 +389,23 @@ func (c *recordingCleanup) previewOrphanPurgePolicy(r *api.Request, input *jsjso
 		proof.Set("storage", facts.Storage)
 		proof.Set("archive", archive)
 		proof.Set("at", at)
-		digest, err := cleanupDigest(proof)
+		digest, err = cleanupDigest(proof)
 		if err != nil {
 			return err
 		}
-		expires := at + recordingCleanupReviewMs
 		_, err = w.Exec("INSERT INTO recording_orphan_purge_policy_previews VALUES (?,?,?,?,?,?,?,?,?,?,NULL,NULL)",
 			key, w.Profile.ID, w.Profile.AccountID, action, expected, days, stage, digest, at, expires)
-		result = orphanPurgePolicyPreview{key, action, expected, days, digest, expires, explanation}
 		return err
 	})
-	return purgeResponse(201, result, err)
+	if err != nil {
+		return api.Response{}, err
+	}
+	explanation := orphanPurgeDisable
+	if action == "enable" {
+		explanation = fmt.Sprintf("%s Recovery window: %s day%s after staging.", orphanPurgeEnable, api.JSString(days), purgePlural(int(days)))
+	}
+	result := orphanPurgePolicyPreview{key, action, expected, days, digest, expires, explanation}
+	return purgeResponse(201, result, nil)
 }
 
 func (c *recordingCleanup) confirmOrphanPurgePolicy(r *api.Request, id, digest string) (api.Response, error) {

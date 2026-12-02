@@ -309,7 +309,8 @@ func (c *recordingCleanup) previewLifecyclePolicy(r *api.Request, input any) (ap
 	if err := c.prepareLifecycle(r); err != nil {
 		return api.Response{}, err
 	}
-	var preview lifecyclePolicyPreview
+	var key, digest string
+	var expires int64
 	err := r.Write(func(w *api.Writing) error {
 		if err := recordingAdmin(&w.Scope); err != nil {
 			return err
@@ -333,8 +334,9 @@ func (c *recordingCleanup) previewLifecyclePolicy(r *api.Request, input any) (ap
 		if err := lifecycleReviewLimit(w); err != nil {
 			return err
 		}
-		key, now := newID(), w.Now()
-		digest, err := cleanupDigest(struct {
+		now := w.Now()
+		key, expires = newID(), now+recordingCleanupReviewMs
+		digest, err = cleanupDigest(struct {
 			Key      string `json:"key"`
 			Actor    string `json:"actor"`
 			Account  string `json:"account"`
@@ -345,15 +347,18 @@ func (c *recordingCleanup) previewLifecyclePolicy(r *api.Request, input any) (ap
 		if err != nil {
 			return err
 		}
-		explanation := lifecycleDisable
-		if action == "enable" {
-			explanation = lifecycleEnable
-		}
-		preview = lifecyclePolicyPreview{key, action, revision, digest, now + recordingCleanupReviewMs, explanation}
-		_, err = w.Exec("INSERT INTO recording_lifecycle_policy_previews VALUES (?,?,?,?,?,?,?,?,NULL,NULL)", key, w.Profile.ID, w.Profile.AccountID, action, revision, digest, now, preview.ExpiresAt)
+		_, err = w.Exec("INSERT INTO recording_lifecycle_policy_previews VALUES (?,?,?,?,?,?,?,?,NULL,NULL)", key, w.Profile.ID, w.Profile.AccountID, action, revision, digest, now, expires)
 		return err
 	})
-	return api.Response{Status: 201, Body: preview}, err
+	if err != nil {
+		return api.Response{}, err
+	}
+	explanation := lifecycleDisable
+	if action == "enable" {
+		explanation = lifecycleEnable
+	}
+	preview := lifecyclePolicyPreview{key, action, revision, digest, expires, explanation}
+	return purgeResponse(201, preview, nil)
 }
 
 func (c *recordingCleanup) confirmLifecyclePolicy(r *api.Request, id, digest string) (api.Response, error) {

@@ -131,7 +131,9 @@ func (c *libraryCleanup) previewLibraryPurgePolicy(r *api.Request, input any) (a
 			return api.Response{}, err
 		}
 	}
-	var reply any
+	var key, digest string
+	var dwell float64
+	var expires int64
 	err = r.Write(func(w *api.Writing) error {
 		if err := libraryLifecycleAdmin(&w.Scope); err != nil {
 			return err
@@ -160,14 +162,14 @@ func (c *libraryCleanup) previewLibraryPurgePolicy(r *api.Request, input any) (a
 		if pending >= libraryPolicyReviewLimit {
 			return api.Fail(429, "Finish or wait for an existing settings review before creating another.")
 		}
-		dwell, explanation := api.Number(row["dwell_ms"].JS()), libraryPurgeDisable
+		dwell = api.Number(row["dwell_ms"].JS())
 		if value.action == "enable" {
-			dwell, explanation = 7*libraryPurgeDay, libraryPurgeEnable
+			dwell = 7 * libraryPurgeDay
 			if value.days != nil {
 				dwell = float64(*value.days * libraryPurgeDay)
 			}
 		}
-		key := newID()
+		key, expires = newID(), now+libraryReviewMS
 		proof := jsjson.NewObject()
 		proof.Set("key", key)
 		proof.Set("actor", w.Profile.ID)
@@ -179,19 +181,26 @@ func (c *libraryCleanup) previewLibraryPurgePolicy(r *api.Request, input any) (a
 		}
 		proof.Set("dwellMs", dwell)
 		proof.Set("now", now)
-		digest, err := cleanupDigest(proof)
+		digest, err = cleanupDigest(proof)
 		if err != nil {
 			return err
 		}
 		if _, err := w.Exec("INSERT INTO media_purge_policy_previews VALUES (?,?,?,?,?,?,?,?,?,NULL,NULL)",
-			key, w.Profile.ID, w.Profile.AccountID, value.action, value.revision, dwell, digest, now, now+libraryReviewMS); err != nil {
+			key, w.Profile.ID, w.Profile.AccountID, value.action, value.revision, dwell, digest, now, expires); err != nil {
 			return err
 		}
-		reply = retentionObject("id", key, "action", value.action, "revision", value.revision, "dwellDays", math.Floor(float64(dwell)/libraryPurgeDay+0.5),
-			"digest", digest, "expiresAt", now+libraryReviewMS, "explanation", explanation)
 		return nil
 	})
-	return purgeResponse(201, reply, err)
+	if err != nil {
+		return api.Response{}, err
+	}
+	explanation := libraryPurgeDisable
+	if value.action == "enable" {
+		explanation = libraryPurgeEnable
+	}
+	reply := retentionObject("id", key, "action", value.action, "revision", value.revision, "dwellDays", math.Floor(dwell/libraryPurgeDay+0.5),
+		"digest", digest, "expiresAt", expires, "explanation", explanation)
+	return purgeResponse(201, reply, nil)
 }
 
 func (c *libraryCleanup) confirmLibraryPurgePolicy(r *api.Request, id, digest string) (api.Response, error) {

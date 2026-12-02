@@ -382,7 +382,8 @@ func (c *libraryCleanup) previewPolicy(r *api.Request, input any) (api.Response,
 	if err := pauseLibraryPolicy(r.Context(), r.Kernel()); err != nil {
 		return api.Response{}, err
 	}
-	var preview lifecyclePolicyPreview
+	var key, digest string
+	var expires int64
 	err := r.Write(func(w *api.Writing) error {
 		if err := libraryLifecycleAdmin(&w.Scope); err != nil {
 			return err
@@ -412,7 +413,7 @@ func (c *libraryCleanup) previewPolicy(r *api.Request, input any) (api.Response,
 		if pending >= libraryPolicyReviewLimit {
 			return api.Fail(429, "Finish or wait for an existing settings review before creating another.")
 		}
-		key := newID()
+		key, expires = newID(), now+libraryReviewMS
 		proof := jsjson.NewObject()
 		proof.Set("key", key)
 		proof.Set("actor", w.Profile.ID)
@@ -420,20 +421,23 @@ func (c *libraryCleanup) previewPolicy(r *api.Request, input any) (api.Response,
 		proof.Set("action", action)
 		proof.Set("expectedRevision", expected)
 		proof.Set("at", now)
-		digest, err := cleanupDigest(proof)
+		digest, err = cleanupDigest(proof)
 		if err != nil {
 			return err
 		}
-		explanation := libraryPolicyDisable
-		if action == "enable" {
-			explanation = libraryPolicyEnable
-		}
-		preview = lifecyclePolicyPreview{key, action, revision, digest, now + libraryReviewMS, explanation}
 		_, err = w.Exec("INSERT INTO media_lifecycle_policy_previews VALUES (?,?,?,?,?,?,?,?,NULL,NULL)",
-			key, w.Profile.ID, w.Profile.AccountID, action, revision, digest, now, preview.ExpiresAt)
+			key, w.Profile.ID, w.Profile.AccountID, action, revision, digest, now, expires)
 		return err
 	})
-	return purgeResponse(201, preview, err)
+	if err != nil {
+		return api.Response{}, err
+	}
+	explanation := libraryPolicyDisable
+	if action == "enable" {
+		explanation = libraryPolicyEnable
+	}
+	preview := lifecyclePolicyPreview{key, action, expected, digest, expires, explanation}
+	return purgeResponse(201, preview, nil)
 }
 
 func (c *libraryCleanup) confirmPolicy(r *api.Request, id, digest string) (api.Response, error) {
