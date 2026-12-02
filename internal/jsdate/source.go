@@ -15,7 +15,7 @@ var sourceISO = regexp.MustCompile(`^([+-][0-9]{6}|[0-9]{4})(?:-([0-9]{2})(?:-([
 const sourceLegacySeparator = `(?: *[-/.,] *| +)`
 
 var sourceLegacyDate = regexp.MustCompile(`^([0-9]{1,6})` + sourceLegacySeparator + `([0-9]{1,2})(?:` + sourceLegacySeparator + `([0-9]{1,6}))?$`)
-var sourceLegacyClock = regexp.MustCompile(`(?:^| +)([0-9]{1,2}):([0-9]{1,2})(?::([0-9]{1,2})(?:\.([0-9]+))?)?(?: *(am|pm))?(?: *(gmt|utc|ut|z|est|edt|cst|cdt|mst|mdt|pst|pdt))?(?: *([+-][0-9]{1,4}(?::[0-9]{1,2})?))?(?:$| +)`)
+var sourceLegacyClock = regexp.MustCompile(`(?:^| +)([0-9]{1,2}):([0-9]{0,2})(?::([0-9]{0,2})(?:\.([0-9]+))?)?(?: *(am|pm))?(?: *(gmt|utc|ut|z|est|edt|cst|cdt|mst|mdt|pst|pdt))?(?: *([+-][0-9]{1,4}(?::[0-9]{1,2})?))?(?:$| +)`)
 var sourceLegacyName = regexp.MustCompile(`[a-z]+`)
 var sourceLegacyTrailingZone = regexp.MustCompile(` *(gmt|utc|ut|z|est|edt|cst|cdt|mst|mdt|pst|pdt)$`)
 var sourceComment = regexp.MustCompile(`\([^()]*\)`)
@@ -192,27 +192,26 @@ func parseSourceNamedDay(word string, names [][]int) (int, int, int, bool) {
 	if month == 0 {
 		return parseSourceLegacyDay(digits)
 	}
-	first, second, found := strings.Cut(digits, " ")
-	if !found {
-		first, second, found = strings.Cut(digits, "-")
-	}
-	a, err := strconv.Atoi(strings.Trim(first, ",.-/ "))
-	if err != nil || a < 0 || a >= 1000000 {
+	fields := strings.FieldsFunc(digits, func(r rune) bool { return strings.ContainsRune(" ,./-", r) })
+	if len(fields) == 0 || len(fields) > 3 || strings.Contains(word, "--") {
 		return 0, 0, 0, false
 	}
-	b := 1
-	if found {
-		b, err = strconv.Atoi(strings.Trim(second, ",.- "))
-		if err != nil || b < 0 || b >= 1000000 {
+	numbers := []int{}
+	for _, field := range fields {
+		n, err := strconv.Atoi(field)
+		if err != nil || n < 0 || n >= 1000000 {
 			return 0, 0, 0, false
 		}
+		numbers = append(numbers, n)
 	}
-	year, day := a, b
-	if a > 0 && a <= 31 {
-		year, day = b, a
-		if !found {
-			year = 2001
+	year, day := numbers[0], 1
+	if year > 0 && year <= 31 {
+		day, year = year, 2001
+		if len(numbers) > 1 {
+			year = numbers[1]
 		}
+	} else if len(numbers) > 1 {
+		day = numbers[1]
 	}
 	return sourceLegacyYear(year), month, day, true
 }
