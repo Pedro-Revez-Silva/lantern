@@ -5,7 +5,6 @@ import (
 	"slices"
 
 	"lantern/internal/api"
-	"lantern/internal/catalogue"
 	"lantern/internal/jsjson"
 	"lantern/internal/media"
 )
@@ -24,11 +23,7 @@ type watchCatalogue struct {
 }
 
 func (h *seerrRoutes) watchCatalogue(s *api.Scope, move media.Row) (watchCatalogue, error) {
-	model, err := catalogue.NewModel(s, h.source.env.Media)
-	if err != nil {
-		return watchCatalogue{}, err
-	}
-	index, err := model.ExactProviderIdentities()
+	index, err := h.seerrExactIdentities(s)
 	if err != nil || !creatingWatchTitle(move) {
 		return watchCatalogue{identities: index}, err
 	}

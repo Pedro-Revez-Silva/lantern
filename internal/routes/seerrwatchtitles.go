@@ -43,17 +43,17 @@ func watchAlternateKeys(descriptor media.Row, provider any) []string {
 	return keys
 }
 
-func watchAlternateIndex(s *api.Scope, move media.Row) (watchAlternates, error) {
-	alternates := watchAlternates{held: map[string]bool{}, staged: map[string]int{}}
+func seerrHeldAlternateKeys(s *api.Scope) (map[string]bool, error) {
+	held := map[string]bool{}
 	add := func(kind, provider string, value any) {
 		if value != nil && value != "" {
-			alternates.held[kind+":"+provider+":"+strings.ToLower(api.JSString(value))] = true
+			held[kind+":"+provider+":"+strings.ToLower(api.JSString(value))] = true
 		}
 	}
 	rows, err := scanAll(s, `SELECT kind,CAST(json_extract(external_ids,'$.imdb') AS TEXT) imdb,
 		CAST(json_extract(external_ids,'$.tvdb') AS TEXT) tvdb FROM titles WHERE json_valid(external_ids)`)
 	if err != nil {
-		return alternates, err
+		return nil, err
 	}
 	for _, row := range rows {
 		kind := scanText(row, "kind")
@@ -62,19 +62,28 @@ func watchAlternateIndex(s *api.Scope, move media.Row) (watchAlternates, error) 
 	}
 	exists, err := tablePresent(s, "jellyfin_migration_provider_ids")
 	if err != nil {
-		return alternates, err
+		return nil, err
 	}
 	if exists {
 		rows, err := scanAll(s, `SELECT t.kind,p.provider,p.value FROM jellyfin_migration_provider_ids p JOIN titles t ON t.id=p.title_id
 			WHERE p.provider IN ('imdb','tvdb')`)
 		if err != nil {
-			return alternates, err
+			return nil, err
 		}
 		for _, row := range rows {
 			add(scanText(row, "kind"), scanText(row, "provider"), row["value"].JS())
 		}
 	}
-	rows, err = scanAll(s, "SELECT * FROM seerr_watchlist_titles WHERE move_id=? AND state='described'", move["id"].JS())
+	return held, nil
+}
+
+func watchAlternateIndex(s *api.Scope, move media.Row) (watchAlternates, error) {
+	held, err := seerrHeldAlternateKeys(s)
+	alternates := watchAlternates{held: held, staged: map[string]int{}}
+	if err != nil {
+		return alternates, err
+	}
+	rows, err := scanAll(s, "SELECT * FROM seerr_watchlist_titles WHERE move_id=? AND state='described'", move["id"].JS())
 	if err != nil {
 		return alternates, err
 	}

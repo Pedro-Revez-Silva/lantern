@@ -39,9 +39,10 @@ var seerrWatchTables = []store.Table{
 }
 
 type seerrRoutes struct {
-	source       *arrRoutes
-	country      string
-	watchRunning sync.Map
+	source           *arrRoutes
+	country          string
+	watchRunning     sync.Map
+	migrationRunning sync.Map
 }
 
 func newSeerrRoutes(source *arrRoutes) *seerrRoutes {

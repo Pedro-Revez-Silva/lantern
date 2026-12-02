@@ -3,6 +3,7 @@ package routes
 import (
 	"fmt"
 	"slices"
+	"sync"
 
 	"lantern/internal/api"
 	"lantern/internal/jsjson"
@@ -136,10 +137,14 @@ func readWatchStepState(r *api.Request, id string, step int) (move media.Row, du
 }
 
 func (h *seerrRoutes) lockWatch(id string) (func(), error) {
-	if _, held := h.watchRunning.LoadOrStore(id, struct{}{}); held {
+	return lockSeerrMove(&h.watchRunning, id)
+}
+
+func lockSeerrMove(running *sync.Map, id string) (func(), error) {
+	if _, held := running.LoadOrStore(id, struct{}{}); held {
 		return nil, api.Fail(409, watchRunning)
 	}
-	return func() { h.watchRunning.Delete(id) }, nil
+	return func() { running.Delete(id) }, nil
 }
 
 func (h *seerrRoutes) readyWatchMove(r *api.Request, move media.Row) (arrSeerrConfig, error) {

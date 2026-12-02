@@ -1,0 +1,369 @@
+{
+  "requests": [
+    {
+      "name": "configuration and empty state",
+      "method": "GET",
+      "path": "/api/manage/seerr-migration",
+      "status": 200
+    },
+    {
+      "name": "non administrator",
+      "method": "GET",
+      "path": "/api/manage/seerr-migration",
+      "status": 403,
+      "actor": "limited"
+    },
+    {
+      "name": "cancel absent move",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations/ffffffffffffffffffffffffffffffff/cancel",
+      "status": 404,
+      "json": {}
+    },
+    {
+      "name": "start request move",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations",
+      "status": 201,
+      "bind": "move",
+      "json": {}
+    },
+    {
+      "name": "reject another move while active",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations",
+      "status": 409,
+      "json": {}
+    },
+    {
+      "name": "cannot choose people during reading",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/users/1",
+      "status": 409,
+      "json": {
+        "decision": {
+          "kind": "skip"
+        }
+      }
+    },
+    {
+      "name": "reject an out of order step",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/steps",
+      "status": 409,
+      "json": {
+        "step": 2
+      }
+    },
+    {
+      "name": "people page one",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/steps",
+      "status": 200,
+      "json": {
+        "step": 1
+      }
+    },
+    {
+      "name": "people page one retry",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/steps",
+      "status": 200,
+      "json": {
+        "step": 1
+      }
+    },
+    {
+      "name": "people page two",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/steps",
+      "status": 200,
+      "json": {
+        "step": 2
+      }
+    },
+    {
+      "name": "people page three",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/steps",
+      "status": 200,
+      "json": {
+        "step": 3
+      }
+    },
+    {
+      "name": "requests page malformed",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/steps",
+      "status": 502,
+      "source": "malformed",
+      "json": {
+        "step": 4
+      }
+    },
+    {
+      "name": "requests page oversized",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/steps",
+      "status": 502,
+      "source": "oversized",
+      "json": {
+        "step": 4
+      }
+    },
+    {
+      "name": "requests page one",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/steps",
+      "status": 200,
+      "source": "normal",
+      "json": {
+        "step": 4
+      }
+    },
+    {
+      "name": "requests page two",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/steps",
+      "status": 200,
+      "json": {
+        "step": 5
+      }
+    },
+    {
+      "name": "requests page three",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/steps",
+      "status": 200,
+      "json": {
+        "step": 6
+      }
+    },
+    {
+      "name": "first title failure",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/steps",
+      "status": 502,
+      "json": {
+        "step": 7
+      }
+    },
+    {
+      "name": "second title failure",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/steps",
+      "status": 502,
+      "json": {
+        "step": 7
+      }
+    },
+    {
+      "name": "inspect repeated source failure",
+      "method": "GET",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}",
+      "status": 200,
+      "bind": "revision"
+    },
+    {
+      "name": "leave out a repeatedly failing title",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/titles/movie/402/unavailable",
+      "status": 200,
+      "json": {
+        "revision": "{{revision}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "repeat title exclusion",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/titles/movie/402/unavailable",
+      "status": 200,
+      "json": {
+        "revision": "{{revision}}",
+        "acknowledge": true
+      }
+    },
+    {
+      "name": "read title inventory",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/steps",
+      "status": 200,
+      "json": {
+        "step": 7
+      }
+    },
+    {
+      "name": "reject an extra inventory step after review",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/steps",
+      "status": 409,
+      "json": {
+        "step": 8
+      }
+    },
+    {
+      "name": "inspect requesting people and plan",
+      "method": "GET",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}",
+      "status": 200,
+      "bind": "digest"
+    },
+    {
+      "name": "all requests before person choices",
+      "method": "GET",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/requests",
+      "status": 200
+    },
+    {
+      "name": "wrong profile for an established Jellyfin link",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/users/1",
+      "status": 409,
+      "json": {
+        "decision": {
+          "kind": "profile",
+          "profileId": "{{limited}}"
+        }
+      }
+    },
+    {
+      "name": "local identity can be linked to a history-only profile",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/users/2",
+      "status": 200,
+      "json": {
+        "decision": {
+          "kind": "profile",
+          "profileId": "{{limited}}"
+        }
+      }
+    },
+    {
+      "name": "requesting requires permission unless reviewed for history",
+      "method": "GET",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/requests?filter=refused&offset=0",
+      "status": 200
+    },
+    {
+      "name": "keep history after explicit acknowledgement",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/users/2",
+      "status": 200,
+      "json": {
+        "decision": {
+          "kind": "profile",
+          "profileId": "{{limited}}",
+          "historyWithoutRequestPermission": true
+        }
+      }
+    },
+    {
+      "name": "preview a limited new profile",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/users/3",
+      "status": 200,
+      "json": {
+        "decision": {
+          "kind": "new-profile",
+          "accountId": "{{family}}",
+          "name": " Imported kid ",
+          "ageLimit": 10,
+          "historyWithoutRequestPermission": true
+        }
+      }
+    },
+    {
+      "name": "preview a new household",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/users/4",
+      "status": 200,
+      "json": {
+        "decision": {
+          "kind": "new-household",
+          "username": " Ｎｅｗ．Ｆａｍｉｌｙ ",
+          "name": " Imported household ",
+          "ageLimit": null,
+          "historyWithoutRequestPermission": true
+        }
+      }
+    },
+    {
+      "name": "Plex identity cannot create a native household",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/users/5",
+      "status": 409,
+      "json": {
+        "decision": {
+          "kind": "new-household",
+          "username": "plex.home",
+          "name": "Plex home",
+          "ageLimit": null
+        }
+      }
+    },
+    {
+      "name": "unknown source person",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/users/99",
+      "status": 404,
+      "json": {
+        "decision": {
+          "kind": "skip"
+        }
+      }
+    },
+    {
+      "name": "plan with request decisions",
+      "method": "GET",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}",
+      "status": 200,
+      "bind": "digest",
+      "checkpoint": "review"
+    },
+    {
+      "name": "filter imported requests",
+      "method": "GET",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/requests?filter=import",
+      "status": 200
+    },
+    {
+      "name": "filter refused requests and paginate",
+      "method": "GET",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/requests?filter=refused&offset=2",
+      "status": 200
+    },
+    {
+      "name": "bad requests page",
+      "method": "GET",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/requests?offset=-1",
+      "status": 400
+    },
+    {
+      "name": "invalid requests filter",
+      "method": "GET",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/requests?filter=wrong",
+      "status": 400
+    },
+    {
+      "name": "cancel reviewed move",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/cancel",
+      "status": 200,
+      "json": {}
+    },
+    {
+      "name": "cancel reviewed move twice",
+      "method": "POST",
+      "path": "/api/manage/seerr-migration/migrations/{{move}}/cancel",
+      "status": 409,
+      "json": {}
+    },
+    {
+      "name": "recent cancelled migration",
+      "method": "GET",
+      "path": "/api/manage/seerr-migration",
+      "status": 200
+    }
+  ]
+}
