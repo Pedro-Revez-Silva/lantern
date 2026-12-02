@@ -75,9 +75,11 @@ type Options struct {
 	SubtitleEvidence     SubtitleEvidence
 	SubtitleOwner        SubtitleOwner
 
-	MediaFilesystemHelper  string
-	NativeRecordingCleanup bool
-	NativeLibraryCleanup   bool
+	MediaFilesystemHelper      string
+	NativeRecordingCleanup     bool
+	NativeLibraryCleanup       bool
+	NativeJellyfinMigration    bool
+	NativeJellyfinOrganisation bool
 
 	NativeAcquisition         bool
 	NativeUpgrades            bool

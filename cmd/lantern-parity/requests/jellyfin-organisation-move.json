@@ -1,0 +1,32 @@
+{
+  "requests": [
+    { "name": "initial status", "path": "", "status": 200 },
+    { "name": "status method", "method": "HEAD", "path": "", "status": 405 },
+    { "name": "unknown move", "path": "/runs/00000000000000000000000000000000", "status": 404 },
+    { "name": "invalid start fields", "method": "POST", "path": "/runs", "json": { "extra": true }, "status": 400 },
+    { "name": "start", "method": "POST", "path": "/runs", "json": {}, "status": 201 },
+    { "name": "a second active move is refused", "method": "POST", "path": "/runs", "json": {}, "status": 409 },
+    { "name": "out of order step", "method": "POST", "path": "/runs/{{run}}/steps", "json": { "step": 2 }, "status": 409 },
+    { "name": "inventory", "action": "inventory" },
+    { "name": "read review", "path": "/runs/{{run}}", "status": 200 },
+    { "name": "lists for review", "path": "/runs/{{run}}/groups", "status": 200 },
+    { "name": "only collections", "path": "/runs/{{run}}/groups?kind=collection", "status": 200 },
+    { "name": "past the last playlist", "path": "/runs/{{run}}/groups?kind=playlist&offset=60", "status": 200 },
+    { "name": "bad group filter", "path": "/runs/{{run}}/groups?kind=theatre", "status": 400 },
+    { "name": "collection members", "path": "/runs/{{run}}/groups/{{collection}}/members?person={{adult}}", "status": 200 },
+    { "name": "private playlist members", "path": "/runs/{{run}}/groups/{{playlist}}/members?person={{adult}}", "status": 200 },
+    { "name": "private playlist without access", "path": "/runs/{{run}}/groups/{{playlist}}/members?person={{kid}}", "status": 404 },
+    { "name": "source age scope", "path": "/runs/{{run}}/groups/{{collection}}/members?person={{kid}}", "status": 200 },
+    { "name": "disabled person cannot receive lists", "method": "POST", "path": "/runs/{{run}}/people/{{disabled}}", "json": { "decision": { "kind": "binding" } }, "status": 409 },
+    { "name": "leave disabled person out", "method": "POST", "path": "/runs/{{run}}/people/{{disabled}}", "json": { "decision": { "kind": "skip" } }, "status": 200 },
+    { "name": "choose one recipient for shared playlist", "method": "POST", "path": "/runs/{{run}}/groups/{{shared}}/plans/{{kid}}", "json": { "decision": "import" }, "status": 200 },
+    { "name": "waiting for confirmation", "action": "before-confirmation" },
+    { "name": "stale review digest", "method": "POST", "path": "/runs/{{run}}/confirm", "json": { "digest": "0000000000000000000000000000000000000000000000000000000000000000", "acknowledge": true }, "status": 409 },
+    { "name": "confirm reviewed move", "method": "POST", "path": "/runs/{{run}}/confirm", "json": { "digest": "{{digest}}", "acknowledge": true }, "status": 200 },
+    { "name": "repeated confirm", "method": "POST", "path": "/runs/{{run}}/confirm", "json": { "digest": "{{digest}}", "acknowledge": true }, "status": 200 },
+    { "name": "apply", "action": "apply" },
+    { "name": "lists after apply", "path": "/runs/{{run}}/groups", "status": 200 },
+    { "name": "no cancel after completion", "method": "POST", "path": "/runs/{{run}}/cancel", "json": {}, "status": 409 },
+    { "name": "completed status", "path": "", "status": 200 }
+  ]
+}

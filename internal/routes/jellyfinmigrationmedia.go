@@ -15,8 +15,8 @@ import (
 
 func migrationArtworkRoutes() []api.Route {
 	return []api.Route{
-		{Group: jellyfinMigrationGroup, Method: "*", Path: "jellyfin-migration/episode-art/:episode/:version", Where: migratedArtwork.MatchString, Handle: migrationArtwork},
-		{Group: jellyfinMigrationGroup, Method: "*", Path: "jellyfin-migration/person-art/:title/:person/:version", Where: migratedArtwork.MatchString, Handle: migrationArtwork},
+		{Group: JellyfinMigrationGroup, Method: "*", Path: "jellyfin-migration/episode-art/:episode/:version", Where: migratedArtwork.MatchString, Handle: migrationArtwork},
+		{Group: JellyfinMigrationGroup, Method: "*", Path: "jellyfin-migration/person-art/:title/:person/:version", Where: migratedArtwork.MatchString, Handle: migrationArtwork},
 	}
 }
 

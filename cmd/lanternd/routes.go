@@ -83,6 +83,8 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 	env.NativeDownloadReview = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.CombinedReviewGroup)
 	env.NativeRecordingCleanup = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.RecordingCleanupGroup)
 	env.NativeLibraryCleanup = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.LibraryCleanupGroup)
+	env.NativeJellyfinMigration = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.JellyfinMigrationGroup)
+	env.NativeJellyfinOrganisation = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.JellyfinOrganisationGroup)
 	env.NativeSingleSignOn = cfg.NativeRoutes.SelectsSingleSignOn()
 	if env.NativeSingleSignOn && env.SingleSignOn.Config != nil && !chosen.All && !slices.Contains(chosen.Groups, "household-management") {
 		chosen.Groups = append(slices.Clone(chosen.Groups), "household-management")

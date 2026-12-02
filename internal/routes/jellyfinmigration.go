@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	jellyfinMigrationGroup = "jellyfin-migration"
+	JellyfinMigrationGroup = "jellyfin-migration"
 	jellyfinMigrationPath  = "manage/jellyfin-migration"
 	migrationStale         = "The Jellyfin connection, its library mappings or its server changed. This migration cannot continue; start a new one."
 	migrationStepMoved     = "Another step ran first. Refresh to see where the migration is."
@@ -38,7 +38,7 @@ type jellyfinMigration struct {
 
 func (h *jellyfinMigration) routes(withheld string) []api.Route {
 	base := api.Route{
-		Group: jellyfinMigrationGroup, Method: "*", Path: jellyfinMigrationPath,
+		Group: JellyfinMigrationGroup, Method: "*", Path: jellyfinMigrationPath,
 		NotReady: "Jellyfin migration awaits review", Withheld: withheld, Handle: h.handle,
 	}
 	prefix := base
@@ -53,7 +53,7 @@ func (h *jellyfinMigration) handle(r *api.Request) (api.Response, error) {
 	if method == http.MethodGet {
 		class, limit = "read", 240
 	}
-	if err := r.RateLimit(jellyfinMigrationGroup+":"+class+":"+r.Device, limit); err != nil {
+	if err := r.RateLimit(JellyfinMigrationGroup+":"+class+":"+r.Device, limit); err != nil {
 		return api.Response{}, err
 	}
 	match := jellyfinMigrationRoute.FindStringSubmatch(path)

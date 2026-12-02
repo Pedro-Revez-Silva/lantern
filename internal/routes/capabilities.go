@@ -22,8 +22,8 @@ func capabilities(env nodeenv.Options) serverCapabilities {
 		MediaProtection:         available || env.NativeLibraryCleanup,
 		LibraryLifecycle:        available || env.NativeLibraryCleanup,
 		RecordingLifecycle:      available || env.NativeRecordingCleanup,
-		JellyfinMigration:       available,
-		JellyfinOrganisation:    available,
+		JellyfinMigration:       available || env.NativeJellyfinMigration,
+		JellyfinOrganisation:    available || env.NativeJellyfinOrganisation,
 		SeerrMigration:          available,
 		HistoryImport:           available,
 	}
