@@ -2,10 +2,13 @@ package routes
 
 import (
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 
+	"lantern/internal/api"
 	"lantern/internal/jsjson"
+	"lantern/internal/store/storetest"
 )
 
 func TestHistorySourceTimeMatchesJellyfinPrecision(t *testing.T) {
@@ -56,5 +59,35 @@ func TestHistorySourceDistinguishesConflictingCopiesAndAbsentState(t *testing.T)
 	stored, err := loadHistorySnapshot(seerrJSON(snapshot))
 	if err != nil || seerrJSON(stored) != seerrJSON(snapshot) {
 		t.Fatalf("snapshot did not survive storage: %#v %v", stored, err)
+	}
+}
+
+func TestTerminalHistoryPreviewsAreReadWithoutTheWriter(t *testing.T) {
+	f := newFixture(t)
+	router, _, err := api.NewRouter(t.Context(), f.kernel, historyImportRoutes(), api.Selection{Groups: []string{HistoryImportGroup}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	superseded, expired := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	for id, state := range map[string]string{superseded: "superseded", expired: "expired"} {
+		storetest.Exec(t, f.raw, `INSERT INTO history_import_previews
+			(id,profile_id,server_key,source_key,label,snapshot,state,created_at,expires_at)
+			VALUES (?,'owner','server','source','Viewer','{}',?,?,?)`, id, state, now-1000, now-1)
+	}
+	holder, err := f.raw.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Close()
+	storetest.ExecConn(t, holder, "BEGIN IMMEDIATE")
+	defer storetest.ExecConn(t, holder, "ROLLBACK")
+	for id, message := range map[string]string{
+		superseded: "A newer upload replaced this preview.",
+		expired:    "This preview expired. Upload the export again.",
+	} {
+		got := metadataCall(t, router, http.MethodGet, "/api/history-import/previews/"+id, ownerToken, "", 410)
+		if arrText(got, "error") != message {
+			t.Fatalf("preview %s: %v", id, got)
+		}
 	}
 }

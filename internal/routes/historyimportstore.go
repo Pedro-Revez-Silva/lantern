@@ -33,26 +33,34 @@ func historyOwned(s *api.Scope, id string) (media.Row, error) {
 	return row, err
 }
 
-func checkHistoryLive(w *api.Writing, row media.Row, now int64, refused *error) error {
+func historyTerminalError(row media.Row) error {
 	switch scanText(row, "state") {
 	case "expired":
 		return api.Fail(410, "This preview expired. Upload the export again.")
 	case "superseded":
 		return api.Fail(410, "A newer upload replaced this preview.")
-	case "pending":
-		if int64(api.Number(row["expires_at"].JS())) <= now {
-			_, err := w.Exec(`UPDATE history_import_previews SET state='expired',snapshot=json_set(snapshot,'$.items',json('[]')) WHERE id=?`, row["id"].JS())
-			if err == nil {
-				*refused = api.Fail(410, "This preview expired. Upload the export again.")
-			}
-			return err
-		}
 	}
 	return nil
 }
 
-func historyWritePreview(r *api.Request, id string, work func(*api.Writing, media.Row, int64) (any, error)) (api.Response, error) {
-	var body any
+func checkHistoryLive(w *api.Writing, row media.Row, now int64, refused *error) error {
+	if err := historyTerminalError(row); err != nil {
+		return err
+	}
+	if scanText(row, "state") == "pending" && int64(api.Number(row["expires_at"].JS())) <= now {
+		_, err := w.Exec(`UPDATE history_import_previews SET state='expired',snapshot=json_set(snapshot,'$.items',json('[]')) WHERE id=?`, row["id"].JS())
+		if err == nil {
+			*refused = api.Fail(410, "This preview expired. Upload the export again.")
+		}
+		return err
+	}
+	return nil
+}
+
+type historyResponse func() (any, error)
+
+func historyWritePreview(r *api.Request, id string, work func(*api.Writing, media.Row, int64) (historyResponse, error)) (api.Response, error) {
+	var build historyResponse
 	var refused error
 	now := r.Now()
 	err := r.Write(func(w *api.Writing) error {
@@ -66,7 +74,7 @@ func historyWritePreview(r *api.Request, id string, work func(*api.Writing, medi
 		if err := checkHistoryLive(w, row, now, &refused); err != nil || refused != nil {
 			return err
 		}
-		body, err = work(w, row, now)
+		build, err = work(w, row, now)
 		return err
 	})
 	if err != nil {
@@ -75,7 +83,8 @@ func historyWritePreview(r *api.Request, id string, work func(*api.Writing, medi
 	if refused != nil {
 		return api.Response{}, refused
 	}
-	return api.JSON(body), nil
+	body, err := build()
+	return api.JSON(body), err
 }
 
 func historyLoadDecisions(row media.Row) (historyDecisions, error) {
@@ -141,7 +150,8 @@ func createHistoryPreview(r *api.Request, user string, input any) (api.Response,
 		return api.Response{}, err
 	}
 	serverKey, sourceKey := historySourceKeys(server, user)
-	var body any
+	var saved media.Row
+	var plan historyPlan
 	err = r.Write(func(w *api.Writing) error {
 		if err := historyGuard(&w.Scope); err != nil {
 			return err
@@ -169,50 +179,63 @@ func createHistoryPreview(r *api.Request, user string, input any) (api.Response,
 		if err != nil {
 			return err
 		}
-		plan, err := planHistoryImport(&w.Scope, row, snapshot, historyDecisions{Mappings: jsjson.NewObject()})
+		plan, err = planHistoryImport(&w.Scope, row, snapshot, historyDecisions{Mappings: jsjson.NewObject()})
 		if err != nil {
 			return err
 		}
 		if _, err := w.Exec("UPDATE history_import_previews SET digest=? WHERE id=?", plan.digest, id); err != nil {
 			return err
 		}
-		body, err = historyDTO(row, snapshot, &plan, nil)
-		return err
+		saved = row
+		return nil
 	})
+	if err != nil {
+		return api.Response{}, err
+	}
+	body, err := historyDTO(saved, snapshot, &plan, nil)
 	return api.Response{Status: http.StatusCreated, Body: body}, err
 }
 
-func historyCommittedDTO(s *api.Scope, row media.Row) (any, error) {
-	snapshot, err := loadHistorySnapshot(scanText(row, "snapshot"))
-	if err != nil {
-		return nil, err
-	}
+func historyCommittedResponse(s *api.Scope, row media.Row) (historyResponse, error) {
 	receipt, err := firstRow(s, "SELECT * FROM history_imports WHERE id=?", row["import_id"].JS())
 	if err != nil {
 		return nil, err
 	}
-	return historyDTO(row, snapshot, nil, receipt)
+	return func() (any, error) {
+		snapshot, err := loadHistorySnapshot(scanText(row, "snapshot"))
+		if err != nil {
+			return nil, err
+		}
+		return historyDTO(row, snapshot, nil, receipt)
+	}, nil
 }
 
 func getHistoryPreview(r *api.Request, id string) (api.Response, error) {
-	var committed any
+	var committed historyResponse
 	err := r.Read(func(s *api.Scope) error {
 		if err := historyGuard(s); err != nil {
 			return err
 		}
 		row, err := historyOwned(s, id)
-		if err != nil || scanText(row, "state") != "committed" {
+		if err != nil {
 			return err
 		}
-		committed, err = historyCommittedDTO(s, row)
+		if scanText(row, "state") != "committed" {
+			return historyTerminalError(row)
+		}
+		committed, err = historyCommittedResponse(s, row)
 		return err
 	})
-	if err != nil || committed != nil {
-		return api.JSON(committed), err
+	if err != nil {
+		return api.Response{}, err
 	}
-	return historyWritePreview(r, id, func(w *api.Writing, row media.Row, _ int64) (any, error) {
+	if committed != nil {
+		body, err := committed()
+		return api.JSON(body), err
+	}
+	return historyWritePreview(r, id, func(w *api.Writing, row media.Row, _ int64) (historyResponse, error) {
 		if scanText(row, "state") == "committed" {
-			return historyCommittedDTO(&w.Scope, row)
+			return historyCommittedResponse(&w.Scope, row)
 		}
 		snapshot, plan, err := historyStoredPlan(&w.Scope, row)
 		if err != nil {
@@ -223,7 +246,7 @@ func getHistoryPreview(r *api.Request, id string) (api.Response, error) {
 				return nil, err
 			}
 		}
-		return historyDTO(row, snapshot, &plan, nil)
+		return func() (any, error) { return historyDTO(row, snapshot, &plan, nil) }, nil
 	})
 }
 
@@ -269,7 +292,7 @@ func historyValidateDecisions(s *api.Scope, plan historyPlan, input any) (histor
 }
 
 func decideHistoryPreview(r *api.Request, id string, input any) (api.Response, error) {
-	return historyWritePreview(r, id, func(w *api.Writing, row media.Row, now int64) (any, error) {
+	return historyWritePreview(r, id, func(w *api.Writing, row media.Row, now int64) (historyResponse, error) {
 		if scanText(row, "state") == "committed" {
 			return nil, api.Fail(409, historyCommitted)
 		}
@@ -298,11 +321,11 @@ func decideHistoryPreview(r *api.Request, id string, input any) (api.Response, e
 		if _, err := w.Exec("UPDATE history_import_previews SET decisions=?,digest=?,expires_at=? WHERE id=?", seerrJSON(decisions), next.digest, expires, id); err != nil {
 			return nil, err
 		}
-		return historyDTO(row, snapshot, &next, nil)
+		return func() (any, error) { return historyDTO(row, snapshot, &next, nil) }, nil
 	})
 }
 
-func historyReceipt(s *api.Scope, id any, duplicate bool) (any, error) {
+func historyReceiptResponse(s *api.Scope, id any, duplicate bool) (historyResponse, error) {
 	row, err := firstRow(s, "SELECT * FROM history_imports WHERE id=?", id)
 	if err != nil {
 		return nil, err
@@ -310,24 +333,26 @@ func historyReceipt(s *api.Scope, id any, duplicate bool) (any, error) {
 	if row == nil {
 		return nil, api.ErrUnproven
 	}
-	summary, err := api.ParseColumn(row["summary"].JS())
-	if err != nil {
-		return nil, err
-	}
-	return seerrObject("importId", row["id"].JS(), "previewId", row["preview_id"].JS(),
-		"importedAt", row["imported_at"].JS(), "duplicate", duplicate,
-		"applied", seerrObject("progress", row["progress"].JS(), "favorites", row["favorites"].JS()),
-		"kept", row["kept"].JS(), "summary", summary), nil
+	return func() (any, error) {
+		summary, err := api.ParseColumn(row["summary"].JS())
+		if err != nil {
+			return nil, err
+		}
+		return seerrObject("importId", row["id"].JS(), "previewId", row["preview_id"].JS(),
+			"importedAt", row["imported_at"].JS(), "duplicate", duplicate,
+			"applied", seerrObject("progress", row["progress"].JS(), "favorites", row["favorites"].JS()),
+			"kept", row["kept"].JS(), "summary", summary), nil
+	}, nil
 }
 
 func commitHistoryPreview(r *api.Request, id string, input any) (api.Response, error) {
-	return historyWritePreview(r, id, func(w *api.Writing, row media.Row, now int64) (any, error) {
+	return historyWritePreview(r, id, func(w *api.Writing, row media.Row, now int64) (historyResponse, error) {
 		digest := scanText(row, "digest")
 		if digest != arrText(input, "digest") {
 			return nil, api.Fail(409, "This preview changed. Review the latest version before importing.")
 		}
 		if scanText(row, "state") == "committed" {
-			return historyReceipt(&w.Scope, row["import_id"].JS(), true)
+			return historyReceiptResponse(&w.Scope, row["import_id"].JS(), true)
 		}
 		if scanText(row, "state") != "pending" {
 			return nil, api.Fail(410, "This preview is no longer pending. Upload the export again.")
@@ -348,7 +373,7 @@ func commitHistoryPreview(r *api.Request, id string, input any) (api.Response, e
 		if err := applyHistoryPlan(w, row, snapshot, plan, importID, now); err != nil {
 			return nil, err
 		}
-		return historyReceipt(&w.Scope, importID, false)
+		return historyReceiptResponse(&w.Scope, importID, false)
 	})
 }
 
