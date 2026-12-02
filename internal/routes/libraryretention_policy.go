@@ -373,7 +373,7 @@ func (c *libraryCleanup) retentionStatus(r *api.Request) (api.Response, error) {
 			last = retentionObject("at", at, "outcome", worker["last_outcome"].JS(), "examined", worker["last_examined"].JS(),
 				"proposed", worker["last_proposed"].JS(), "refused", worker["last_refused"].JS())
 		}
-		if policyState(row) == "active" && retentionNumber(worker, "next_pass_at") != 0 {
+		if policyState(row) == "active" && worker["next_pass_at"].Truthy() {
 			next = worker["next_pass_at"].JS()
 		}
 		response = retentionObject("policy", view, "prerequisites", reasons,

@@ -109,7 +109,7 @@ func (c *libraryCleanup) readyToSettleRetention(q recordingQueries, row media.Ro
 	if err != nil {
 		return nil, false, err
 	}
-	return preview, preview == nil || preview["confirmed_at"].JS() != nil || retentionNumber(preview, "expires_at") <= now, nil
+	return preview, preview == nil || preview["confirmed_at"].JS() != nil || api.Number(preview["expires_at"].JS()) <= float64(now), nil
 }
 
 func (c *libraryCleanup) settleLibraryRetentionAttempt(w *api.Writing, row media.Row) error {
@@ -235,7 +235,7 @@ func (c *libraryCleanup) retentionReview(r *api.Request, id string) (api.Respons
 				refusal = "Not applied."
 			}
 		}
-		reply = retentionObject("review", review, "state", state, "confirmed", confirmed, "expired", !confirmed && retentionNumber(row, "expires_at") <= s.Now(), "refusal", refusal, "receipt", receipt)
+		reply = retentionObject("review", review, "state", state, "confirmed", confirmed, "expired", !confirmed && api.Number(row["expires_at"].JS()) <= float64(s.Now()), "refusal", refusal, "receipt", receipt)
 		return nil
 	})
 	return purgeResponse(200, reply, err)
@@ -274,7 +274,7 @@ func (c *libraryCleanup) confirmRetentionMove(r *api.Request, id string, input a
 			}
 			return api.Fail(409, "This review is no longer current.")
 		}
-		if state == "ready" && retentionNumber(row, "expires_at") <= s.Now() {
+		if state == "ready" && api.Number(row["expires_at"].JS()) <= float64(s.Now()) {
 			return api.Fail(409, "This review expired. Review again.")
 		}
 		snapshots, _, err := libraryRetentionStoredReview(row)

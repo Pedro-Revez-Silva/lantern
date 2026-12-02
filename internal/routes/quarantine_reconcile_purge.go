@@ -47,7 +47,7 @@ type libraryPurgeSnapshot struct {
 	Bindings       string                              `json:"bindings"`
 	Keeps          string                              `json:"keeps"`
 	Note           string                              `json:"note"`
-	RetainedSince  int64                               `json:"retainedSince"`
+	RetainedSince  float64                             `json:"retainedSince"`
 	DwellMS        int64                               `json:"dwellMs"`
 	PolicyRevision int64                               `json:"policyRevision"`
 	Bytes          float64                             `json:"bytes"`

@@ -61,7 +61,7 @@ func libraryPurgeReview(snapshot libraryPurgeSnapshot, id, digest string, expire
 	}
 	return retentionObject("id", id, "action", "purge", "libraryId", snapshot.LibraryID, "operationId", snapshot.From.OperationID, "digest", digest, "expiresAt", expires,
 		"files", snapshot.Files, "entries", len(snapshot.Entries), "media", counts["media"], "aliases", counts["alias"], "captions", counts["caption"],
-		"alreadyRemoved", len(snapshot.RemovedBefore), "bytes", snapshot.Bytes, "retainedSince", snapshot.RetainedSince, "eligibleAt", snapshot.RetainedSince+snapshot.DwellMS,
+		"alreadyRemoved", len(snapshot.RemovedBefore), "bytes", snapshot.Bytes, "retainedSince", snapshot.RetainedSince, "eligibleAt", snapshot.RetainedSince+float64(snapshot.DwellMS),
 		"dwellDays", math.Floor(float64(snapshot.DwellMS)/libraryPurgeDay+0.5), "note", snapshot.Note, "explanation", libraryPurgeExplanation)
 }
 
@@ -303,12 +303,12 @@ func capturePurgeDwell(s *api.Scope, plan *libraryPurgeSnapshot) error {
 		return err
 	}
 	plan.PolicyRevision, plan.DwellMS = policyRevision(policy), retentionNumber(policy, "dwell_ms")
-	value, ok := cleanupRevision(row["at"].JS())
-	plan.RetainedSince = value
-	if !ok || plan.RetainedSince > s.Now() {
+	retained := row["at"].JS()
+	plan.RetainedSince = api.Number(retained)
+	if retained == nil || math.IsNaN(plan.RetainedSince) || math.IsInf(plan.RetainedSince, 0) || plan.RetainedSince > float64(s.Now()) {
 		return api.Fail(409, "When these files were retained cannot be established. Nothing was removed.")
 	}
-	if s.Now()-plan.RetainedSince < plan.DwellMS {
+	if float64(s.Now()) < plan.RetainedSince+float64(plan.DwellMS) {
 		return api.Fail(409, "The recovery window for these files has not ended. Nothing was removed.")
 	}
 	return nil

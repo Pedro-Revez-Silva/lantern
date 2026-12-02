@@ -160,6 +160,10 @@ func TestLibraryPurgeRejectsStaleReviewsAndKeepsUnrelatedMedia(t *testing.T) {
 			storetest.Exec(t, f.f.raw, "UPDATE media_purge_policy SET dwell_ms=?", 3*libraryPurgeDay)
 			return f.staged
 		}, 409, "recovery window for these files has not ended"},
+		{"fractional dwell", func(t *testing.T, f retainedLibraryFixture) string {
+			storetest.Exec(t, f.f.raw, "UPDATE media_purge_policy SET dwell_ms=?", float64(libraryPurgeDay)+0.5)
+			return f.staged
+		}, 503, "Permanent removal settings are invalid"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newRetainedLibraryFixture(t)
@@ -179,5 +183,23 @@ func TestLibraryPurgeRejectsStaleReviewsAndKeepsUnrelatedMedia(t *testing.T) {
 				t.Fatal(added, err)
 			}
 		})
+	}
+}
+
+func TestLibraryPurgePreservesFractionalRetainedSince(t *testing.T) {
+	f := newRetainedLibraryFixture(t)
+	input := fmt.Sprintf(`{"operationId":%q}`, f.operation)
+	retained := float64(now) - libraryPurgeDay - 0.5
+	storetest.Exec(t, f.f.raw, "INSERT INTO media_quarantine_audit VALUES ('fractional-old',?,'owner','projected','{}',?)", f.operation, retained)
+	status, body := f.request("POST", "purge-previews", ownerToken, input)
+	review := cleanupObject(t, status, body, 201)
+	if review["retainedSince"] != retained || review["eligibleAt"] != float64(now)-0.5 {
+		t.Fatal(review)
+	}
+	storetest.Exec(t, f.f.raw, "INSERT INTO media_quarantine_audit VALUES ('fractional-new',?,'owner','projected','{}',?)", f.operation, retained+1)
+	status, body = f.request("POST", "purge-previews", ownerToken, input)
+	expect(t, status, body, 409, cleanupError("The recovery window for these files has not ended. Nothing was removed."))
+	if data, err := os.ReadFile(f.staged); err != nil || string(data) != "reviewed film" {
+		t.Fatalf("the private file changed: %q, %v", data, err)
 	}
 }

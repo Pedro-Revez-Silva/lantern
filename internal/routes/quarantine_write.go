@@ -229,7 +229,7 @@ func (c *libraryCleanup) confirmQuarantineWithReceipt(r, receipt *api.Request, a
 			saved = scanText(row, "operation_id")
 			return nil
 		}
-		if scanInt(row, "expires_at") <= int(s.Now()) {
+		if api.Number(row["expires_at"].JS()) <= float64(s.Now()) {
 			return api.Fail(409, "This review expired. Review again.")
 		}
 		if action == "purge" {
@@ -413,7 +413,7 @@ func (c *libraryCleanup) checkQuarantineReservation(k *api.Kernel, s *api.Scope,
 	if err != nil {
 		return err
 	}
-	if now == nil || scanText(now, "digest") != run.review || !now["confirmed_at"].IsNull() || scanInt(now, "expires_at") <= int(s.Now()) {
+	if now == nil || scanText(now, "digest") != run.review || !now["confirmed_at"].IsNull() || api.Number(now["expires_at"].JS()) <= float64(s.Now()) {
 		return api.Fail(409, "This review changed or expired. Review again.")
 	}
 	move := snapshot.Action == "quarantine"

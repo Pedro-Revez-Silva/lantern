@@ -284,7 +284,7 @@ func retentionPolicyReviewView(q recordingQueries, row media.Row) (any, error) {
 	age, auto := scanText(row, "basis") == "age", scanText(row, "mode") == "hide"
 	lines := []string{retentionDisableText}
 	if scanText(row, "action") == "configure" {
-		lines = retentionReviewLines(owners, int64(api.Number(row["days"].JS())), age, auto)
+		lines = retentionReviewLines(owners, api.JSString(row["days"].JS()), age, auto)
 	}
 	return struct {
 		ID       any                  `json:"id"`
@@ -308,10 +308,10 @@ func retentionPolicyReviewView(q recordingQueries, row media.Row) (any, error) {
 		}{age, auto}, lines}, nil
 }
 
-func retentionReviewLines(owners []retentionOwnerView, days int64, age, auto bool) []string {
-	basis := fmt.Sprintf("Basis: recordings their owner completed more than %d days ago. Missing, reset or another profile’s progress never counts as completion.", days)
+func retentionReviewLines(owners []retentionOwnerView, days string, age, auto bool) []string {
+	basis := fmt.Sprintf("Basis: recordings their owner completed more than %s days ago. Missing, reset or another profile’s progress never counts as completion.", days)
 	if age {
-		basis = fmt.Sprintf("Basis: finished recordings that ended and last changed more than %d days ago. This includes UNWATCHED recordings.", days)
+		basis = fmt.Sprintf("Basis: finished recordings that ended and last changed more than %s days ago. This includes UNWATCHED recordings.", days)
 	}
 	names := make([]string, 0, len(owners))
 	for _, owner := range owners {

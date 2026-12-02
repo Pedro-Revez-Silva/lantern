@@ -323,7 +323,7 @@ func (c *libraryCleanup) retentionPolicyReview(r *api.Request, id string) (api.R
 		}
 		confirmed := row["confirmed_at"].JS() != nil
 		response = retentionObject("review", view, "confirmed", confirmed, "appliedRevision", row["applied_revision"].JS(),
-			"expired", !confirmed && retentionNumber(row, "expires_at") <= s.Now())
+			"expired", !confirmed && api.Number(row["expires_at"].JS()) <= float64(s.Now()))
 		return nil
 	})
 	return api.JSON(response), err
@@ -359,7 +359,7 @@ func (c *libraryCleanup) confirmRetentionPolicy(r *api.Request, id string, value
 			revision, replayed = retentionNumber(preview, "applied_revision"), true
 			return nil
 		}
-		if retentionNumber(preview, "expires_at") <= w.Now() {
+		if api.Number(preview["expires_at"].JS()) <= float64(w.Now()) {
 			return api.Fail(409, "This settings review expired. Review again.")
 		}
 		row, err := libraryRetentionRow(w)

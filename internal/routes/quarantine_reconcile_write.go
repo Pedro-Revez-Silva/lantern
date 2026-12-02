@@ -126,7 +126,7 @@ func (c *libraryCleanup) confirmQuarantineReconcile(r *api.Request, id, digest s
 			return api.Fail(503, "Library recovery evidence is unreadable. Existing media and evidence are preserved.")
 		}
 		replay = !row["confirmed_at"].IsNull()
-		if !replay && scanInt(row, "expires_at") <= int(s.Now()) {
+		if !replay && api.Number(row["expires_at"].JS()) <= float64(s.Now()) {
 			return api.Fail(409, "This review expired. Review again.")
 		}
 		return nil
@@ -211,7 +211,7 @@ func checkQuarantineReconcile(w *api.Writing, id, digest string, view quarantine
 	if err != nil {
 		return err
 	}
-	if row == nil || !row["confirmed_at"].IsNull() || scanText(row, "digest") != digest || scanInt(row, "expires_at") <= int(w.Now()) {
+	if row == nil || !row["confirmed_at"].IsNull() || scanText(row, "digest") != digest || api.Number(row["expires_at"].JS()) <= float64(w.Now()) {
 		return api.Fail(409, "This review changed or expired. Review again.")
 	}
 	witness, err := quarantineJournalRow(w, view.LibraryID)

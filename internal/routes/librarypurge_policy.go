@@ -226,7 +226,7 @@ func (c *libraryCleanup) confirmLibraryPurgePolicy(r *api.Request, id, digest st
 			revision, replay = retentionNumber(review, "applied_revision"), true
 			return nil
 		}
-		if retentionNumber(review, "expires_at") <= w.Now() {
+		if api.Number(review["expires_at"].JS()) <= float64(w.Now()) {
 			return api.Fail(409, "This settings review expired. Review again.")
 		}
 		row, err := quarantinePurgePolicyRow(w)

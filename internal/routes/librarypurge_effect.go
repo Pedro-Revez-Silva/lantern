@@ -31,7 +31,7 @@ func (c *libraryCleanup) checkLibraryPurgeBinding(k *api.Kernel, s *api.Scope, p
 	if err != nil {
 		return err
 	}
-	if retentionNumber(policy, "dwell_ms") != plan.DwellMS || s.Now()-plan.RetainedSince < plan.DwellMS {
+	if retentionNumber(policy, "dwell_ms") != plan.DwellMS || float64(s.Now()) < plan.RetainedSince+float64(plan.DwellMS) {
 		return quarantineChanged()
 	}
 	bindings, err := c.quarantineBindings(s, plan.FileIDs)
@@ -130,7 +130,7 @@ func (c *libraryCleanup) checkLibraryPurgeReservation(k *api.Kernel, s *api.Scop
 	if err != nil {
 		return err
 	}
-	if row == nil || scanText(row, "digest") != run.review || row["confirmed_at"].JS() != nil || retentionNumber(row, "expires_at") <= s.Now() {
+	if row == nil || scanText(row, "digest") != run.review || row["confirmed_at"].JS() != nil || api.Number(row["expires_at"].JS()) <= float64(s.Now()) {
 		return api.Fail(409, "This review changed or expired. Review again.")
 	}
 	if err := c.checkLibraryPurgeBinding(k, s, run.plan); err != nil {

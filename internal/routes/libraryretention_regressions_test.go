@@ -86,3 +86,14 @@ func TestFreshInactiveLibraryRetentionUsesIdlePolling(t *testing.T) {
 		t.Fatalf("fresh inactive retention should poll hourly, got %v, %v", delay, err)
 	}
 }
+
+func TestLibraryRetentionPolicyPreviewUsesFractionalExpiry(t *testing.T) {
+	f, _ := libraryRetentionRegressionFixture(t)
+	request := func(method, suffix, token, body string) (int, string) {
+		return f.f.send(method, "/api/"+libraryRetentionPath+"/"+suffix, token, body)
+	}
+	id, ack := cleanupReview(t, request, "policy-previews", `{"action":"disable","expectedRevision":1}`)
+	storetest.Exec(t, f.f.raw, "UPDATE library_retention_policy_previews SET expires_at=? WHERE id=?", float64(now)+0.5, id)
+	status, body := request("POST", "policy-previews/"+id+"/confirm", ownerToken, ack)
+	cleanupObject(t, status, body, 200)
+}
