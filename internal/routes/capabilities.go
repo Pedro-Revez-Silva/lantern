@@ -19,8 +19,8 @@ func capabilities(env nodeenv.Options) serverCapabilities {
 	return serverCapabilities{
 		Acquisition:             available || env.NativeAcquisition,
 		CompletedDownloadReview: available || env.NativeDownloadReview,
-		MediaProtection:         available,
-		LibraryLifecycle:        available,
+		MediaProtection:         available || env.NativeLibraryCleanup,
+		LibraryLifecycle:        available || env.NativeLibraryCleanup,
 		RecordingLifecycle:      available || env.NativeRecordingCleanup,
 		JellyfinMigration:       available,
 		JellyfinOrganisation:    available,

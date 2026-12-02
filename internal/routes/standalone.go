@@ -12,7 +12,7 @@ const routeID = "[a-f0-9]{32}"
 
 func StandaloneGroups(all []api.Route) []string {
 	return slices.DeleteFunc(api.Groups(all), func(group string) bool {
-		return group == "tv-guide" || group == LibraryCleanupGroup
+		return group == "tv-guide"
 	})
 }
 
@@ -29,12 +29,6 @@ func routePattern(path string) *regexp.Regexp {
 }
 
 var nodeOnlyFeatures = []nodeOnlyFeature{
-	{"permanent media protection", routePattern("manage/media-keep"),
-		routePattern("manage/media-keep/(?:keep|release-previews(?:/" + routeID + "/confirm)?)"), true, false},
-	{"library recovery", routePattern("manage/media-lifecycle/(?:status|candidates|operations(?:/" + routeID + ")?)"),
-		routePattern("manage/media-lifecycle/(?:policy|quarantine|recovery|purge-policy|purge|reconciliation)-previews(?:/" + routeID + "/confirm)?"), false, false},
-	{"library retention", routePattern("manage/library-retention/(?:status|libraries|proposals(?:/" + routeID + ")?|(?:policy-previews|reviews)/" + routeID + ")"),
-		routePattern("manage/library-retention/(?:(?:policy|review)-previews(?:/" + routeID + "/confirm)?|proposals/" + routeID + "/dismiss)"), false, false},
 	{"recording media recovery", routePattern("manage/recording-lifecycle/(?:status|(?:recordings|operations)/" + routeID + ")"),
 		routePattern("manage/recording-lifecycle/(?:policy|hide|recovery)-previews(?:/" + routeID + "/confirm)?"), true, false},
 	{"recording removal", routePattern("manage/recording-purge/(?:status|(?:recordings|operations|returns)/" + routeID + ")"),

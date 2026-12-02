@@ -76,6 +76,7 @@ type Options struct {
 
 	MediaFilesystemHelper  string
 	NativeRecordingCleanup bool
+	NativeLibraryCleanup   bool
 
 	NativeAcquisition         bool
 	NativeUpgrades            bool
