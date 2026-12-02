@@ -136,6 +136,10 @@ func (s *Scope) Standalone() bool {
 	return s.kernel.standalone
 }
 
+func (s *Scope) ServesJellyfinMigrationAssets() bool {
+	return !s.kernel.standalone || s.kernel.nativeJellyfinMigration
+}
+
 func (s *Scope) Context() context.Context {
 	return s.ctx
 }

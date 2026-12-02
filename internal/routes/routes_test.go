@@ -110,11 +110,12 @@ func newFixtureWithClock(t *testing.T, env nodeenv.Options, clock func() time.Ti
 	t.Cleanup(func() { s.Close() })
 	f.store = s
 	kernel := api.NewKernel(api.Options{
-		Store:      s,
-		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Clock:      clock,
-		Origin:     func(*http.Request) origin.Origin { return origin.Origin{Scheme: "http", Host: "lantern.test"} },
-		Standalone: env.Standalone,
+		Store:                   s,
+		Logger:                  slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Clock:                   clock,
+		Origin:                  func(*http.Request) origin.Origin { return origin.Origin{Scheme: "http", Host: "lantern.test"} },
+		Standalone:              env.Standalone,
+		NativeJellyfinMigration: env.NativeJellyfinMigration,
 	})
 	f.kernel = kernel
 	t.Cleanup(kernel.Close)

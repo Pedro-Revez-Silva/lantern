@@ -33,17 +33,17 @@ func (c *Counter) Query(query string, args ...any) (*sql.Rows, error) {
 }
 
 type Model struct {
-	db           *Counter
-	media        *media.Resolver
-	profile      api.Profile
-	restricted   bool
-	standalone   bool
-	allowed      map[string]bool
-	hidden       map[string]bool
-	consolidated map[string]bool
-	tables       map[string]bool
-	load         *preload
-	names        nameKeys
+	db              *Counter
+	media           *media.Resolver
+	profile         api.Profile
+	restricted      bool
+	migrationAssets bool
+	allowed         map[string]bool
+	hidden          map[string]bool
+	consolidated    map[string]bool
+	tables          map[string]bool
+	load            *preload
+	names           nameKeys
 }
 
 func NewModel(s *api.Scope, options media.Options) (*Model, error) {
@@ -52,7 +52,7 @@ func NewModel(s *api.Scope, options media.Options) (*Model, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &Model{db: counter, media: media.NewResolver(options, counter), profile: s.Profile, restricted: restricted, standalone: s.Standalone(), allowed: map[string]bool{}, tables: map[string]bool{}, load: newPreload(), names: nameKeys{}}
+	m := &Model{db: counter, media: media.NewResolver(options, counter), profile: s.Profile, restricted: restricted, migrationAssets: s.ServesJellyfinMigrationAssets(), allowed: map[string]bool{}, tables: map[string]bool{}, load: newPreload(), names: nameKeys{}}
 	for _, library := range allowed {
 		m.allowed[library] = true
 	}
@@ -304,7 +304,7 @@ func (m *Model) captions(titleID, fileID any) ([]Subtitle, error) {
 }
 
 func (m *Model) migrationCaptions(titleID, fileID any) ([]Subtitle, error) {
-	if m.standalone {
+	if !m.migrationAssets {
 		return nil, nil
 	}
 	present, err := m.table("jellyfin_migrations")

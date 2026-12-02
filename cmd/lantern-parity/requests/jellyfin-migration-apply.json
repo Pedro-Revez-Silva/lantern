@@ -128,5 +128,10 @@
       },
       "status": 200
     }
+  ],
+  "assetProjections": [
+    { "name": "title offers imported captions", "path": "/api/titles/library-exact", "values": ["{{captions}}"] },
+    { "name": "title offers protected cast artwork", "path": "/api/titles/library-exact/presentation", "values": ["{{personArt}}"] },
+    { "name": "season offers protected episode artwork", "path": "/api/titles/library-series/presentation/seasons/1", "values": ["{{episodeArt}}"] }
   ]
 }

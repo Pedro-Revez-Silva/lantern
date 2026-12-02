@@ -30,6 +30,7 @@ type Options struct {
 	Hashes                  HashLimits
 	SecureCookies           bool
 	Standalone              bool
+	NativeJellyfinMigration bool
 }
 
 type Kernel struct {
@@ -44,6 +45,7 @@ type Kernel struct {
 	hasher                  *hasher
 	secureCookies           bool
 	standalone              bool
+	nativeJellyfinMigration bool
 	life                    context.Context
 	cancel                  context.CancelFunc
 	closing                 sync.Mutex
@@ -135,6 +137,7 @@ func NewKernel(options Options) *Kernel {
 		hasher:                  newHasher(options.Hashes),
 		secureCookies:           options.SecureCookies,
 		standalone:              options.Standalone,
+		nativeJellyfinMigration: options.NativeJellyfinMigration,
 		life:                    life,
 		cancel:                  cancel,
 		closeDone:               make(chan struct{}),

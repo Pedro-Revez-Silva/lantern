@@ -183,13 +183,14 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 		return routes.UnavailableVODSessions{}, releaseMetadata, nil
 	}
 	kernel := api.NewKernel(api.Options{
-		Store:         db,
-		Demo:          cfg.Demo,
-		Logger:        logger,
-		Origin:        frontdoor.ExternalOrigin,
-		SecureCookies: env.SecureCookies,
-		Standalone:    env.Standalone,
-		Hashes:        api.HashLimits{Concurrent: cfg.Hashes, Queue: api.DefaultHashLimits.Queue, Wait: api.DefaultHashLimits.Wait},
+		Store:                   db,
+		Demo:                    cfg.Demo,
+		Logger:                  logger,
+		Origin:                  frontdoor.ExternalOrigin,
+		SecureCookies:           env.SecureCookies,
+		Standalone:              env.Standalone,
+		NativeJellyfinMigration: env.NativeJellyfinMigration,
+		Hashes:                  api.HashLimits{Concurrent: cfg.Hashes, Queue: api.DefaultHashLimits.Queue, Wait: api.DefaultHashLimits.Wait},
 	})
 	var owner, guideWriter *livetv.OwnerLock
 	var releaseFileRecords, releaseBackground, releaseSubtitleOwner, releaseDelivery, releaseRecordingCleanup func()
