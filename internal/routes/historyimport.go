@@ -38,7 +38,7 @@ var historyImportRef = regexp.MustCompile(`^[a-f0-9]{24}[pf]$`)
 
 var historyNewUpload = historyStrictCheck(
 	arrField("sourceUser", api.Text(api.Trim, historyTextLength(1, 100))),
-	arrOptional("snapshot", historyAnyValue),
+	arrField("snapshot", historyAnyValue),
 )
 
 var historyDecisionsInput = historyStrictCheck(
