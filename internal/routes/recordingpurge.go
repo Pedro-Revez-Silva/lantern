@@ -406,6 +406,9 @@ func (c *recordingCleanup) purgeRecording(r *api.Request, id string) (api.Respon
 		if err != nil {
 			return err
 		}
+		if err := checkStoredPurgeDwell(policy); err != nil {
+			return err
+		}
 		reasons, err := c.purgePolicyReasons(s, policy)
 		if err != nil {
 			return err

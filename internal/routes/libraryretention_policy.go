@@ -84,9 +84,7 @@ func libraryRetentionList(row media.Row, field string) ([]string, error) {
 }
 
 func readLibraryRetentionScope(q recordingQueries) (libraryRetentionScope, error) {
-	rows, err := scanRows(q, `SELECT p.id,p.account_id,
-		CASE WHEN a.age_limit IS NULL THEN p.age_limit WHEN p.age_limit IS NULL THEN a.age_limit
-			ELSE MIN(p.age_limit,a.age_limit) END age_limit
+	rows, err := scanRows(q, `SELECT p.id,p.account_id,p.age_limit,a.age_limit account_age_limit
 		FROM profiles p JOIN accounts a ON a.id=p.account_id
 		WHERE p.disabled=0 AND a.disabled=0 AND a.id<>'demo-household' ORDER BY p.id LIMIT ?`, libraryRetentionParticipants+1)
 	if err != nil {
@@ -95,7 +93,17 @@ func readLibraryRetentionScope(q recordingQueries) (libraryRetentionScope, error
 	scope := libraryRetentionScope{overflow: len(rows) > libraryRetentionParticipants}
 	households := map[string]bool{}
 	for _, row := range rows[:min(len(rows), libraryRetentionParticipants)] {
-		p := libraryRetentionParticipant{scanText(row, "id"), scanText(row, "account_id"), row["age_limit"].JS()}
+		profile, account := row["age_limit"].JS(), row["account_age_limit"].JS()
+		var limit any
+		switch {
+		case profile != nil && account != nil:
+			limit = api.MathMin(profile, account)
+		case profile != nil:
+			limit = api.Number(profile)
+		case account != nil:
+			limit = api.Number(account)
+		}
+		p := libraryRetentionParticipant{scanText(row, "id"), scanText(row, "account_id"), limit}
 		scope.participants = append(scope.participants, p)
 		households[p.account] = true
 	}
@@ -116,6 +124,10 @@ func (s libraryRetentionScope) fingerprint() (string, error) {
 
 func libraryRetentionScopeDTO(profiles, households any, overflow bool) *jsjson.Object {
 	return retentionObject("profiles", profiles, "households", households, "overflow", overflow)
+}
+
+func (p libraryRetentionParticipant) canSee(rating any) bool {
+	return p.age == nil || rating != nil && api.Number(rating) <= api.Number(p.age)
 }
 
 func (c *libraryCleanup) retentionDescriptor(id string) media.Descriptor {

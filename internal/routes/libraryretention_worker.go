@@ -77,9 +77,7 @@ func (c *libraryCleanup) checkLibraryRetentionDue(ctx context.Context, k *api.Ke
 		if err != nil {
 			return err
 		}
-		ms := api.Number(row["next_pass_at"].JS()) - float64(b.Now())
-		due = ms <= 0
-		delay = time.Duration(min(float64(time.Hour.Milliseconds()), max(1000, ms))) * time.Millisecond
+		due, delay = retentionPoll(row["next_pass_at"].JS(), b.Now())
 		return nil
 	}
 	if err := k.BackgroundRead(ctx, read); err != nil || !due {
@@ -204,7 +202,7 @@ func acquireLibraryRetentionLease(ctx context.Context, k *api.Kernel, pass *libr
 		if err != nil {
 			return err
 		}
-		if scanText(w, "lease_owner") != "" && retentionNumber(w, "lease_until") > b.Now() {
+		if scanText(w, "lease_owner") != "" && api.Number(w["lease_until"].JS()) > float64(b.Now()) {
 			return nil
 		}
 		if retentionNumber(w, "policy_revision") == pass.cursor.revision {
@@ -223,7 +221,7 @@ func checkLibraryRetentionLease(b *api.Background, owner string) error {
 	if err != nil {
 		return err
 	}
-	if scanText(w, "lease_owner") != owner || retentionNumber(w, "lease_until") <= b.Now() {
+	if scanText(w, "lease_owner") != owner || api.Number(w["lease_until"].JS()) <= float64(b.Now()) {
 		return libraryRetentionLeaseLost
 	}
 	return nil
@@ -266,7 +264,7 @@ func recordLibraryRetentionPass(ctx context.Context, k *api.Kernel, pass library
 			return err
 		}
 		owner := scanText(row, "lease_owner")
-		live := retentionNumber(row, "lease_until") > b.Now()
+		live := api.Number(row["lease_until"].JS()) > float64(b.Now())
 		if pass.owner != "" && (owner != pass.owner || !live) || pass.owner == "" && owner != "" && live {
 			return nil
 		}

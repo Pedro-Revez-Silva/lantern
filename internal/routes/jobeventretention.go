@@ -193,8 +193,8 @@ func checkRetentionProposal(row media.Row, preview *retentionPreview) error {
 	if revision != preview.BaseRevision {
 		return api.Fail(409, "Job event retention settings changed. Review the current settings again.")
 	}
-	if scanText(row, "state") == "on" && api.Number(row["retention_days"].JS()) == float64(preview.Proposal.Days) &&
-		api.Number(row["keep_per_job"].JS()) == float64(preview.Proposal.Keep) {
+	if scanText(row, "state") == "on" && row["retention_days"].JS() == float64(preview.Proposal.Days) &&
+		row["keep_per_job"].JS() == float64(preview.Proposal.Keep) {
 		return api.Fail(400, "These retention settings are already on.")
 	}
 	return nil

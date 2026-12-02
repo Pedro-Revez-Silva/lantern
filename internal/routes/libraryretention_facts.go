@@ -214,7 +214,7 @@ func (c *libraryCleanup) inspectRetention(s *api.Scope, policy media.Row, file c
 	for _, title := range titles {
 		titleByID[title["id"].JS()] = title
 		titleFacts = append(titleFacts, []any{title["id"].JS(), title["kind"].JS(), title["age_rating"].JS(), title["sample"].JS()})
-		if retentionNumber(title, "sample") != 0 {
+		if title["sample"].Truthy() {
 			add("sample")
 		}
 	}
@@ -284,18 +284,17 @@ func (c *libraryCleanup) inspectRetention(s *api.Scope, policy media.Row, file c
 	if scope.overflow {
 		add("scope-overflow")
 	}
-	days := retentionDays(policy)
-	if math.IsNaN(days) || math.IsInf(days, 0) {
+	cutoff := api.RetentionCutoff(at, retentionDays(policy))
+	if math.IsNaN(cutoff) {
 		return res, api.Fail(503, "Library retention settings are unreadable. Nothing was changed.")
 	}
-	cutoff := float64(at) - days*libraryRetentionDay
 	relevant := map[string]bool{}
 	completions := [][]any{}
 	basisAt := float64(-1)
 	for _, item := range items {
 		title, viewers := titleByID[item.TitleID], 0
 		for _, p := range scope.participants {
-			if title == nil || p.age != nil && (title["age_rating"].JS() == nil || api.Number(title["age_rating"].JS()) > api.Number(p.age)) {
+			if title == nil || !p.canSee(title["age_rating"].JS()) {
 				continue
 			}
 			viewers++

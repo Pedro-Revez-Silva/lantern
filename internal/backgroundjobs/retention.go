@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"lantern/internal/api"
+	"lantern/internal/store"
 )
 
 const (
@@ -54,7 +55,7 @@ func RetentionTimer(k *api.Kernel, logger *slog.Logger) Timer {
 func retentionPass(ctx context.Context, k *api.Kernel) (bool, error) {
 	more := false
 	err := k.BackgroundWrite(ctx, func(b *api.Background) error {
-		var days, keep int64
+		var days, keep store.Value
 		var actorID, accountID *string
 		err := b.QueryRow(`SELECT retention_days,keep_per_job,actor_id,actor_account_id
 			FROM job_event_retention WHERE id=1 AND enabled=1 AND state='on'`).Scan(&days, &keep, &actorID, &accountID)
@@ -81,7 +82,7 @@ func retentionPass(ctx context.Context, k *api.Kernel) (bool, error) {
 			_, err = b.Exec("DELETE FROM job_event_retention_previews WHERE confirmed_at IS NULL")
 			return err
 		}
-		cutoff := now - days*86400000
+		cutoff := api.RetentionCutoff(now, api.Number(days.JS()))
 		result, err := b.Exec(`DELETE FROM background_events WHERE rowid IN (
 			SELECT rid FROM (
 				SELECT e.rowid rid,e.at,
@@ -91,7 +92,7 @@ func retentionPass(ctx context.Context, k *api.Kernel) (bool, error) {
 				WHERE j.state IN ('completed','failed','cancelled') AND j.lease_until<=?1
 					AND EXISTS (SELECT 1 FROM background_events o WHERE o.job_id=j.id AND o.at<?2)
 					AND (SELECT COUNT(*) FROM background_events c WHERE c.job_id=j.id)>?3
-			) WHERE at<?2 AND rn_id>?3 AND rn_row>?3 ORDER BY at,rid LIMIT ?4)`, now, cutoff, keep, retentionBatch)
+			) WHERE at<?2 AND rn_id>?3 AND rn_row>?3 ORDER BY at,rid LIMIT ?4)`, now, cutoff, keep.JS(), retentionBatch)
 		if err != nil {
 			return err
 		}

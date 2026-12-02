@@ -50,6 +50,40 @@ func MathMin(a, b any) float64 {
 	return math.Min(x, y)
 }
 
+func MathRound(value float64) float64 {
+	whole, fraction := math.Modf(value)
+	switch {
+	case fraction >= 0.5:
+		return whole + 1
+	case fraction < -0.5:
+		return whole - 1
+	default:
+		return whole
+	}
+}
+
+func AddNumber(value any, number float64) any {
+	switch v := value.(type) {
+	case string:
+		return v + JSString(number)
+	case jsjson.Uint8Array:
+		return blobText(v) + JSString(number)
+	default:
+		return Number(value) + number
+	}
+}
+
+func RetentionCutoff(now int64, days float64) float64 {
+	const day = 86400000
+	const maxSafeInteger = 1<<53 - 1
+	milliseconds := float64(days * day)
+	cutoff := float64(now) - milliseconds
+	if cutoff > maxSafeInteger {
+		return math.NaN()
+	}
+	return cutoff
+}
+
 func ParseColumn(value any) (any, error) {
 	switch v := value.(type) {
 	case nil:

@@ -123,6 +123,9 @@ func purgeGraph(q recordingcleanup.Queries, ids []string) (recordingcleanup.Purg
 }
 
 func (c *recordingCleanup) checkPurgePolicy(q recordingQueries, row media.Row) (purgePolicyEvidence, error) {
+	if err := checkStoredPurgeDwell(row); err != nil {
+		return purgePolicyEvidence{}, err
+	}
 	reasons, err := c.purgePolicyReasons(q, row)
 	if err != nil {
 		return purgePolicyEvidence{}, err

@@ -2,7 +2,6 @@ package routes
 
 import (
 	"context"
-	"math"
 
 	"lantern/internal/api"
 	"lantern/internal/jsjson"
@@ -26,7 +25,7 @@ func libraryPurgeEligible(q recordingQueries, profile, account string) (bool, er
 }
 
 func libraryPurgePolicyDTO(row media.Row) quarantinePurgePolicy {
-	return quarantinePurgePolicy{policyState(row), policyRevision(row), math.Floor(api.Number(row["dwell_ms"].JS())/libraryPurgeDay + 0.5), row["updated_at"].JS(), row["reason"].JS()}
+	return quarantinePurgePolicy{policyState(row), policyRevision(row), api.MathRound(api.Number(row["dwell_ms"].JS()) / libraryPurgeDay), row["updated_at"].JS(), row["reason"].JS()}
 }
 
 func writeLibraryPurgePolicyEvent(w *api.Writing, revision int64, dwell any, action, state string, profile, account any, reason string) error {
@@ -80,7 +79,7 @@ func requireLibraryPurge(q recordingQueries, revision *int64) (media.Row, error)
 	if revision != nil && policyRevision(row) != *revision {
 		return nil, api.Fail(409, "Permanent removal settings changed after this review. Review again.")
 	}
-	dwell, valid := cleanupRevision(row["dwell_ms"].JS())
+	dwell, valid := cleanupRevision(api.Number(row["dwell_ms"].JS()))
 	if !valid || dwell < libraryPurgeDay {
 		return nil, api.Fail(503, "Permanent removal settings are invalid; nothing was removed.")
 	}
@@ -198,7 +197,7 @@ func (c *libraryCleanup) previewLibraryPurgePolicy(r *api.Request, input any) (a
 	if value.action == "enable" {
 		explanation = libraryPurgeEnable
 	}
-	reply := retentionObject("id", key, "action", value.action, "revision", value.revision, "dwellDays", math.Floor(dwell/libraryPurgeDay+0.5),
+	reply := retentionObject("id", key, "action", value.action, "revision", value.revision, "dwellDays", api.MathRound(dwell/libraryPurgeDay),
 		"digest", digest, "expiresAt", expires, "explanation", explanation)
 	return purgeResponse(201, reply, nil)
 }

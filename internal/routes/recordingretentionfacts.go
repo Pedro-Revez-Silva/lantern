@@ -69,9 +69,6 @@ func retentionStoredPolicy(q recordingQueries) (recordingRetentionPolicy, error)
 		return out, err
 	}
 	days := retentionDays(row)
-	if math.IsNaN(days) || math.IsInf(days, 0) {
-		return out, api.Fail(503, "Recording retention settings are unreadable. Nothing was changed.")
-	}
 	return recordingRetentionPolicy{row, scanText(row, "state"), policyRevision(row), scanText(row, "basis"), scanText(row, "mode"), days, owners}, nil
 }
 
@@ -167,6 +164,10 @@ func completedRetentionProgress(p retentionProgress, at int64) (int64, bool) {
 
 func (c *recordingCleanup) inspectRetention(s *api.Scope, policy recordingRetentionPolicy, row media.Row, claims, decisions bool) (retentionSnapshot, []string, error) {
 	now := s.Now()
+	cutoff := api.RetentionCutoff(now, policy.Days)
+	if math.IsNaN(cutoff) {
+		return retentionSnapshot{}, nil, api.Fail(503, "Recording retention settings are unreadable. Nothing was changed.")
+	}
 	recording, owner := scanText(row, "id"), scanText(row, "profile_id")
 	info := retentionSnapshot{ID: recording, Owner: owner, Title: cleanupText(row["title"].JS()), Basis: policy.Basis, Revision: -1, BasisAt: -1}
 	if info.Basis == "" {
@@ -206,7 +207,6 @@ func (c *recordingCleanup) inspectRetention(s *api.Scope, policy recordingRetent
 	case latest >= now-recordingRetentionDay:
 		reasons = append(reasons, "recent-activity")
 	}
-	cutoff := float64(now) - policy.Days*recordingRetentionDay
 	switch policy.Basis {
 	case "completion":
 		at, complete := completedRetentionProgress(ownerProgress, now)

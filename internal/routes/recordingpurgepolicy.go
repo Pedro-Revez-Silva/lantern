@@ -52,9 +52,6 @@ func purgePolicyRow(q recordingQueries) (media.Row, error) {
 	if err == nil && version != nil && version["value"].JS() != "1" {
 		err = api.Fail(503, "Recording removal data was written by a different Lantern version. Nothing was changed.")
 	}
-	if err == nil {
-		err = checkStoredPurgeDwell(row)
-	}
 	return row, err
 }
 
@@ -69,14 +66,14 @@ func checkStoredPurgeDwell(row media.Row) error {
 }
 
 func purgeDwell(row media.Row) float64 {
-	if row == nil {
+	if row["dwell_ms"].IsNull() {
 		return purgeDefaultDwell
 	}
 	return api.Number(row["dwell_ms"].JS())
 }
 
 func purgePolicyDTO(row media.Row) purgePolicyView {
-	return purgePolicyView{policyState(row), policyRevision(row), math.Floor(purgeDwell(row)/purgeDay + 0.5), row["updated_at"].JS(), row["reason"].JS()}
+	return purgePolicyView{policyState(row), policyRevision(row), api.MathRound(purgeDwell(row) / purgeDay), row["updated_at"].JS(), row["reason"].JS()}
 }
 
 func (c *recordingCleanup) purgeLifecycleRevision(q recordingQueries) (int64, error) {
@@ -129,7 +126,7 @@ func (c *recordingCleanup) settlePurgePolicy(r *api.Request) error {
 		if _, err := w.Exec("UPDATE recording_purge_policy SET state='paused',revision=?,reason='administrator-changed',updated_at=? WHERE id='recordings'", revision, now); err != nil {
 			return err
 		}
-		_, err = w.Exec("INSERT INTO recording_purge_policy_events VALUES (?,?,'paused',NULL,NULL,'paused',?,'administrator-changed',?)", newID(), revision, purgeDwell(row), now)
+		_, err = w.Exec("INSERT INTO recording_purge_policy_events VALUES (?,?,'paused',NULL,NULL,'paused',?,'administrator-changed',?)", newID(), revision, row["dwell_ms"].JS(), now)
 		return err
 	})
 }
@@ -221,7 +218,7 @@ func (c *recordingCleanup) previewPurgePolicy(r *api.Request, input any) (api.Re
 		return api.Response{}, err
 	}
 	var key, digest string
-	var dwell float64
+	var dwell any
 	var expires int64
 	err := r.Write(func(w *api.Writing) error {
 		if err := recordingAdmin(&w.Scope); err != nil {
@@ -246,7 +243,7 @@ func (c *recordingCleanup) previewPurgePolicy(r *api.Request, input any) (api.Re
 		at := w.Now()
 		key, dwell, expires = newID(), float64(days*purgeDay), at+recordingCleanupReviewMs
 		if action == "disable" {
-			dwell = purgeDwell(row)
+			dwell = row["dwell_ms"].JS()
 		}
 		evidence := jsjson.NewObject()
 		evidence.Set("key", key)
@@ -273,7 +270,7 @@ func (c *recordingCleanup) previewPurgePolicy(r *api.Request, input any) (api.Re
 	if action == "disable" {
 		explanation = purgeDisable
 	}
-	preview := purgePolicyPreview{key, action, expected, math.Floor(dwell/purgeDay + 0.5), digest, expires, explanation}
+	preview := purgePolicyPreview{key, action, expected, api.MathRound(api.Number(dwell) / purgeDay), digest, expires, explanation}
 	return purgeResponse(201, preview, nil)
 }
 
@@ -320,10 +317,12 @@ func (c *recordingCleanup) confirmPurgePolicy(r *api.Request, id, digest string)
 		if reply.Action == "enable" {
 			state = "active"
 		}
-		if err := checkStoredPurgeDwell(preview); err != nil {
-			return err
+		revision, dwell := policyRevision(row)+1, preview["dwell_ms"].JS()
+		if reply.Action == "enable" {
+			if err := checkStoredPurgeDwell(preview); err != nil {
+				return err
+			}
 		}
-		revision, dwell := policyRevision(row)+1, purgeDwell(preview)
 		if _, err := w.Exec("UPDATE recording_purge_policy SET state=?,revision=?,dwell_ms=?,profile_id=?,account_id=?,reason=?,updated_at=? WHERE id='recordings'", state, revision, dwell, w.Profile.ID, w.Profile.AccountID, reply.Action, at); err != nil {
 			return err
 		}

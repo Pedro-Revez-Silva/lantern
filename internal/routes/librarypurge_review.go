@@ -62,7 +62,7 @@ func libraryPurgeReview(snapshot libraryPurgeSnapshot, id, digest string, expire
 	return retentionObject("id", id, "action", "purge", "libraryId", snapshot.LibraryID, "operationId", snapshot.From.OperationID, "digest", digest, "expiresAt", expires,
 		"files", snapshot.Files, "entries", len(snapshot.Entries), "media", counts["media"], "aliases", counts["alias"], "captions", counts["caption"],
 		"alreadyRemoved", len(snapshot.RemovedBefore), "bytes", snapshot.Bytes, "retainedSince", snapshot.RetainedSince, "eligibleAt", snapshot.RetainedSince+float64(snapshot.DwellMS),
-		"dwellDays", math.Floor(float64(snapshot.DwellMS)/libraryPurgeDay+0.5), "note", snapshot.Note, "explanation", libraryPurgeExplanation)
+		"dwellDays", api.MathRound(float64(snapshot.DwellMS)/libraryPurgeDay), "note", snapshot.Note, "explanation", libraryPurgeExplanation)
 }
 
 func originalPurgeQuarantine(q recordingQueries, id string) (media.Row, error) {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
 	"time"
 
@@ -17,6 +18,14 @@ const retentionLeaseMs = 60000
 
 var errRetentionLease = errors.New("Recording retention lost its worker lease. Nothing further is applied.")
 var errRetentionSuperseded = errors.New("recording retention policy was superseded")
+
+func retentionPoll(next any, now int64) (bool, time.Duration) {
+	ms := api.Number(next) - float64(now)
+	if math.IsNaN(ms) {
+		return false, time.Millisecond
+	}
+	return ms <= 0, time.Duration(min(float64(time.Hour.Milliseconds()), max(1000, ms))) * time.Millisecond
+}
 
 func (s *Services) RecordingRetentionTimer(k *api.Kernel, logger *slog.Logger) backgroundjobs.Timer {
 	c := &s.cleanup
@@ -70,9 +79,7 @@ func (c *recordingCleanup) checkRetentionDue(ctx context.Context, k *api.Kernel)
 		if err != nil {
 			return err
 		}
-		ms := api.Number(row["next_pass_at"].JS()) - float64(b.Now())
-		due = ms <= 0
-		delay = time.Duration(min(float64(time.Hour.Milliseconds()), max(1000, ms))) * time.Millisecond
+		due, delay = retentionPoll(row["next_pass_at"].JS(), b.Now())
 		return nil
 	}
 	if err := k.BackgroundRead(ctx, read); err != nil || !due {
@@ -116,7 +123,7 @@ func retentionCheckLease(b *api.Background, owner string) error {
 	if err != nil {
 		return err
 	}
-	if scanText(row, "lease_owner") != owner || int64(api.Number(row["lease_until"].JS())) <= b.Now() {
+	if scanText(row, "lease_owner") != owner || api.Number(row["lease_until"].JS()) <= float64(b.Now()) {
 		return errRetentionLease
 	}
 	return nil
