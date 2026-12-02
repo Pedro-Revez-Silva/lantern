@@ -23,7 +23,7 @@ var standaloneOwnerVariables = []string{
 }
 
 func StandaloneLookup(lookup func(string) (string, bool)) (func(string) (string, bool), error) {
-	defaults := map[string]string{"LANTERN_DEMO": "false"}
+	defaults := map[string]string{}
 	var problems []error
 	for _, name := range standaloneOwnerVariables {
 		value, _ := lookup(name)

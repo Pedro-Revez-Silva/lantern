@@ -21,7 +21,7 @@ func backgroundSelection(env nodeenv.Options, chosen api.Selection) (bool, error
 	if here != slices.Contains(chosen.Groups, routes.BackgroundWorkGroup) {
 		return false, fmt.Errorf("%s and %s=lanternd must be selected together", routes.BackgroundWorkGroup, backgroundjobs.OwnerVariable)
 	}
-	if here && env.Demo {
+	if here && env.Demo && !env.Standalone {
 		return false, fmt.Errorf("%s=lanternd requires LANTERN_DEMO=false", backgroundjobs.OwnerVariable)
 	}
 	if here && env.AcquisitionReady && !env.NativeAcquisition {

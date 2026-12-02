@@ -128,13 +128,17 @@ func (d *DVRCapture) Start(ctx context.Context, k *api.Kernel, startTimers bool)
 	if err := l.checkOwner(); err != nil {
 		return err
 	}
-	if !l.env.recordsConfig {
+	if !l.env.recordsConfig && !l.standalone {
 		return errors.New("dvr-hls-capture requires a configured recordings root")
 	}
 	if l.viewers.policyErr != nil {
 		return errors.New(tvInvalidGroups)
 	}
 	d.prepare(k)
+	if !l.env.recordsConfig {
+		l.start(k)
+		return nil
+	}
 	if err := d.worker.Recover(ctx); err != nil {
 		return err
 	}

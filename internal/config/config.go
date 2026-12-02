@@ -185,10 +185,9 @@ func LoadWith(lookup func(string) string, resolve Resolver) (Config, error) {
 	if cfg.Database == "" {
 		cfg.Database = DefaultDatabase
 	}
-	demo := lookup("LANTERN_DEMO")
-	cfg.Demo = demo != "false" && (!cfg.NativeRoutes.Standalone || demo != "")
+	cfg.Demo = lookup("LANTERN_DEMO") != "false"
 	cfg.StaticClient = lookup("LANTERN_STATIC_CLIENT_DIR")
-	if cfg.SchemaOwner == SchemaOwnerGo && cfg.Demo {
+	if cfg.SchemaOwner == SchemaOwnerGo && cfg.Demo && !cfg.NativeRoutes.Standalone {
 		problems = append(problems, errors.New("LANTERN_SCHEMA_OWNER=lanternd requires LANTERN_DEMO=false"))
 	}
 	if cfg.Listen != "" && cfg.Upstream != nil && loops(cfg.Listen, cfg.Upstream, resolve) {

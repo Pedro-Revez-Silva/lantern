@@ -402,11 +402,15 @@ func (v vodRoutes) openBody(r *api.Request, target string, identity syscall.Stat
 }
 
 func (v vodRoutes) stream(r *api.Request) (api.Response, error) {
+	return v.streamFile(r, r.Param("file"))
+}
+
+func (v vodRoutes) streamFile(r *api.Request, fileID string) (api.Response, error) {
 	head := r.HTTP.Method == http.MethodHead
 	var src streamSource
 	if err := r.Read(func(s *api.Scope) error {
 		var err error
-		if src, err = v.resolveStream(s, r.Param("file")); err != nil {
+		if src, err = v.resolveStream(s, fileID); err != nil {
 			return err
 		}
 		return v.ownership.observe(s)

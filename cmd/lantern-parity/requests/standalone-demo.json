@@ -1,0 +1,110 @@
+{
+  "headers": [
+    { "name": "Content-Type" },
+    { "name": "Content-Length" },
+    { "name": "Cache-Control" },
+    { "name": "X-Content-Type-Options" },
+    { "name": "Accept-Ranges" },
+    { "name": "Content-Range" }
+  ],
+  "requests": [
+    { "name": "demo TV guide", "path": "/api/tv?at={{at}}", "status": 200 },
+    { "name": "demo family guide", "path": "/api/tv/channel/demo-family", "status": 200 },
+    { "name": "demo cinema guide", "path": "/api/tv/channel/demo-cinema", "status": 200 },
+    {
+      "name": "demo cinema uses no provider tuner",
+      "method": "POST",
+      "path": "/api/tv/playback/demo-cinema",
+      "status": 409
+    },
+    { "name": "cinema trailer", "path": "/api/tv/stream/demo-cinema", "status": 200, "compare": "bytes" },
+    { "name": "family trailer", "path": "/api/tv/stream/demo-family", "status": 200, "compare": "bytes" },
+    {
+      "name": "trailer HEAD",
+      "method": "HEAD",
+      "path": "/api/tv/stream/demo-family",
+      "status": 200,
+      "compare": "bytes"
+    },
+    {
+      "name": "cinema trailer range",
+      "path": "/api/tv/stream/demo-cinema",
+      "headers": { "Range": "bytes=0-63" },
+      "status": 206,
+      "compare": "bytes"
+    },
+    {
+      "name": "family trailer suffix HEAD",
+      "method": "HEAD",
+      "path": "/api/tv/stream/demo-family",
+      "headers": { "Range": "bytes=-23" },
+      "status": 206,
+      "compare": "bytes"
+    },
+    {
+      "name": "invalid trailer range",
+      "path": "/api/tv/stream/demo-family",
+      "headers": { "Range": "bytes=20000000-" },
+      "status": 416,
+      "compare": "bytes"
+    },
+    {
+      "name": "trailer ignores provider session parameters",
+      "path": "/api/tv/stream/demo-family?session=removed&resource=invalid&native=master.m3u8&view=1",
+      "status": 200,
+      "compare": "bytes"
+    },
+    {
+      "name": "raw anthology episode",
+      "path": "/api/stream/demo-film-club-1",
+      "status": 200,
+      "compare": "bytes"
+    },
+    {
+      "name": "English demo captions",
+      "path": "/api/subtitles/demo-film-club-1-en",
+      "status": 200,
+      "compare": "bytes"
+    },
+    {
+      "name": "Portuguese demo captions",
+      "path": "/api/subtitles/demo-big-buck-bunny-pt-PT",
+      "status": 200,
+      "compare": "bytes"
+    },
+    {
+      "name": "simulate acquisition progress",
+      "method": "PATCH",
+      "path": "/api/requests/charge/demo",
+      "json": { "status": "downloading", "progress": 37 },
+      "status": 200
+    },
+    {
+      "name": "simulate acquisition failure",
+      "method": "PATCH",
+      "path": "/api/requests/charge/demo",
+      "json": { "status": "failed", "progress": 81 },
+      "status": 200
+    },
+    {
+      "name": "retry simulated acquisition",
+      "method": "POST",
+      "path": "/api/requests/charge/retry",
+      "status": 200
+    },
+    {
+      "name": "already playable demo request",
+      "method": "PATCH",
+      "path": "/api/requests/sintel/demo",
+      "json": { "status": "searching" },
+      "status": 409
+    },
+    {
+      "name": "invalid simulated progress",
+      "method": "PATCH",
+      "path": "/api/requests/charge/demo",
+      "json": { "status": "downloading", "progress": 100 },
+      "status": 400
+    }
+  ]
+}

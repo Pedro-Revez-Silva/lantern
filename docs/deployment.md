@@ -186,13 +186,20 @@ beside the SQLite file.
 
 Set `LANTERN_NATIVE_ROUTES=standalone` to enable the full standalone profile. It selects
 the Go route groups including API fallback and the native TV guide. It implies
-`LANTERN_UPSTREAM=none`, `LANTERN_DEMO=false`, and Go ownership of the SQLite schema,
+`LANTERN_UPSTREAM=none` and Go ownership of the SQLite schema,
 file records, notification delivery, background work, TV tuners and subtitle requests.
 Keep `LANTERN_NATIVE_ROUTES=all` for the existing ready-groups selection.
 
+The standalone binary enables demo mode unless `LANTERN_DEMO=false`. The container
+sets it to false by default. Demo mode adds the sample household and catalogue and
+registers trailers and captions from `.data/demo-media` when present. Turning demo
+mode off disables demo sign-in, channels, and access through the demo media root.
+The stored data stays in place.
+
 Run this profile with the standalone image or binary after stopping Node. Keep the database
-and media mounts from the previous deployment and supply a writable `LANTERN_RECORDINGS_ROOT`
-for the native DVR. Configure the static client path when running the binary directly.
+and media mounts from the previous deployment. To record, supply a writable
+`LANTERN_RECORDINGS_ROOT` for the native DVR. Configure the static client path when
+running the binary directly.
 Prowlarr search, download dispatch and import, Radarr and Sonarr hand-off and setup, and reviewed
 quality and edition upgrades run in this profile. Existing upgrade policies and pending jobs
 carry over from the Node database.

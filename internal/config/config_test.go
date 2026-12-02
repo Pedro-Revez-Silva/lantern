@@ -327,7 +327,7 @@ func TestStandaloneProfileImpliesGoSchemaAndNoUpstream(t *testing.T) {
 		{"LANTERN_NATIVE_ROUTES": "standalone", SchemaOwnerVariable: SchemaOwnerGo, "LANTERN_UPSTREAM": "none", "LANTERN_DEMO": "false"},
 	} {
 		cfg, err := Load(func(name string) string { return options[name] })
-		if err != nil || cfg.Upstream != nil || cfg.SchemaOwner != SchemaOwnerGo || cfg.Demo ||
+		if err != nil || cfg.Upstream != nil || cfg.SchemaOwner != SchemaOwnerGo || cfg.Demo != (options["LANTERN_DEMO"] != "false") ||
 			!cfg.NativeRoutes.Standalone || cfg.NativeRoutes.All || cfg.NativeRoutes.String() != "standalone" {
 			t.Fatalf("standalone config = %+v, %v", cfg, err)
 		}
@@ -335,7 +335,6 @@ func TestStandaloneProfileImpliesGoSchemaAndNoUpstream(t *testing.T) {
 	for name, value := range map[string]string{
 		SchemaOwnerVariable: SchemaOwnerNode,
 		"LANTERN_UPSTREAM":  "http://127.0.0.1:47988",
-		"LANTERN_DEMO":      "true",
 	} {
 		options := map[string]string{"LANTERN_NATIVE_ROUTES": "standalone", name: value}
 		if _, err := Load(func(name string) string { return options[name] }); err == nil {

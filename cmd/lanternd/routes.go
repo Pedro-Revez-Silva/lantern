@@ -76,6 +76,7 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 	}
 	env := nodeenv.Load(lookup)
 	env.Standalone = cfg.Upstream == nil
+	env.Media.Standalone = cfg.NativeRoutes.Standalone
 	chosen := selection(cfg)
 	env.NativeAcquisition = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.AcquisitionGroup)
 	env.NativeUpgrades = cfg.NativeRoutes.Standalone || slices.Contains(chosen.Groups, routes.AcquisitionUpgradesGroup)
@@ -251,6 +252,11 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 		releaseFileRecords, err = store.LockFileRecords(ctx, db.Path())
 		if err != nil {
 			return nil, nil, err
+		}
+	}
+	if cfg.NativeRoutes.Standalone && cfg.Demo {
+		if err := routes.SeedDemo(ctx, kernel); err != nil {
+			return nil, nil, fmt.Errorf("demo setup: %w", err)
 		}
 	}
 	if tvHere {

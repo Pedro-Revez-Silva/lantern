@@ -18,6 +18,10 @@ func (h requestItems) inspectRetry(r *api.Request) (bool, error) {
 }
 
 func (h requestItems) retry(r *api.Request) (api.Response, error) {
+	return h.simulate(r, "requested", nil, true)
+}
+
+func (h requestItems) simulate(r *api.Request, status string, progress any, retry bool) (api.Response, error) {
 	title := r.Param("title")
 	if err := r.Write(func(w *api.Writing) error {
 		request, err := h.details(&w.Scope, title)
@@ -30,14 +34,18 @@ func (h requestItems) retry(r *api.Request) (api.Response, error) {
 		if request.Status == "withdrawn" || request.Availability == "ready" {
 			return api.Fail(409, "Only active requests without a playable file can be simulated.")
 		}
-		if request.Status != "failed" {
+		kind := status
+		if retry {
+			kind = "retry"
+		}
+		if retry && request.Status != "failed" {
 			return api.Fail(409, "This request does not need a retry.")
 		}
-		if _, err := w.Exec(`INSERT INTO acquisition_previews (title_id,status,progress) VALUES (?,'requested',NULL)
-			ON CONFLICT(title_id) DO UPDATE SET status=excluded.status,progress=excluded.progress,updated_at=CURRENT_TIMESTAMP`, title); err != nil {
+		if _, err := w.Exec(`INSERT INTO acquisition_previews (title_id,status,progress) VALUES (?,?,?)
+			ON CONFLICT(title_id) DO UPDATE SET status=excluded.status,progress=excluded.progress,updated_at=CURRENT_TIMESTAMP`, title, status, progress); err != nil {
 			return err
 		}
-		_, err = w.Exec("INSERT INTO request_events (id,title_id,kind,simulated) VALUES (?,?,'retry',1)", newID(), title)
+		_, err = w.Exec("INSERT INTO request_events (id,title_id,kind,simulated) VALUES (?,?,?,1)", newID(), title, kind)
 		return err
 	}); err != nil {
 		return api.Response{}, err

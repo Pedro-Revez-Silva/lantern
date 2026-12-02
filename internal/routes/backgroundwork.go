@@ -71,6 +71,7 @@ func NewServices(env nodeenv.Options) *Services {
 	tv := newTVRefresh(env)
 	live := tv.newPlayback(nil)
 	live.standalone = env.Standalone
+	live.vod = &vod
 	acquisition, upgrades := newAcquisitionServices(env)
 	arr := newArrRoutes(env)
 	arr.acquisition = acquisition

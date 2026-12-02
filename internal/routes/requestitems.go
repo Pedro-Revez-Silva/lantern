@@ -50,7 +50,7 @@ func requestItemsRoutes(env nodeenv.Options, acquisition *acquisitionRoutes) []a
 		route(http.MethodGet, "manage/requests", h.inspectRead, h.read),
 	}
 	if env.Standalone {
-		preview := route(http.MethodPatch, "requests/:title/*", nil, h.disabledDemoPreview)
+		preview := route(http.MethodPatch, "requests/:title/*", nil, h.preview)
 		preview.Where = func(path string) bool { return requestAction(path) == "demo" }
 		routes = append(routes, preview)
 	}
@@ -148,18 +148,17 @@ var demoPreviewFields = []api.Field{
 	{Name: "progress", Check: api.Nullable(api.Integer(0, 99)), Optional: true},
 }
 
-func (h requestItems) disabledDemoPreview(r *api.Request) (api.Response, error) {
-	if _, err := shaped(r, false, demoPreviewFields); err != nil {
-		return api.Response{}, err
-	}
-	err := r.Read(func(s *api.Scope) error {
-		_, err := h.details(s, r.Param("title"))
-		return err
-	})
+func (h requestItems) preview(r *api.Request) (api.Response, error) {
+	input, err := shaped(r, false, demoPreviewFields)
 	if err != nil {
 		return api.Response{}, err
 	}
-	return api.Response{}, api.Fail(403, "Acquisition previews are only available to the demo household owner.")
+	status := input.text("status")
+	var progress any
+	if status == "downloading" {
+		progress = input.value("progress")
+	}
+	return h.simulate(r, status, progress, false)
 }
 
 func (h requestItems) inspectRead(r *api.Request) (bool, error) {

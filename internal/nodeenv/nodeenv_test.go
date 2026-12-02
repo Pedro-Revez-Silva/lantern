@@ -25,7 +25,7 @@ func TestStandaloneSuppliesEveryProcessOwner(t *testing.T) {
 	env := Load(lookup)
 	if !env.LanterndOwnsFileRecords() || !env.Notification.LanterndOwns() ||
 		env.BackgroundWorkOwner != "lanternd" || env.SubtitleOwner.Owner != "lanternd" ||
-		env.TV.TunerOwner != "lanternd" || env.Demo || !env.AllowSignup {
+		env.TV.TunerOwner != "lanternd" || !env.Demo || !env.AllowSignup {
 		t.Fatal("standalone ownership or signup settings were not loaded")
 	}
 }

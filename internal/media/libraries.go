@@ -40,7 +40,10 @@ type Options struct {
 	LiveCacheRoot      string
 	RecordingsRoot     string
 	Demo               bool
+	Standalone         bool
 }
+
+const DemoRoot = ".data/demo-media"
 
 func LoadOptions(lookup func(string) (string, bool)) Options {
 	text := func(name string) string {
@@ -61,6 +64,9 @@ func LoadOptions(lookup func(string) (string, bool)) Options {
 }
 
 func (o Options) NodeRelative() string {
+	if o.Standalone {
+		return ""
+	}
 	if o.Demo {
 		return "the demo is on and Node keeps demo media under its own working directory"
 	}
@@ -266,6 +272,9 @@ func (o Options) protectedRoots(fs walker) []protectedRoot {
 			roots = append(roots, protectedRoot{root.kind, physicalOf(root.path, fs)})
 		}
 	}
+	if o.Demo {
+		roots = append(roots, protectedRoot{"demo", physicalOf(DemoRoot, fs)})
+	}
 	return roots
 }
 
@@ -275,7 +284,7 @@ func (o Options) SeparateFromMedia(path string) bool {
 	roots := append(o.quarantinePaths(), parseDescriptors(o.Libraries).paths...)
 	roots = append(roots, o.MediaRoot, o.DownloadRoot)
 	if o.Demo {
-		roots = append(roots, ".data/demo-media")
+		roots = append(roots, DemoRoot)
 	}
 	for _, root := range roots {
 		if root != "" && (overlaps(root, path) || overlaps(physicalOf(root, fs), physical)) {

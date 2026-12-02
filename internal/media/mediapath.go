@@ -2,6 +2,7 @@ package media
 
 import (
 	"database/sql"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"syscall"
@@ -74,8 +75,19 @@ func (r *Resolver) deniedRoots() []string {
 func (r *Resolver) readableRoots() []string {
 	if r.readable == nil {
 		roots := append([]string{}, r.Libraries().AuthorizedRoots()...)
-		if r.options.DownloadRoot != "" {
-			if real, err := r.fs.realpath(r.options.DownloadRoot); err == nil {
+		extra := []string{r.options.DownloadRoot}
+		if r.options.Demo {
+			extra = append(extra, DemoRoot)
+		}
+		for _, root := range extra {
+			if root == "" {
+				continue
+			}
+			absolute, err := filepath.Abs(root)
+			if err != nil {
+				continue
+			}
+			if real, err := r.fs.realpath(absolute); err == nil {
 				roots = append(roots, real)
 			}
 		}

@@ -38,6 +38,7 @@ type liveRoutes struct {
 	env             recordingEnv
 	owner           *livetv.OwnerLock
 	catalog         *tvRefresh
+	vod             *vodRoutes
 	provider        *livetv.Provider
 	tokens          *livetv.Tokens
 	viewers         *liveRegistry
@@ -166,8 +167,7 @@ func unknownLiveEndpoint(_ *api.Request) (api.Response, error) {
 
 func (l *liveRoutes) inspectStream(r *api.Request) (bool, error) {
 	id := r.Param("channel")
-	return r.HandBack(l.env.tv.Playlist == "" && (id == "demo-family" || id == "demo-cinema"),
-		api.Fail(501, "Demo-channel streaming requires Lantern with Node."))
+	return !l.standalone && l.env.tv.Playlist == "" && (id == "demo-family" || id == "demo-cinema"), nil
 }
 
 type liveSource struct {

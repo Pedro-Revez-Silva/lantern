@@ -25,6 +25,9 @@ func (l *liveRoutes) stream(r *api.Request) (api.Response, error) {
 		return api.Response{}, api.Fail(404, "Unknown endpoint.")
 	}
 	channel := r.Param("channel")
+	if l.standalone && l.catalog.demo && l.env.tv.Playlist == "" {
+		return l.streamDemo(r, channel)
+	}
 	token, _ := r.SearchParam("resource")
 	sessionID, _ := r.SearchParam("session")
 	native, _ := r.SearchParam("native")
@@ -203,6 +206,27 @@ func (l *liveRoutes) stream(r *api.Request) (api.Response, error) {
 		l.viewers.mu.Unlock()
 	}
 	return l.liveMedia(ctx, r, session, upstream, done), nil
+}
+
+func (l *liveRoutes) streamDemo(r *api.Request, channel string) (api.Response, error) {
+	if err := ensureNativeTVDemo(r); err != nil {
+		return api.Response{}, liveReadError(err)
+	}
+	err := r.Read(func(s *api.Scope) error {
+		_, err := l.checkScope(s, channel)
+		return err
+	})
+	if err != nil {
+		return api.Response{}, liveReadError(err)
+	}
+	if _, _, valid := media.RequestedCap(r.SearchValues("cap")); !valid {
+		return api.Response{}, api.Fail(400, media.ErrCapMalformed)
+	}
+	file := "demo-sintel"
+	if channel == "demo-family" {
+		file = "demo-big-buck-bunny"
+	}
+	return l.vod.streamFile(r, file)
 }
 
 func (l *liveRoutes) liveManifest(
