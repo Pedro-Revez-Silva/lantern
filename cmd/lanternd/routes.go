@@ -314,15 +314,6 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 	if env.NativeSingleSignOn && env.SingleSignOn.Config != nil && !slices.Contains(router.Enabled(), routes.OIDCGroup) {
 		return nil, nil, errors.New("Node must initialize the single sign-on tables before the native group starts")
 	}
-	if libraryCleanupHere {
-		enabled := router.Enabled()
-		if !slices.Contains(enabled, routes.LibraryCleanupGroup) || !slices.Contains(enabled, "recordings") || !slices.Contains(enabled, "vod") {
-			return nil, nil, errors.New("library cleanup schema or playback routes are unavailable")
-		}
-		if err := services.StartLibraryCleanup(ctx, kernel); err != nil {
-			return nil, nil, err
-		}
-	}
 	if metadataHere && !slices.Contains(router.Enabled(), routes.MetadataGroup) {
 		return nil, nil, fmt.Errorf("metadata cutover requires the initialized metadata schema")
 	}
@@ -381,6 +372,15 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 			return nil, nil, errors.New("recording cleanup schema or recording routes are unavailable")
 		}
 		if err := services.StartRecordingCleanup(ctx, kernel); err != nil {
+			return nil, nil, err
+		}
+	}
+	if libraryCleanupHere {
+		enabled := router.Enabled()
+		if !slices.Contains(enabled, routes.LibraryCleanupGroup) || !slices.Contains(enabled, "recordings") || !slices.Contains(enabled, "vod") {
+			return nil, nil, errors.New("library cleanup schema or playback routes are unavailable")
+		}
+		if err := services.StartLibraryCleanup(ctx, kernel); err != nil {
 			return nil, nil, err
 		}
 	}
