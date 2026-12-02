@@ -162,7 +162,7 @@ func migrationISOTime(value any) *string {
 	if text == "" || strings.HasPrefix(text, "0001-") {
 		return nil
 	}
-	instant, ok := jsdate.Parse(text)
+	instant, ok := jsdate.ParseSourceTimestamp(text)
 	if !ok || math.IsNaN(instant) || instant < float64(time.Date(1870, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()) ||
 		instant > float64(time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()) {
 		return nil

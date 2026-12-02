@@ -383,7 +383,7 @@ func applyHistoryEffect(w *api.Writing, e historyEffect, now int64) error {
 		return err
 	}
 	if last, ok := e.item.LastPlayedAt.(string); ok {
-		if at, valid := jsdate.Parse(last); valid {
+		if at, valid := jsdate.ParseSourceTimestamp(last); valid {
 			now = int64(at)
 		}
 	}

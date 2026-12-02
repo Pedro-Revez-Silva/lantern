@@ -15,7 +15,7 @@ var sourceISO = regexp.MustCompile(`^([+-][0-9]{6}|[0-9]{4})(?:-([0-9]{2})(?:-([
 const sourceLegacySeparator = `(?: *[-/.,] *| +)`
 
 var sourceLegacyDate = regexp.MustCompile(`^([0-9]{1,6})` + sourceLegacySeparator + `([0-9]{1,2})(?:` + sourceLegacySeparator + `([0-9]{1,6}))?$`)
-var sourceLegacyClock = regexp.MustCompile(`(?:^| +)([0-9]{1,2}):([0-9]{0,2})(?::([0-9]{0,2})(?:\.([0-9]+))?)?(?: *(am|pm))?(?: *(gmt|utc|ut|z|est|edt|cst|cdt|mst|mdt|pst|pdt))?(?: *([+-][0-9]{1,4}(?::[0-9]{1,2})?))?(?:$| +)`)
+var sourceLegacyClock = regexp.MustCompile(`(?:^| +)([0-9]+):([0-9]*)(?::([0-9]*)(?:\.([0-9]+))?)?(?: *(am|pm))?(?: *(gmt|utc|ut|z|est|edt|cst|cdt|mst|mdt|pst|pdt))?(?: *([+-][0-9]{1,4}(?::[0-9]{1,2})?))?(?: *(gmt|utc|ut|z|est|edt|cst|cdt|mst|mdt|pst|pdt))?(?:$| +)`)
 var sourceLegacyName = regexp.MustCompile(`[a-z]+`)
 var sourceLegacyTrailingZone = regexp.MustCompile(` *(gmt|utc|ut|z|est|edt|cst|cdt|mst|mdt|pst|pdt)$`)
 var sourceComment = regexp.MustCompile(`\([^()]*\)`)
@@ -117,7 +117,7 @@ func parseSourceLegacy(input string) (float64, bool) {
 				hour += 12
 			}
 		}
-		local = clock[6] == "" && clock[7] == ""
+		local = clock[6] == "" && clock[7] == "" && clock[8] == ""
 		offset = sourceZoneHours[clock[6]] * 60
 		if clock[7] != "" {
 			var valid bool
@@ -125,6 +125,9 @@ func parseSourceLegacy(input string) (float64, bool) {
 			if !valid {
 				return 0, false
 			}
+		}
+		if clock[8] != "" {
+			offset = sourceZoneHours[clock[8]] * 60
 		}
 	} else if zone := sourceLegacyTrailingZone.FindStringSubmatch(word); zone != nil {
 		word = strings.TrimSuffix(word, zone[0])

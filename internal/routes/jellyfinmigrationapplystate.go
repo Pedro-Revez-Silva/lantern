@@ -248,7 +248,7 @@ func (x migrationStateWrite) progress(options jellyfinMigrationOptions, played b
 		return migrationStateOutcome{}, err
 	}
 	source := scanText(x.row, "last_played_at")
-	sourceTime, sourceKnown := jsdate.Parse(source)
+	sourceTime, sourceKnown := jsdate.ParseSourceTimestamp(source)
 	clock := x.w.Now()
 	if sourceKnown && !math.IsNaN(sourceTime) {
 		clock = int64(sourceTime)
@@ -286,7 +286,7 @@ func (x migrationStateWrite) progress(options jellyfinMigrationOptions, played b
 		return migrationStateOutcome{"already", "An earlier migration set this and Jellyfin is not newer."}, nil
 	}
 	if options.ReplaceOlderNative && sourceKnown {
-		nativeTime, known := jsdate.Parse(strings.Replace(scanText(native, "updated_at"), " ", "T", 1) + "Z")
+		nativeTime, known := jsdate.ParseSourceTimestamp(strings.Replace(scanText(native, "updated_at"), " ", "T", 1) + "Z")
 		if known && sourceTime > nativeTime {
 			return write("Replaced older Lantern state with newer Jellyfin state.")
 		}

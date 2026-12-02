@@ -3,6 +3,7 @@ package routes
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -358,16 +359,18 @@ func (p *historyPlanner) duration(r historyResolved, runtime *float64) (float64,
 	return duration, ranged, nil
 }
 
+var historyNativeOffset = regexp.MustCompile(`[+-][0-9]{2}:[0-9]{2}$`)
+
 func historyNewerThanNative(source any, native string) bool {
 	last, isString := source.(string)
 	if !isString {
 		return false
 	}
-	if !strings.ContainsAny(native, "zZ") && (len(native) < 6 || (native[len(native)-6] != '+' && native[len(native)-6] != '-')) {
+	if !strings.ContainsAny(native, "zZ") && !historyNativeOffset.MatchString(native) {
 		native = strings.Replace(native, " ", "T", 1) + "Z"
 	}
-	sourceTime, sourceOK := jsdate.Parse(last)
-	nativeTime, nativeOK := jsdate.Parse(native)
+	sourceTime, sourceOK := jsdate.ParseSourceTimestamp(last)
+	nativeTime, nativeOK := jsdate.ParseSourceTimestamp(native)
 	return sourceOK && nativeOK && sourceTime > nativeTime
 }
 

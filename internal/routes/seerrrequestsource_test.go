@@ -37,3 +37,25 @@ func TestSeerrSourceRequestParsesOnlyReviewedFacts(t *testing.T) {
 		t.Fatalf("unexpected route %#v", route)
 	}
 }
+
+func TestSeerrInventoryKeepsLegacySourceDates(t *testing.T) {
+	for stamp, want := range map[string]string{
+		"2024-06-02 03:004:05Z":             "2024-06-02T03:04:05.000Z",
+		"2024-06-02 03:04:05 +0000 UTC":     "2024-06-02T03:04:05.000Z",
+		"2024-06-02T03:04:05.0010000+0000":  "2024-06-02T03:04:05.001Z",
+		"2024-06-02T03:04:05.0010000+01:00": "2024-06-02T02:04:05.001Z",
+	} {
+		raw := jsjson.NewObject()
+		raw.Set("id", float64(1))
+		raw.Set("status", float64(2))
+		raw.Set("type", "movie")
+		raw.Set("createdAt", stamp)
+		raw.Set("updatedAt", stamp)
+		raw.Set("media", seerrObject("id", float64(10), "tmdbId", float64(391), "mediaType", "movie", "status", float64(2)))
+		raw.Set("requestedBy", seerrObject("id", float64(1)))
+		request := parseSeerrSourceRequest(raw)
+		if request == nil || request.CreatedAt != want || request.UpdatedAt != want {
+			t.Errorf("%s normalized to %#v, want %s", stamp, request, want)
+		}
+	}
+}

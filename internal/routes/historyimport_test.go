@@ -91,3 +91,39 @@ func TestTerminalHistoryPreviewsAreReadWithoutTheWriter(t *testing.T) {
 		}
 	}
 }
+
+func TestHistoryImportCanReplaceOlderZonedNativeProgress(t *testing.T) {
+	f := newFixture(t)
+	storetest.Exec(t, f.raw, `INSERT INTO titles (id,name,kind,external_ids,age_rating,duration)
+		VALUES ('film','Known request','movie','{"tmdb":391}',10,180)`)
+	storetest.Exec(t, f.raw, `INSERT INTO progress (profile_id,item_id,title_id,position,duration,completed,activity_order,updated_at)
+		VALUES ('owner','film','film',20,180,0,9,'2024-01-01 01:00:00+00:00')`)
+	router, _, err := api.NewRouter(t.Context(), f.kernel, historyImportRoutes(), api.Selection{Groups: []string{HistoryImportGroup}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const previews = "/api/history-import/previews"
+	preview := metadataCall(t, router, http.MethodPost, previews, ownerToken, `{"sourceUser":"Viewer","snapshot":{"Items":[
+		{"Id":"film","Type":"Movie","Name":"Known request","ProviderIds":{"Tmdb":391},"RunTimeTicks":1800000000,
+		 "UserData":{"PlaybackPositionTicks":750000000,"LastPlayedDate":"2025-03-02T10:20:30.1234567+01:00"}}
+	]}}`, 201)
+	entries := arrList(preview, "entries")
+	if len(entries) != 1 || !arrFlag(entries[0], "overridable") {
+		t.Fatalf("expected a reviewed override, got %s", seerrJSON(preview))
+	}
+	path := previews + "/" + arrText(preview, "id")
+	decision := fmt.Sprintf(`{"digest":%q,"mappings":[],"overrides":[%q]}`, arrText(preview, "digest"), arrText(entries[0], "ref"))
+	preview = metadataCall(t, router, http.MethodPost, path+"/decisions", ownerToken, decision, 200)
+	input := fmt.Sprintf(`{"digest":%q,"confirmBinding":true}`, arrText(preview, "digest"))
+	receipt := metadataCall(t, router, http.MethodPost, path+"/commit", ownerToken, input, 200)
+	duplicate := metadataCall(t, router, http.MethodPost, path+"/commit", ownerToken, input, 200)
+	if arrText(receipt, "importId") != arrText(duplicate, "importId") || !arrFlag(duplicate, "duplicate") {
+		t.Fatalf("unexpected replay: %s", seerrJSON(duplicate))
+	}
+	var position float64
+	var updated string
+	if err := f.raw.QueryRow("SELECT position,updated_at FROM progress WHERE item_id='film'").Scan(&position, &updated); err != nil ||
+		position != 75 || updated != "2025-03-02 09:20:30" {
+		t.Fatalf("imported progress = %v at %s, error %v", position, updated, err)
+	}
+}

@@ -31,3 +31,29 @@ func TestJellyfinMigrationSourceItemSnapshotKeepsNodeFieldOrder(t *testing.T) {
 		t.Fatal("snapshot did not round trip")
 	}
 }
+func TestJellyfinMigrationKeepsSevenDigitSourceTimestamps(t *testing.T) {
+	value, err := jsjson.Parse(`{"Id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","Type":"Movie","Name":"Title","PremiereDate":"2024-12-01T22:43:51.1234567Z","EndDate":"2025-01-02T03:04:05.9876543Z"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := normalizeMigrationSourceItem(value, "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee")
+	snapshot, err := migrationJSON(item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := jsjson.Parse(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for field, want := range map[string]string{
+		"premiere": "2024-12-01T22:43:51.123Z",
+		"endDate":  "2025-01-02T03:04:05.987Z",
+	} {
+		if got := metadataField(decoded, field); got != want {
+			t.Errorf("%s = %v, want %s", field, got, want)
+		}
+	}
+	if got := migrationISOTime("2026-02-01T22:43:51.1234567Z"); got == nil || *got != "2026-02-01T22:43:51.123Z" {
+		t.Errorf("source activity timestamp = %v, want 2026-02-01T22:43:51.123Z", got)
+	}
+}

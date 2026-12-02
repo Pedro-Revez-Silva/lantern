@@ -14,7 +14,7 @@ import (
 const (
 	msPerDay    = 86400000
 	maxInstant  = 8.64e15
-	familyShape = `^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,6}))?)?(Z|[+-]\d{2}:\d{2})$`
+	familyShape = `^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|[+-]\d{2}:?\d{2})$`
 	dateShape   = `^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$`
 	utcShape    = `^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$`
 )
@@ -164,7 +164,7 @@ func Parse(text string) (float64, bool) {
 	offset := 0
 	if zone := match[8]; zone != "Z" {
 		zh, _ := strconv.Atoi(zone[1:3])
-		zm, _ := strconv.Atoi(zone[4:6])
+		zm, _ := strconv.Atoi(zone[len(zone)-2:])
 		if zh > 23 || zm > 59 {
 			return 0, false
 		}
