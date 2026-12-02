@@ -593,6 +593,22 @@ func TestLibraryScannerUsesNodeJobLeaseAndSchedule(t *testing.T) {
 	}
 	scanAssertCount(t, f, "SELECT count(*) FROM files WHERE present=1", 1)
 	scanAssertCount(t, f, "SELECT count(*) FROM background_jobs WHERE state='running' AND owner='worker'", 1)
+	job := libraryJob{id: "scan", owner: "worker", revision: "r12"}
+	for _, tt := range []struct {
+		raw     string
+		minutes float64
+	}{{"41.5", 41.5}, {"42", 42}, {"42.5", 42.5}, {`"42.5"`, 42.5}, {"[[42]]", 42}} {
+		storetest.Exec(t, f.raw, "UPDATE settings SET value=json_set(value,'$.libraryMinutes',json(?)) WHERE key='automation'", tt.raw)
+		if err := f.kernel.BackgroundRead(t.Context(), func(b *api.Background) error {
+			got, err := job.check(b, b.Now())
+			if err == nil && got != tt.minutes*60000 {
+				t.Errorf("libraryMinutes %s: delay %v, want %v", tt.raw, got, tt.minutes*60000)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func TestLibraryScannerValidatesBudgets(t *testing.T) {

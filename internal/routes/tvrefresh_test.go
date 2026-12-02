@@ -12,6 +12,7 @@ import (
 
 	"lantern/internal/api"
 	"lantern/internal/nodeenv"
+	"lantern/internal/store/storetest"
 )
 
 func TestNativeTVRefreshRetainsCatalogAndGuideAcrossProviderFailures(t *testing.T) {
@@ -143,8 +144,14 @@ func TestIPTVJobChecksItsDurableLeaseAgainBeforePublishing(t *testing.T) {
 	if err := f.raw.QueryRow("SELECT COUNT(*) FROM tv_channels").Scan(&count); err != nil || count != 0 {
 		t.Fatal(count, err)
 	}
-	result, err := g.refreshJob(t.Context(), f.kernel, "iptv-job", "replacement")
-	if err != nil || result.State != "waiting" || result.DelayMS != 90*60000 {
-		t.Fatal(result, err)
+	for _, tt := range []struct {
+		raw     string
+		minutes float64
+	}{{"89.5", 89.5}, {"90", 90}, {"90.5", 90.5}, {`"90.5"`, 90.5}, {"[[90]]", 90}} {
+		storetest.Exec(t, f.raw, "UPDATE settings SET value=json_set(value,'$.iptvMinutes',json(?)) WHERE key='automation'", tt.raw)
+		result, err := g.refreshJob(t.Context(), f.kernel, "iptv-job", "replacement")
+		if err != nil || result.State != "waiting" || result.DelayMS != tt.minutes*60000 {
+			t.Fatalf("iptvMinutes %s: %+v, %v", tt.raw, result, err)
+		}
 	}
 }
