@@ -128,7 +128,7 @@ func downloadPrivateHost(host string) bool {
 			a := ip.As4()
 			return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || (a[0] == 100 && a[1] >= 64 && a[1] <= 127)
 		}
-		return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
+		return !ip.Is4In6() && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast())
 	}
 	if !strings.Contains(host, ".") {
 		return true

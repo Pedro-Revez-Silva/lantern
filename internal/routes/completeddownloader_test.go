@@ -74,3 +74,23 @@ func TestQbittorrentBaseMarkersAffectBindingAndAllowRequests(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDelugePlainHTTPValidatesTheCanonicalHostLikeNode(t *testing.T) {
+	for _, test := range []struct {
+		address string
+		ready   bool
+	}{
+		{"http://127.1/json", true},
+		{"http://[::1]/json", true},
+		{"http://[::ffff:7f00:1]/json", false},
+		{"http://[fd00::1]/json", true},
+		{"https://[::ffff:7f00:1]/json", true},
+	} {
+		d := completedDownloader{config: nodeenv.CompletedDownloader{
+			Kind: "deluge", DelugeURL: test.address, DelugeHost: strings.Repeat("a", 32), DelugePassword: "fixture",
+		}}
+		if _, err := d.endpoint(); (err == nil) != test.ready {
+			t.Errorf("%s readiness error = %v, want ready %t", test.address, err, test.ready)
+		}
+	}
+}
