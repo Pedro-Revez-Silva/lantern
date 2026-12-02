@@ -29,8 +29,7 @@ type completedDownloader struct {
 	config        nodeenv.CompletedDownloader
 	client        *http.Client
 	mu            sync.Mutex
-	cookie        string
-	expiry        time.Time
+	session       downloadSession
 	rpcSession    string
 	versionExpiry time.Time
 	scans         map[string]time.Time
@@ -337,22 +336,35 @@ func downloadParse(raw []byte, invalid string) (any, error) {
 	return value, nil
 }
 
-func (d *completedDownloader) readCookie(ctx context.Context, retried string, login func() (string, error)) (string, error) {
+type downloadSession struct {
+	cookie string
+	expiry time.Time
+}
+
+func (d *completedDownloader) readCookie(ctx context.Context, retried downloadSession, login func() (string, error)) (downloadSession, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return downloadSession{}, err
 	}
-	if d.cookie != "" && d.cookie != retried && time.Now().Before(d.expiry) {
-		return d.cookie, nil
+	if d.session.cookie != "" && d.session != retried && time.Now().Before(d.session.expiry) {
+		return d.session, nil
 	}
 	cookie, err := login()
 	if err != nil {
-		d.cookie = ""
-		return "", err
+		d.session = downloadSession{}
+		return downloadSession{}, err
 	}
-	d.cookie, d.expiry = cookie, time.Now().Add(10*time.Minute)
-	return cookie, nil
+	d.session = downloadSession{cookie: cookie, expiry: time.Now().Add(10 * time.Minute)}
+	return d.session, nil
+}
+
+func (d *completedDownloader) dropSession(refused downloadSession) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.session == refused {
+		d.session = downloadSession{}
+	}
 }
 
 const downloadQBUnreachable = "The acquisition service could not be reached. Refresh before retrying a dispatch."
@@ -384,10 +396,10 @@ func (d *completedDownloader) qbRequest(ctx context.Context, target downloadEndp
 		}
 		return "SID=" + token, nil
 	}
-	cookie := ""
+	var session downloadSession
 	for attempt := 0; attempt < 2; attempt++ {
 		var err error
-		cookie, err = d.readCookie(ctx, cookie, login)
+		session, err = d.readCookie(ctx, session, login)
 		if err != nil {
 			return nil, err
 		}
@@ -396,7 +408,7 @@ func (d *completedDownloader) qbRequest(ctx context.Context, target downloadEndp
 				return nil, &blockedDownloadMutation{err}
 			}
 		}
-		headers := []string{"Cookie", cookie, "Referer", target.address}
+		headers := []string{"Cookie", session.cookie, "Referer", target.address}
 		if contentType != "" {
 			headers = append(headers, "Content-Type", contentType)
 		}

@@ -241,10 +241,8 @@ func (d *completedDownloader) addDelugeAcquisition(ctx context.Context, target d
 		method = "core.add_torrent_file"
 		params = []any{"lantern.torrent", base64.StdEncoding.EncodeToString(artifact.body), options}
 	}
-	cookie := ""
 	for range 2 {
-		var err error
-		cookie, err = d.readCookie(ctx, cookie, func() (string, error) { return d.delugeLogin(ctx, target) })
+		session, err := d.readCookie(ctx, downloadSession{}, func() (string, error) { return d.delugeLogin(ctx, target) })
 		if err == nil {
 			err = d.delugeDaemon(ctx, target, true)
 		}
@@ -254,11 +252,12 @@ func (d *completedDownloader) addDelugeAcquisition(ctx context.Context, target d
 		if err := beforeMutation(); err != nil {
 			return "", "", &blockedDownloadMutation{err}
 		}
-		reply, _, err := d.delugeExchange(ctx, target, method, params, cookie, 65536)
+		reply, _, err := d.delugeExchange(ctx, target, method, params, session.cookie, 65536)
 		if err != nil {
 			return "uncertain", "", nil
 		}
 		if reply.code != nil && *reply.code == 1 {
+			d.dropSession(session)
 			continue
 		}
 		if reply.code != nil && *reply.code == 2 {

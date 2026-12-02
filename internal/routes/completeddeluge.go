@@ -108,20 +108,19 @@ func (d *completedDownloader) delugeLogin(ctx context.Context, target downloadEn
 }
 
 func (d *completedDownloader) delugeCall(ctx context.Context, target downloadEndpoint, method string, params []any, limit int64) (delugeReply, error) {
-	cookie := ""
 	for attempt := 0; attempt < 2; attempt++ {
-		var err error
-		cookie, err = d.readCookie(ctx, cookie, func() (string, error) { return d.delugeLogin(ctx, target) })
+		session, err := d.readCookie(ctx, downloadSession{}, func() (string, error) { return d.delugeLogin(ctx, target) })
 		if err != nil {
 			return delugeReply{}, err
 		}
-		reply, _, err := d.delugeExchange(ctx, target, method, params, cookie, limit)
+		reply, _, err := d.delugeExchange(ctx, target, method, params, session.cookie, limit)
 		if err != nil {
 			return delugeReply{}, err
 		}
 		if reply.code != nil {
 			switch *reply.code {
 			case 1:
+				d.dropSession(session)
 				continue
 			case 2:
 				return reply, api.Fail(409, downloadDelugeDisconnected)
