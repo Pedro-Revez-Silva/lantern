@@ -18,6 +18,7 @@ import (
 
 	"lantern/internal/jsjson"
 	"lantern/internal/jsstring"
+	"lantern/internal/shutdown"
 )
 
 type SubtitleOperation string
@@ -179,7 +180,7 @@ func (p *SubtitleOwnerProcess) call(ctx context.Context, call SubtitleOwnerCall,
 		Path: "/proc/self/fd/4",
 		Args: []string{p.config.Command, "requests", "-config", p.config.Config, string(call.Operation)},
 		Env:  p.env, Stdin: stdin, Stdout: output, ExtraFiles: []*os.File{fd3, p.program},
-		SysProcAttr: &syscall.SysProcAttr{Setpgid: true},
+		SysProcAttr: &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL},
 	}
 	spawned := p.spawn(ctx, cmd)
 	stdin.Close()
@@ -201,17 +202,42 @@ func (p *SubtitleOwnerProcess) call(ctx context.Context, call SubtitleOwnerCall,
 		}
 	}
 	stopping := make(chan struct{})
+	kill := func() {
+		broken.Store(true)
+		endInput()
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		_ = stdout.Close()
+	}
 	finishedWriting := make(chan struct{})
 	var workers sync.WaitGroup
+	grace := shutdown.From(ctx)
 	workers.Go(func() {
 		select {
 		case <-ctx.Done():
 			endInput()
 		case <-p.runner.stopping:
 			endInput()
+		case <-grace.Done():
+			endInput()
 		case <-stopping:
 		}
 	})
+	if grace != nil {
+		workers.Go(func() {
+			select {
+			case <-stopping:
+				return
+			case <-grace.Done():
+			}
+			timer := time.NewTimer(time.Until(grace.HelperDeadline()))
+			defer timer.Stop()
+			select {
+			case <-stopping:
+			case <-timer.C:
+				kill()
+			}
+		})
+	}
 	workers.Go(func() {
 		defer close(finishedWriting)
 		request = append(request, '\n')
@@ -230,19 +256,18 @@ func (p *SubtitleOwnerProcess) call(ctx context.Context, call SubtitleOwnerCall,
 		timedOut = make(chan struct{})
 		timeout = time.AfterFunc(call.Timeout, func() {
 			defer close(timedOut)
-			broken.Store(true)
-			endInput()
-			cmd.Process.Kill()
+			kill()
 		})
 	}
 	result.Reply, result.EffectPermitted = subtitleReplies(ctx, stdout, input, call, &inputOpen, finishedWriting, endInput)
 	endInput()
-	_ = cmd.Wait()
+	waitToReapEffect(cmd.Process.Pid)
+	close(stopping)
 	if timeout != nil && !timeout.Stop() {
 		<-timedOut
 	}
-	close(stopping)
 	workers.Wait()
+	_ = cmd.Wait()
 	result.Sent = sent.Load()
 	if broken.Load() {
 		result.Reply = nil
@@ -259,6 +284,11 @@ func (p *SubtitleOwnerProcess) spawn(ctx context.Context, cmd *exec.Cmd) bool {
 	defer r.mu.Unlock()
 	if r.closed || ctx.Err() != nil {
 		return false
+	}
+	select {
+	case <-shutdown.From(ctx).Done():
+		return false
+	default:
 	}
 	result := make(chan error, 1)
 	r.spawns <- spawnRequest{cmd, result}

@@ -6,10 +6,13 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"syscall"
 	"testing"
 	"time"
 
 	"lantern/internal/jsjson"
+	"lantern/internal/shutdown"
 )
 
 func fakeSubtitleOwner(t *testing.T, script string) (*SubtitleOwnerProcess, string) {
@@ -125,5 +128,32 @@ func TestSubtitleOwnerRejectsInvalidOrTruncatedReplies(t *testing.T) {
 	out := process.Call(ctx, SubtitleOwnerCall{Operation: SubtitleStatus, Request: subtitleTestRequest(SubtitleStatus), Timeout: time.Second})
 	if !out.Sent || out.Reply != nil {
 		t.Fatalf("accepted truncated reply: %+v", out)
+	}
+}
+
+func TestShutdownStopsSubtitleHelperThatKeepsItsPipeOpen(t *testing.T) {
+	dir := t.TempDir()
+	marker, blocked := filepath.Join(dir, "started"), filepath.Join(dir, "blocked")
+	if err := syscall.Mkfifo(blocked, 0600); err != nil {
+		t.Fatal(err)
+	}
+	process, _ := fakeSubtitleOwner(t, "IFS= read -r request\n: > "+strconv.Quote(marker)+"\nIFS= read -r blocked < "+strconv.Quote(blocked)+"\n")
+	signal, stop := context.WithCancel(t.Context())
+	defer stop()
+	const budget = time.Second
+	ctx := shutdown.New(signal, budget).Attach(t.Context())
+	done := make(chan SubtitleOwnerOutcome, 1)
+	go func() {
+		done <- process.Call(ctx, SubtitleOwnerCall{Operation: SubtitleStatus, Request: subtitleTestRequest(SubtitleStatus), Timeout: 3 * time.Second})
+	}()
+	waitForFileEffectPermission(t, marker)
+	stop()
+	select {
+	case out := <-done:
+		if !out.Sent || out.Reply != nil || process.runner.Children() != 0 {
+			t.Fatalf("subtitle helper did not release its process and pipes: %+v", out)
+		}
+	case <-time.After(budget):
+		t.Fatal("subtitle helper exceeded the shutdown grace")
 	}
 }
