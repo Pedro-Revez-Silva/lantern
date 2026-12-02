@@ -103,7 +103,22 @@ func readRegular(directory *os.File, path string, maximum int64) ([]byte, error)
 }
 
 func writeNew(path string, data []byte) (err error) {
-	target, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	return writeNewAt(nil, path, data)
+}
+
+func createNew(directory *os.File, name string) (*os.File, error) {
+	if directory == nil {
+		return os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	}
+	fd, err := unix.Openat(int(directory.Fd()), name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC, 0o600)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: filepath.Join(directory.Name(), name), Err: err}
+	}
+	return os.NewFile(uintptr(fd), name), nil
+}
+
+func writeNewAt(directory *os.File, path string, data []byte) (err error) {
+	target, err := createNew(directory, path)
 	if err != nil {
 		return err
 	}
@@ -115,7 +130,11 @@ func writeNew(path string, data []byte) (err error) {
 }
 
 func checksumFile(path, destination string) (sum checksum, err error) {
-	source, err := openRegular(nil, path, -1, "Unexpected backup database file.")
+	return checksumFileAt(nil, path, nil, destination)
+}
+
+func checksumFileAt(directory *os.File, path string, targetDirectory *os.File, destination string) (sum checksum, err error) {
+	source, err := openRegular(directory, path, -1, "Unexpected backup database file.")
 	if err != nil {
 		return sum, err
 	}
@@ -124,7 +143,7 @@ func checksumFile(path, destination string) (sum checksum, err error) {
 	var writer io.Writer = hash
 	var target *os.File
 	if destination != "" {
-		target, err = os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		target, err = createNew(targetDirectory, destination)
 		if err != nil {
 			return sum, err
 		}
@@ -141,4 +160,12 @@ func checksumFile(path, destination string) (sum checksum, err error) {
 		}
 	}
 	return checksum{bytes, hex.EncodeToString(hash.Sum(nil))}, nil
+}
+
+func archivePathError(err error, directory *os.File, name string) error {
+	var pathErr *os.PathError
+	if !errors.As(err, &pathErr) || pathErr.Path != name {
+		return err
+	}
+	return &os.PathError{Op: pathErr.Op, Path: filepath.Join(directory.Name(), name), Err: pathErr.Err}
 }

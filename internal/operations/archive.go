@@ -62,7 +62,7 @@ func checkArchiveLayout(path string, id *string) error {
 	return nil
 }
 
-func lockArchive(path string, id *string) (*archiveLock, error) {
+func lockArchive(path string, id *string, mode int) (*archiveLock, error) {
 	if id == nil || !archiveIdentity.MatchString(*id) {
 		return nil, errArchiveOwnership
 	}
@@ -71,7 +71,7 @@ func lockArchive(path string, id *string) (*archiveLock, error) {
 		return nil, errArchiveOwnership
 	}
 	lock := &archiveLock{path: path, id: id}
-	if err := lock.acquire(); err != nil {
+	if err := lock.acquire(mode); err != nil {
 		lock.close()
 		return nil, err
 	}
@@ -87,10 +87,13 @@ func openDirectory(parent *os.File, name string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
+	if parent != nil {
+		name = filepath.Join(parent.Name(), name)
+	}
 	return os.NewFile(uintptr(fd), name), nil
 }
 
-func (a *archiveLock) acquire() error {
+func (a *archiveLock) acquire(mode int) error {
 	var err error
 	a.root, err = openDirectory(nil, a.path)
 	if err != nil {
@@ -100,7 +103,7 @@ func (a *archiveLock) acquire() error {
 	if err != nil || a.check() != nil {
 		return errArchiveOwnership
 	}
-	if err := unix.Flock(int(a.marker.Fd()), unix.LOCK_SH|unix.LOCK_NB); err != nil {
+	if err := unix.Flock(int(a.marker.Fd()), mode|unix.LOCK_NB); err != nil {
 		if errors.Is(err, unix.EWOULDBLOCK) {
 			return errArchiveBusy
 		}

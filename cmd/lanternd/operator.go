@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -23,7 +24,7 @@ import (
 	"lantern/internal/store"
 )
 
-const operationsUsage = "Usage: lanternd ops backup --destination NEW_DIR, verify --source BACKUP, restore --source BACKUP --destination NEW_DIR, inspect --recordings ARCHIVE, inspect-orphans --recordings ARCHIVE --asset HASH [--asset HASH...], or status [--source BACKUP --max-age-hours 48]. Optional: --database DB."
+const operationsUsage = "Use backup --destination NEW_DIR, verify --source BACKUP, restore --source BACKUP --destination NEW_DIR, inspect/repair --recordings ARCHIVE [--source BACKUP], inspect-orphans --recordings ARCHIVE --asset HASH [--asset HASH...], recover --recordings ARCHIVE --source BACKUP --quarantine NEW_DIR, or status [--source BACKUP --max-age-hours 48]. Optional: --database DB."
 const recoveryUsage = "Usage: lanternd reset-password --username <household-username>"
 
 func operatorCommand(args []string, in *os.File, out, problems io.Writer) int {
@@ -164,11 +165,19 @@ func parseOperatorArgs(args []string) ([]string, map[string]string, error) {
 		switch name {
 		case "database", "recordings", "source", "destination", "quarantine", "max-age-hours", "asset":
 		default:
-			return nil, nil, fmt.Errorf("Unknown option '%s'", strings.SplitN(arg, "=", 2)[0])
+			if strings.HasPrefix(arg, "--") {
+				arg, _, _ = strings.Cut(arg, "=")
+			} else {
+				arg = string([]rune(arg)[:2])
+			}
+			return nil, nil, fmt.Errorf("Unknown option '%[1]s'. To specify a positional argument starting with a '-', place it at the end of the command after '--', as in '-- \"%[1]s\"", arg)
 		}
 		if !assigned {
-			if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-				return nil, nil, fmt.Errorf("Option '--%s' needs a value.", name)
+			if len(args) == 0 {
+				return nil, nil, fmt.Errorf("Option '--%s <value>' argument missing", name)
+			}
+			if args[0] != "-" && strings.HasPrefix(args[0], "-") {
+				return nil, nil, fmt.Errorf("Option '--%[1]s' argument is ambiguous.\nDid you forget to specify the option argument for '--%[1]s'?\nTo specify an option argument starting with a dash use '--%[1]s=-XYZ'.", name)
 			}
 			value, args = args[0], args[1:]
 		}
@@ -220,6 +229,16 @@ func runOperations(ctx context.Context, args []string, env operatorEnv) (any, in
 			result, err := operations.InspectArchive(ctx, database, recordings)
 			return result, 0, err
 		}
+	case "repair":
+		if recordings != "" {
+			result, err := operations.RepairArchive(ctx, database, recordings, source)
+			return result, 0, operatorFilesystemError(err, recordings)
+		}
+	case "recover":
+		if quarantine := values["quarantine"]; recordings != "" && source != "" && quarantine != "" {
+			result, err := operations.RecoverArchive(ctx, database, recordings, source, quarantine)
+			return result, 0, operatorFilesystemError(err, recordings)
+		}
 	case "inspect-orphans":
 		if recordings != "" {
 			if len(positionals) != 1 {
@@ -249,6 +268,37 @@ func runOperations(ctx context.Context, args []string, env operatorEnv) (any, in
 		return result, 0, err
 	}
 	return nil, 1, errors.New(operationsUsage)
+}
+
+func operatorFilesystemError(err error, recordings string) error {
+	var path *os.PathError
+	if !errors.As(err, &path) {
+		return err
+	}
+	var errno unix.Errno
+	if !errors.As(path.Err, &errno) || unix.ErrnoName(errno) == "" {
+		return err
+	}
+	description := errno.Error()
+	switch errno {
+	case unix.EEXIST:
+		description = "file already exists"
+	case unix.ELOOP:
+		description = "too many symbolic links encountered"
+	case unix.ENOTDIR:
+		description = "not a directory"
+	case unix.EISDIR:
+		description = "illegal operation on a directory"
+	}
+	name := path.Path
+	if !filepath.IsAbs(recordings) && filepath.IsAbs(name) {
+		if root, err := filepath.Abs(recordings); err == nil {
+			if relative, err := filepath.Rel(root, name); err == nil && filepath.IsLocal(relative) {
+				name = filepath.Join(recordings, relative)
+			}
+		}
+	}
+	return fmt.Errorf("%s: %s, %s '%s'", unix.ErrnoName(errno), description, path.Op, name)
 }
 
 func resetPassword(ctx context.Context, args []string, database string, in *os.File, out io.Writer) error {

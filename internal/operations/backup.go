@@ -78,7 +78,7 @@ func CreateBackup(ctx context.Context, database, recordingsRoot, destination str
 	if recordingsRoot != "" {
 		protected = append(protected, recordingsRoot)
 		if initialID != nil {
-			archive, err = lockArchive(recordingsRoot, initialID)
+			archive, err = lockArchive(recordingsRoot, initialID, unix.LOCK_SH)
 			if err != nil {
 				return result, err
 			}
@@ -223,6 +223,14 @@ func readBackupAsset(directory string, entry asset) ([]byte, error) {
 		return nil, errors.New("A backup recording asset checksum does not match.")
 	}
 	return data, nil
+}
+
+func indexedAssets(doc manifest) map[string]asset {
+	assets := make(map[string]asset, len(doc.Assets))
+	for _, entry := range doc.Assets {
+		assets[entry.Hash] = entry
+	}
+	return assets
 }
 
 func VerifyBackup(ctx context.Context, directory string) (VerifyResult, error) {

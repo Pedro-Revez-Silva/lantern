@@ -26,6 +26,17 @@ type ArchiveInspection struct {
 }
 
 func InspectArchive(ctx context.Context, database, recordingsRoot string) (ArchiveInspection, error) {
+	return inspectArchive(ctx, database, recordingsRoot, "")
+}
+
+func RepairArchive(ctx context.Context, database, recordingsRoot, source string) (ArchiveInspection, error) {
+	if source == "" {
+		return ArchiveInspection{}, errors.New("Repair requires a verified --source backup.")
+	}
+	return inspectArchive(ctx, database, recordingsRoot, source)
+}
+
+func inspectArchive(ctx context.Context, database, recordingsRoot, repairFrom string) (ArchiveInspection, error) {
 	var result ArchiveInspection
 	db, err := openDatabase(database, "ro")
 	if err != nil {
@@ -42,7 +53,11 @@ func InspectArchive(ctx context.Context, database, recordingsRoot string) (Archi
 	if err := checkArchiveLayout(recordingsRoot, identity); err != nil {
 		return result, err
 	}
-	archive, err := lockArchive(recordingsRoot, identity)
+	mode := unix.LOCK_SH
+	if repairFrom != "" {
+		mode = unix.LOCK_EX
+	}
+	archive, err := lockArchive(recordingsRoot, identity, mode)
 	if err != nil {
 		return result, err
 	}
@@ -55,6 +70,18 @@ func InspectArchive(ctx context.Context, database, recordingsRoot string) (Archi
 		return result, err
 	}
 
+	var backupAssets map[string]asset
+	if repairFrom != "" {
+		backup, err := verifyBackup(ctx, repairFrom)
+		if err != nil {
+			return result, err
+		}
+		if !sameIdentity(backup.ArchiveID, identity) {
+			return result, errOtherArchive
+		}
+		backupAssets = indexedAssets(backup)
+	}
+
 	result = ArchiveInspection{Referenced: len(refs.hashes), Missing: []string{}, Damaged: []string{}, Repaired: []string{}, Unused: []string{}, Staging: []string{}}
 	for _, hash := range refs.hashes {
 		if err := ctx.Err(); err != nil {
@@ -63,12 +90,34 @@ func InspectArchive(ctx context.Context, database, recordingsRoot string) (Archi
 		if err := archive.check(); err != nil {
 			return result, err
 		}
-		payload, err := readRegular(archive.assets, hash+".bin", maxAsset)
+		name := hash + ".bin"
+		payload, err := readRegular(archive.assets, name, maxAsset)
 		if errors.Is(err, os.ErrNotExist) {
-			result.Missing = append(result.Missing, hash)
+			entry, found := backupAssets[hash]
+			if !found {
+				result.Missing = append(result.Missing, hash)
+				continue
+			}
+			payload, err := readBackupAsset(repairFrom, entry)
+			if err != nil {
+				return result, err
+			}
+			if err := archive.check(); err != nil {
+				return result, err
+			}
+			if err := writeNewAt(archive.assets, name, payload); err != nil {
+				return result, err
+			}
+			if err := archive.check(); err != nil {
+				return result, err
+			}
+			result.Repaired = append(result.Repaired, hash)
 			continue
 		}
 		if err != nil {
+			if repairFrom != "" {
+				return result, archivePathError(err, archive.assets, name)
+			}
 			return result, err
 		}
 		if err := archive.check(); err != nil {
