@@ -84,7 +84,7 @@ func seerrRequestTime(value any) (any, bool) {
 	if !valid || jsstring.CodePoints(text) > 40 {
 		return nil, false
 	}
-	at, valid := jsdate.Parse(text)
+	at, valid := jsdate.ParseSourceTimestamp(text)
 	if !valid {
 		return nil, false
 	}

@@ -131,8 +131,8 @@ func (p *seerrPlanner) planRequest(row media.Row, now int64) (seerrPlannedReques
 	out.fingerprint = digestText(seerrJSON(value))
 	out.titleName = "TMDB " + strconv.Itoa(request.TMDB)
 	max := float64(now) + 300_000
-	created, _ := jsdate.Parse(request.CreatedAt)
-	updated, _ := jsdate.Parse(request.UpdatedAt)
+	created, _ := jsdate.ParseSourceTimestamp(request.CreatedAt)
+	updated, _ := jsdate.ParseSourceTimestamp(request.UpdatedAt)
 	if created > max || updated > max {
 		out.detail = "Seerr reports a request time in the future."
 		return out.refuse("source-unreadable")
