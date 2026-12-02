@@ -168,7 +168,7 @@ func (a *Attempt) heartbeat(ctx context.Context, cancel context.CancelFunc) {
 
 type completion struct {
 	state, message, observed string
-	delay                    time.Duration
+	delayMS                  float64
 	failures                 float64
 }
 
@@ -177,11 +177,11 @@ func (a *Attempt) completion(outcome Outcome, err error, interrupted bool) compl
 		return completion{state: "queued", message: "Configuration changed or work was interrupted.", observed: "interrupted"}
 	}
 	if err == nil {
-		delay := a.Config.SearchEvery
-		if outcome.Delay != nil {
-			delay = *outcome.Delay
+		delay := a.Config.SearchDelayMS
+		if outcome.DelayMS != nil {
+			delay = *outcome.DelayMS
 		}
-		return completion{state: outcome.State, message: outcome.Message, observed: outcome.State, delay: delay}
+		return completion{state: outcome.State, message: outcome.Message, observed: outcome.State, delayMS: delay}
 	}
 	var known *api.Error
 	if errors.As(err, &known) {
@@ -189,7 +189,7 @@ func (a *Attempt) completion(outcome Outcome, err error, interrupted bool) compl
 		case 499:
 			return completion{state: "queued", message: "Configuration changed or work was interrupted.", observed: "interrupted"}
 		case 400, 403, 404, 409:
-			return completion{state: "review", message: known.Message, observed: "review", delay: initialRetryDelay}
+			return completion{state: "review", message: known.Message, observed: "review", delayMS: float64(initialRetryDelay.Milliseconds())}
 		}
 	}
 	failures, _ := a.Data.Get("failures")
@@ -198,11 +198,11 @@ func (a *Attempt) completion(outcome Outcome, err error, interrupted bool) compl
 		n = 0
 	}
 	n++
-	backoff := initialRetryDelay.Seconds() * math.Pow(2, min(7, max(0, n-1)))
+	backoff := float64(initialRetryDelay.Milliseconds()) * math.Pow(2, min(7, max(0, n-1)))
 	return completion{
 		state: "retry", observed: "retry", failures: n,
 		message: "The service could not complete this job. Last known state is retained; retry is scheduled.",
-		delay:   time.Duration(min(3600, backoff) * float64(time.Second)),
+		delayMS: min(3600000, backoff),
 	}
 }
 
@@ -216,7 +216,7 @@ func (a *Attempt) finish(ctx context.Context, result completion, workError error
 	err = a.worker.Kernel.BackgroundWrite(ctx, func(b *api.Background) error {
 		now := b.Now()
 		updated, err := b.Exec(`UPDATE background_jobs SET state=?,message=?,next_at=?,owner=NULL,lease_until=0,updated_at=?,data=?
-			WHERE `+activeLease, result.state, messageText(result.message), now+result.delay.Milliseconds(), now,
+			WHERE `+activeLease, result.state, messageText(result.message), float64(now)+result.delayMS, now,
 			string(data), a.ID, a.Owner, now)
 		if err != nil {
 			return err
@@ -302,6 +302,12 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 	if ctx.Err() != nil || w.Kernel.Context().Err() != nil {
 		return true, nil
 	}
-	observed, err = a.finish(ctx, a.completion(outcome, err, interrupted), err)
+	completed := a.completion(outcome, err, interrupted)
+	if math.IsNaN(completed.delayMS) && err == nil {
+		err = errors.New("background job has an unreadable schedule")
+		a.Data.Set("failures", float64(0))
+		completed = a.completion(outcome, err, interrupted)
+	}
+	observed, err = a.finish(ctx, completed, err)
 	return true, err
 }

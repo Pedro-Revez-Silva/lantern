@@ -3,7 +3,6 @@ package routes
 import (
 	"context"
 	"net/http"
-	"time"
 
 	"lantern/internal/api"
 	"lantern/internal/jsjson"
@@ -12,7 +11,7 @@ import (
 type tvJobResult struct {
 	State   string
 	Message string
-	Delay   time.Duration
+	DelayMS float64
 }
 
 func (g *tvRefresh) refreshJob(ctx context.Context, k *api.Kernel, jobID, owner string) (tvJobResult, error) {
@@ -60,9 +59,9 @@ func (g *tvRefresh) refreshJob(ctx context.Context, k *api.Kernel, jobID, owner 
 		}
 		if prepare {
 			revision = currentRevision
-			result.Delay = 360 * time.Minute
+			result.DelayMS = 360 * 60000
 			if interval, exists := fields.Get("iptvMinutes"); exists {
-				result.Delay = time.Duration(api.Number(interval) * float64(time.Minute))
+				result.DelayMS = api.Number(interval) * 60000
 			}
 		}
 		return profile, nil

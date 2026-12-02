@@ -172,8 +172,8 @@ func acquisitionOutcome(state, message string) backgroundjobs.Outcome {
 
 func acquisitionWaiting(message string, seconds int) backgroundjobs.Outcome {
 	result := acquisitionOutcome("waiting", message)
-	wait := time.Duration(seconds) * time.Second
-	result.Delay = &wait
+	wait := float64(seconds) * 1000
+	result.DelayMS = &wait
 	return result
 }
 

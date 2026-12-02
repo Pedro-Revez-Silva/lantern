@@ -2,7 +2,6 @@ package routes
 
 import (
 	"context"
-	"time"
 
 	"lantern/internal/api"
 	"lantern/internal/jsjson"
@@ -13,14 +12,14 @@ const libraryJobCancelled = "Background work was cancelled or its lease expired.
 
 type libraryJobOutcome struct {
 	state, message string
-	delay          time.Duration
+	delayMS        float64
 }
 
 type libraryJob struct {
 	id, owner, revision string
 }
 
-func (job libraryJob) check(q recordingQueries, now int64) (time.Duration, error) {
+func (job libraryJob) check(q recordingQueries, now int64) (float64, error) {
 	row, err := firstRow(q, `SELECT id FROM background_jobs WHERE id=? AND owner=? AND kind='library' AND target='default'
 		AND title_id IS NULL AND state='running' AND lease_until>? AND signature=?`, job.id, job.owner, now, job.revision)
 	if err != nil {
@@ -53,16 +52,16 @@ func (job libraryJob) check(q recordingQueries, now int64) (time.Duration, error
 	if scanText(profile, "account_id") == api.DemoHousehold {
 		return 0, api.Fail(403, api.MessageDemoAdmin)
 	}
-	delay := 60 * time.Minute
+	delay := 60.0 * 60000
 	if minutes, found := config.Get("libraryMinutes"); found {
-		delay = time.Duration(api.Number(minutes) * float64(time.Minute))
+		delay = api.Number(minutes) * 60000
 	}
 	return delay, nil
 }
 
 func (job libraryJob) run(ctx context.Context, kernel *api.Kernel, scanner *libraryScanner) (libraryJobOutcome, error) {
 	read := func(work func(*api.Background) error) error { return kernel.BackgroundRead(ctx, work) }
-	var delay time.Duration
+	var delay float64
 	check := func(q recordingQueries, now int64) error {
 		var err error
 		delay, err = job.check(q, now)

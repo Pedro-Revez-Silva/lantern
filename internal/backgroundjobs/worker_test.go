@@ -98,7 +98,7 @@ func TestJobRetriesRetainDataAndWaitWithoutDuplicateEvents(t *testing.T) {
 			case 2:
 				return Outcome{}, errors.New("temporary failure")
 			default:
-				return Outcome{State: "waiting", Message: "Library refreshed", Delay: &attempt.Config.LibraryEvery}, nil
+				return Outcome{State: "waiting", Message: "Library refreshed", DelayMS: &attempt.Config.LibraryDelayMS}, nil
 			}
 		}},
 	})

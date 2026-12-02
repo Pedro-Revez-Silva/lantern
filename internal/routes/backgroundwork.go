@@ -119,11 +119,11 @@ func (s *Services) PrepareBackground(k *api.Kernel, logger *slog.Logger) *backgr
 	w := backgroundjobs.New(k, logger, map[string]backgroundjobs.Handler{
 		"library": {Run: func(ctx context.Context, attempt *backgroundjobs.Attempt) (backgroundjobs.Outcome, error) {
 			result, err := s.scanner.runJob(ctx, k, attempt.ID, attempt.Owner, attempt.Config.Revision)
-			return backgroundjobs.Outcome{State: result.state, Message: result.message, Delay: &result.delay}, err
+			return backgroundjobs.Outcome{State: result.state, Message: result.message, DelayMS: &result.delayMS}, err
 		}},
 		"iptv": {Run: func(ctx context.Context, attempt *backgroundjobs.Attempt) (backgroundjobs.Outcome, error) {
 			result, err := s.tv.refreshJob(ctx, k, attempt.ID, attempt.Owner)
-			return backgroundjobs.Outcome{State: result.State, Message: result.Message, Delay: &result.Delay}, err
+			return backgroundjobs.Outcome{State: result.State, Message: result.Message, DelayMS: &result.DelayMS}, err
 		}},
 	})
 	if s.acquisition.env.NativeAcquisition {

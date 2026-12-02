@@ -144,7 +144,7 @@ func TestIPTVJobChecksItsDurableLeaseAgainBeforePublishing(t *testing.T) {
 		t.Fatal(count, err)
 	}
 	result, err := g.refreshJob(t.Context(), f.kernel, "iptv-job", "replacement")
-	if err != nil || result.State != "waiting" || result.Delay != 90*time.Minute {
+	if err != nil || result.State != "waiting" || result.DelayMS != 90*60000 {
 		t.Fatal(result, err)
 	}
 }

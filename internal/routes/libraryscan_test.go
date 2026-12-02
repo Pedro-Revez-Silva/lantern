@@ -588,7 +588,7 @@ func TestLibraryScannerUsesNodeJobLeaseAndSchedule(t *testing.T) {
 	}
 	scanAssertCount(t, f, "SELECT count(*) FROM files", 0)
 	outcome, err := scanner.runJob(t.Context(), f.kernel, "scan", "worker", "r12")
-	if err != nil || outcome != (libraryJobOutcome{"waiting", libraryJobSuccess, 42 * time.Minute}) {
+	if err != nil || outcome != (libraryJobOutcome{"waiting", libraryJobSuccess, 42 * 60000}) {
 		t.Fatal(outcome, err)
 	}
 	scanAssertCount(t, f, "SELECT count(*) FROM files WHERE present=1", 1)

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
 	"strings"
 	"sync"
 	"time"
@@ -29,9 +28,9 @@ const (
 var kinds = [...]string{"acquire", "upgrade", "library", "iptv"}
 
 type Config struct {
-	ActorID, Revision                    string
-	Acquisition, Library, IPTV           bool
-	SearchEvery, LibraryEvery, IPTVEvery time.Duration
+	ActorID, Revision                          string
+	Acquisition, Library, IPTV                 bool
+	SearchDelayMS, LibraryDelayMS, IPTVDelayMS float64
 }
 
 func (c Config) Enabled(kind string) bool {
@@ -58,7 +57,7 @@ type Job struct {
 
 type Outcome struct {
 	State, Message string
-	Delay          *time.Duration
+	DelayMS        *float64
 }
 
 type Target struct {
@@ -195,7 +194,7 @@ func (w *Worker) run(ctx context.Context) {
 }
 
 func ReadConfig(b rowReader) (Config, error) {
-	config := Config{SearchEvery: 30 * time.Minute, LibraryEvery: time.Hour, IPTVEvery: 6 * time.Hour}
+	config := Config{SearchDelayMS: 30 * 60000, LibraryDelayMS: 60 * 60000, IPTVDelayMS: 360 * 60000}
 	var text string
 	err := b.QueryRow("SELECT value FROM settings WHERE key='automation'").Scan(&text)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -238,14 +237,10 @@ func ReadConfig(b rowReader) (Config, error) {
 	}
 	for _, field := range []struct {
 		key string
-		dst *time.Duration
-	}{{"searchMinutes", &config.SearchEvery}, {"libraryMinutes", &config.LibraryEvery}, {"iptvMinutes", &config.IPTVEvery}} {
+		dst *float64
+	}{{"searchMinutes", &config.SearchDelayMS}, {"libraryMinutes", &config.LibraryDelayMS}, {"iptvMinutes", &config.IPTVDelayMS}} {
 		if value, found := obj.Get(field.key); found {
-			minutes := api.Number(value)
-			if math.IsNaN(minutes) || math.Abs(minutes) > float64(math.MaxInt64/int64(time.Minute)) {
-				return Config{}, api.ErrUnproven
-			}
-			*field.dst = time.Duration(minutes * float64(time.Minute))
+			*field.dst = api.Number(value) * 60000
 		}
 	}
 	return config, nil
