@@ -754,7 +754,7 @@ func trimAudioBitrate(channels int) int {
 	return 384000
 }
 
-func trimRound(value float64) float64 { return math.Floor(value + 0.5) }
+func trimRound(value float64) float64 { return api.MathRound(value) }
 
 func trimTime(seconds float64) string {
 	if seconds < 0 || math.IsNaN(seconds) || math.IsInf(seconds, 0) {

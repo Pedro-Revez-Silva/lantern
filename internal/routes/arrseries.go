@@ -146,7 +146,7 @@ func (j arrJob) nativeEpisodes(s *api.Scope, seasons []int) ([]arrNativeEpisode,
 	if err != nil {
 		return nil, outcome, err
 	}
-	counts := make(map[int]int, len(summaries))
+	counts := make(map[int]float64, len(summaries))
 	for _, season := range seasons {
 		found := slices.IndexFunc(summaries, func(r media.Row) bool { return api.Number(r["number"].JS()) == float64(season) })
 		if found < 0 {
@@ -155,7 +155,7 @@ func (j arrJob) nativeEpisodes(s *api.Scope, seasons []int) ([]arrNativeEpisode,
 		if !summaries[found]["loaded"].Truthy() {
 			return nil, acquisitionWaiting(fmt.Sprintf("Lantern is still loading season %d’s episodes.", season), 15), nil
 		}
-		counts[season] = int(api.Number(summaries[found]["episode_count"].JS()))
+		counts[season] = api.Number(summaries[found]["episode_count"].JS())
 	}
 	rows, err := scanAll(s, `SELECT id,season,number FROM episodes WHERE title_id=?
 		AND season IN (SELECT value FROM json_each(?)) ORDER BY season,number`, j.titleID, string(encoded))
@@ -170,8 +170,8 @@ func (j arrJob) nativeEpisodes(s *api.Scope, seasons []int) ([]arrNativeEpisode,
 		episodes = append(episodes, arrNativeEpisode{scanText(row, "id"), season, int(api.Number(row["number"].JS())), 0})
 	}
 	for _, season := range seasons {
-		if count := present[season]; count == 0 || count != counts[season] {
-			return nil, arrReviewOutcome(fmt.Sprintf("Lantern lists %d of %d episodes for season %d. Lantern sends Sonarr only seasons whose episodes it knows exactly; nothing was sent.", count, counts[season], season)), nil
+		if count := present[season]; count == 0 || float64(count) != counts[season] {
+			return nil, arrReviewOutcome(fmt.Sprintf("Lantern lists %d of %s episodes for season %d. Lantern sends Sonarr only seasons whose episodes it knows exactly; nothing was sent.", count, api.JSString(counts[season]), season)), nil
 		}
 	}
 	if len(episodes) > 300 {

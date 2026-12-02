@@ -367,8 +367,9 @@ func (j trimJob) commitCopy(b *api.Background, source trimSource, job media.Row,
 		return api.Fail(409, "A trimmed copy of exactly these frames already exists. Open it from the original’s trims.")
 	}
 	now := b.Now()
-	start := min(int64(trimRound(api.Number(source.row["starts_at"].JS())+p.preview.Start.Time*1000)), tunerRowInt(source.row, "ends_at")-1)
-	end := max(start+1, min(tunerRowInt(source.row, "ends_at"), start+int64(trimRound(p.preview.Duration*1000)), now))
+	sourceEnd := api.Number(source.row["ends_at"].JS())
+	start := min(trimRound(api.Number(api.AddNumber(source.row["starts_at"].JS(), p.preview.Start.Time*1000))), sourceEnd-1)
+	end := max(start+1, min(sourceEnd, start+trimRound(p.preview.Duration*1000), float64(now)))
 	tracks := make([]dvr.Track, 0, len(output.tracks))
 	for _, track := range output.tracks {
 		tracks = append(tracks, track.Track)

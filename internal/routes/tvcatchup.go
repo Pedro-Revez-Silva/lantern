@@ -55,12 +55,12 @@ type catchupStatus struct {
 	Available   bool    `json:"available"`
 	Reason      *string `json:"reason"`
 	Message     *string `json:"message"`
-	WindowHours int64   `json:"windowHours"`
+	WindowHours any     `json:"windowHours"`
 }
 
 func catchupRefusal(reason string) catchupStatus {
 	message := catchupReasons[reason]
-	return catchupStatus{Protocol: 1, Reason: &reason, Message: &message}
+	return catchupStatus{Protocol: 1, Reason: &reason, Message: &message, WindowHours: 0}
 }
 
 type catchupState struct {
@@ -252,13 +252,8 @@ func (l *liveRoutes) evaluateCatchup(s *api.Scope, channel media.Row, catalog ca
 	if guide.status != "matched" {
 		return status("guide"), nil
 	}
-	windowValue, ok := number(decision["window_hours"])
-	window := int64(windowValue)
-	if !ok || window < 1 || window > 720 || float64(window) != windowValue {
-		return catchupState{}, api.ErrUnproven
-	}
 	return catchupState{
-		catchupStatus: catchupStatus{Protocol: 1, Available: true, WindowHours: window},
+		catchupStatus: catchupStatus{Protocol: 1, Available: true, WindowHours: decision["window_hours"].JS()},
 		binding:       binding, template: template, decision: decisionID, source: source,
 	}, nil
 }
@@ -302,7 +297,12 @@ func catchupEvidence(row media.Row) string {
 
 type catchupInterval struct{ start, end int64 }
 
-func catchupTimes(row media.Row, now, window int64) (catchupInterval, bool, error) {
+func catchupOldest(now int64, window any) float64 {
+	milliseconds := float64(api.Number(window) * 3600000)
+	return float64(now) - milliseconds
+}
+
+func catchupTimes(row media.Row, now int64, window any) (catchupInterval, bool, error) {
 	startAt, _ := row["starts_at"].Text()
 	endAt, _ := row["ends_at"].Text()
 	if !jsdate.Known(startAt) || endAt != "" && !jsdate.Known(endAt) {
@@ -312,7 +312,7 @@ func catchupTimes(row media.Row, now, window int64) (catchupInterval, bool, erro
 	end, endOK := jsdate.Parse(endAt)
 	if !startOK || !endOK || math.IsNaN(start) || math.IsNaN(end) ||
 		end <= start || end > float64(now) || end-start > livetv.MaxCatchupProgrammeMS ||
-		start < float64(now-window*3600000) {
+		start < catchupOldest(now, window) {
 		return catchupInterval{}, false, nil
 	}
 	return catchupInterval{int64(start), int64(end)}, true, nil
@@ -455,7 +455,7 @@ func (l *liveRoutes) fillCatchupPage(r *api.Request, s *api.Scope, page *catchup
 		return api.ErrUnproven
 	}
 	limit := int(requested)
-	oldest, err := jsdate.ISOString(float64(s.Now() - state.WindowHours*3600000))
+	oldest, err := jsdate.ISOString(catchupOldest(s.Now(), state.WindowHours))
 	if err != nil {
 		return err
 	}

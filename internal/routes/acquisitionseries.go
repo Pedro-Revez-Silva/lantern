@@ -300,18 +300,19 @@ func matchSeriesRelease(s *api.Scope, title media.Row, original string, release 
 			if err != nil {
 				return match, err
 			}
-			if row == nil && scanText(source, "mode") == "native" {
+			if row["episode_count"].IsNull() && scanText(source, "mode") == "native" {
 				row, err = firstRow(s, "SELECT episode_count FROM title_seasons WHERE title_id=? AND number=?", titleID, season)
 				if err != nil {
 					return match, err
 				}
 			}
-			count := int(api.Number(row["episode_count"].JS()))
-			if count <= 0 || count > 500 {
+			expected := row["episode_count"]
+			count := api.Number(expected.JS())
+			if !expected.Truthy() || count > 500 {
 				match.Message = "Declare complete source-season coverage before acquiring this pack automatically."
 				return match, nil
 			}
-			for episode := 1; episode <= count; episode++ {
+			for episode := 1; float64(episode) <= count; episode++ {
 				row, err := acquisitionSourceEpisode(s, source, season, episode)
 				if err != nil {
 					return match, err
