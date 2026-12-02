@@ -144,7 +144,7 @@ func parseSourceLegacyDay(word string) (int, int, int, bool) {
 	year, month, day := 2001, 1, 1
 	if match := sourceLegacyDate.FindStringSubmatch(word); match != nil {
 		a, b := atoi(match[1], 0), atoi(match[2], 0)
-		if a > 31 || a == 0 || len(match[1]) >= 4 {
+		if a > 31 || a == 0 {
 			year, month, day = a, b, atoi(match[3], 1)
 		} else {
 			month, day, year = a, b, atoi(match[3], 2001)
