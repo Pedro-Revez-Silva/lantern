@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 	"math/big"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -73,55 +74,26 @@ func (d *completedDownloader) configuredEndpoint(checkTransmissionCredentials bo
 	default:
 		return downloadEndpoint{}, api.Fail(503, "Select a supported downloader (deluge, qbittorrent or transmission).")
 	}
-	u, err := url.Parse(jsstring.Trim(address))
-	if err != nil || u == nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
-		u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	base, err := canonicalServiceBase(address, false)
+	if err != nil {
 		return downloadEndpoint{}, api.Fail(503, problem)
 	}
-	if u.ForceQuery || strings.Contains(address, "#") || strings.Contains(address, "\\") ||
-		u.RawPath != "" || strings.Contains(u.EscapedPath(), "%") || strings.HasSuffix(u.Hostname(), ".") {
-		return downloadEndpoint{}, api.ErrUnproven
-	}
-	port := u.Port()
-	host := strings.ToLower(u.Hostname())
-	if !downloadHost.MatchString(host) && !strings.Contains(host, ":") {
-		return downloadEndpoint{}, api.ErrUnproven
-	}
-	if ip, err := netip.ParseAddr(host); err == nil {
-		host = ip.String()
-		if ip.Is6() {
-			host = "[" + host + "]"
-		}
-	}
-	if port != "" {
-		number, err := strconv.ParseUint(port, 10, 16)
+	if kind == "deluge" && base.scheme == "http" {
+		host, _, err := net.SplitHostPort(base.host)
 		if err != nil {
-			return downloadEndpoint{}, api.Fail(503, problem)
+			host = strings.Trim(base.host, "[]")
 		}
-		if !(u.Scheme == "http" && number == 80 || u.Scheme == "https" && number == 443) {
-			host += ":" + strconv.FormatUint(number, 10)
-		}
-	}
-	u.Host = host
-	if kind == "deluge" && u.Scheme == "http" && !downloadPrivateHost(u.Hostname()) {
-		return downloadEndpoint{}, api.Fail(503, problem)
-	}
-	for _, segment := range strings.Split(u.Path, "/") {
-		if segment == "." || segment == ".." {
-			return downloadEndpoint{}, api.ErrUnproven
-		}
-	}
-	if suffix == "" {
-		if !strings.HasSuffix(u.Path, "/") {
-			u.Path += "/"
-		}
-	} else {
-		u.Path = strings.TrimRight(u.Path, "/")
-		if !strings.HasSuffix(u.Path, "/"+suffix) {
+		if !downloadPrivateHost(host) {
 			return downloadEndpoint{}, api.Fail(503, problem)
 		}
 	}
-	href := u.String()
+	if suffix != "" {
+		base.path = strings.TrimRight(base.path, "/")
+		if !strings.HasSuffix(base.path, "/"+suffix) {
+			return downloadEndpoint{}, api.Fail(503, problem)
+		}
+	}
+	href := base.String()
 	identity := href
 	switch kind {
 	case "transmission":
@@ -143,7 +115,6 @@ func (d *completedDownloader) configuredEndpoint(checkTransmissionCredentials bo
 	return downloadEndpoint{kind, href, digestText("lantern-downloader\n" + kind + "\n" + identity)[:32]}, nil
 }
 
-var downloadHost = regexp.MustCompile(`^[a-z0-9-]+(?:\.[a-z0-9-]+)*$`)
 var downloadHex40 = regexp.MustCompile(`^[a-f0-9]{40}$`)
 var downloadHex64 = regexp.MustCompile(`^[a-f0-9]{64}$`)
 var downloadCookie = regexp.MustCompile(`^SID=([^;\s,]+)(?:;|$)`)
@@ -387,9 +358,13 @@ func (d *completedDownloader) readCookie(ctx context.Context, retried string, lo
 const downloadQBUnreachable = "The acquisition service could not be reached. Refresh before retrying a dispatch."
 
 func (d *completedDownloader) qbRequest(ctx context.Context, target downloadEndpoint, method, path, body, contentType string, beforeMutation func() error) (*http.Response, error) {
+	base := target.address
+	if marker := strings.IndexAny(base, "?#"); marker >= 0 {
+		base = base[:marker]
+	}
 	login := func() (string, error) {
 		body := "username=" + url.QueryEscape(d.config.QBUser) + "&password=" + url.QueryEscape(d.config.QBPassword)
-		response, err := d.send(ctx, http.MethodPost, target.address+"api/v2/auth/login", body, downloadQBUnreachable,
+		response, err := d.send(ctx, http.MethodPost, base+"api/v2/auth/login", body, downloadQBUnreachable,
 			"Content-Type", "application/x-www-form-urlencoded", "Referer", target.address)
 		if err != nil {
 			return "", err
@@ -425,7 +400,7 @@ func (d *completedDownloader) qbRequest(ctx context.Context, target downloadEndp
 		if contentType != "" {
 			headers = append(headers, "Content-Type", contentType)
 		}
-		response, err := d.send(ctx, method, target.address+"api/v2/"+path, body, downloadQBUnreachable, headers...)
+		response, err := d.send(ctx, method, base+"api/v2/"+path, body, downloadQBUnreachable, headers...)
 		if err != nil {
 			return nil, err
 		}

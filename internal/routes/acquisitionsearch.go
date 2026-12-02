@@ -208,20 +208,14 @@ func assessAcquisitionRelease(title media.Row, original string, policy downloadJ
 }
 
 func acquisitionServiceBase(address string) (*url.URL, error) {
-	u, err := url.Parse(jsstring.Trim(address))
-	if err != nil || u.Hostname() == "" || u.Scheme != "http" && u.Scheme != "https" ||
-		u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return nil, api.Fail(503, "Check the acquisition service URL configuration.")
-	}
-	if !strings.HasSuffix(u.EscapedPath(), "/") {
-		u.Path += "/"
-		if u.RawPath != "" {
-			u.RawPath += "/"
+	base, err := canonicalServiceBase(address, false)
+	if err == nil {
+		base.suffix = ""
+		if u, err := url.Parse(base.String()); err == nil {
+			return u, nil
 		}
 	}
-	u.ForceQuery = false
-	u.RawFragment = ""
-	return u, nil
+	return nil, api.Fail(503, "Check the acquisition service URL configuration.")
 }
 
 func (a *acquisitionRoutes) prowlarr(ctx context.Context, path string) (any, error) {
