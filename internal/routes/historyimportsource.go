@@ -323,26 +323,26 @@ func historyStrictCheck(fields ...api.Field) api.Check {
 
 func historyOptionalNumberText(value any) (any, bool) {
 	if text, ok := value.(string); ok {
-		return api.Text(historyTextLength(0, 40))(text)
+		return api.Text(api.Length(0, 40))(text)
 	}
 	return seerrFinite(value)
 }
 
 var historyIDsCheck = historyStrictCheck(
 	arrOptional("tmdb", historyOptionalNumberText),
-	arrOptional("imdb", api.Text(historyTextLength(0, 40))),
+	arrOptional("imdb", api.Text(api.Length(0, 40))),
 	arrOptional("tvdb", historyOptionalNumberText),
 )
 
 var historySnapshotItemCheck = historyStrictCheck(
-	arrField("key", api.Text(historyTextLength(1, 100))),
+	arrField("key", api.Text(api.Length(1, 100))),
 	arrField("type", api.OneOf("movie", "series", "episode")),
-	arrOptional("name", api.Text(historyTextLength(0, 500))),
+	arrOptional("name", api.Text(api.Length(0, 500))),
 	arrOptional("providerIds", historyIDsCheck),
 	arrOptional("series", historyStrictCheck(
-		arrOptional("name", api.Text(historyTextLength(0, 500))),
+		arrOptional("name", api.Text(api.Length(0, 500))),
 		arrField("providerIds", historyIDsCheck),
-		arrOptionalNull("displayOrder", api.Text(historyTextLength(0, 40))),
+		arrOptionalNull("displayOrder", api.Text(api.Length(0, 40))),
 	)),
 	arrOptionalNull("season", seerrFinite),
 	arrOptionalNull("episode", seerrFinite),
@@ -353,16 +353,16 @@ var historySnapshotItemCheck = historyStrictCheck(
 		arrField("playCount", seerrFinite),
 		arrField("positionTicks", seerrFinite),
 		arrField("favorite", api.Boolean()),
-		arrField("lastPlayedAt", api.Nullable(api.Text(historyTextLength(0, 40)))),
+		arrField("lastPlayedAt", api.Nullable(api.Text(api.Length(0, 40)))),
 	)),
 )
 var historyUploadSnapshotCheck = historyStrictCheck(
 	arrField("format", api.OneOf(historySnapshotFormat)),
 	arrField("source", historyStrictCheck(
 		arrField("kind", api.OneOf("jellyfin")),
-		arrField("server", api.Text(api.Trim, historyTextLength(1, 100))),
-		arrField("user", api.Text(api.Trim, historyTextLength(1, 100))),
-		arrField("exportedAt", api.Text(historyTextLength(0, 40))),
+		arrField("server", api.Text(api.Trim, api.Length(1, 100))),
+		arrField("user", api.Text(api.Trim, api.Length(1, 100))),
+		arrField("exportedAt", api.Text(api.Length(0, 40))),
 	)),
 	arrField("items", arrArray(historySnapshotItemCheck, historyMaxItems)),
 )

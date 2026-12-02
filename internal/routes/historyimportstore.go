@@ -8,6 +8,7 @@ import (
 	"lantern/internal/api"
 	"lantern/internal/jsdate"
 	"lantern/internal/jsjson"
+	"lantern/internal/jsstring"
 	"lantern/internal/media"
 )
 
@@ -130,6 +131,9 @@ func historyDTO(row media.Row, snapshot historySnapshot, plan *historyPlan, rece
 func createHistoryPreview(r *api.Request, user string, input any) (api.Response, error) {
 	if err := r.Read(historyGuard); err != nil {
 		return api.Response{}, err
+	}
+	if user == "" || jsstring.Length(user) > 100 {
+		return api.Response{}, api.Fail(400, "Enter the source user name (up to 100 characters).")
 	}
 	now := r.Now()
 	snapshot, server, err := parseHistoryUpload(input, user, now)

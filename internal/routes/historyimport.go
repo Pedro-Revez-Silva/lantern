@@ -37,7 +37,7 @@ var historyImportTables = []store.Table{
 var historyImportRef = regexp.MustCompile(`^[a-f0-9]{24}[pf]$`)
 
 var historyNewUpload = historyStrictCheck(
-	arrField("sourceUser", api.Text(api.Trim, historyTextLength(1, 100))),
+	arrField("sourceUser", api.Text(api.Trim, api.Length(1, 100))),
 	arrField("snapshot", historyAnyValue),
 )
 
@@ -45,7 +45,7 @@ var historyDecisionsInput = historyStrictCheck(
 	arrField("digest", api.Text(api.Matches(bindingDigest))),
 	arrField("mappings", arrArray(historyStrictCheck(
 		arrField("ref", api.Text(api.Matches(historyImportRef))),
-		arrField("episodeId", api.Nullable(api.Text(historyTextLength(1, 64)))),
+		arrField("episodeId", api.Nullable(api.Text(api.Length(1, 64)))),
 	), historyMaxItems)),
 	arrField("overrides", arrArray(api.Text(api.Matches(historyImportRef)), historyMaxItems*2)),
 )
@@ -56,13 +56,6 @@ var historyCommitInput = historyStrictCheck(
 )
 
 func historyAnyValue(value any) (any, bool) { return value, true }
-
-func historyTextLength(minimum, maximum int) api.TextRule {
-	return func(text string) (string, bool) {
-		length := jsstring.Length(text)
-		return text, length >= minimum && length <= maximum
-	}
-}
 
 func historyImportRoutes() []api.Route {
 	root := api.Route{Group: HistoryImportGroup, Method: "*", Path: HistoryImportGroup, Tables: historyImportTables,
