@@ -33,6 +33,8 @@ func TestMain(m *testing.M) {
 
 func helper(mode string, args []string) int {
 	switch mode {
+	case "file-effect":
+		return runTestFileEffect(args)
 	case "echo":
 		fmt.Print(strings.Join(os.Args[1:], "\n"))
 	case "fds":

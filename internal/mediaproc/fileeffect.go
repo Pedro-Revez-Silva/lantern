@@ -67,7 +67,8 @@ func (r *Runner) RunFileEffect(ctx context.Context, job FileEffectJob) (FileEffe
 		return out, ErrEffectNotStarted
 	}
 	defer slot.end()
-	deadline, cancel := context.WithTimeout(ctx, timeout)
+	expires := time.Now().Add(timeout)
+	deadline, cancel := context.WithDeadline(ctx, expires)
 	defer cancel()
 	if err := job.Authorize(deadline); err != nil {
 		return out, errors.Join(ErrEffectNotStarted, err)
@@ -108,11 +109,13 @@ func (r *Runner) RunFileEffect(ctx context.Context, job FileEffectJob) (FileEffe
 	authorized := make(chan struct{})
 	var watcher sync.WaitGroup
 	watcher.Go(func() {
-		r.stopFileEffect(ctx, timeout, pid, output, authorized, finished)
+		r.stopFileEffect(ctx, cancel, expires, pid, output, authorized, finished)
 	})
 	var sent bool
 	out, err = fileEffectExchange(deadline, job, bufio.NewReader(io.LimitReader(output, protocolOutputMax+1)), func() error {
-		close(authorized)
+		if err := r.permitFileEffect(deadline, authorized); err != nil {
+			return err
+		}
 		sent = true
 		_, err := permission.WriteString("go\n")
 		return errors.Join(err, permission.Close())
@@ -194,28 +197,56 @@ func waitToReapEffect(pid int) {
 	}
 }
 
-func (r *Runner) stopFileEffect(ctx context.Context, timeout time.Duration, pid int, output *os.File, authorized, finished <-chan struct{}) {
-	timer := time.NewTimer(timeout)
+func (r *Runner) permitFileEffect(ctx context.Context, authorized chan<- struct{}) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return fail(499, MessageStopping)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	close(authorized)
+	return nil
+}
+
+func (r *Runner) stopFileEffect(ctx context.Context, cancel context.CancelFunc, expires time.Time, pid int, output *os.File, authorized, finished <-chan struct{}) {
+	timer := time.NewTimer(time.Until(expires))
 	defer timer.Stop()
+	timedOut := false
 	select {
 	case <-finished:
 		return
 	case <-timer.C:
+		timedOut = true
 	case <-r.stopping:
 	case <-ctx.Done():
-		select {
-		case <-authorized:
-			select {
-			case <-finished:
-				return
-			case <-timer.C:
-			case <-r.stopping:
-			}
-		default:
-		}
 	}
+	if !timedOut && r.waitForPermittedFileEffect(timer.C, authorized, finished) {
+		return
+	}
+	cancel()
 	_ = syscall.Kill(-pid, syscall.SIGKILL)
 	_ = output.Close()
+}
+
+func (r *Runner) waitForPermittedFileEffect(timeout <-chan time.Time, authorized, finished <-chan struct{}) bool {
+	r.mu.Lock()
+	var permitted bool
+	select {
+	case <-authorized:
+		permitted = true
+	default:
+	}
+	r.mu.Unlock()
+	if permitted {
+		select {
+		case <-finished:
+			return true
+		case <-timeout:
+		}
+	}
+	return false
 }
 
 func fileEffectExchange(ctx context.Context, job FileEffectJob, reader *bufio.Reader, permit func() error) (FileEffectReport, error) {

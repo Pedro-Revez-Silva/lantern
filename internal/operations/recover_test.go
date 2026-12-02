@@ -12,6 +12,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"lantern/internal/media"
+	"lantern/internal/recordingcleanup"
 	"lantern/internal/store/storetest"
 )
 
@@ -85,6 +86,24 @@ func TestRepairAndRecoverOnlyReferencedBackupAssets(t *testing.T) {
 	held.close()
 	if !errors.Is(repairErr, errArchiveBusy) || !errors.Is(recoveryErr, errArchiveBusy) {
 		t.Fatalf("shared backup lock allowed an archive mutation: %v, %v", repairErr, recoveryErr)
+	}
+	effectOwner, err := recordingcleanup.LockArchive(archive, id, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, repairErr = RepairArchive(ctx, database, archive, backup)
+	_, recoveryErr = RecoverArchive(ctx, database, archive, backup, filepath.Join(root, "locked"))
+	_, orphanErr := InspectOrphans(ctx, database, archive, hashes[3:])
+	effectOwner.Close()
+	if !errors.Is(repairErr, errArchiveBusy) || !errors.Is(recoveryErr, errArchiveBusy) ||
+		!errors.Is(orphanErr, recordingcleanup.ErrArchiveBusy) {
+		t.Fatalf("cleanup archive ownership allowed another operator: %v, %v, %v", repairErr, recoveryErr, orphanErr)
+	}
+	if _, err := os.Stat(filepath.Join(root, "locked")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("blocked recovery created a quarantine: %v", err)
+	}
+	if _, err := os.Stat(paths[0]); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("blocked repair published an asset: %v", err)
 	}
 	inspection, err := RepairArchive(ctx, database, archive, backup)
 	if err != nil || !reflect.DeepEqual(inspection.Repaired, hashes[:1]) ||
