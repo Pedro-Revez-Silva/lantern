@@ -66,6 +66,25 @@ func TestJournalsMatchPinnedNodeBytes(t *testing.T) {
 			if err := writer.Close(); err != nil {
 				t.Fatal(err)
 			}
+			readFormat := format
+			if format == MultipleReturnFormat {
+				readFormat = ReturnFormat
+			}
+			bom := []byte{0xef, 0xbb, 0xbf}
+			path := filepath.Join(dir.Name(), operation+".jsonl")
+			if err := os.WriteFile(path, append(bom, data...), 0600); err != nil {
+				t.Fatal(err)
+			}
+			marked, err := ReadJournal(dir, archive, operation, readFormat)
+			if err != nil || marked.Format != format || marked.Records != len(bytes.Split(bytes.TrimSuffix(data, []byte{'\n'}), []byte{'\n'})) {
+				t.Fatalf("complete journal with BOM: %+v, %v", marked, err)
+			}
+			if err := os.WriteFile(path, bom, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := ReadJournal(dir, archive, operation, readFormat); !errors.Is(err, errJournal) {
+				t.Fatalf("BOM-only journal was accepted: %v", err)
+			}
 		})
 	}
 }

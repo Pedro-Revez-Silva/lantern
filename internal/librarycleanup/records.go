@@ -428,7 +428,7 @@ func (h *history) accept(next record) {
 }
 
 func (h *history) read(data []byte, instance, library string) error {
-	err := fileeffects.WalkJournal(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}), bounds, func(sequence int, line []byte) error {
+	err := fileeffects.WalkJournal(data, bounds, func(sequence int, line []byte) error {
 		var wire struct {
 			Format   string `json:"format"`
 			Sequence int    `json:"sequence"`

@@ -79,6 +79,7 @@ func WalkJournal(data []byte, bounds Limits, parse func(int, []byte) error) erro
 	if len(data) != 0 && data[len(data)-1] != '\n' {
 		return ErrIncomplete
 	}
+	data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
 	for sequence := 1; len(data) != 0; sequence++ {
 		line, remaining, _ := bytes.Cut(data, []byte{'\n'})
 		data = remaining
