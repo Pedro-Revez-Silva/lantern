@@ -81,7 +81,10 @@ ENTRYPOINT ["tini", "--"]
 CMD ["node", "scripts/container-entrypoint.mjs"]
 
 FROM runtime-base AS standalone-filesystem
-RUN rm -rf /usr/local /opt \
+RUN sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/sources.list.d/debian.sources \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends mesa-va-drivers intel-media-va-driver-non-free \
+    && rm -rf /var/lib/apt/lists/* /usr/local /opt \
     && ! command -v node && ! command -v nodejs && ! command -v npm
 
 FROM scratch AS standalone
