@@ -123,6 +123,9 @@ func migrate(ctx context.Context, path string) (result error) {
 	if err := applyFirstUseMigration(ctx, tx); err != nil {
 		return err
 	}
+	if err := migrate006LegacyTVPermission(ctx, tx, actual); err != nil {
+		return fmt.Errorf("migration 006: %w", err)
+	}
 	if err := validateSchema(ctx, tx, expected); err != nil {
 		return err
 	}
