@@ -1,0 +1,16 @@
+{
+  "runtime": "go-only",
+  "requests": [
+    { "name": "anonymous release", "path": "release", "status": 401 },
+    { "name": "anonymous package", "path": "apk", "status": 401 },
+    { "name": "signed-in release with no package", "path": "release", "auth": "member", "status": 404 },
+    { "name": "signed-in download with no package", "path": "apk", "auth": "member", "status": 404 },
+    { "name": "signed-in release", "path": "release", "auth": "member", "configured": true, "status": 200 },
+    { "name": "paired device release without a profile", "path": "release", "auth": "paired", "configured": true, "status": 200 },
+    { "name": "signed-in download", "path": "apk", "auth": "member", "configured": true, "status": 200 },
+    { "name": "paired device range", "path": "apk", "auth": "paired", "configured": true, "range": "bytes=1-3", "status": 206 },
+    { "name": "package HEAD", "path": "apk", "auth": "paired", "configured": true, "method": "HEAD", "status": 200 },
+    { "name": "anonymous download while configured", "path": "apk", "configured": true, "status": 401 },
+    { "name": "invalid range", "path": "apk", "auth": "member", "configured": true, "range": "bytes=50-", "status": 416 }
+  ]
+}

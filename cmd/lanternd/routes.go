@@ -101,7 +101,8 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 	}
 	metadata := routes.NewMetadataService(lookup, env.Media)
 	services.SetAcquisitionMetadata(&metadata)
-	all := slices.Concat(metadata.Routes(), services.Routes(env))
+	var androidApp routes.AndroidApp
+	all := slices.Concat(metadata.Routes(), services.Routes(env), androidApp.Routes())
 	if cfg.NativeRoutes.Standalone {
 		chosen = api.Selection{Groups: routes.StandaloneGroups(all)}
 	}
@@ -204,6 +205,7 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 	var releaseFileRecords, releaseBackground, releaseSubtitleOwner, releaseDelivery, releaseRecordingCleanup func()
 	closeRoutes := sync.OnceFunc(func() {
 		kernel.Close()
+		androidApp.Close()
 		if guideWriter != nil {
 			guideWriter.Close()
 		}
@@ -249,6 +251,11 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 		logger.Warn("native routes are off: "+reason+"; unclaimed requests are proxied to Node", "database", db.Path())
 		keepMetadata = true
 		return routes.UnavailableVODSessions{}, releaseMetadata, nil
+	}
+	if slices.Contains(chosen.Groups, routes.AndroidAppGroup) {
+		if err := androidApp.Load(cfg.AndroidReleaseDir); err != nil {
+			logger.Warn("Android package unavailable", "error", err)
+		}
 	}
 	if env.LanterndOwnsFileRecords() {
 		releaseFileRecords, err = store.LockFileRecords(ctx, db.Path())

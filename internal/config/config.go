@@ -53,11 +53,12 @@ type Config struct {
 	WriteBurstHeld time.Duration
 	Hashes         int
 
-	NativeRoutes NativeRoutes
-	Database     string
-	Demo         bool
-	SchemaOwner  string
-	StaticClient string
+	NativeRoutes      NativeRoutes
+	Database          string
+	Demo              bool
+	SchemaOwner       string
+	StaticClient      string
+	AndroidReleaseDir string
 }
 
 type NativeRoutes struct {
@@ -187,6 +188,7 @@ func LoadWith(lookup func(string) string, resolve Resolver) (Config, error) {
 	}
 	cfg.Demo = lookup("LANTERN_DEMO") != "false"
 	cfg.StaticClient = lookup("LANTERN_STATIC_CLIENT_DIR")
+	cfg.AndroidReleaseDir = lookup("LANTERN_ANDROID_RELEASE_DIR")
 	if cfg.SchemaOwner == SchemaOwnerGo && cfg.Demo && !cfg.NativeRoutes.Standalone {
 		problems = append(problems, errors.New("LANTERN_SCHEMA_OWNER=lanternd requires LANTERN_DEMO=false"))
 	}
