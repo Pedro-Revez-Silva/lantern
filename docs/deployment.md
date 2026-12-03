@@ -192,6 +192,18 @@ the Go route groups including API fallback and the native TV guide. It implies
 file records, notification delivery, background work, TV tuners and subtitle requests.
 Keep `LANTERN_NATIVE_ROUTES=all` for the existing ready-groups selection.
 
+For a standalone server that distributes the Android app, build the image and signed APK together
+using [the Android release builder](android.md#build-a-signed-apk-with-the-standalone-image).
+That image sets `LANTERN_NATIVE_ROUTES=standalone` and `LANTERN_ANDROID_RELEASE_DIR=/app/android-release`.
+Recreate the service with the new image to make the new release available to household members and
+paired Android devices.
+
+A standalone binary or ordinary standalone image can also serve a read-only release directory
+produced by the same builder with `--apk-only`. Set `LANTERN_ANDROID_RELEASE_DIR` to the directory
+as seen by lanternd, with `release.json` and `lantern.apk` readable by its service user. Restart
+lanternd after switching that directory. If no valid bundle is configured, the server runs and the
+web app hides the Android download offer.
+
 The standalone binary enables demo mode unless `LANTERN_DEMO=false`. The container
 sets it to false by default. Demo mode adds the sample household and catalogue and
 registers trailers and captions from `.data/demo-media` when present. Turning demo

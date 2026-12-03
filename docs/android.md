@@ -167,7 +167,59 @@ The output is `app/build/outputs/apk/debug/app-debug.apk`. `minSdk` is 26 (Andro
 
 ### Debug signing and installation
 
-A debug build is signed with the Android SDK's debug keystore in `$ANDROID_USER_HOME` (by default `~/.android/debug.keystore`). It is for evaluation only: debug signatures are not suitable for distribution, and no release signing, Play Store listing or update channel exists. Install on a device or emulator you control with `adb install app-debug.apk` (Android TV: enable developer options and network or USB debugging as described in [Android's adb guide](https://developer.android.com/tools/adb)). Remove with `adb uninstall local.lantern.client`.
+A debug build is signed with the SDK's debug keystore in `$ANDROID_USER_HOME` (by default
+`~/.android/debug.keystore`). Use it for evaluation with `adb install app-debug.apk` on a device you
+control. Use the same release certificate for every installed release. Switching an evaluation install
+to a release requires removing the debug install, which erases that install's local app data.
+
+## Install from your Lantern server
+
+1. Sign in to Lantern in your browser and open **Library and settings → Get Lantern for Android**.
+   Select **Download Android app**. The offer appears when this server has a release.
+2. Open the APK and confirm installation in Android. On the first install, Android may ask you to
+   allow installs from this browser or file manager. On Android TV, open the same APK on the TV
+   using a file manager or transfer it from another device.
+3. Open Lantern. On an Android browser using HTTPS, **Open Lantern** fills in the server address
+   for a new connection. Otherwise enter the address yourself. Pair as described below.
+
+On a paired release install, the profile picker or library shows **Update available** when the
+server has a compatible newer build. The app checks at launch after pairing and every six hours
+while you stay on those screens. It retries an unreachable server after 30 minutes on a supported
+screen. Choose **Download update**, then **Install update** after verification. If Android asks,
+allow installs from Lantern, return to Lantern, select **Install update** again and confirm in the
+Android installer. Updates preserve the server connection and app data. A failed transfer can be
+downloaded again. Update checks and prompts are paused while you view recordings or play media.
+
+## Build a signed APK with the standalone image
+
+Use the SDK and JDK listed above, Git, Python 3.12 or newer, and Docker Buildx. Keep the release
+key and its password file outside the repository. For example, keep the release key at
+`/path/to/lantern-android/lantern-release.p12`. Back up that key, its credentials and
+`version-code` securely. A different signing certificate requires users to uninstall before they
+can install a build signed with it. Keep application ID `local.lantern.client` for direct upgrades.
+
+For a new signing identity, create a PKCS12 key once with `keytool -genkeypair`. Write a private
+`release-signing.properties` file with `storeFile` (the absolute keystore path), `storePassword`
+and `keyAlias`. The optional `keyPassword` defaults to the store password. Use mode 600 for
+the keystore and properties. In the same directory, put the certificate's lowercase SHA-256
+fingerprint in `signer-sha256` and initialize `version-code` to `1` for the first release.
+You can derive the fingerprint from the DER certificate produced by
+`keytool -exportcert -keystore /path/to/lantern-release.p12 -alias lantern`.
+
+```sh
+export ANDROID_HOME=/path/to/android-sdk
+export LANTERN_ANDROID_SIGNING_FILE="$HOME/.config/lantern-android/release-signing.properties"
+scripts/build-android-release.py "$HOME/lantern-releases/$(git rev-parse --short=8 HEAD)"
+```
+
+The builder archives the current commit, reserves the next integer version code under a lock,
+and names the release `YEAR.MONTH.VERSIONCODE` using UTC. Each reserved code is used once.
+The builder verifies the signed APK and creates `lantern.apk` and `release.json` in the output
+directory. It tags the image `lantern:standalone-tryout-<8 hex>`, with the APK and description
+under `/app/android-release`. Use a new output directory for a second release from the same commit.
+`--gradle-offline` uses cached Android dependencies. `--apk-only` builds the same verified bundle
+for a read-only mount. See [container deployment](deployment.md#standalone-evaluation-image) for
+that configuration.
 
 ## Connecting
 

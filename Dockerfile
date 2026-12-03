@@ -107,4 +107,10 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=70s --retries=3 \
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["/usr/local/bin/lanternd"]
 
+FROM standalone AS standalone-android
+ARG LANTERN_RELEASE_REVISION
+LABEL org.opencontainers.image.revision=$LANTERN_RELEASE_REVISION
+COPY --from=lantern-android-release --chmod=a=rX /release.json /lantern.apk /app/android-release/
+ENV LANTERN_NATIVE_ROUTES=standalone LANTERN_ANDROID_RELEASE_DIR=/app/android-release
+
 FROM ${LANTERN_IMAGE_VARIANT} AS lantern
