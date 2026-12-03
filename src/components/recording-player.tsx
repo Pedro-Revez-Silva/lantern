@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { usePlaybackKeys } from '../lib/playback-keyboard'
 import type Hls from 'hls.js'
 import workerUrl from 'hls.js/dist/hls.worker.js?url'
 import { api, useApp } from '../lib/client'
@@ -30,6 +31,7 @@ export function RecordingPlayer({ recording: r }: { recording: Recording }) {
     [subtitleIndex, setSubtitleIndex] = useState(-1)
   const audioChoice = useRef<{ name: string; lang?: string } | null>(null),
     subtitleChoice = useRef<{ name: string; lang?: string } | null | undefined>(undefined)
+  usePlaybackKeys(video, !error && !finished)
   const request = app.request,
     progress = app.progress,
     profile = app.profile!.id,

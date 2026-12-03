@@ -47,6 +47,7 @@ import {
   burnInSuffix,
 } from '../lib/burn-in'
 import { capabilityNotice } from '../lib/playback-capabilities'
+import { usePlaybackKeys } from '../lib/playback-keyboard'
 import {
   NATIVE_QUALITY_NOTICE,
   SOURCE_QUALITY_NOTICE,
@@ -497,6 +498,7 @@ function PlayerContent({
     setFixed(null)
     setQualityNotice('')
   }
+  usePlaybackKeys(video, !pending && !error && !ended)
   const qualityScope = `${versionKey}:${sessionSeed}`,
     fixedChoice = mode === 'auto' && fixed?.scope === qualityScope ? fixed : null,
     hlsLevels = qualityEngine?.kind === 'hls' ? qualityEngine.levels : null,

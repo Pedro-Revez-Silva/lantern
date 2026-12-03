@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { usePlaybackKeys } from '../lib/playback-keyboard'
 import type Hls from 'hls.js'
 import { programmeFailureMessage } from '../lib/tv-program-selection'
 import { TUNER_PREEMPTED_MESSAGE, isTunerPreempted } from '../lib/dvr-tuner-policy'
@@ -71,6 +72,14 @@ export function TvVideo({
     // A recording needed this tuner: nothing restarts until the viewer chooses Retry.
     [interrupted, setInterrupted] = useState(false)
   const request = app.request
+  const toggleTimeshift = useCallback((paused: boolean) => {
+    void (paused ? actions.current?.resume() : actions.current?.pause())
+  }, [])
+  usePlaybackKeys(
+    video,
+    !suspended && !stopped && !interrupted && !offAir && !error && !shiftBusy && !expired,
+    shift?.available ? toggleTimeshift : undefined,
+  )
   const source = `/api/tv/stream/${encodeURIComponent(channel.id)}?profile=${encodeURIComponent(app.profile!.id)}`
   useEffect(() => {
     const el = video.current
