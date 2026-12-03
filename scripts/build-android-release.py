@@ -11,9 +11,25 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "local.lantern.client"
+
+
+def home_server_origin(value):
+    value = value.strip()
+    message = "Provide an HTTPS origin without credentials, a path, query or fragment."
+    try:
+        url = urlsplit(value)
+        port = url.port
+    except ValueError:
+        raise argparse.ArgumentTypeError(message) from None
+    if (url.scheme != "https" or not url.hostname or "@" in url.netloc or
+            url.path not in ("", "/") or "?" in value or "#" in value or
+            port == 0 or any(character.isspace() or ord(character) < 0x20 for character in value)):
+        raise argparse.ArgumentTypeError(message)
+    return value
 
 
 def reserve_code(directory):
@@ -72,11 +88,9 @@ def main():
     parser.add_argument("output", type=Path, help="new directory for the signed APK and release description")
     parser.add_argument("--apk-only", action="store_true", help="build the signed bundle without a container image")
     parser.add_argument("--gradle-offline", action="store_true", help="use only cached Gradle and Android dependencies")
-    parser.add_argument("--home-server", help="HTTPS origin to open on first launch")
+    parser.add_argument("--home-server", type=home_server_origin, help="HTTPS origin to open on first launch")
     args = parser.parse_args()
-    home_server = args.home_server.strip() if args.home_server is not None else ""
-    if args.home_server is not None and not home_server:
-        parser.error("--home-server requires an HTTPS origin")
+    home_server = args.home_server or ""
     output = args.output.resolve()
     signing = Path(os.environ["LANTERN_ANDROID_SIGNING_FILE"]).resolve(strict=True)
     tools = Path(os.environ["ANDROID_HOME"]).resolve() / "build-tools/36.0.0"
@@ -114,7 +128,10 @@ def main():
             if args.gradle_offline:
                 command.append("--offline")
             command.append(":app:assembleRelease")
-            subprocess.run(command, cwd=android, env=dict(os.environ, LANTERN_ANDROID_SIGNING_FILE=str(signing)), check=True)
+            try:
+                subprocess.run(command, cwd=android, env=dict(os.environ, LANTERN_ANDROID_SIGNING_FILE=str(signing)), check=True)
+            except subprocess.CalledProcessError:
+                raise ValueError("Gradle could not build the signed Lantern APK.") from None
 
             bundle = Path(artifacts) / "release"
             bundle.mkdir()
