@@ -40,6 +40,8 @@ docker compose --env-file /srv/lantern/container.env build
 docker compose --env-file /srv/lantern/container.env up -d --no-build
 ```
 
+On Snap Docker, the AppArmor profile can reject container startup when Compose sets `no-new-privileges`. If you encounter this error, use a Docker installation with a compatible AppArmor profile or omit the option from a local Compose copy for that host.
+
 ### Tailnet only
 
 Replace `100.64.0.10` with the home server's Tailscale IPv4 address. Bind Docker's published port to that address and grant tailnet access to the household devices on TCP 4317. Keep router port forwarding and Tailscale Funnel disabled. Open `http://100.64.0.10:4317` on a tailnet device. For this HTTP profile, leave `LANTERN_SECURE_COOKIES` unset in the runtime file.
