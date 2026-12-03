@@ -40,6 +40,7 @@ import { SeriesMatchingPanel } from './series-matching'
 import { TitleQuickActions } from './personal-media'
 import { RecordingsHome } from './recordings'
 import { PairTv } from './pair-tv'
+import { AndroidDownloadSection } from './android-download'
 import { JellyfinQuickConnect } from './jellyfin-quick-connect'
 import { ServerStatus } from './server-status'
 import { CollectionsPanel } from './collections'
@@ -584,6 +585,7 @@ function LibraryContent() {
         <h1>Your library, your way.</h1>
         <p>A few simple settings. More time for the stories.</p>
       </div>
+      <AndroidDownloadSection />
       <PairTv />
       <JellyfinQuickConnect />
       <section className="settings-section">
