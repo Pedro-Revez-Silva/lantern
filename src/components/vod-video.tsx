@@ -23,12 +23,26 @@ import {
 import { PROGRESS_DRAIN_MS, settleWithin } from '../lib/playback-progress'
 import {
   cappedIndex,
-  engineIndexOf,
   fixedQualities,
   levelAtIndex,
   type FixedQuality,
   type QualityEngine,
 } from '../lib/playback-quality'
+import {
+  chooseInitialAutoQuality,
+  measureVodBandwidth,
+  transferBitrate,
+  VodAutoQualityHealth,
+} from '../lib/vod-auto-quality'
+
+function bufferedAhead(video: HTMLVideoElement) {
+  const { buffered, currentTime } = video
+  for (let i = 0; i < buffered.length; i++) {
+    const end = buffered.end(i)
+    if (buffered.start(i) <= currentTime && currentTime <= end) return end - currentTime
+  }
+  return 0
+}
 
 type Props = VideoHTMLAttributes<HTMLVideoElement> & {
   fileId: string
@@ -144,85 +158,15 @@ export const VodVideo = forwardRef<HTMLVideoElement, Props>(function VodVideo(pr
     resume = useRef(initialPosition),
     consumedSeek = useRef<number | undefined>(undefined),
     qualityCap = useRef(cap),
-    runtimeCap = useRef(-1),
-    lastStall = useRef(0),
     played = useRef(false),
     nativeAdaptive = useRef(false),
     fixedRequest = useRef(fixedLevel),
-    // This attempt's Hls.js levels mapped to session levels; null until its manifest.
-    admitted = useRef<FixedQuality[] | null>(null),
-    // A fixed level was handed to Hls.js: Auto's cap, stall and frame-drop
-    // reductions must not switch it back to automatic adaptation.
-    manual = useRef(false)
+    autoSelection = useRef<Pick<FixedQuality, 'id' | 'height'> | null>(null),
+    syncQuality = useRef<(() => void) | null>(null)
   handlers.current = props
   qualityCap.current = cap
   fixedRequest.current = fixedLevel
   useImperativeHandle(ref, () => video.current!)
-  const applyCap = () => {
-    const hls = engine.current
-    if (!hls) return
-    const desired = qualityCap.current
-    let maximum =
-      desired == null
-        ? hls.levels.length - 1
-        : hls.levels.reduce(
-            (found, level, i) => (Math.min(level.width, level.height) <= desired ? i : found),
-            -1,
-          )
-    // Cropped cinema frame height is already below the nominal class; match the
-    // advertised session classes through the engine's own (possibly filtered or
-    // reordered) levels, never by array position.
-    if (desired != null && session.current) {
-      const mapped = fixedQualities(session.current.levels, hls.levels, session.current.id)
-      maximum = mapped.length
-        ? cappedIndex(mapped, desired)
-        : session.current.levels.reduce(
-            (found, level, i) => (level.height <= desired ? i : found),
-            -1,
-          )
-    }
-    if (runtimeCap.current >= 0) maximum = Math.min(maximum, runtimeCap.current)
-    hls.autoLevelCapping = Math.max(0, maximum)
-    if (!manual.current && hls.currentLevel > maximum) {
-      hls.nextAutoLevel = Math.max(0, maximum)
-      // A numeric nextLevel switches HLS.js into manual mode. Keep Auto
-      // enabled when flushing future buffered data after a cap reduction.
-      hls.nextLevel = -1
-    }
-  }
-  /**
-   * Hands the viewer's choice to this attempt's Hls.js player in place: a fixed
-   * level is selected by its mapped engine index and stays manual; null returns
-   * to automatic adaptation under the cap. Before the manifest it waits.
-   */
-  const applyChoice = (initial = false) => {
-    const hls = engine.current,
-      levels = admitted.current
-    if (!hls || !levels) return
-    const wanted = fixedRequest.current
-    if (wanted == null) {
-      if (manual.current) {
-        manual.current = false
-        hls.nextLevel = -1
-      }
-      applyCap()
-      return
-    }
-    const index = engineIndexOf(levels, wanted),
-      height = levels.find((level) => level.id === wanted)?.height ?? 0,
-      desired = qualityCap.current
-    if (index === undefined || (desired != null && height > desired)) {
-      // Never another level by position: the page returns to Auto visibly.
-      handlers.current.onFixedUnavailable?.(wanted)
-      return
-    }
-    manual.current = true
-    if (hls.manualLevel === index) return
-    // Before the first fragment only the load level is set; later the switch
-    // happens at the next fragment, keeping what is already on screen.
-    if (initial) hls.loadLevel = index
-    else hls.nextLevel = index
-  }
   const applySubtitles = () => {
     video.current?.querySelectorAll('track').forEach((t) => {
       for (const cue of Array.from(t.track.cues ?? [])) {
@@ -238,15 +182,17 @@ export const VodVideo = forwardRef<HTMLVideoElement, Props>(function VodVideo(pr
     })
   }
   useEffect(() => {
-    applyCap()
     if (nativeAdaptive.current && video.current && session.current) {
       resume.current = video.current.currentTime + offset.current
       video.current.src = session.current.url + (cap == null ? '' : `&cap=${cap}`)
     }
   }, [cap])
   useEffect(() => {
-    applyChoice()
-  }, [fixedLevel])
+    syncQuality.current?.()
+  }, [cap, fixedLevel])
+  useEffect(() => {
+    if (mode !== 'auto') autoSelection.current = null
+  }, [mode])
   useEffect(() => {
     applySubtitles()
   }, [selectedSubtitle])
@@ -277,13 +223,13 @@ export const VodVideo = forwardRef<HTMLVideoElement, Props>(function VodVideo(pr
       ).catch(() => {})
     }
     nativeAdaptive.current = false
-    runtimeCap.current = -1
-    admitted.current = null
-    manual.current = false
     played.current = false
     session.current = null
+    const qualityHealth = new VodAutoQualityHealth()
+    let deliveryBandwidth = 0
     handlers.current.onPending()
     if (seek && seek.sequence !== consumedSeek.current) {
+      if (mode === 'auto') autoSelection.current = null
       resume.current = seek.position
       consumedSeek.current = seek.sequence
     }
@@ -306,10 +252,8 @@ export const VodVideo = forwardRef<HTMLVideoElement, Props>(function VodVideo(pr
           body: JSON.stringify({
             firstFrameMs: firstFrame,
             stalls: stallCount,
-            bandwidth: hls?.bandwidthEstimate ?? 0,
-            buffer: el.buffered.length
-              ? Math.max(0, el.buffered.end(el.buffered.length - 1) - el.currentTime)
-              : 0,
+            bandwidth: deliveryBandwidth,
+            buffer: bufferedAhead(el),
             quality,
             droppedFrames: el.getVideoPlaybackQuality?.().droppedVideoFrames ?? 0,
             position: el.currentTime + offset.current,
@@ -513,73 +457,159 @@ export const VodVideo = forwardRef<HTMLVideoElement, Props>(function VodVideo(pr
         return
       }
       const hls = new Hls({
+        autoStartLoad: false,
+        testBandwidth: false,
+        preserveManualLevelOnError: true,
         enableWorker: true,
         workerPath: workerUrl,
         lowLatencyMode: false,
         maxBufferLength: 24,
         maxMaxBufferLength: 48,
         backBufferLength: 16,
-        abrEwmaDefaultEstimate: 1500000,
-        abrBandWidthFactor: 0.8,
-        abrBandWidthUpFactor: 0.65,
-        abrMaxWithRealBitrate: true,
-        maxStarvationDelay: 2,
         fragLoadingTimeOut: 65000,
       })
       engine.current = hls
       // Late events of a replaced or lost engine never reach the page.
       const live = () => !stopped && !lost && engine.current === hls
+      let admitted: FixedQuality[] = [],
+        measuredBandwidth: number | null = null,
+        probeState: 'unneeded' | 'pending' | 'done' = 'unneeded',
+        previousFixed: string | null | undefined,
+        loading = false
+      const available = () => {
+        const cap = qualityCap.current
+        const withinCap = admitted.filter((level) => cap == null || level.height <= cap)
+        return withinCap.length ? withinCap : admitted.slice(0, 1)
+      }
+      const setLevel = (index: number, explicit: boolean) => {
+        if (loading && hls.manualLevel === index) return
+        qualityHealth.interrupt(performance.now())
+        if (!loading) {
+          loading = true
+          hls.startLevel = index
+          hls.loadLevel = index
+          hls.startLoad(resume.current > 0 || segmentId ? resume.current - offset.current : -1)
+        } else if (explicit) hls.nextLevel = index
+        else hls.loadLevel = index
+      }
+      const synchronizeQuality = () => {
+        if (!live() || !hls.levels.length) return
+        const cap = qualityCap.current,
+          wanted = fixedRequest.current,
+          eligible = available(),
+          selected = eligible.find((level) => level.id === wanted)
+        if (previousFixed !== wanted) {
+          previousFixed = wanted
+          qualityHealth.interrupt(performance.now())
+        }
+        hls.autoLevelCapping =
+          cap == null ? hls.levels.length - 1 : Math.max(0, cappedIndex(admitted, cap))
+        if (selected && (cap == null || selected.height <= cap)) {
+          setLevel(selected.index, true)
+          return
+        }
+        if (wanted != null) handlers.current.onFixedUnavailable?.(wanted)
+
+        const previous = autoSelection.current
+        if (!previous && eligible.length > 1 && probeState !== 'done') {
+          if (probeState === 'pending') return
+          probeState = 'pending'
+          void measureVodBandwidth(abort.signal).then((value) => {
+            probeState = 'done'
+            measuredBandwidth = value
+            deliveryBandwidth = value ?? 0
+            synchronizeQuality()
+          })
+          return
+        }
+        const target = previous
+          ? (eligible.find((level) => level.id === previous.id) ??
+            eligible.filter((level) => level.height <= previous.height).at(-1) ??
+            eligible[0])
+          : chooseInitialAutoQuality(
+              eligible.map((level) => ({ ...level, bitrate: hls.levels[level.index].bitrate })),
+              measuredBandwidth,
+            )
+        if (target) autoSelection.current = { id: target.id, height: target.height }
+        setLevel(target?.index ?? 0, true)
+      }
       const map = () => {
-        admitted.current = fixedQualities(data.levels, hls.levels, data.id)
+        admitted = fixedQualities(data.levels, hls.levels, data.id)
         handlers.current.onEngine?.({
           kind: 'hls',
-          levels: admitted.current.map(({ id, height }) => ({ id, height })),
+          levels: admitted.map(({ id, height }) => ({ id, height })),
         })
       }
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         if (!live()) return
         map()
-        applyCap()
-        applyChoice(true)
-        hls.startLoad(resume.current > 0 || segmentId ? resume.current - offset.current : -1)
+        syncQuality.current = synchronizeQuality
+        synchronizeQuality()
       })
       // Hls.js may drop a variant during playback; indexes are mapped again and
       // a removed fixed choice is reported, never replaced by a neighbour.
       hls.on(Hls.Events.LEVELS_UPDATED, () => {
         if (!live()) return
         map()
-        if (manual.current) applyChoice()
-        else applyCap()
+        syncQuality.current?.()
       })
       hls.on(Hls.Events.LEVEL_SWITCHED, (_, event) => {
         if (!live()) return
-        const level = levelAtIndex(admitted.current ?? [], event.level)
-        if (level)
+        const level = levelAtIndex(admitted, event.level)
+        if (level) {
+          if (level.id === autoSelection.current?.id) qualityHealth.interrupt(performance.now())
           handlers.current.onQuality(
             `${level.height}p`,
-            hls.bandwidthEstimate,
-            Math.max(
-              0,
-              el.buffered.length ? el.buffered.end(el.buffered.length - 1) - el.currentTime : 0,
-            ),
+            deliveryBandwidth,
+            bufferedAhead(el),
             level.id,
           )
+        }
+      })
+      hls.on(Hls.Events.FRAG_LOADED, (_, { frag }) => {
+        if (!live() || frag.type !== 'main' || typeof frag.sn !== 'number') return
+        const { loading: timing, loaded, aborted } = frag.stats
+        if (aborted || !loaded || !timing.first) return
+        deliveryBandwidth = transferBitrate(loaded, timing.end - timing.first)
+        const eligible = available()
+        const index = eligible.findIndex((level) => level.id === autoSelection.current?.id)
+        if (index <= 0 || frag.level !== eligible[index].index) return
+        if (
+          !qualityHealth.shouldStepDown(
+            {
+              sequence: frag.sn,
+              requestedAt: timing.start,
+              headersAt: timing.first,
+              completedAt: timing.end,
+              durationSeconds: frag.duration,
+              bufferSeconds: bufferedAhead(el),
+              playbackRate: el.playbackRate,
+            },
+            fixedRequest.current == null &&
+              played.current &&
+              !el.paused &&
+              !el.seeking &&
+              !el.ended,
+          )
+        )
+          return
+        const lower = eligible[index - 1]
+        autoSelection.current = { id: lower.id, height: lower.height }
+        qualityHealth.stepDown(performance.now())
+        setLevel(lower.index, false)
       })
       hls.on(Hls.Events.FRAG_BUFFERED, () => {
         if (!live()) return
-        const level = levelAtIndex(admitted.current ?? [], hls.currentLevel)
+        const level = levelAtIndex(admitted, hls.currentLevel)
         handlers.current.onQuality(
           level ? `${level.height}p` : 'Auto',
-          hls.bandwidthEstimate,
-          Math.max(
-            0,
-            el.buffered.length ? el.buffered.end(el.buffered.length - 1) - el.currentTime : 0,
-          ),
+          deliveryBandwidth,
+          bufferedAhead(el),
           level?.id ?? null,
         )
       })
       hls.on(Hls.Events.ERROR, (_, event) => {
-        if (!event.fatal) return
+        if (!live() || !event.fatal) return
         if (event.type === Hls.ErrorTypes.MEDIA_ERROR && recovery++ < 1) {
           hls.recoverMediaError()
           return
@@ -608,29 +638,7 @@ export const VodVideo = forwardRef<HTMLVideoElement, Props>(function VodVideo(pr
       if (handlers.current.autoPlay !== false) el.play().catch(() => {})
     }
     const waiting = () => {
-      const hls = engine.current
       if (played.current && !el.paused && !el.seeking && !el.ended) stallCount++
-      // A fixed choice is kept through stalls; the page shows the buffering.
-      if (
-        hls &&
-        !manual.current &&
-        played.current &&
-        !el.paused &&
-        !el.seeking &&
-        !el.ended &&
-        hls.currentLevel > 0
-      ) {
-        const sustainable =
-          session.current?.levels.reduce(
-            (found, level, index) =>
-              level.bitrate + 128000 < hls.bandwidthEstimate * 0.65 ? index : found,
-            0,
-          ) ?? 0
-        runtimeCap.current = Math.min(hls.currentLevel - 1, sustainable)
-        lastStall.current = Date.now()
-        hls.nextAutoLevel = runtimeCap.current
-        applyCap()
-      }
     }
     const playing = () => {
       if (stopped || !session.current || session.current.id !== id) return
@@ -653,38 +661,9 @@ export const VodVideo = forwardRef<HTMLVideoElement, Props>(function VodVideo(pr
     el.addEventListener('timeupdate', rememberPosition)
     el.addEventListener('seeked', rememberPosition)
     el.addEventListener('pause', rememberPosition)
-    let previousQuality: VideoPlaybackQuality | undefined
-    const caution = setInterval(() => {
-      const decoded = el.getVideoPlaybackQuality?.(),
-        h = engine.current
-      if (decoded && previousQuality && h && !manual.current && h.currentLevel > 0) {
-        const frames = decoded.totalVideoFrames - previousQuality.totalVideoFrames,
-          dropped = decoded.droppedVideoFrames - previousQuality.droppedVideoFrames
-        if (frames >= 24 && dropped / frames > 0.1) {
-          runtimeCap.current = h.currentLevel - 1
-          lastStall.current = Date.now()
-          h.nextAutoLevel = runtimeCap.current
-          applyCap()
-        }
-      }
-      previousQuality = decoded
-
-      const hls = engine.current
-      if (
-        !hls ||
-        manual.current ||
-        runtimeCap.current < 0 ||
-        Date.now() - lastStall.current < 45000 ||
-        !el.buffered.length
-      )
-        return
-      if (el.buffered.end(el.buffered.length - 1) - el.currentTime >= 16) {
-        runtimeCap.current++
-        if (runtimeCap.current >= hls.levels.length - 1) runtimeCap.current = -1
-        lastStall.current = Date.now()
-        applyCap()
-      }
-    }, 5000)
+    const resetQualityEvidence = () => qualityHealth.interrupt(performance.now())
+    const interruptions = ['play', 'pause', 'seeking', 'seeked'] as const
+    for (const event of interruptions) el.addEventListener(event, resetQualityEvidence)
     initialize().catch((error) => {
       if (!stopped)
         handlers.current.onFailure(
@@ -695,7 +674,6 @@ export const VodVideo = forwardRef<HTMLVideoElement, Props>(function VodVideo(pr
       stopped = true
       lease?.close()
       abort.abort()
-      clearInterval(caution)
       clearInterval(sample)
       const finalMetrics = metrics()
       // Before metadata loads the element still reports 0; keep the intended
@@ -716,6 +694,8 @@ export const VodVideo = forwardRef<HTMLVideoElement, Props>(function VodVideo(pr
           : undefined
       engine.current?.destroy()
       engine.current = null
+      syncQuality.current = null
+      for (const event of interruptions) el.removeEventListener(event, resetQualityEvidence)
       el.removeEventListener('loadedmetadata', metadata)
       el.removeEventListener('waiting', waiting)
       el.removeEventListener('playing', playing)

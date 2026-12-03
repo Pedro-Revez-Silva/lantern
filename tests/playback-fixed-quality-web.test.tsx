@@ -142,7 +142,7 @@ class FakeHls {
   }
 }
 
-type Options = { decode?: (height: number) => boolean; native?: boolean }
+type Options = { decode?: (height: number) => boolean; native?: boolean; probe?: boolean }
 const GLOBALS = [
   'window',
   'document',
@@ -273,6 +273,11 @@ async function setup(fixture: Options = {}) {
   const state = { refuse: null as ((path: string) => number | null) | null }
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://lantern.local')
+    if (url.pathname === '/art/spring.jpg') {
+      return fixture.probe === false
+        ? new Response(null, { status: 404 })
+        : new Response(new Uint8Array(180000), { headers: { 'Content-Type': 'image/jpeg' } })
+    }
     const headers = new Headers(init?.headers)
     headers.set('Cookie', `lantern_device=${raw}`)
     headers.set('Origin', 'http://lantern.local')
@@ -374,6 +379,7 @@ async function setup(fixture: Options = {}) {
       `adaptive media ${count}`,
     )
     await settle(() => !!status() && !/waiting for playback/.test(status()), `qualities ${count}`)
+    await settle(() => FakeHls.instances[count - 1].manualLevel >= 0, `selected level ${count}`)
     return FakeHls.instances[count - 1]
   }
   /** Fake engine events, delivered like the real ones: outside React, then flushed. */
@@ -485,7 +491,7 @@ test(
   'web fixed quality: Auto → 1080p → 480p → Auto in place; requested and playing stay distinct; nothing reopens, saves or moves',
   { timeout: 60000 },
   async () => {
-    const t = await setup()
+    const t = await setup({ probe: false })
     try {
       let hls = await t.ready()
       assert.deepEqual(t.options(QUALITY), [
@@ -559,8 +565,8 @@ test(
       assert.equal(t.status(), 'Switching to 480p · still playing 1080p')
       await t.engine(() => hls.show(hls.indexOf('480')))
       await t.change(QUALITY, 'auto')
-      assert.equal(hls.manualLevel, -1, 'Auto returns to automatic adaptation')
-      assert.deepEqual(hls.log.slice(-1), ['nextLevel=-1'])
+      assert.equal(hls.manualLevel, hls.indexOf('144'), 'Auto restores its startup quality')
+      assert.deepEqual(hls.log.slice(-1), [`nextLevel=${hls.indexOf('144')}`])
       await t.settle(() => t.status() === 'Auto · playing 480p', 'Auto with its current quality')
       assert.equal(t.badge(), 'ADAPTIVE AUTO')
 
@@ -619,7 +625,7 @@ test(
         t.status(),
         /^720p is not available for this playback, so quality returned to Auto\./,
       )
-      assert.equal(hls.manualLevel, -1)
+      assert.equal(hls.manualLevel, hls.indexOf('360'))
       assert.deepEqual(t.options(QUALITY), ['Auto', '144p', '240p', '360p'])
       assert.equal(t.preferenceWrites().length, 0)
     } finally {
@@ -628,25 +634,24 @@ test(
   },
 )
 
-// Baseline (also holds on the previous player): only the existing cap UI and engine events.
 test(
-  'web Auto cap baseline: cap changes bound automatic adaptation and never select a manual level',
+  'web Auto cap lowers the held quality and preserves it when the cap rises',
   { timeout: 60000 },
   async () => {
     const t = await setup()
     try {
-      await t.settle(() => FakeHls.instances[0]?.levels.length === 6, 'adaptive media')
-      const hls = FakeHls.instances[0]
-      await t.settle(() => hls.autoLevelCapping === 5, 'manifest handled')
-      await t.engine(() => hls.show(hls.indexOf('1080')))
-      for (const cap of ['360', '144', '720', '0']) {
+      const hls = await t.ready()
+      assert.equal(hls.manualLevel, hls.indexOf('1080'))
+      for (const [cap, held] of [
+        ['360', '360'],
+        ['144', '144'],
+        ['720', '144'],
+        ['0', '144'],
+      ]) {
         await t.change(CAP, cap)
-        assert.equal(hls.manualLevel, -1, `cap ${cap} keeps Auto`)
+        assert.equal(hls.manualLevel, hls.indexOf(held))
+        assert.equal(t.query<HTMLSelectElement>(QUALITY)!.value, 'auto')
       }
-      assert.ok(
-        hls.log.length > 0 && hls.log.every((entry) => entry === 'nextLevel=-1'),
-        hls.log.join(),
-      )
       assert.equal(hls.autoLevelCapping, 5)
     } finally {
       await t.cleanup()
@@ -693,7 +698,7 @@ test(
       assert.equal(hls.manualLevel, hls.indexOf('720'))
       await t.change(CAP, '480')
       assert.equal(t.query<HTMLSelectElement>(QUALITY)!.value, 'auto')
-      assert.equal(hls.manualLevel, -1)
+      assert.equal(hls.manualLevel, hls.indexOf('480'))
       assert.equal(hls.autoLevelCapping, hls.indexOf('480'))
       assert.match(
         t.status(),
@@ -748,10 +753,7 @@ test(
       await t.change('select[aria-label="Playback mode"]', 'auto')
       const third = await t.ready(3)
       assert.equal(t.query<HTMLSelectElement>(QUALITY)!.value, 'auto')
-      assert.deepEqual(
-        third.log.filter((e) => !/=-1$/.test(e)),
-        [],
-      )
+      assert.equal(third.manualLevel, third.indexOf('1080'))
 
       // A version switch starts at Auto too.
       await t.change(QUALITY, '720')
@@ -760,7 +762,7 @@ test(
       await t.click('Start Version 2 from the beginning')
       const fourth = await t.ready(4)
       assert.equal(t.query<HTMLSelectElement>(QUALITY)!.value, 'auto')
-      assert.equal(fourth.manualLevel, -1)
+      assert.equal(fourth.manualLevel, fourth.indexOf('720'))
       assert.deepEqual(t.options(QUALITY), ['Auto', '144p', '240p', '360p', '480p', '720p'])
       assert.equal(t.live().length, 1)
     } finally {
@@ -807,7 +809,7 @@ test(
       t.state.refuse = null
       await t.click('Retry Auto')
       const retried = await t.ready(2)
-      assert.equal(retried.manualLevel, -1)
+      assert.equal(retried.manualLevel, retried.indexOf('1080'))
       assert.equal(t.starts().at(-1)!.body!.startTime, 4)
     } finally {
       await t.cleanup()

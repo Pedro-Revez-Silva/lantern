@@ -89,10 +89,6 @@ export function fixedQualities(
     .sort((a, b) => a.height - b.height)
 }
 
-/** The engine level of one session level, or undefined when it is not selectable. */
-export const engineIndexOf = (levels: readonly FixedQuality[], id: string) =>
-  levels.find((level) => level.id === id)?.index
-
 /** The session level the engine is playing at `index`, if it maps exactly. */
 export const levelAtIndex = (levels: readonly FixedQuality[], index: number) =>
   index < 0 ? undefined : levels.find((level) => level.index === index)
