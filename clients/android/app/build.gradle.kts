@@ -1,5 +1,19 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
+}
+
+val signingFile = providers.environmentVariable("LANTERN_ANDROID_SIGNING_FILE").orNull?.let(::file)
+val releaseSigning = signingFile?.inputStream()?.use { input -> Properties().apply { load(input) } }
+val appVersionCode = providers.gradleProperty("lanternVersionCode").orElse("1").get().toInt()
+val appVersionName = providers.gradleProperty("lanternVersionName").orElse("0.1.0-native").get()
+
+require(appVersionCode in 1..2100000000) { "lanternVersionCode must be between 1 and 2100000000." }
+if (releaseSigning != null) {
+    require(appVersionCode > 1 && Regex("""[0-9]{4}\.(?:[1-9]|1[0-2])\.[1-9][0-9]*(?:\.[1-9][0-9]*)?""").matches(appVersionName)) {
+        "A signed Lantern release requires a version code above 1 and a calendar version name."
+    }
 }
 
 android {
@@ -10,13 +24,27 @@ android {
         applicationId = "local.lantern.client"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0-native"
+        versionCode = appVersionCode
+        versionName = appVersionName
+    }
+
+    if (releaseSigning != null) {
+        signingConfigs.create("lanternRelease") {
+            fun property(key: String) = requireNotNull(releaseSigning.getProperty(key)?.takeIf(String::isNotEmpty)) {
+                "Lantern signing properties are missing $key."
+            }
+            storeFile = file(property("storeFile"))
+            storePassword = property("storePassword")
+            keyAlias = property("keyAlias")
+            keyPassword = releaseSigning.getProperty("keyPassword") ?: property("storePassword")
+            storeType = "PKCS12"
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("lanternRelease")
         }
     }
     compileOptions {
@@ -39,6 +67,12 @@ android {
     }
     packaging {
         resources.excludes += setOf("META-INF/*.kotlin_module", "META-INF/versions/9/OSGI-INF/MANIFEST.MF")
+    }
+}
+
+androidComponents {
+    beforeVariants(selector().withBuildType("release")) { variant ->
+        variant.enable = releaseSigning != null
     }
 }
 
