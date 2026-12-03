@@ -179,8 +179,9 @@ to a release requires removing the debug install, which erases that install's lo
 2. Open the APK and confirm installation in Android. On the first install, Android may ask you to
    allow installs from this browser or file manager. On Android TV, open the same APK on the TV
    using a file manager or transfer it from another device.
-3. Open Lantern. On an Android browser using HTTPS, **Open Lantern** fills in the server address
-   for a new connection. Otherwise enter the address yourself. Pair as described below.
+3. Open Lantern. If the APK includes a home server, Lantern connects to it and shows the pairing
+   code. Select **Use another address** to choose a different server. For an APK without a home
+   server, enter the address or use **Open Lantern** from the HTTPS download page.
 
 On a paired release install, the profile picker or library shows **Update available** when the
 server has a compatible newer build. The app checks at launch after pairing and every six hours
@@ -209,7 +210,8 @@ You can derive the fingerprint from the DER certificate produced by
 ```sh
 export ANDROID_HOME=/path/to/android-sdk
 export LANTERN_ANDROID_SIGNING_FILE="$HOME/.config/lantern-android/release-signing.properties"
-scripts/build-android-release.py "$HOME/lantern-releases/$(git rev-parse --short=8 HEAD)"
+scripts/build-android-release.py --home-server https://lantern.example.net \
+  "$HOME/lantern-releases/$(git rev-parse --short=8 HEAD)"
 ```
 
 The builder archives the current commit, reserves the next integer version code under a lock,
@@ -217,6 +219,10 @@ and names the release `YEAR.MONTH.VERSIONCODE` using UTC. Each reserved code is 
 The builder verifies the signed APK and creates `lantern.apk` and `release.json` in the output
 directory. It tags the image `lantern:standalone-tryout-<8 hex>`, with the APK and description
 under `/app/android-release`. Use a new output directory for a second release from the same commit.
+`--home-server` takes the public HTTPS origin and records it as `homeServer` in the release
+description and release endpoint. The equivalent Gradle property is `-PlanternHomeServer=…`.
+Omit it to build an APK that asks for an address on first launch. Existing installs keep their
+chosen server and pairing when they update.
 `--gradle-offline` uses cached Android dependencies. `--apk-only` builds the same verified bundle
 for a read-only mount. See [container deployment](deployment.md#standalone-evaluation-image) for
 that configuration.

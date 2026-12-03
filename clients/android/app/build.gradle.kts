@@ -1,3 +1,5 @@
+import java.net.IDN
+import java.net.URI
 import java.util.Properties
 
 plugins {
@@ -8,6 +10,15 @@ val signingFile = providers.environmentVariable("LANTERN_ANDROID_SIGNING_FILE").
 val releaseSigning = signingFile?.inputStream()?.use { input -> Properties().apply { load(input) } }
 val appVersionCode = providers.gradleProperty("lanternVersionCode").orElse("1").get().toInt()
 val appVersionName = providers.gradleProperty("lanternVersionName").orElse("0.1.0-native").get()
+val homeServer = providers.gradleProperty("lanternHomeServer").orElse("").get().trim().takeIf(String::isNotEmpty)?.also { value ->
+    val uri = runCatching { URI(value) }.getOrNull()
+    val host = uri?.host?.let { runCatching { IDN.toASCII(it.removePrefix("[").removeSuffix("]"), IDN.USE_STD3_ASCII_RULES) }.getOrNull() }
+    require(uri != null && uri.scheme.equals("https", ignoreCase = true) && !host.isNullOrEmpty() && !host.endsWith('.') &&
+        uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null &&
+        uri.rawPath in listOf("", "/") && (uri.port == -1 || uri.port in 1..65535)) {
+        "lanternHomeServer must be an HTTPS origin without credentials, a path, query or fragment."
+    }
+}.orEmpty()
 
 require(appVersionCode in 1..2100000000) { "lanternVersionCode must be between 1 and 2100000000." }
 if (releaseSigning != null) {
@@ -26,7 +37,10 @@ android {
         targetSdk = 36
         versionCode = appVersionCode
         versionName = appVersionName
+        buildConfigField("String", "HOME_SERVER", "\"$homeServer\"")
     }
+
+    buildFeatures.buildConfig = true
 
     if (releaseSigning != null) {
         signingConfigs.create("lanternRelease") {

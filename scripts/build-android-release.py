@@ -72,7 +72,11 @@ def main():
     parser.add_argument("output", type=Path, help="new directory for the signed APK and release description")
     parser.add_argument("--apk-only", action="store_true", help="build the signed bundle without a container image")
     parser.add_argument("--gradle-offline", action="store_true", help="use only cached Gradle and Android dependencies")
+    parser.add_argument("--home-server", help="HTTPS origin to open on first launch")
     args = parser.parse_args()
+    home_server = args.home_server.strip() if args.home_server is not None else ""
+    if args.home_server is not None and not home_server:
+        parser.error("--home-server requires an HTTPS origin")
     output = args.output.resolve()
     signing = Path(os.environ["LANTERN_ANDROID_SIGNING_FILE"]).resolve(strict=True)
     tools = Path(os.environ["ANDROID_HOME"]).resolve() / "build-tools/36.0.0"
@@ -105,7 +109,8 @@ def main():
             archive_source(revision, source)
             android = source / "clients/android"
             command = [android / "gradlew", "--no-daemon", "--no-configuration-cache",
-                       f"-PlanternTmpDir={staged}", f"-PlanternVersionCode={code}", f"-PlanternVersionName={name}"]
+                       f"-PlanternTmpDir={staged}", f"-PlanternVersionCode={code}", f"-PlanternVersionName={name}",
+                       f"-PlanternHomeServer={home_server}"]
             if args.gradle_offline:
                 command.append("--offline")
             command.append(":app:assembleRelease")
@@ -116,6 +121,8 @@ def main():
             apk = bundle / "lantern.apk"
             shutil.copyfile(android / "app/build/outputs/apk/release/app-release.apk", apk)
             description = manifest(apk, tools, code, name, signer)
+            if home_server:
+                description["homeServer"] = home_server
             (bundle / "release.json").write_text(json.dumps(description, indent=2) + "\n")
 
             if not args.apk_only:

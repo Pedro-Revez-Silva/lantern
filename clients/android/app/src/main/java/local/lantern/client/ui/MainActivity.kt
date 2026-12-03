@@ -24,6 +24,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import local.lantern.client.BuildConfig
 import local.lantern.client.LanternApp
 import local.lantern.client.model.Bootstrap
 import local.lantern.client.model.Preferences
@@ -32,6 +34,7 @@ import local.lantern.client.net.ApiException
 import local.lantern.client.net.LanternApi
 import local.lantern.client.net.NetworkException
 import local.lantern.client.net.ServerOrigin
+import local.lantern.client.net.firstLaunchHome
 import local.lantern.client.net.suggestedServer
 import local.lantern.client.playback.PlayerScreen
 import org.json.JSONObject
@@ -88,6 +91,7 @@ class MainActivity : Activity() {
         // A recreated activity in a living process continues the same visit;
         // a new process always restarts at pairing/profile choice.
         val suggestion = connectionSuggestion(intent)
+        firstLaunchHome(app.origin, suggestion, BuildConfig.HOME_SERVER)?.let(app::useOrigin)
         when {
             suggestion != null -> connect(suggestion = suggestion)
             app.profile != null && app.api?.deviceToken != null -> home()
@@ -333,43 +337,41 @@ class MainActivity : Activity() {
 
     // ------------------------------------------------------------- connection
 
-    fun start(forcePairing: Boolean = false) {
+    fun start() {
         val origin = app.origin
         if (origin == null) return connect()
         val page = page("Connecting to Lantern", back = { finish() })
         ui.text(page.content, "Server: ${origin.value}", small = true, color = ui.muted)
         page.launch {
-            if (!forcePairing) {
-                val saved = withContext(Dispatchers.IO) { app.credentials.read(origin.value) }
-                if (!page.live) return@launch
-                if (saved != null) {
-                    api.deviceToken = saved.token
-                    try {
-                        val next = Bootstrap.read(api.obj("bootstrap"))
+            val saved = withContext(Dispatchers.IO) { app.credentials.read(origin.value) }
+            if (!page.live) return@launch
+            if (saved != null) {
+                api.deviceToken = saved.token
+                try {
+                    val next = Bootstrap.read(api.obj("bootstrap"))
+                    if (!page.live) return@launch
+                    if (next.profiles.isNotEmpty()) {
+                        // A restart never silently re-selects a previous or PIN-protected profile.
+                        app.bootstrap = Bootstrap.read(api.obj("profiles/clear", "POST", JSONObject()))
                         if (!page.live) return@launch
-                        if (next.profiles.isNotEmpty()) {
-                            // A restart never silently re-selects a previous or PIN-protected profile.
-                            app.bootstrap = Bootstrap.read(api.obj("profiles/clear", "POST", JSONObject()))
-                            if (!page.live) return@launch
-                            app.profile = null
-                            app.remembered = true
-                            profiles()
-                            return@launch
-                        }
-                        withContext(Dispatchers.IO) { app.credentials.forget() }
-                        app.clearSession()
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        if (!page.live) return@launch
-                        android.util.Log.w("Lantern", "Saved sign-in check failed: " + e.javaClass.name + (if (e is ApiException) " " + e.status else ""))
-                        // A timeout or outage never proves the credential invalid.
-                        page.say("Cannot reach Lantern. Your saved sign-in is kept on this device. Retry when the server is available.")
-                        ui.button(page.content, "Retry connection") { start() }
-                        ui.button(page.content, "Change server") { connect() }
-                        focusFirst(page)
+                        app.profile = null
+                        app.remembered = true
+                        profiles()
                         return@launch
                     }
+                    withContext(Dispatchers.IO) { app.credentials.forget() }
+                    app.clearSession()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (!page.live) return@launch
+                    android.util.Log.w("Lantern", "Saved sign-in check failed: " + e.javaClass.name + (if (e is ApiException) " " + e.status else ""))
+                    // A timeout or outage never proves the credential invalid.
+                    page.say("Cannot reach Lantern. Your saved sign-in is kept on this device. Retry when the server is available.")
+                    ui.button(page.content, "Retry connection") { start() }
+                    ui.button(page.content, "Change server") { connect() }
+                    focusFirst(page)
+                    return@launch
                 }
             }
             if (page.live) pairing()
@@ -398,7 +400,7 @@ class MainActivity : Activity() {
                 return@button
             }
             app.useOrigin(origin)
-            start(forcePairing = true)
+            start()
         }
         focusFirst(page)
     }
@@ -407,30 +409,36 @@ class MainActivity : Activity() {
         val page = page("Connect this device", back = { connect() })
         if (notice != null) page.say(notice)
         val origin = app.origin ?: return connect()
-        ui.text(page.content, "Connecting to ${origin.value}", small = true, color = ui.muted)
+        ui.text(page.content, "Server: ${origin.value}", small = true, color = ui.muted)
+        val alternate = ui.button(page.content, "Use another address") { connect() }
+        val waiting = ui.text(page.content, "Connecting…", color = ui.muted)
+        focusFirst(page)
         page.launch {
             val label = if (app.leanback) "Lantern for Android TV" else "Lantern for Android"
             val pair = try {
-                api.obj("tv-pairing", "POST", JSONObject().put("label", label))
+                withTimeoutOrNull(12_000) { api.obj("tv-pairing", "POST", JSONObject().put("label", label)) }
+                    ?: throw NetworkException("Connection timed out.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (!page.live) return@launch
-                page.say(messageOf(e))
-                ui.button(page.content, "Retry") { pairing() }
-                ui.button(page.content, "Change server") { connect() }
-                focusFirst(page)
+                page.content.removeView(waiting)
+                page.say("Cannot connect to ${origin.value}. Check that the server is running and this device is on the right network.")
+                ui.button(page.content, "Retry") { pairing() }.requestFocus()
                 return@launch
             }
             if (!page.live) return@launch
+            page.content.removeView(waiting)
             // The pairing token is held only in this coroutine until approval.
             val pairToken = pair.optString("token")
             val code = pair.optString("code")
             val expiresAt = pair.optLong("expiresAt")
             if (!Regex("^[a-f0-9]{64}$").matches(pairToken) || !Regex("^[A-Z2-9]{8}$").matches(code)) {
                 page.say("Lantern sent a pairing reply this app cannot read.")
+                ui.button(page.content, "Retry") { pairing() }.requestFocus()
                 return@launch
             }
+            page.content.removeView(alternate)
             ui.text(page.content, "On your phone or computer, open Lantern → Library and settings → Connect a device, and enter this code.")
             val codeView = ui.text(page.content, code.substring(0, 4) + " " + code.substring(4)).apply {
                 textSize = if (ui.tv) 56f else 40f
@@ -443,7 +451,7 @@ class MainActivity : Activity() {
             ui.text(page.content, "Only approve a code you can see on this screen. It expires in five minutes.", small = true, color = ui.muted)
             val remember = ui.checkbox(page.content, "Remember this device securely", true)
             ui.button(page.content, "Get a new code") { pairing() }
-            ui.button(page.content, "Change server") { connect() }
+            ui.button(page.content, "Use another address") { connect() }
             focusFirst(page)
             while (page.live) {
                 if (System.currentTimeMillis() >= expiresAt) {

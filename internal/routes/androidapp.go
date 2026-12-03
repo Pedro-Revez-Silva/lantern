@@ -41,6 +41,7 @@ type androidRelease struct {
 	SHA256        string `json:"sha256"`
 	MinSDK        int    `json:"minSdk"`
 	APKPath       string `json:"apkPath"`
+	HomeServer    string `json:"homeServer,omitempty"`
 }
 
 type AndroidApp struct {
