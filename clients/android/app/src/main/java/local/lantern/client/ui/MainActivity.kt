@@ -1,6 +1,7 @@
 package local.lantern.client.ui
 
 import android.app.Activity
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
@@ -31,6 +32,7 @@ import local.lantern.client.net.ApiException
 import local.lantern.client.net.LanternApi
 import local.lantern.client.net.NetworkException
 import local.lantern.client.net.ServerOrigin
+import local.lantern.client.net.suggestedServer
 import local.lantern.client.playback.PlayerScreen
 import org.json.JSONObject
 
@@ -50,6 +52,8 @@ class MainActivity : Activity() {
     private var current: Page? = null
     var player: PlayerScreen? = null
     private var started = false
+    private lateinit var updates: UpdateScreens
+    private var connectPage: Page? = null
 
     inner class Page(val gen: Int, val content: LinearLayout, val message: TextView, val back: () -> Unit) {
         val job = SupervisorJob()
@@ -69,6 +73,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         app = application as LanternApp
         ui = Ui(this, app.leanback)
+        updates = UpdateScreens(this)
         frame = FrameLayout(this).apply { setBackgroundColor(ui.background) }
         // targetSdk 36 is edge-to-edge: keep text and controls clear of system bars and cutouts.
         if (Build.VERSION.SDK_INT >= 35) frame.setOnApplyWindowInsetsListener { view, insets ->
@@ -82,8 +87,32 @@ class MainActivity : Activity() {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { goBack() }
         // A recreated activity in a living process continues the same visit;
         // a new process always restarts at pairing/profile choice.
-        if (app.profile != null && app.api?.deviceToken != null) home() else start()
+        val suggestion = connectionSuggestion(intent)
+        when {
+            suggestion != null -> connect(suggestion = suggestion)
+            app.profile != null && app.api?.deviceToken != null -> home()
+            else -> start()
+        }
         started = true
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val suggestion = connectionSuggestion(intent)
+        if (suggestion != null && connectPage?.live == true) connect(suggestion = suggestion)
+    }
+
+    private fun connectionSuggestion(intent: Intent): String? =
+        if (intent.action == Intent.ACTION_VIEW && app.origin == null) intent.dataString?.let(::suggestedServer) else null
+
+    override fun onResume() {
+        super.onResume()
+        updates.resume()
+    }
+
+    override fun onPause() {
+        updates.pause()
+        super.onPause()
     }
 
     fun goBack() {
@@ -119,6 +148,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        updates.leave()
         player?.closeNow()
         player = null
         current?.job?.cancel()
@@ -130,6 +160,8 @@ class MainActivity : Activity() {
 
     /** Opens a new screen: invalidates the previous one and every pending reply it owns. */
     fun page(title: String, back: (() -> Unit)? = null, menu: Boolean = false): Page {
+        updates.leave()
+        connectPage = null
         releaseOrphan()
         generation++
         current?.job?.cancel()
@@ -156,6 +188,8 @@ class MainActivity : Activity() {
 
     /** Full-screen container for the player; still a page with its own generation. */
     fun playerPage(back: () -> Unit): Pair<Page, FrameLayout> {
+        updates.leave()
+        connectPage = null
         releaseOrphan()
         generation++
         current?.job?.cancel()
@@ -342,11 +376,12 @@ class MainActivity : Activity() {
         }
     }
 
-    fun connect(problem: String? = null) {
+    fun connect(problem: String? = null, suggestion: String? = null) {
         val page = page("Connect to Lantern", back = { finish() })
+        connectPage = page
         ui.text(page.content, "Enter the address of your Lantern server. Use https:// for normal connections.")
         val address = ui.field(page.content, "https://lantern.example.net", uri = true)
-        address.setText(app.origin?.value ?: "")
+        address.setText(app.origin?.value ?: suggestion.orEmpty())
         address.contentDescription = "Lantern server address"
         val cleartext = ui.checkbox(page.content, "Allow unencrypted local network connection (http:// on a home network only)", app.origin?.cleartext == true)
         ui.text(
@@ -470,6 +505,7 @@ class MainActivity : Activity() {
             }
         }
         ui.button(page.content, "Disconnect this device") { disconnect() }
+        watchForUpdates(page) { profiles() }
         focusFirst(page)
     }
 
@@ -621,6 +657,8 @@ class MainActivity : Activity() {
         ui.chip(items, "Switch profile") { switchProfile() }
         ui.chip(items, "Disconnect") { disconnect() }
     }
+
+    fun watchForUpdates(page: Page, back: () -> Unit) = updates.watch(page, back)
 
     fun home() {
         if (app.profile == null) return profiles()

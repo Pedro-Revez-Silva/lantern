@@ -35,8 +35,13 @@ class LanternApp : Application() {
     override fun onCreate() {
         super.onCreate()
         credentials = CredentialStore(File(noBackupFilesDir, "device-credential.bin"), KeystoreBox())
+        File(cacheDir, "android-update").deleteRecursively()
         origin = settings().getString(ORIGIN, null)?.let { ServerOrigin.restore(it) }
         origin?.let { api = LanternApi(it) }
+    }
+
+    internal fun updateCache(): File = File(cacheDir, "android-update").also {
+        if (!it.isDirectory && !it.mkdirs()) throw java.io.IOException("Cannot create the Android update cache.")
     }
 
     private fun settings() = getSharedPreferences("lantern.settings", Context.MODE_PRIVATE)

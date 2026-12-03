@@ -86,6 +86,7 @@ fun MainActivity.library() {
     val c = criteria?.takeIf { it.profileId == p.id } ?: LibraryCriteria(p.id)
     criteria = c
     val page = page("Library", back = { finish() }, menu = true)
+    watchForUpdates(page) { library() }
     val search = ui.field(page.content, "Search titles and descriptions")
     search.setText(c.q)
     search.contentDescription = "Search the library"
