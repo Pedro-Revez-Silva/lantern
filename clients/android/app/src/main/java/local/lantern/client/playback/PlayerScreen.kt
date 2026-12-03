@@ -70,6 +70,7 @@ import local.lantern.client.model.ViewRequest
 import local.lantern.client.model.clock
 import local.lantern.client.net.ApiException
 import local.lantern.client.net.LanternApi
+import local.lantern.client.net.ServerOrigin
 import local.lantern.client.ui.MainActivity
 import local.lantern.client.ui.catchup
 import local.lantern.client.ui.catchupTime
@@ -906,7 +907,7 @@ class PlayerScreen private constructor(
                     is ProgressSaves.Outcome.TimedOut -> outcome.save
                     ProgressSaves.Outcome.Saved -> null
                 }
-                if (left != null) unsaved = Unsaved(profileId, left.path to left.body)
+                if (left != null) unsaved[api.origin] = Unsaved(profileId, left.path to left.body)
             }
             // Always sent, bounded, for the original session and profile, whatever the saves did.
             withTimeoutOrNull(5_000) { stopServerSession() }
@@ -1729,8 +1730,7 @@ class PlayerScreen private constructor(
         /** A final save that failed; offered once with an exact retry on the next screen. */
         data class Unsaved(val profileId: String, val request: Pair<String, JSONObject>)
 
-        @Volatile
-        var unsaved: Unsaved? = null
+        val unsaved = mutableMapOf<ServerOrigin, Unsaved>()
 
         /** Strict `{}` POSTs for the captured profile only; no query, retry or profile swap. */
         fun sendFor(api: LanternApi, profileId: String): suspend (String) -> Any? =

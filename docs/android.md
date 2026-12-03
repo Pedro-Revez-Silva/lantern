@@ -183,10 +183,19 @@ to a release requires removing the debug install, which erases that install's lo
    code. Select **Use another address** to choose a different server. For an APK without a home
    server, enter the address or use **Open Lantern** from the HTTPS download page.
 
-On a paired release install, the profile picker or library shows **Update available** when the
-server has a compatible newer build. The app checks at launch after pairing and every six hours
-while you stay on those screens. It retries an unreachable server after 30 minutes on a supported
-screen. Choose **Download update**, then **Install update** after verification. If Android asks,
+Use **Servers** in the profile picker or library to switch, **Add server** to enter another
+address, and **Remove** to forget a server on this device. Each server keeps its own sign-in,
+profiles and playback history. Lantern opens the last server you used and asks you to choose a
+profile. To revoke the device’s sign-in on the server, use **Disconnect this device** before
+removing the server.
+
+On a paired release install, the profile picker or library shows **Update available** when any
+paired server offers a newer build. Lantern identifies the source when it differs from the active
+server or when there are several offers. The app checks at launch after pairing and every six
+hours while you stay on those screens. It retries an unreachable server after 30 minutes on a
+supported screen. An APK must use the installed app’s package and signer, which means a friend’s
+independently signed build cannot replace yours. Choose **Download update**, then **Install update**
+after verification. If Android asks,
 allow installs from Lantern, return to Lantern, select **Install update** again and confirm in the
 Android installer. Updates preserve the server connection and app data. A failed transfer can be
 downloaded again. Update checks and prompts are paused while you view recordings or play media.

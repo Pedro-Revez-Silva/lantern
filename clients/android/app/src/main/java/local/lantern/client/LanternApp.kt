@@ -3,6 +3,9 @@ package local.lantern.client
 import android.app.Application
 import android.content.Context
 import android.content.pm.PackageManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import local.lantern.client.model.Bootstrap
 import local.lantern.client.model.Preferences
 import local.lantern.client.model.Profile
@@ -10,7 +13,9 @@ import local.lantern.client.net.LanternApi
 import local.lantern.client.net.ServerOrigin
 import local.lantern.client.store.CredentialStore
 import local.lantern.client.store.KeystoreBox
+import local.lantern.client.store.ServerList
 import java.io.File
+import java.security.MessageDigest
 
 /**
  * Process-wide connection state. The device token lives only in memory here
@@ -18,8 +23,11 @@ import java.io.File
  * sealed in [CredentialStore]. A process restart never re-selects a profile.
  */
 class LanternApp : Application() {
-    lateinit var credentials: CredentialStore
+    internal lateinit var servers: ServerList
         private set
+    internal val homeServer = ServerOrigin.parse(BuildConfig.HOME_SERVER, allowLocalCleartext = false).origin
+    private val credentialStores = mutableMapOf<ServerOrigin, CredentialStore>()
+    private val visitGrants = mutableMapOf<ServerOrigin, CredentialStore.Saved>()
     var origin: ServerOrigin? = null
         private set
     var api: LanternApi? = null
@@ -27,17 +35,18 @@ class LanternApp : Application() {
     var bootstrap: Bootstrap? = null
     var profile: Profile? = null
     var preferences: Preferences? = null
-    var remembered = false
 
     /** Hardware-agnostic TV detection (FEATURE_LEANBACK), never build properties. */
     val leanback: Boolean by lazy { packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) }
 
     override fun onCreate() {
         super.onCreate()
-        credentials = CredentialStore(File(noBackupFilesDir, "device-credential.bin"), KeystoreBox())
         File(cacheDir, "android-update").deleteRecursively()
-        origin = settings().getString(ORIGIN, null)?.let { ServerOrigin.restore(it) }
-        origin?.let { api = LanternApi(it) }
+        val settings = settings()
+        val saved = settings.getString(SERVERS, null)
+        servers = ServerList.load(saved, settings.getString(ORIGIN, null), homeServer)
+        if (saved == null) saveServers()
+        installSelection()
     }
 
     internal fun updateCache(): File = File(cacheDir, "android-update").also {
@@ -46,16 +55,53 @@ class LanternApp : Application() {
 
     private fun settings() = getSharedPreferences("lantern.settings", Context.MODE_PRIVATE)
 
-    /** Switching servers forgets everything bound to the previous origin. */
     fun useOrigin(next: ServerOrigin) {
-        if (next != origin) {
-            credentials.forget()
-            remembered = false
-        }
-        origin = next
-        api = LanternApi(next)
+        servers = servers.select(next)
+        installSelection()
+        saveServers()
+    }
+
+    internal suspend fun removeOrigin(removed: ServerOrigin) = withContext(NonCancellable) {
+        forgetCredential(removed)
+        servers = servers.remove(removed)
+        if (removed == origin) installSelection()
+        saveServers()
+    }
+
+    private fun saveServers() {
+        settings().edit().putString(SERVERS, servers.encode()).apply()
+    }
+
+    private fun installSelection() {
+        origin = servers.selected
+        api = origin?.let { LanternApi(it) }
         clearSession()
-        settings().edit().putString(ORIGIN, next.value).apply()
+    }
+
+    internal fun credentialStore(origin: ServerOrigin): CredentialStore = credentialStores.getOrPut(origin) {
+        if (origin == servers.legacy) {
+            CredentialStore(File(noBackupFilesDir, "device-credential.bin"), KeystoreBox())
+        } else {
+            val digest = MessageDigest.getInstance("SHA-256").digest(origin.value.toByteArray(Charsets.UTF_8))
+            val id = digest.joinToString("") { "%02x".format(it) }
+            CredentialStore(File(noBackupFilesDir, "servers/$id.bin"), KeystoreBox("lantern.server.$id"))
+        }
+    }
+
+    internal suspend fun readCredential(origin: ServerOrigin): CredentialStore.Saved? {
+        visitGrants[origin]?.takeIf { it.expiresAt > System.currentTimeMillis() }?.let { return it }
+        val store = credentialStore(origin)
+        return withContext(Dispatchers.IO) { store.read(origin.value) }
+    }
+
+    internal fun keepForVisit(origin: ServerOrigin, token: String, expiresAt: Long) {
+        visitGrants[origin] = CredentialStore.Saved(origin.value, token, expiresAt)
+    }
+
+    internal suspend fun forgetCredential(origin: ServerOrigin) {
+        visitGrants.remove(origin)
+        val store = credentialStore(origin)
+        withContext(Dispatchers.IO) { store.forget() }
     }
 
     fun clearSession() {
@@ -65,16 +111,8 @@ class LanternApp : Application() {
         preferences = null
     }
 
-    fun forgetOrigin() {
-        credentials.forget()
-        remembered = false
-        clearSession()
-        origin = null
-        api = null
-        settings().edit().remove(ORIGIN).apply()
-    }
-
     companion object {
         private const val ORIGIN = "origin"
+        private const val SERVERS = "servers"
     }
 }

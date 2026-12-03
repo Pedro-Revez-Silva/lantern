@@ -11,8 +11,13 @@ import android.view.View
 import android.widget.LinearLayout
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import local.lantern.client.net.LanternApi
+import local.lantern.client.net.ServerOrigin
 import local.lantern.client.update.AndroidRelease
 import local.lantern.client.update.AndroidReleaseSource
 import local.lantern.client.update.AndroidUpdateInstaller
@@ -27,11 +32,13 @@ internal class UpdateScreens(private val activity: MainActivity) {
     private var watchJob: Job? = null
     private var watch: Watch? = null
     private var connection: Connection? = null
+    private var knownOrigins = emptyList<ServerOrigin>()
     private var nextCheck = 0L
-    private var offer: AndroidRelease? = null
+    private var offers = emptyList<Offer>()
     private var discardInstallerPage: (() -> Unit)? = null
 
     private data class Connection(val api: LanternApi, val token: String)
+    private data class Offer(val connection: Connection, val release: AndroidRelease)
     private data class Watch(val page: MainActivity.Page, val slot: LinearLayout, val back: () -> Unit)
 
     private fun connection(): Connection? {
@@ -70,43 +77,67 @@ internal class UpdateScreens(private val activity: MainActivity) {
         val panel = watch ?: return
         if (!resumed || !panel.page.live || watchJob?.isActive == true) return
         val owner = connection() ?: return
-        if (connection != owner) {
+        val origins = activity.app.servers.origins
+        if (connection != owner || knownOrigins != origins) {
             connection = owner
+            knownOrigins = origins
             nextCheck = 0
-            offer = null
+            offers = emptyList()
         }
-        showOffer(panel, owner)
+        showOffers(panel, owner)
         watchJob = panel.page.launch {
             while (resumed && panel.page.live && connection() == owner) {
                 val wait = nextCheck - SystemClock.elapsedRealtime()
                 if (wait > 0) delay(wait)
-                val result = AndroidReleaseSource(owner.api, owner.token).check(installer.installedCode(), Build.VERSION.SDK_INT)
+                val results = checkServers(owner, origins)
                 if (!resumed || !panel.page.live || connection() != owner) break
-                offer = (result as? UpdateCheck.Available)?.release
-                val delayMinutes = if (result == UpdateCheck.Unreachable) 30 else 360
+                offers = results.mapNotNull { (source, result) ->
+                    (result as? UpdateCheck.Available)?.let { Offer(source, it.release) }
+                }.sortedByDescending { it.release.versionCode }
+                val delayMinutes = if (results.any { it.second == UpdateCheck.Unreachable }) 30 else 360
                 nextCheck = SystemClock.elapsedRealtime() + delayMinutes * 60_000
-                showOffer(panel, owner)
+                showOffers(panel, owner)
             }
         }
     }
 
-    private fun showOffer(panel: Watch, owner: Connection) {
-        val release = offer
-        if (panel.slot.tag == release) return
-        panel.slot.tag = release
+    private suspend fun checkServers(owner: Connection, origins: List<ServerOrigin>) = coroutineScope {
+        val installed = installer.installedCode()
+        origins.map { origin ->
+            async {
+                val source = if (origin == owner.api.origin) owner else {
+                    val saved = activity.app.readCredential(origin) ?: return@async null
+                    Connection(LanternApi(origin), saved.token)
+                }
+                val result = withTimeoutOrNull(12_000) {
+                    AndroidReleaseSource(source.api, source.token).check(installed, Build.VERSION.SDK_INT)
+                } ?: UpdateCheck.Unreachable
+                source to result
+            }
+        }.awaitAll().filterNotNull()
+    }
+
+    private fun showOffers(panel: Watch, owner: Connection) {
+        if (panel.slot.tag == offers) return
+        panel.slot.tag = offers
         panel.slot.removeAllViews()
-        if (release != null) {
-            activity.ui.button(panel.slot, "Update available: ${release.versionName}") {
-                if (panel.page.live && resumed && connection() == owner) showUpdate(owner, release, panel.back)
+        for (offer in offers) {
+            val origin = offer.connection.api.origin
+            val label = "Update available: ${offer.release.versionName}"
+            val button = if (offers.size > 1 || origin != owner.api.origin) "$label · ${origin.value}" else label
+            activity.ui.button(panel.slot, button) {
+                if (panel.page.live && resumed && connection() == owner) showUpdate(owner, offer, panel.back)
             }
         }
     }
 
-    private fun showUpdate(owner: Connection, release: AndroidRelease, back: () -> Unit) {
+    private fun showUpdate(owner: Connection, offer: Offer, back: () -> Unit) {
         val page = activity.page("Lantern update", back)
         val ui = activity.ui
-        val source = AndroidReleaseSource(owner.api, owner.token)
+        val release = offer.release
+        val source = AndroidReleaseSource(offer.connection.api, offer.connection.token)
         ui.text(page.content, "Lantern ${release.versionName}")
+        ui.text(page.content, "Server: ${offer.connection.api.origin.value}", small = true, color = ui.muted)
         ui.text(page.content, android.text.format.Formatter.formatShortFileSize(activity, release.sizeBytes), small = true, color = ui.muted)
 
         var file: File? = null
@@ -201,7 +232,7 @@ internal class UpdateScreens(private val activity: MainActivity) {
         }
         ui.button(page.content, "Check again") {
             nextCheck = 0
-            offer = null
+            offers = emptyList()
             back()
         }
         ui.button(page.content, "Back", back)

@@ -25,7 +25,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import local.lantern.client.BuildConfig
 import local.lantern.client.LanternApp
 import local.lantern.client.model.Bootstrap
 import local.lantern.client.model.Preferences
@@ -56,7 +55,6 @@ class MainActivity : Activity() {
     var player: PlayerScreen? = null
     private var started = false
     private lateinit var updates: UpdateScreens
-    private var connectPage: Page? = null
 
     inner class Page(val gen: Int, val content: LinearLayout, val message: TextView, val back: () -> Unit) {
         val job = SupervisorJob()
@@ -91,23 +89,22 @@ class MainActivity : Activity() {
         // A recreated activity in a living process continues the same visit;
         // a new process always restarts at pairing/profile choice.
         val suggestion = connectionSuggestion(intent)
-        firstLaunchHome(app.origin, suggestion, BuildConfig.HOME_SERVER)?.let(app::useOrigin)
-        when {
-            suggestion != null -> connect(suggestion = suggestion)
-            app.profile != null && app.api?.deviceToken != null -> home()
-            else -> start()
-        }
+        val home = app.homeServer?.takeIf { it in app.servers.origins }
+        firstLaunchHome(app.origin, suggestion, home?.value.orEmpty())?.let(app::useOrigin)
+        if (suggestion != null) connect(suggestion = suggestion) else serverLanding()
         started = true
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        val suggestion = connectionSuggestion(intent)
-        if (suggestion != null && connectPage?.live == true) connect(suggestion = suggestion)
+        val suggestion = connectionSuggestion(intent) ?: return
+        go { connect(suggestion = suggestion) }
     }
 
     private fun connectionSuggestion(intent: Intent): String? =
-        if (intent.action == Intent.ACTION_VIEW && app.origin == null) intent.dataString?.let(::suggestedServer) else null
+        if (intent.action == Intent.ACTION_VIEW) {
+            intent.dataString?.let(::suggestedServer)?.takeUnless { it == app.origin?.value }
+        } else null
 
     override fun onResume() {
         super.onResume()
@@ -165,7 +162,6 @@ class MainActivity : Activity() {
     /** Opens a new screen: invalidates the previous one and every pending reply it owns. */
     fun page(title: String, back: (() -> Unit)? = null, menu: Boolean = false): Page {
         updates.leave()
-        connectPage = null
         releaseOrphan()
         generation++
         current?.job?.cancel()
@@ -193,7 +189,6 @@ class MainActivity : Activity() {
     /** Full-screen container for the player; still a page with its own generation. */
     fun playerPage(back: () -> Unit): Pair<Page, FrameLayout> {
         updates.leave()
-        connectPage = null
         releaseOrphan()
         generation++
         current?.job?.cancel()
@@ -289,29 +284,32 @@ class MainActivity : Activity() {
             return block(api)
         } catch (e: ApiException) {
             if (e.status in listOf(401, 403, 409) && token != null && api.deviceToken == token && page.live)
-                recoverAccess(api, token, profileId)
+                recoverAccess(page, api, token, profileId)
             throw e
         }
     }
 
-    private suspend fun recoverAccess(api: LanternApi, token: String, profileId: String?) {
+    private suspend fun recoverAccess(page: Page, api: LanternApi, token: String, profileId: String?) {
         val next = try {
             Bootstrap.read(api.obj("bootstrap"))
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             return // Unreachable server: keep everything and let the viewer retry.
         }
-        if (api.deviceToken != token) return
+        if (!page.live || api.deviceToken != token) return
         if (next.profiles.isNotEmpty() && next.activeProfile?.id == profileId) return
         closePlayback()
+        if (!page.live) return
         app.profile = null
         app.preferences = null
         if (next.profiles.isNotEmpty()) {
             app.bootstrap = next
             profiles("Your profile changed on the server. Choose your profile again.")
         } else {
-            withContext(Dispatchers.IO) { app.credentials.forget() }
+            app.forgetCredential(api.origin)
+            if (!page.live) return
             app.clearSession()
-            app.remembered = false
             pairing("This device’s sign-in ended or was revoked. Connect it again.")
         }
     }
@@ -342,8 +340,9 @@ class MainActivity : Activity() {
         if (origin == null) return connect()
         val page = page("Connecting to Lantern", back = { finish() })
         ui.text(page.content, "Server: ${origin.value}", small = true, color = ui.muted)
+        ui.button(page.content, "Servers") { serverList() }
         page.launch {
-            val saved = withContext(Dispatchers.IO) { app.credentials.read(origin.value) }
+            val saved = app.readCredential(origin)
             if (!page.live) return@launch
             if (saved != null) {
                 api.deviceToken = saved.token
@@ -352,14 +351,15 @@ class MainActivity : Activity() {
                     if (!page.live) return@launch
                     if (next.profiles.isNotEmpty()) {
                         // A restart never silently re-selects a previous or PIN-protected profile.
-                        app.bootstrap = Bootstrap.read(api.obj("profiles/clear", "POST", JSONObject()))
+                        val cleared = Bootstrap.read(api.obj("profiles/clear", "POST", JSONObject()))
                         if (!page.live) return@launch
+                        app.bootstrap = cleared
                         app.profile = null
-                        app.remembered = true
                         profiles()
                         return@launch
                     }
-                    withContext(Dispatchers.IO) { app.credentials.forget() }
+                    app.forgetCredential(origin)
+                    if (!page.live) return@launch
                     app.clearSession()
                 } catch (e: CancellationException) {
                     throw e
@@ -369,29 +369,31 @@ class MainActivity : Activity() {
                     // A timeout or outage never proves the credential invalid.
                     page.say("Cannot reach Lantern. Your saved sign-in is kept on this device. Retry when the server is available.")
                     ui.button(page.content, "Retry connection") { start() }
-                    ui.button(page.content, "Change server") { connect() }
+                    ui.button(page.content, "Use another address") { connect() }
                     focusFirst(page)
                     return@launch
                 }
             }
-            if (page.live) pairing()
+            if (page.live) {
+                app.clearSession()
+                pairing()
+            }
         }
     }
 
-    fun connect(problem: String? = null, suggestion: String? = null) {
-        val page = page("Connect to Lantern", back = { finish() })
-        connectPage = page
+    private fun connect(suggestion: String? = null, back: (() -> Unit)? = null) {
+        val returnTo = back ?: app.origin?.let { { serverLanding() } }
+        val page = page("Connect to Lantern", back = returnTo)
         ui.text(page.content, "Enter the address of your Lantern server. Use https:// for normal connections.")
         val address = ui.field(page.content, "https://lantern.example.net", uri = true)
-        address.setText(app.origin?.value ?: suggestion.orEmpty())
+        address.setText(suggestion.orEmpty())
         address.contentDescription = "Lantern server address"
-        val cleartext = ui.checkbox(page.content, "Allow unencrypted local network connection (http:// on a home network only)", app.origin?.cleartext == true)
+        val cleartext = ui.checkbox(page.content, "Allow unencrypted local network connection (http:// on a home network only)", false)
         ui.text(
             page.content,
             "Unencrypted connections can be read by other devices on the same network. Lantern allows them only for local addresses such as 192.168.x.x, 10.x.x.x or a .local name, and never follows a redirect to another server.",
             small = true, color = ui.muted,
         )
-        if (problem != null) page.say(problem)
         ui.button(page.content, "Continue") {
             val result = ServerOrigin.parse(address.text.toString(), cleartext.isChecked)
             val origin = result.origin
@@ -402,13 +404,61 @@ class MainActivity : Activity() {
             app.useOrigin(origin)
             start()
         }
+        if (returnTo != null) ui.button(page.content, "Back", returnTo)
         focusFirst(page)
     }
 
+    private fun serverLanding() {
+        when {
+            app.profile != null && app.api?.deviceToken != null -> home()
+            app.bootstrap != null && app.api?.deviceToken != null -> profiles()
+            else -> start()
+        }
+    }
+
+    private fun serverList() {
+        val page = page("Servers", back = ::serverLanding)
+        for (origin in app.servers.origins) {
+            val label = listOfNotNull("Home server".takeIf { origin == app.homeServer }, "Current server".takeIf { origin == app.origin })
+            if (label.isNotEmpty()) ui.text(page.content, label.joinToString(" · "), small = true, color = ui.muted)
+            ui.button(page.content, origin.value) {
+                if (origin != app.origin) app.useOrigin(origin)
+                serverLanding()
+            }
+            ui.button(page.content, "Remove ${origin.value}") { confirmRemoveServer(origin) }
+        }
+        ui.button(page.content, "Add server") { connect(back = ::serverList) }
+        ui.button(page.content, "Back", ::serverLanding)
+        focusFirst(page)
+    }
+
+    private fun confirmRemoveServer(origin: ServerOrigin) {
+        var removing = false
+        val page = page("Remove this server?", back = { if (!removing) serverList() })
+        ui.text(page.content, origin.value)
+        ui.text(page.content, "Lantern will remove the server and its saved sign-in from this device. You can add it again by address.")
+        ui.button(page.content, "Remove server") {
+            if (removing) return@button
+            removing = true
+            page.launch {
+                val wasSelected = origin == app.origin
+                app.removeOrigin(origin)
+                PlayerScreen.unsaved.remove(origin)
+                if (page.live) {
+                    if (wasSelected) serverLanding() else serverList()
+                }
+            }
+        }
+        val cancel = ui.button(page.content, "Cancel") { if (!removing) serverList() }
+        if (ui.tv) cancel.requestFocus()
+    }
+
     fun pairing(notice: String? = null) {
-        val page = page("Connect this device", back = { connect() })
+        val page = page("Connect this device")
         if (notice != null) page.say(notice)
         val origin = app.origin ?: return connect()
+        val pairingApi = api
+        val credentials = app.credentialStore(origin)
         ui.text(page.content, "Server: ${origin.value}", small = true, color = ui.muted)
         val alternate = ui.button(page.content, "Use another address") { connect() }
         val waiting = ui.text(page.content, "Connecting…", color = ui.muted)
@@ -416,7 +466,7 @@ class MainActivity : Activity() {
         page.launch {
             val label = if (app.leanback) "Lantern for Android TV" else "Lantern for Android"
             val pair = try {
-                withTimeoutOrNull(12_000) { api.obj("tv-pairing", "POST", JSONObject().put("label", label)) }
+                withTimeoutOrNull(12_000) { pairingApi.obj("tv-pairing", "POST", JSONObject().put("label", label)) }
                     ?: throw NetworkException("Connection timed out.")
             } catch (e: CancellationException) {
                 throw e
@@ -425,6 +475,7 @@ class MainActivity : Activity() {
                 page.content.removeView(waiting)
                 page.say("Cannot connect to ${origin.value}. Check that the server is running and this device is on the right network.")
                 ui.button(page.content, "Retry") { pairing() }.requestFocus()
+                ui.button(page.content, "Servers") { serverList() }
                 return@launch
             }
             if (!page.live) return@launch
@@ -452,6 +503,7 @@ class MainActivity : Activity() {
             val remember = ui.checkbox(page.content, "Remember this device securely", true)
             ui.button(page.content, "Get a new code") { pairing() }
             ui.button(page.content, "Use another address") { connect() }
+            ui.button(page.content, "Servers") { serverList() }
             focusFirst(page)
             while (page.live) {
                 if (System.currentTimeMillis() >= expiresAt) {
@@ -459,20 +511,24 @@ class MainActivity : Activity() {
                     return@launch
                 }
                 try {
-                    val status = api.obj("tv-pairing/status", authorization = "LanternPair $pairToken")
+                    val status = pairingApi.obj("tv-pairing/status", authorization = "LanternPair $pairToken")
                     if (!page.live) return@launch
                     if (status.optString("state") == "approved") {
-                        api.deviceToken = pairToken
-                        app.bootstrap = Bootstrap.read(api.obj("bootstrap"))
+                        val next = Bootstrap.read(pairingApi.obj("bootstrap", authorization = "LanternDevice $pairToken"))
                         if (!page.live) return@launch
                         val grantExpiry = status.optLong("expiresAt")
-                        app.remembered = if (remember.isChecked) withContext(Dispatchers.IO) {
-                            app.credentials.remember(origin.value, pairToken, grantExpiry)
+                        val shouldRemember = remember.isChecked
+                        val remembered = if (shouldRemember) withContext(Dispatchers.IO) {
+                            credentials.remember(origin.value, pairToken, grantExpiry)
                         } else {
-                            withContext(Dispatchers.IO) { app.credentials.forget() }
+                            app.forgetCredential(origin)
                             false
                         }
-                        profiles(if (remember.isChecked && !app.remembered) "Connected for this visit. Secure storage could not remember this device." else null)
+                        if (!page.live) return@launch
+                        app.keepForVisit(origin, pairToken, grantExpiry)
+                        pairingApi.deviceToken = pairToken
+                        app.bootstrap = next
+                        profiles(if (shouldRemember && !remembered) "Connected for this visit. Secure storage could not remember this device." else null)
                         return@launch
                     }
                     page.say("")
@@ -497,6 +553,7 @@ class MainActivity : Activity() {
     fun profiles(notice: String? = null) {
         val page = page("Who’s watching?", back = { finish() })
         if (notice != null) page.say(notice)
+        ui.text(page.content, "Server: ${api.origin.value}", small = true, color = ui.muted)
         val list = app.bootstrap?.profiles.orEmpty()
         if (list.isEmpty()) {
             ui.text(page.content, "No profiles are available for this device. Ask the household manager to check its access.")
@@ -512,6 +569,7 @@ class MainActivity : Activity() {
                 if (profile.locked) pin(profile) else selectProfile(profile, null, page)
             }
         }
+        ui.button(page.content, "Servers") { serverList() }
         ui.button(page.content, "Disconnect this device") { disconnect() }
         watchForUpdates(page) { profiles() }
         focusFirst(page)
@@ -557,7 +615,9 @@ class MainActivity : Activity() {
     fun switchProfile(): Unit = go {
         val page = page("Switching profile", back = { home() })
         try {
-            app.bootstrap = Bootstrap.read(api.obj("profiles/clear", "POST", JSONObject()))
+            val cleared = Bootstrap.read(api.obj("profiles/clear", "POST", JSONObject()))
+            if (!page.live) return@go
+            app.bootstrap = cleared
             app.profile = null
             app.preferences = null
             if (page.live) profiles()
@@ -583,24 +643,27 @@ class MainActivity : Activity() {
 
     private fun confirmDisconnect(): Unit = go {
         val page = page("Disconnect this device", back = { if (app.profile != null) home() else profiles() })
+        val api = api
         try {
             api.obj("tv-devices/disconnect", "POST", JSONObject())
-            withContext(Dispatchers.IO) { app.credentials.forget() }
-            app.clearSession()
-            app.remembered = false
-            if (page.live) pairing("This device was disconnected. Its sign-in was revoked and removed.")
+            finishDisconnect(page, api, "This device was disconnected. Its sign-in was revoked and removed.")
         } catch (e: CancellationException) {
             throw e
         } catch (e: ApiException) {
             if (e.status != 401) return@go disconnectFailed(page, e)
             // The server no longer accepts this sign-in: nothing is left to revoke there.
-            withContext(Dispatchers.IO) { app.credentials.forget() }
-            app.clearSession()
-            app.remembered = false
-            if (page.live) pairing("This device’s sign-in had already ended. Its saved sign-in was removed.")
+            finishDisconnect(page, api, "This device’s sign-in had already ended. Its saved sign-in was removed.")
         } catch (e: Exception) {
             disconnectFailed(page, e)
         }
+    }
+
+    private suspend fun finishDisconnect(page: Page, api: LanternApi, notice: String) {
+        app.forgetCredential(api.origin)
+        PlayerScreen.unsaved.remove(api.origin)
+        if (!page.live) return
+        app.clearSession()
+        pairing(notice)
     }
 
     private fun disconnectFailed(page: Page, e: Exception) {
@@ -611,10 +674,7 @@ class MainActivity : Activity() {
             ui.button(page.content, "Retry disconnect") { confirmDisconnect() }
             ui.button(page.content, "Remove from this device only") {
                 go {
-                    withContext(Dispatchers.IO) { app.credentials.forget() }
-                    app.clearSession()
-                    app.remembered = false
-                    pairing("The saved sign-in was removed from this device. The server grant was not revoked.")
+                    finishDisconnect(page, api, "The saved sign-in was removed from this device. The server grant was not revoked.")
                 }
             }
             focusFirst(page)
@@ -623,9 +683,10 @@ class MainActivity : Activity() {
 
     /** A final position save that failed is offered once, as an exact retry for the same profile. */
     private fun unsavedNotice(page: Page) {
-        val pending = PlayerScreen.unsaved ?: return
+        val origin = app.origin ?: return
+        val pending = PlayerScreen.unsaved[origin] ?: return
         if (pending.profileId != app.profile?.id) {
-            PlayerScreen.unsaved = null
+            PlayerScreen.unsaved.remove(origin)
             return
         }
         ui.text(page.content, "Your last playback position could not be saved.", color = ui.accent)
@@ -634,7 +695,8 @@ class MainActivity : Activity() {
             page.launch {
                 try {
                     api.obj(pending.request.first, "POST", pending.request.second, pending.profileId)
-                    if (PlayerScreen.unsaved === pending) PlayerScreen.unsaved = null
+                    if (PlayerScreen.unsaved[origin] === pending) PlayerScreen.unsaved.remove(origin)
+                    if (!page.live) return@launch
                     page.content.removeView(retry)
                     page.say("Position saved.")
                 } catch (e: CancellationException) {
@@ -645,7 +707,7 @@ class MainActivity : Activity() {
             }
         }
         ui.button(page.content, "Discard unsaved position") {
-            PlayerScreen.unsaved = null
+            if (PlayerScreen.unsaved[origin] === pending) PlayerScreen.unsaved.remove(origin)
             page.content.removeView(retry)
             page.say("")
         }
@@ -658,11 +720,13 @@ class MainActivity : Activity() {
         page.content.addView(row)
         val p = app.profile ?: return
         ui.text(row, "Profile: ${p.name}" + (p.ageLimit?.let { " · up to age $it" } ?: ""), small = true, color = ui.muted)
+        ui.text(row, "Server: ${api.origin.value}", small = true, color = ui.muted)
         val items = ui.row(row)
         ui.chip(items, "Library") { go { library() } }
         ui.chip(items, "Live TV") { go { channels() } }
         ui.chip(items, "Recordings") { go { recordings() } }
         ui.chip(items, "Switch profile") { switchProfile() }
+        ui.chip(items, "Servers") { go { serverList() } }
         ui.chip(items, "Disconnect") { disconnect() }
     }
 
