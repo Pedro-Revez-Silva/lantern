@@ -2738,6 +2738,10 @@ form .button.full {
   display: block;
   object-fit: contain;
 }
+.video-stage video:focus,
+.tv-player video:focus {
+  outline: none;
+}
 .video-stage video::cue {
   font-size: 18px;
   background: #000b;
