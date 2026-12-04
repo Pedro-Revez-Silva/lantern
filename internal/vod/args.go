@@ -4,14 +4,16 @@ import (
 	"errors"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
 
 const (
-	SourceInput   = "/proc/self/fd/3"
-	VAAPIContract = "vaapi-h264-v1"
-	maxStream     = 1023
+	SourceInput             = "/proc/self/fd/3"
+	VAAPIContract           = "vaapi-h264-v1"
+	heldVideoErrorDetection = "-err_detect:v"
+	maxStream               = 1023
 )
 
 var (
@@ -174,6 +176,9 @@ func SegmentArgs(s Segment) (SegmentWork, error) {
 		heldPicture = s.Clock.LastFrame
 	}
 	var source []string
+	if heldPicture != nil {
+		source = append(source, heldVideoErrorDetection, "explode")
+	}
 	if transport != nil || held {
 		source = append(source, "-copyts")
 	}
@@ -241,9 +246,6 @@ func SegmentArgs(s Segment) (SegmentWork, error) {
 	}
 	encode = append(encode, "-avoid_negative_ts", "disabled", "-output_ts_offset", num(start+1.4), "-muxdelay", "0", "-muxpreload", "0", "-mpegts_copyts", "1", "-f", "mpegts")
 	var args []string
-	if heldPicture != nil {
-		args = append(args, "-xerror")
-	}
 	if s.VAAPI != "" {
 		args = append(args, VAAPIDeviceArgs(s.VAAPI)...)
 	}
@@ -289,7 +291,7 @@ const SubtitleEstimate = 3145728
 
 func RenderArgs(work []string) []string {
 	level := "error"
-	if len(work) > 0 && work[0] == "-xerror" {
+	if slices.Contains(work, heldVideoErrorDetection) {
 		level = "info"
 	}
 	return append(append([]string{"-hide_banner", "-loglevel", level, "-nostdin"}, work...), "pipe:1")

@@ -12,12 +12,12 @@ import (
 var builderFlags = map[string]bool{}
 
 func init() {
-	for _, flag := range strings.Fields("-hide_banner -loglevel -nostdin -xerror -format_whitelist -copyts -ss -noaccurate_seek -t -protocol_whitelist -i -map -an -sn -dn -vf -enc_time_base:v -fps_mode -r -c:v -x264-params -preset -profile:v -level:v -threads -b:v -maxrate -bufsize -g -keyint_min -sc_threshold -flags -c:a -b:a -ar -ac -af -avoid_negative_ts -output_ts_offset -muxdelay -muxpreload -mpegts_copyts -f -init_hw_device -filter_hw_device -rc_mode -bf -v -read_intervals -select_streams -show_packets -show_entries -of -show_frames -vn -c:s -movflags") {
+	for _, flag := range strings.Fields("-hide_banner -loglevel -nostdin -err_detect:v -format_whitelist -copyts -ss -noaccurate_seek -t -protocol_whitelist -i -map -an -sn -dn -vf -enc_time_base:v -fps_mode -r -c:v -x264-params -preset -profile:v -level:v -threads -b:v -maxrate -bufsize -g -keyint_min -sc_threshold -flags -c:a -b:a -ar -ac -af -avoid_negative_ts -output_ts_offset -muxdelay -muxpreload -mpegts_copyts -f -init_hw_device -filter_hw_device -rc_mode -bf -v -read_intervals -select_streams -show_packets -show_entries -of -show_frames -vn -c:s -movflags") {
 		builderFlags[flag] = true
 	}
 }
 
-var flagless = map[string]bool{"-copyts": true, "-noaccurate_seek": true, "-an": true, "-sn": true, "-dn": true, "-hide_banner": true, "-nostdin": true, "-xerror": true, "-show_packets": true, "-show_frames": true, "-vn": true}
+var flagless = map[string]bool{"-copyts": true, "-noaccurate_seek": true, "-an": true, "-sn": true, "-dn": true, "-hide_banner": true, "-nostdin": true, "-show_packets": true, "-show_frames": true, "-vn": true}
 
 func skeleton(t *testing.T, args []string) string {
 	t.Helper()

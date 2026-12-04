@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { spawnSync } from 'node:child_process'
 import { statSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -746,3 +747,111 @@ for (const offset of [0, 4])
     assert.ok(result.ids.every((id) => id === 24))
     await h.call(`playback/${s.id}/stop`, 'POST', {})
   })
+
+test('a recoverable AAC error during an otherwise verifiable held-video cut', async (t) => {
+  const h = await dvdHarness(t, { concurrency: 1 })
+  const healthy = join(h.media, 'healthy.mp4')
+  const damaged = join(h.media, 'damaged-audio.mp4')
+  await command('ffmpeg', [
+    '-v',
+    'error',
+    '-f',
+    'lavfi',
+    '-i',
+    'testsrc2=s=320x240:r=24:d=4',
+    '-f',
+    'lavfi',
+    '-i',
+    'sine=r=48000:d=12',
+    '-c:v',
+    'libx264',
+    '-threads:v',
+    '1',
+    '-preset',
+    'ultrafast',
+    '-bf',
+    '0',
+    '-video_track_timescale',
+    '90000',
+    '-c:a',
+    'aac',
+    '-movflags',
+    '+faststart',
+    healthy,
+  ])
+  const listing: { packets: { pts_time: string; pos: string; size: string }[] } = JSON.parse(
+    String(
+      await command('ffprobe', [
+        '-v',
+        'error',
+        '-select_streams',
+        'a:0',
+        '-show_entries',
+        'packet=pts_time,pos,size',
+        '-of',
+        'json',
+        healthy,
+      ]),
+    ),
+  )
+  const packet = listing.packets.find((p) => Number(p.pts_time) >= 8.6 && Number(p.size) > 24)
+  assert.ok(packet)
+  const data = await readFile(healthy)
+  data.fill(255, Number(packet.pos), Number(packet.pos) + 24)
+  await writeFile(damaged, data)
+  const verify = await command('ffprobe', [
+    '-v',
+    'error',
+    '-err_detect',
+    'explode',
+    '-select_streams',
+    'v:0',
+    '-count_frames',
+    '-show_entries',
+    'stream=nb_read_frames',
+    '-of',
+    'csv=p=0',
+    damaged,
+  ])
+  assert.equal(String(verify).trim(), '96')
+  const audioArgs = ['-v', 'error', '-ss', '8', '-i', damaged, '-map', '0:a:0', '-f', 'null', '-']
+  const recovered = spawnSync('ffmpeg', audioArgs, { encoding: 'utf8' })
+  const failed = spawnSync('ffmpeg', ['-xerror', ...audioArgs], { encoding: 'utf8' })
+  assert.equal(recovered.status, 0, recovered.stderr)
+  assert.ok(failed.status && failed.status > 0, failed.stderr)
+  assert.match(recovered.stderr, /decode|decoding/i)
+  for (const [file, path] of [
+    ['healthy', healthy],
+    ['damaged', damaged],
+  ]) {
+    h.file(file, path)
+    const session = await tracked(h, file, { audioTrack: 1 })
+    const level = session.levels[0]
+    const first = await h.resource(session, `segment/${level.id}/0.ts`)
+    assert.equal(first.status, 200, await first.clone().text())
+    await first.arrayBuffer()
+    const resource = `segment/${level.id}/1.ts`
+    const late = await h.resource(session, resource)
+    assert.equal(late.status, 200, await late.clone().text())
+    const payload = Buffer.from(await late.arrayBuffer())
+    const rendered = join(h.root, `${file}-rendered.ts`)
+    await writeFile(rendered, payload)
+    const renderedFrames = await command('ffprobe', [
+      '-v',
+      'error',
+      '-select_streams',
+      'v:0',
+      '-count_frames',
+      '-show_entries',
+      'stream=nb_read_frames',
+      '-of',
+      'csv=p=0',
+      rendered,
+    ])
+    assert.deepEqual(new Set(String(renderedFrames).trim().split(/\s+/)), new Set(['96']))
+    const cached = await h.resource(session, resource)
+    assert.equal(cached.status, 200)
+    assert.deepEqual(Buffer.from(await cached.arrayBuffer()), payload)
+    await h.call(`playback/${session.id}/stop`, 'POST', {})
+  }
+})
