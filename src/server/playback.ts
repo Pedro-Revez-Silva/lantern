@@ -36,7 +36,12 @@ import {
   VOD_VIDEO_CLOCK_ARGS,
   type WholeVodClock,
 } from './vod-clock.ts'
-import { checkTransportVodFrames, transportVodCut, VOD_TS_VERSION } from './vod-ts.ts'
+import {
+  checkTransportVodFrames,
+  heldPictureCheck,
+  transportVodCut,
+  VOD_TS_VERSION,
+} from './vod-ts.ts'
 import { exactVodAudioChunk, VOD_AUDIO_SEAM_VERSION } from './vod-audio-seam.ts'
 import {
   PGS_FORCED_RENDERER,
@@ -555,7 +560,7 @@ function processFile(
     })
     child.stderr.on('data', (data: Buffer) => {
       if (checkDiagnostics)
-        diagnostics += data.subarray(0, 8193 - diagnostics.length).toString('latin1')
+        diagnostics += data.subarray(0, 65537 - diagnostics.length).toString('latin1')
     })
     child.on('error', () => {
       failure = new HttpError(
@@ -567,7 +572,7 @@ function processFile(
       await writing
       if (!failure && checkDiagnostics) {
         try {
-          if (diagnostics.length > 8192) fail(503, 'The media diagnostics response is too large.')
+          if (diagnostics.length > 65536) fail(503, 'The media diagnostics response is too large.')
           checkDiagnostics(diagnostics)
         } catch (error) {
           failure = error as Error
@@ -575,7 +580,7 @@ function processFile(
       }
       finish(
         failure ??
-          (code
+          (code || (checkDiagnostics && code !== 0)
             ? new HttpError(
                 503,
                 'This source could not be converted. Choose Original or try another audio track.',
@@ -705,6 +710,20 @@ function videoClock(
         .split('/')
         .map(Number),
       tick = tb[0] / tb[1]
+    const sourceTicks = (point: unknown) => {
+      if (
+        typeof point !== 'number' ||
+        !Number.isSafeInteger(point) ||
+        tb.length !== 2 ||
+        !tb.every((n) => Number.isSafeInteger(n) && n > 0)
+      )
+        return null
+      const n = BigInt(point) * BigInt(tb[0]) * 90000n,
+        d = BigInt(tb[1]),
+        magnitude = ((n < 0n ? -n : n) + d / 2n) / d,
+        at = Number(n < 0n ? -magnitude : magnitude)
+      return Number.isSafeInteger(at) ? at : null
+    }
     let first = clockSeconds(video.start_time)
     const read = async (interval: string) => {
       const output = JSON.parse(
@@ -756,22 +775,6 @@ function videoClock(
       const starts = [
         ...new Set([Math.max(0, end - 2), Math.max(0, (clock.videoEnd ?? clock.end) / 90000 - 2)]),
       ]
-      const sourceTicks = (point: unknown) => {
-        if (
-          typeof point !== 'number' ||
-          !Number.isSafeInteger(point) ||
-          tb.length !== 2 ||
-          !tb.every((n) => Number.isSafeInteger(n) && n > 0)
-        )
-          return null
-        // pts_time has only six decimal places. Rescale integer source PTS
-        // exactly, including half-tick ties, as settb does before selection.
-        const n = BigInt(point) * BigInt(tb[0]) * 90000n,
-          d = BigInt(tb[1]),
-          magnitude = ((n < 0n ? -n : n) + d / 2n) / d,
-          at = Number(n < 0n ? -magnitude : magnitude)
-        return Number.isSafeInteger(at) ? at : null
-      }
       const final = (rows: Row[], frame: boolean, reachedEnd = false) => {
         const samples = rows.map((row) => ({
           at: sourceTicks(frame ? row.best_effort_timestamp : row.pts),
@@ -912,6 +915,12 @@ function videoClock(
           .flatMap((n) => [Math.max(0, n - 2), Math.max(0, n + origin - 2)]),
       ),
     ]
+    const lastPacket = (packets: Row[]) => {
+      const timestamps = packets.map((packet) => sourceTicks(packet.pts))
+      return timestamps.some((timestamp) => timestamp === null)
+        ? -Infinity
+        : Math.max(...(timestamps as number[]))
+    }
     for (const start of starts) {
       if (!Number.isFinite(start) || start > 172800) continue
       const packets = await read(`${start}%+#4096`)
@@ -944,8 +953,39 @@ function videoClock(
       for (const [index, end] of observed) ends.set(index, end)
       if (transport && !observed.size) continue
       const end = ends.get(video.index)
-      if (end !== undefined && end > first!)
-        return finish(wholeVodClock(origin, first!, end, tick, Math.max(...ends.values())))
+      if (end !== undefined && end > first!) {
+        const clock = wholeVodClock(origin, first!, end, tick, Math.max(...ends.values()))
+        if (transport && clock.end > clock.videoEnd!) {
+          let last = lastPacket(packets.filter((packet) => packet.stream_index === video.index))
+          if (!Number.isFinite(last) && Number.isSafeInteger(video.index) && video.index >= 0)
+            for (const at of new Set([Math.max(0, end - 2), Math.max(0, end - origin - 2)])) {
+              const info = JSON.parse(
+                await metadataProcess(store, ref, [
+                  '-v',
+                  'error',
+                  '-protocol_whitelist',
+                  'file,pipe',
+                  '-read_intervals',
+                  `${at}%+#4096`,
+                  '-select_streams',
+                  String(video.index),
+                  '-show_packets',
+                  '-show_entries',
+                  'packet=pts',
+                  '-of',
+                  'json',
+                  ref.path,
+                ]),
+              )
+              if (Array.isArray(info.packets) && info.packets.length < 4096) {
+                last = lastPacket(info.packets)
+                if (Number.isFinite(last)) break
+              }
+            }
+          if (Number.isFinite(last)) clock.lastFrame = last - Math.round(origin * 90000)
+        }
+        return finish(clock)
+      }
     }
     return fail(
       503,
@@ -1945,6 +1985,7 @@ export async function playbackResource(
     // Rendered only when the cache misses: burned captions add an atlas input.
     let render = (): { args: string[]; input?: Buffer } => ({ args })
     let verify = async (_path: string, _signal: AbortSignal) => {}
+    let heldPicture: number | undefined
     if (segment && s.mode === 'adaptive') {
       checkEncoder(store, s)
       const level =
@@ -2036,6 +2077,7 @@ export async function playbackResource(
                 clockSeconds(s.metadata.format?.start_time) ?? 0,
               )
             : null
+        if (transport?.held || tail?.held) heldPicture = s.wholeClock?.lastFrame
         const separateAudio = (transport || tail?.separateAudio) && s.audio !== null
         const absoluteAudioStart =
           transport?.audioStart ??
@@ -2313,12 +2355,21 @@ export async function playbackResource(
           hardware = segment && s.encoder?.backend === 'vaapi' ? s.encoder.device : null
         return processFile(
           'ffmpeg',
-          ['-hide_banner', '-loglevel', 'error', '-nostdin', ...work.args, 'pipe:1'],
+          [
+            '-hide_banner',
+            '-loglevel',
+            heldPicture === undefined ? 'error' : 'info',
+            '-nostdin',
+            ...(heldPicture === undefined ? [] : ['-xerror']),
+            ...work.args,
+            'pipe:1',
+          ],
           signal,
           6e4,
           2e6,
           { path, maximum: Math.floor(estimate / 4096) * 4096 },
           work.input,
+          heldPictureCheck(heldPicture),
         )
           .then(
             () => {

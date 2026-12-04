@@ -23,16 +23,18 @@ with the Original/reopen message; it does not ignore that frame and hold its
 predecessor.
 
 FFprobe can clip the duration of the last H.264 or HEVC packet in an MP4 with
-a positive video start. Lantern accepts that packet if the bounded probe
-reached EOF and the track start and the last two picture timestamps both
-account for the declared end within the original time-base bound.
+a positive video start. Lantern accepts the clipped duration if the bounded
+probe reached EOF and the track start and the last two picture timestamps
+both account for the declared end within the original time-base bound. The
+same probe must decode the last picture at the packet timestamp and find no
+corrupt packets or demux or decode errors.
 Selection rescales integer packet/frame timestamps through the exact source
 time base. FFprobe's six-decimal timestamp strings can round a half tick down;
 they cannot establish which 90 kHz tick contains the final picture.
 
-Whole-file Auto cache entries use `segment-clock-v4` with the physical fingerprint, source clock, output frame rate, audio, rendition and index. Hardware entries also retain their encoder/device identity. Reviewed range and joined episode caches use `segment-range-v3` and `episode-parts-render-v3`. Rebuilding these segments does not alter source files, history or positions.
+Whole-file Auto cache entries use `segment-clock-v5` with the physical fingerprint, source clock, output frame rate, audio, rendition and index. Hardware entries also retain their encoder/device identity. Reviewed range and joined episode caches use `segment-range-v3` and `episode-parts-render-v3`. Rebuilding these segments does not alter source files, history or positions.
 
-Non-TS audio-tail entries additionally use `whole-tail-v1`. Lantern derives
+Non-TS audio-tail entries additionally use `whole-tail-v2`. Lantern derives
 the final-picture timestamp under the same physical source fingerprint.
 Whole-file-only measurements use a separate clock memo. Multipart member facts
 retain their historical clock shape and identities, including when the same file
@@ -42,7 +44,7 @@ was opened as whole-file Auto first.
 
 Independent review found no regression in the original clock increment, and reproduced two inherited MPEG-TS defects: seeks between keyframes lost pictures, and audio-tail cuts could contain no video. The TS path now seeks up to 30 seconds earlier, preserves absolute input timestamps and samples on the same global frame grid. Audio uses its own input at the requested cut. Cuts after video EOF reuse its final sampled picture and extend only that cut, without generating the intervening tail.
 
-Every newly built TS/M2TS Auto cut is decoded by a bounded FFprobe run before publication. Its complete picture count and each presentation timestamp must match the planned clock within two 90 kHz ticks, including timestamp wrap. A cut that cannot be verified refuses with an Original/reopen message and leaves no cache entry. This adds a second bounded decode and up to 30 seconds of video lookback. It does not establish support for arbitrary GOP lengths: an inaccessible keyframe beyond that lookback refuses. TS keys add `ts-preroll-v2`. Non-TS tails use the qualifier above.
+Every newly built TS/M2TS Auto cut is decoded by a bounded FFprobe run before publication. Its complete picture count and each presentation timestamp must match the planned clock within two 90 kHz ticks, including timestamp wrap. The rounded timestamp places each picture in one half-open cut. When a cut consists of a held picture, Lantern selects the observed final source timestamp and checks the decoded picture before placing it on the output clock. This proof also applies to whole-file non-TS held cuts. A cut that cannot be verified refuses with an Original/reopen message and leaves no cache entry. An inaccessible keyframe beyond the 30-second TS lookback refuses. TS keys add `ts-preroll-v3` for both whole-file and joined episode cuts. Non-TS tails use the qualifier above.
 
 `tests/vod-ts-seek.test.ts` exercises independently requested mid-GOP TS and M2TS cuts, fractional B-frames, no audio, 20- and 85-second audio tails, the selected audio, PGS All/Forced and an insufficient-preroll refusal. It uses one processing slot, so validation cannot depend on acquiring another slot. Generated sources and handler/FFmpeg checks are not real-library or device acceptance.
 

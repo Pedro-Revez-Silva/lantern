@@ -855,6 +855,49 @@ async function source(
   return path
 }
 
+test('the original DVD fixture holds the last picture only when its AAC packets extend past video', async (t) => {
+  const h = await dvdHarness(t),
+    path = await source(h, 'aac-tail', { aacPrimingLead: true })
+  const times = sourceFrameTimes(path)
+  assert.equal(times.length, 720)
+  const probe = JSON.parse(
+    execFileSync(
+      'ffprobe',
+      [
+        '-v',
+        'error',
+        '-select_streams',
+        'a',
+        '-show_entries',
+        'packet=pts_time,duration_time:format=start_time',
+        '-of',
+        'json',
+        path,
+      ],
+      { encoding: 'utf8' },
+    ),
+  )
+  const audioEnd =
+    Math.max(
+      ...probe.packets.map(
+        (packet: { pts_time: string; duration_time: string }) =>
+          Number(packet.pts_time) + Number(packet.duration_time),
+      ),
+    ) - Number(probe.format.start_time)
+  const tail = Math.round((audioEnd - times[0] - 720 / 24) * 90000)
+  assert.ok(tail >= 0 && tail < 90000 / 24)
+  const session = await h.open('aac-tail', { mode: 'auto', burnInSubtitleTrack: 3 })
+  const level = session.levels.find((candidate) => candidate.id === '240')!
+  const last = await h.segment(session, 240, 3)
+  assert.deepEqual(
+    decodeFrames(last.body, level.width, level.videoHeight, NTSC.height).map(
+      (frame) => frame.index,
+    ),
+    [...Array.from({ length: 144 }, (_, i) => 576 + i), ...(tail > 0 ? [719] : [])],
+  )
+  await h.call(`playback/${session.id}/stop`, 'POST', {})
+})
+
 test('both routes burn All, Forced and Off from DVD tracks frame-exactly on 16:9 NTSC, against authored truth and FFmpeg', async (t) => {
   const h = await dvdHarness(t)
   // A PGS track on the same anamorphic file keeps its non-square refusal.

@@ -194,12 +194,12 @@ func TestANullTransportTimestampIsNotZeroAtTheWrap(t *testing.T) {
 }
 
 func TestTransportTailSelectsTheFinalPictureAtAHalfTick(t *testing.T) {
-	clock := Clock{End: 810000, VideoEnd: ptr(11261.0), Slack: 2}
+	clock := Clock{End: 810000, VideoEnd: ptr(7509.0), LastFrame: ptr(7508.0), Slack: 2}
 	cut, err := TransportCut(clock, 24000.0/1001, 8, 1, 1.4)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(cut.Filters, "trim=start_pts=7507:end_pts=11261") {
+	if !slices.Contains(cut.Filters, "trim=start_pts=7508:end_pts=7509") {
 		t.Fatalf("the half-open hold range must contain the final picture at tick 7508: %v", cut.Filters)
 	}
 }

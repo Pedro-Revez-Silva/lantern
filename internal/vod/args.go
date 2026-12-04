@@ -88,7 +88,7 @@ type SegmentWork struct {
 	Tail          bool
 	Transport     bool
 	Verify        bool
-	CutHeld       bool
+	HeldPicture   *float64
 	Seeks         bool
 	ReadsAhead    bool
 	SeparateAudio bool
@@ -169,6 +169,10 @@ func SegmentArgs(s Segment) (SegmentWork, error) {
 		filters = append(filters, "format=yuv420p")
 	}
 	held := tail != nil && tail.Held
+	var heldPicture *float64
+	if held || transport != nil && transport.Held {
+		heldPicture = s.Clock.LastFrame
+	}
 	var source []string
 	if transport != nil || held {
 		source = append(source, "-copyts")
@@ -237,6 +241,9 @@ func SegmentArgs(s Segment) (SegmentWork, error) {
 	}
 	encode = append(encode, "-avoid_negative_ts", "disabled", "-output_ts_offset", num(start+1.4), "-muxdelay", "0", "-muxpreload", "0", "-mpegts_copyts", "1", "-f", "mpegts")
 	var args []string
+	if heldPicture != nil {
+		args = append(args, "-xerror")
+	}
 	if s.VAAPI != "" {
 		args = append(args, VAAPIDeviceArgs(s.VAAPI)...)
 	}
@@ -264,7 +271,7 @@ func SegmentArgs(s Segment) (SegmentWork, error) {
 	}
 	args = append(args, encode...)
 	estimate := math.Ceil(float64(s.Level.Bitrate+128e3)*length/8*1.8) + 1048576
-	return SegmentWork{Args: args, Estimate: estimate, Start: start, Length: length, Tail: tail != nil, Transport: transport != nil, Verify: transport != nil || held, CutHeld: held, Seeks: !(tail != nil && seek == 0), ReadsAhead: readDuration != nil, SeparateAudio: separateAudio}, nil
+	return SegmentWork{Args: args, Estimate: estimate, Start: start, Length: length, Tail: tail != nil, Transport: transport != nil, Verify: transport != nil || held, HeldPicture: heldPicture, Seeks: !(tail != nil && seek == 0), ReadsAhead: readDuration != nil, SeparateAudio: separateAudio}, nil
 }
 
 func TransportVerifyArgs() []string {
@@ -281,7 +288,11 @@ func SubtitleArgs(stream int) ([]string, error) {
 const SubtitleEstimate = 3145728
 
 func RenderArgs(work []string) []string {
-	return append(append([]string{"-hide_banner", "-loglevel", "error", "-nostdin"}, work...), "pipe:1")
+	level := "error"
+	if len(work) > 0 && work[0] == "-xerror" {
+		level = "info"
+	}
+	return append(append([]string{"-hide_banner", "-loglevel", level, "-nostdin"}, work...), "pipe:1")
 }
 
 func RenderAllowance(estimate float64) int64 {

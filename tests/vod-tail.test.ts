@@ -15,6 +15,8 @@ import {
   sha,
 } from './helpers/episode-parts.ts'
 import { playbackInternals } from '../src/server/playback.ts'
+import { VOD_CLOCK_VERSION } from '../src/server/vod-clock.ts'
+import { VOD_TS_VERSION } from '../src/server/vod-ts.ts'
 import { digest } from '../src/server/store.ts'
 import { factIdentity, memberFacts } from '../src/server/episode-parts-playback.ts'
 import { ensureLibrarySchema } from '../src/server/library-sources.ts'
@@ -576,14 +578,14 @@ test('Forced DVD captions authored over a fractional tail draw on every advertis
   }
 })
 
-/** Historical cache identity. Keep this literal revision when testing compatibility. */
-async function oldKey(
+async function wholeCacheKey(
   h: Harness,
   path: string,
   file: string,
   s: PlaybackSession,
   transport = false,
   audioSeam = false,
+  clockVersion = VOD_CLOCK_VERSION,
 ) {
   const info = statSync(path),
     fingerprint = digest(`${path}|${info.dev}|${info.ino}|${info.size}|${info.mtimeMs}`)
@@ -601,11 +603,11 @@ async function oldKey(
     metadata.streams.find((r: any) => r.codec_type === 'video'),
   )
   return digest(
-    `segment-clock-v4:${clock.phase}:${clock.end}:${clock.videoEnd}:${clock.slack}:${s.frameRate}|${fingerprint}|${s.selectedAudio}|240|0${audioSeam ? '|audio-seam-v1' : ''}${transport ? '|ts-preroll-v2' : ''}`,
+    `${clockVersion}:${clock.phase}:${clock.end}:${clock.videoEnd}:${clock.slack}:${s.frameRate}|${fingerprint}|${s.selectedAudio}|240|0${audioSeam ? '|audio-seam-v1' : ''}${transport ? `|${VOD_TS_VERSION}` : ''}`,
   )
 }
 for (const mode of ['no-audio', 'transport', 'tail'])
-  test(`cache ${mode}: old unaffected keys survive; old tail chunks cannot be reused`, async (t) => {
+  test(`cache ${mode}: timing qualifiers identify rendered cuts`, async (t) => {
     const h = await dvdHarness(t),
       path = join(h.media, mode === 'transport' ? 'control.ts' : 'control.mkv')
     await partsVideo(path, {
@@ -619,7 +621,7 @@ for (const mode of ['no-audio', 'transport', 'tail'])
     })
     h.file('cache-control', path)
     const session = await tracked(h, 'cache-control'),
-      old = await oldKey(h, path, 'cache-control', session, mode === 'transport')
+      old = await wholeCacheKey(h, path, 'cache-control', session, mode === 'transport')
     const cache = playbackInternals.cache(h.store),
       get = cache.get.bind(cache),
       seen: string[] = []
@@ -645,10 +647,34 @@ for (const mode of ['no-audio', 'transport', 'tail'])
         old,
         'transport chunks encoded before exact audio seams are not reused',
       )
-      assert.equal(seen[0], await oldKey(h, path, 'cache-control', session, true, true))
-    } else assert.equal(seen[0], old, 'ordinary cache keys without audio are unchanged')
+      assert.equal(seen[0], await wholeCacheKey(h, path, 'cache-control', session, true, true))
+    } else assert.equal(seen[0], old, 'a video-only cut uses the current whole-file cache key')
     await h.call(`playback/${session.id}/stop`, 'POST', {})
   })
+
+test('whole-file playback bypasses populated v3 and v4 clock cache entries', async (t) => {
+  const h = await dvdHarness(t),
+    path = join(h.media, 'older-cache.mkv')
+  await partsVideo(path, { frames: 24, rate: '12', base: 0, size: '320x240', audio: [] })
+  h.file('older-cache', path)
+  const session = await tracked(h, 'older-cache'),
+    cache = playbackInternals.cache(h.store)
+  for (const version of ['segment-clock-v3', 'segment-clock-v4']) {
+    const key = await wholeCacheKey(h, path, 'older-cache', session, false, false, version)
+    const entry = await cache.get(key, 'ts', 4096, async (file) => {
+      await writeFile(file, `old ${version}`)
+    })
+    cache.releaseEntry(entry)
+  }
+  const result = await h.segment(session, 240, 0),
+    cut = join(h.root, 'new-cache.ts')
+  await writeFile(cut, result.body)
+  assert.deepEqual(
+    await frameIds(cut),
+    Array.from({ length: 24 }, (_, i) => i),
+  )
+  await h.call(`playback/${session.id}/stop`, 'POST', {})
+})
 
 for (const offset of [0, 4])
   test(`48000 Hz source-clock offset ${offset}: a late cut holds the actual final picture`, async (t) => {

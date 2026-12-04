@@ -59,7 +59,7 @@ import {
   partsFit,
 } from './episode-parts-render.ts'
 import type { WholeVodClock } from './vod-clock.ts'
-import { VOD_TS_VERSION } from './vod-ts.ts'
+import { heldPictureCheck, VOD_TS_VERSION } from './vod-ts.ts'
 import { encoderFor, ENCODER_CHANGED, sameEncoder, type EncoderChoice } from './vod-encoder.ts'
 import {
   BITMAP_FRAME_RENDERER,
@@ -177,7 +177,13 @@ export async function memberFacts(
   key: string,
   file: Row,
   ordinal: number,
-): Promise<{ fact: PartsMemberFact; metadata: Row; hdr: boolean; problems: string[] }> {
+): Promise<{
+  fact: PartsMemberFact
+  metadata: Row
+  hdr: boolean
+  problems: string[]
+  lastFrame?: number
+}> {
   const metadata = await internals.probe(store, ref, key),
     streams: Row[] = metadata.streams || []
   const video =
@@ -199,7 +205,7 @@ export async function memberFacts(
     fpsNum = 1
     fpsDen = 1
   }
-  const clock = await internals.videoClock(store, ref, key, metadata, video)
+  const { lastFrame, ...clock } = await internals.videoClock(store, ref, key, metadata, video)
   const display = internals.dimensions(video)
   const tracks = internals.tracks(streams, 'audio')
   const subtitles = internals.tracks(streams, 'subtitle')
@@ -248,6 +254,7 @@ export async function memberFacts(
     metadata,
     hdr,
     problems,
+    lastFrame,
     fact: {
       ordinal,
       fileId: file.id,
@@ -546,7 +553,8 @@ export async function startPartsPlayback(
     if (held.set.id !== first.set.id || JSON.stringify(held.paths) !== JSON.stringify(first.paths))
       fail(409, 'The source changed. Reopen playback.')
     for (const ref of refs) internals.verifySource(store, ref)
-    const members: Member[] = []
+    const members: Member[] = [],
+      lastFrames: (number | undefined)[] = []
     for (const [i, row] of held.members.entries()) {
       const ref = refs[i],
         fingerprint = memberFingerprint(held.set, row, ref.identity)
@@ -555,6 +563,7 @@ export async function startPartsPlayback(
       // The probed streams and clock must still be the reviewed ones.
       if (factIdentity(measured.fact) !== factIdentity(timeline.members[i]) || measured.hdr)
         fail(409, 'The source changed. Reopen playback.')
+      lastFrames.push(measured.lastFrame)
       members.push({
         row,
         fact: timeline.members[i],
@@ -564,7 +573,12 @@ export async function startPartsPlayback(
         metadata: measured.metadata,
       })
     }
-    const plan = episodePartsClock(clockInputs(timeline))
+    const plan = episodePartsClock(
+      clockInputs(timeline).map((part, i) => ({
+        ...part,
+        clock: { ...part.clock, lastFrame: lastFrames[i] },
+      })),
+    )
     if (plan.durationTicks !== timeline.durationTicks)
       fail(409, 'The source changed. Reopen playback.')
     const dto = await openPartsSession(store, current, device, input, {
@@ -1088,7 +1102,7 @@ export async function partsPlaybackResource(
       fps,
     ].join('|')
     let render = () => ({
-      args: episodePartRender(s.plan, index, renderInput).args,
+      ...episodePartRender(s.plan, index, renderInput),
       input: undefined as Buffer | undefined,
     })
     if (s.burnIn !== null) {
@@ -1120,14 +1134,14 @@ export async function partsPlaybackResource(
               chunkCaptions(track, cut.sourceStart, cut.sourceDuration, selection) ??
               fail(409, 'The caption state changed. Reopen playback.')
             return {
-              args: episodePartRender(s.plan, index, {
+              ...episodePartRender(s.plan, index, {
                 ...renderInput,
                 captions: {
                   overlays: captions.overlays,
                   width: captions.width,
                   height: captions.height,
                 },
-              }).args,
+              }),
               input: captions.atlas,
             }
           }
@@ -1152,12 +1166,20 @@ export async function partsPlaybackResource(
         return internals
           .processFile(
             'ffmpeg',
-            ['-hide_banner', '-loglevel', 'error', '-nostdin', ...work.args, 'pipe:1'],
+            [
+              '-hide_banner',
+              '-loglevel',
+              work.heldPicture === undefined ? 'error' : 'info',
+              '-nostdin',
+              ...work.args,
+              'pipe:1',
+            ],
             signal,
             6e4,
             2e6,
             { path, maximum: Math.floor(estimate / 4096) * 4096 },
             work.input,
+            heldPictureCheck(work.heldPicture),
           )
           .then(async () => {
             // Publication gate inside this build's slot and claim: taking

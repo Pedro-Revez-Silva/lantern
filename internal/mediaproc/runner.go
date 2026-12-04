@@ -604,18 +604,23 @@ func (r *Runner) render(job Job) ([]string, []*os.File, []byte, error) {
 
 func (r *Runner) Run(ctx context.Context, slot *Slot, job Job) (string, error) {
 	if job.CheckDiagnostics != nil {
-		return r.run(ctx, slot, job, &encoderLog{})
+		return r.run(ctx, slot, job, &encoderLog{limit: 64 * 1024})
 	}
 	return r.run(ctx, slot, job, nil)
 }
 
 type encoderLog struct {
 	output   bytes.Buffer
+	limit    int
 	overflow bool
 }
 
 func (log *encoderLog) Write(data []byte) (int, error) {
-	available := 8192 - log.output.Len()
+	limit := log.limit
+	if limit == 0 {
+		limit = 8192
+	}
+	available := limit - log.output.Len()
 	log.overflow = log.overflow || len(data) > available
 	_, _ = log.output.Write(data[:min(len(data), available)])
 	return len(data), nil

@@ -33,6 +33,7 @@ type vodPartMember struct {
 	fingerprint string
 	fact        vod.PartMemberFact
 	metadata    any
+	lastFrame   *float64
 }
 
 type vodPartsSource struct {
@@ -264,6 +265,8 @@ func (v vodRoutes) probePart(r *api.Request, member *vodPartMember) error {
 	if err != nil {
 		return err
 	}
+	member.lastFrame = clock.LastFrame
+	clock.LastFrame = nil
 	if !reflect.DeepEqual(clock, measured.Clock) {
 		return api.Fail(409, messageSourceReopen)
 	}

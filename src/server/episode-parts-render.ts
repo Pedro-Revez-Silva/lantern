@@ -83,6 +83,7 @@ export function episodePartRender(
       ...wholeVodVideoFilters(part.clock, fps, cut.sourceStart, cut.sourceDuration),
     ],
     audioStart = transport?.audioStart ?? 0
+  const heldPicture = transport?.held ? part.clock.lastFrame : undefined
   if (input.silence && input.audio !== null)
     throw new Error('Silence replaces a missing track only.')
   const fitted = input.fit
@@ -111,7 +112,9 @@ export function episodePartRender(
       : null
     return {
       cut,
+      heldPicture,
       args: [
+        ...(heldPicture === undefined ? [] : ['-xerror']),
         ...(transport ? ['-copyts'] : []),
         ...(transport && cut.sourceStart === 0
           ? []
@@ -177,7 +180,9 @@ export function episodePartRender(
   }
   return {
     cut,
+    heldPicture,
     args: [
+      ...(heldPicture === undefined ? [] : ['-xerror']),
       ...(transport ? ['-copyts'] : []),
       // -ss 0 can skip audio preceding the first TS video packet.
       ...(transport && cut.sourceStart === 0

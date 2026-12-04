@@ -342,7 +342,7 @@ func (v vodRoutes) segment(r *api.Request, s *vodSession, read *vodRead, level v
 	if segment.VAAPI != "" {
 		key += "|" + vod.VAAPIContract + ":" + segment.VAAPI
 	}
-	derived := vodDerived{estimate: work.Estimate, tokens: work.Args, verify: verify, session: s}
+	derived := vodDerived{estimate: work.Estimate, tokens: work.Args, verify: verify, session: s, heldPicture: work.HeldPicture}
 	if choice := s.caption; choice != nil {
 		ctx, cancel := r.Kernel().WithCancellation(r.Context(), read.ctx)
 		defer cancel()
@@ -413,12 +413,13 @@ func (v vodRoutes) embeddedSubtitle(r *api.Request, s *vodSession, read *vodRead
 }
 
 type vodDerived struct {
-	estimate float64
-	tokens   []string
-	session  *vodSession
-	pin      func() func()
-	compose  func(context.Context) ([]string, []byte, error)
-	verify   func(context.Context, *mediaproc.Slot, *os.File) error
+	estimate    float64
+	tokens      []string
+	session     *vodSession
+	pin         func() func()
+	compose     func(context.Context) ([]string, []byte, error)
+	verify      func(context.Context, *mediaproc.Slot, *os.File) error
+	heldPicture *float64
 }
 
 func (v vodRoutes) derived(r *api.Request, ref sourceRef, read *vodRead, key, extension, contentType string, work vodDerived) (api.Response, error) {
@@ -462,7 +463,8 @@ func (v vodRoutes) cachedVOD(ctx context.Context, ref sourceRef, key, extension 
 				}
 			}
 			job := mediaproc.Job{Program: mediaproc.FFmpeg, Args: args,
-				Destination: &mediaproc.Destination{File: partial, Maximum: vod.RenderAllowance(work.estimate)}}
+				Destination:      &mediaproc.Destination{File: partial, Maximum: vod.RenderAllowance(work.estimate)},
+				CheckDiagnostics: vod.HeldPictureCheck(work.heldPicture)}
 			var atlas []byte
 			if work.compose != nil {
 				tokens, pixels, err := work.compose(ctx)

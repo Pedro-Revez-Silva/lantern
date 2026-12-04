@@ -7,8 +7,11 @@ import { pgsVideo } from './helpers/pgs-fixture.ts'
 import { dvdHarness } from './helpers/dvd-harness.ts'
 import { dvdVideo } from './helpers/dvd-fixture.ts'
 import { decodeFrames, sourceFrameTimes } from './helpers/dvd-frames.ts'
+import { heldPictureCheck } from '../src/server/vod-ts.ts'
+import { episodePartsClock } from '../src/server/episode-parts-clock.ts'
+import { episodePartRender } from '../src/server/episode-parts-render.ts'
 
-function fractionalTransport(path: string, seconds: number, phase: number) {
+function fractionalTransport(path: string, video: string, phase: number) {
   execFileSync('ffmpeg', [
     '-v',
     'error',
@@ -16,13 +19,13 @@ function fractionalTransport(path: string, seconds: number, phase: number) {
     '-f',
     'lavfi',
     '-i',
-    `color=s=320x240:r=24000/1001:d=${seconds},format=gray,geq=lum='if(lt(Y,32),if(mod(floor(N/pow(2,floor(X*12/W))),2),235,16),128)',format=yuv420p`,
+    video,
     '-f',
     'lavfi',
     '-itsoffset',
     '0.021333333',
     '-i',
-    'sine=r=48000:d=10',
+    'aevalsrc=0.25*sin(2*PI*(440*t+35*t*t)):s=48000:d=10',
     '-c:v',
     'libx264',
     '-threads:v',
@@ -74,7 +77,11 @@ async function own(
 test('a late MPEG-TS cut contains the held picture at its rounded half-tick boundary', async (t) => {
   const h = await dvdHarness(t, { concurrency: 1 }),
     path = join(h.media, 'boundary.ts')
-  fractionalTransport(path, 2, 6787)
+  fractionalTransport(
+    path,
+    "color=s=320x240:r=24000/1001:d=2,format=gray,geq=lum='if(lt(Y,32),if(mod(floor(N/pow(2,floor(X*12/W))),2),235,16),128)',format=yuv420p",
+    6787,
+  )
   assert.equal(Math.round(sourceFrameTimes(path)[0] * 90000), 6787)
   h.file('boundary', path)
   const session = await own(h, 'boundary'),
@@ -85,6 +92,80 @@ test('a late MPEG-TS cut contains the held picture at its rounded half-tick boun
     Array(49).fill(47),
   )
   await h.call(`playback/${session.id}/stop`, 'POST', {})
+})
+
+test('a late MPEG-TS cut holds the decoded final picture despite a clipped duration', async (t) => {
+  const h = await dvdHarness(t, { concurrency: 1 }),
+    path = join(h.media, 'last-picture.ts')
+  fractionalTransport(
+    path,
+    "nullsrc=s=64x64:r=24000/1001:d=0.125125,geq=lum='40+mod(N,160)':cb=128:cr=128",
+    0,
+  )
+  assert.deepEqual(
+    decodeFrames(path, 64, 64, 64).map((frame) => frame.at(32, 32)[0]),
+    [40, 41, 42],
+  )
+  h.file('last-picture', path)
+  const session = await own(h, 'last-picture'),
+    level = session.levels[0]
+  for (const index of [1, 0]) {
+    const bytes = (await h.segment(session, Number(level.id), index)).body
+    const frames = decodeFrames(bytes, level.width, level.videoHeight, 64).map(
+      (frame) => frame.at(32, 32)[0],
+    )
+    assert.deepEqual(frames, index === 1 ? Array(49).fill(42) : [40, 41, ...Array(190).fill(42)])
+  }
+  await h.call(`playback/${session.id}/stop`, 'POST', {})
+})
+
+test('a joined transport cut at 24000/1001 holds picture three when the reported end rounds to two pictures', async (t) => {
+  const h = await dvdHarness(t),
+    path = join(h.media, 'joined-part.ts'),
+    output = join(h.root, 'joined-cut.ts')
+  fractionalTransport(
+    path,
+    "nullsrc=s=64x64:r=24000/1001:d=0.125125,geq=lum='40+mod(N,160)':cb=128:cr=128",
+    0,
+  )
+  const timestamps = sourceFrameTimes(path).map((seconds) => Math.round(seconds * 90000))
+  assert.deepEqual(timestamps, [0, 3754, 7508])
+  const clock = episodePartsClock([
+    {
+      fileId: 'transport',
+      fpsNum: 24000,
+      fpsDen: 1001,
+      clock: { phase: 0, end: 902400, videoEnd: 7509, slack: 2, lastFrame: timestamps[2] },
+    },
+    { fileId: 'following', fpsNum: 24, fpsDen: 1, clock: { phase: 0, end: 180000, slack: 2 } },
+  ])
+  const { args, cut } = episodePartRender(clock, 1, {
+    path,
+    origin: 1.4,
+    transport: true,
+    video: 0,
+    audio: 1,
+    width: 64,
+    height: 64,
+    bitrate: 350000,
+    level: '3.1',
+  })
+  execFileSync('ffmpeg', ['-v', 'error', ...args, output])
+  assert.equal(cut.frameTicks.length, 49)
+  assert.deepEqual(
+    decodeFrames(output, 64, 64, 64).map((frame) => frame.at(32, 32)[0]),
+    Array(49).fill(42),
+  )
+})
+
+test('the held-picture verifier requires one decoded picture at the observed source timestamp', () => {
+  const check = heldPictureCheck(7508)!
+  const print = (ticks: number) =>
+    `[showinfo@lantern_held @ 0x7f071b] n:   0 pts:   ${ticks} pts_time:0.083422\n`
+  check(print(7508))
+  assert.throws(() => check(print(3754)), /video cut could not be verified/)
+  assert.throws(() => check(print(7508) + print(7508)), /video cut could not be verified/)
+  assert.throws(() => check(''), /video cut could not be verified/)
 })
 
 for (const { m2ts, rate, audio } of [

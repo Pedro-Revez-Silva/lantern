@@ -4,15 +4,16 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"regexp"
 
 	"lantern/internal/jsjson"
 )
 
 const (
 	ClockRate        = 90000
-	ClockVersion     = "segment-clock-v4"
-	TailVersion      = "whole-tail-v1"
-	TSVersion        = "ts-preroll-v2"
+	ClockVersion     = "segment-clock-v5"
+	TailVersion      = "whole-tail-v2"
+	TSVersion        = "ts-preroll-v3"
 	AudioSeamVersion = "audio-seam-v1"
 	AudioRate        = 48000
 	clockMaximum     = 172800
@@ -25,7 +26,7 @@ var (
 	ErrNoVideoClock   = errors.New("This source has no usable video clock.")
 	ErrFrameRate      = errors.New("Invalid video frame rate.")
 	ErrSegment        = errors.New("Invalid video segment.")
-	ErrLastUnverified = errors.New("The final source picture was not verified.")
+	ErrLastUnverified = &Failure{503, "The final source picture was not verified."}
 )
 
 func Round(x float64) float64 {
@@ -182,51 +183,50 @@ func TailCut(c Clock, fps, start, length, origin float64) (*Cut, error) {
 		return &Cut{Seek: start, Filters: append(hold(fps, length), VideoFilters(c, fps, start, length, start)...)}, nil
 	}
 	seek := math.Max(0, math.Min(start, last/ClockRate)-2)
+	read := last/ClockRate - seek + 1
+	return &Cut{Seek: seek, ReadDuration: &read, SeparateAudio: true, Held: true, Filters: heldVideoFilters(c, fps, start, length, origin, last)}, nil
+}
+
+func heldVideoFilters(c Clock, fps, start, length, origin, last float64) []string {
 	begin := Round(start * ClockRate)
 	first := gridTimestamp(c.Phase, fps, firstGridFrame(c.Phase, fps, begin)) - begin
-	read := last/ClockRate - seek + 1
 	filters := []string{
 		"settb=1/90000",
 		"setpts=PTS-(" + num(Round(origin*ClockRate)) + ")",
 		"trim=start_pts=" + num(last) + ":end_pts=" + num(last+1),
+		"showinfo@lantern_held=checksum=0",
 		"setpts=PTS-STARTPTS",
 		"fps=fps=" + num(fps) + ":round=near:eof_action=pass",
 	}
 	filters = append(filters, hold(fps, length)...)
 	filters = append(filters, "setpts=PTS+("+num(first)+")")
-	filters = append(filters, VideoFilters(c, fps, start, length, start)...)
-	return &Cut{Seek: seek, ReadDuration: &read, SeparateAudio: true, Held: true, Filters: filters}, nil
+	return append(filters, VideoFilters(c, fps, start, length, start)...)
 }
 
 func TransportCut(c Clock, fps, start, length, origin float64) (*Cut, error) {
+	if !finite(fps) || fps < 1 || fps > 60 {
+		return nil, ErrFrameRate
+	}
 	videoEndTicks := c.videoEnd()
 	videoEnd := videoEndTicks / ClockRate
-	videoClock := c
-	videoClock.End = videoEndTicks
-	video, err := WholePlan(videoClock, fps)
-	if err != nil {
-		return nil, err
-	}
-	pictures := Round((video.Duration - c.Phase/ClockRate) * fps)
-	lastOnGrid := (pictures - 1) * ClockRate / fps
-	last := c.Phase + Round(lastOnGrid)
 	seek := math.Max(0, math.Min(start, videoEnd)-tsPreroll)
 	read := math.Min(videoEnd+1, start+length+1) - seek
-	var filters []string
-	begin := Round(start * ClockRate)
-	if begin > last {
-		first := gridTimestamp(c.Phase, fps, firstGridFrame(c.Phase, fps, begin)) - begin
-		filters = append(filters, grid(c, fps, -origin)...)
-		filters = append(filters, "trim=start_pts="+num(math.Floor(lastOnGrid))+":end_pts="+num(math.Floor(pictures*ClockRate/fps)),
-			"tpad=stop_mode=clone:stop_duration="+num(length+1/fps), "setpts=PTS+("+num(first-Round(lastOnGrid))+")")
-		filters = append(filters, VideoFilters(c, fps, start, length, start)...)
-	} else {
-		if c.End > videoEndTicks {
-			filters = append(filters, "tpad=stop_mode=clone:stop_duration="+num(length+1/fps))
-		}
-		filters = append(filters, VideoFilters(c, fps, start, length, -origin)...)
-	}
 	audioStart := origin + start
+	begin := Round(start * ClockRate)
+	var filters []string
+	if c.End > videoEndTicks {
+		if c.LastFrame != nil && safeInteger(*c.LastFrame) && *c.LastFrame >= c.Phase && *c.LastFrame < c.End {
+			if last := *c.LastFrame; begin > last {
+				seek := math.Max(0, last/ClockRate-tsPreroll)
+				read := last/ClockRate - seek + 1
+				return &Cut{Seek: seek, ReadDuration: &read, Held: true, Filters: heldVideoFilters(c, fps, start, length, origin, last), AudioStart: &audioStart}, nil
+			}
+		} else if begin >= videoEndTicks {
+			return nil, ErrLastUnverified
+		}
+		filters = append(filters, "tpad=stop_mode=clone:stop_duration="+num(length+1/fps))
+	}
+	filters = append(filters, VideoFilters(c, fps, start, length, -origin)...)
 	return &Cut{Seek: seek, ReadDuration: &read, Filters: filters, AudioStart: &audioStart}, nil
 }
 
@@ -241,11 +241,22 @@ func ExactAudioChunk(seconds float64) []string {
 
 const tsWrap = 1 << 33
 
-type ClockError struct{ Message string }
+var errTransportClock = &Failure{503, "The video cut could not be verified within the processing limit. Try Original or reopen playback."}
 
-func (e *ClockError) Error() string { return e.Message }
+var heldPictureLog = regexp.MustCompile(`(?m)^\[showinfo@lantern_held @ 0x[0-9a-f]+\] n:\s*\d+ pts:\s*(-?\d+) `)
 
-var errTransportClock = &ClockError{"The video cut could not be verified within the processing limit. Try Original or reopen playback."}
+func HeldPictureCheck(pts *float64) func([]byte) error {
+	if pts == nil {
+		return nil
+	}
+	return func(diagnostics []byte) error {
+		matches := heldPictureLog.FindAllSubmatch(diagnostics, 2)
+		if len(matches) != 1 || string(matches[0][1]) != num(*pts) {
+			return errTransportClock
+		}
+		return nil
+	}
+}
 
 func CheckTransportFrames(output []byte, c Clock, fps, start, length float64) error {
 	var top map[string]json.RawMessage

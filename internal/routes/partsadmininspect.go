@@ -180,6 +180,7 @@ func (p partsAdmin) measurePart(r *api.Request, member partsAdminMember, ordinal
 	if err != nil {
 		return result, nil, err
 	}
+	clock.LastFrame = nil
 	display, err := vod.Dimensions(video)
 	if err != nil {
 		return result, nil, mapped(err)

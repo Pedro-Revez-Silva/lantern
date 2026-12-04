@@ -64,12 +64,17 @@ func PartSegmentArgs(s PartSegment) (SegmentWork, error) {
 	fps, speed := part.rate(), cut.SourceStart
 	audioStart := 0.0
 	var filters, args []string
+	var heldPicture *float64
 	if s.Transport {
 		transport, err := TransportCut(part.Clock, fps, cut.SourceStart, cut.SourceDuration, s.Origin)
 		if err != nil {
 			return SegmentWork{}, err
 		}
 		filters, speed, audioStart = transport.Filters, transport.Seek, *transport.AudioStart
+		if transport.Held {
+			heldPicture = part.Clock.LastFrame
+			args = append(args, "-xerror")
+		}
 		args = append(args, "-copyts")
 		if cut.SourceStart > 0 {
 			args = append(args, "-ss", num(speed))
@@ -151,7 +156,7 @@ func PartSegmentArgs(s PartSegment) (SegmentWork, error) {
 		"-output_ts_offset", num(float64(cut.StartTicks+126000)/ClockRate), "-muxdelay", "0", "-muxpreload", "0", "-mpegts_copyts", "1", "-f", "mpegts")
 	estimate := math.Ceil(float64(bitrate+128000)*cut.Duration/8*1.8) + 1048576
 	return SegmentWork{Args: args, Estimate: estimate, Start: cut.SourceStart, Length: cut.SourceDuration, Verify: true,
-		Transport: s.Transport, Seeks: !s.Transport || cut.SourceStart > 0, ReadsAhead: s.Transport, SeparateAudio: separate}, nil
+		Transport: s.Transport, HeldPicture: heldPicture, Seeks: !s.Transport || cut.SourceStart > 0, ReadsAhead: s.Transport, SeparateAudio: separate}, nil
 }
 
 func CheckPartSegmentFrames(data []byte, cut PartCut) error {

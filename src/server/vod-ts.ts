@@ -3,14 +3,13 @@ import {
   VOD_CLOCK_RATE,
   firstGridFrame,
   gridTimestamp,
-  wholeVodGrid,
-  wholeVodPlan,
+  heldVideoFilters,
   wholeVodVideoFilters,
   type WholeVodClock,
 } from './vod-clock.ts'
 
 /** TS seeking is not keyframe-aware. Never reuse chunks built without preroll. */
-export const VOD_TS_VERSION = 'ts-preroll-v2'
+export const VOD_TS_VERSION = 'ts-preroll-v3'
 const PREROLL = 30
 const WRAP = 2 ** 33
 
@@ -38,35 +37,51 @@ export function transportVodCut(
   length: number,
   origin: number,
 ) {
-  const videoEnd = (clock.videoEnd ?? clock.end) / VOD_CLOCK_RATE,
-    video = wholeVodPlan({ ...clock, end: clock.videoEnd ?? clock.end }, fps),
-    pictures = Math.round((video.duration - clock.phase / VOD_CLOCK_RATE) * fps),
-    lastOnGrid = ((pictures - 1) * VOD_CLOCK_RATE) / fps,
-    last = clock.phase + Math.round(lastOnGrid),
+  if (!Number.isFinite(fps) || fps < 1 || fps > 60) throw new Error('Invalid video frame rate.')
+  const videoEndTicks = clock.videoEnd ?? clock.end,
+    videoEnd = videoEndTicks / VOD_CLOCK_RATE,
     seek = Math.max(0, Math.min(start, videoEnd) - PREROLL),
-    readDuration = Math.min(videoEnd + 1, start + length + 1) - seek
-  let filters: string[]
-  const begin = Math.round(start * VOD_CLOCK_RATE)
-  if (begin > last) {
-    const first = gridTimestamp(clock.phase, fps, firstGridFrame(clock.phase, fps, begin)) - begin
-    filters = [
-      ...wholeVodGrid(clock, fps, -origin),
-      `trim=start_pts=${Math.floor(lastOnGrid)}:end_pts=${Math.floor((pictures * VOD_CLOCK_RATE) / fps)}`,
-      `tpad=stop_mode=clone:stop_duration=${length + 1 / fps}`,
-      `setpts=PTS+(${first - Math.round(lastOnGrid)})`,
-      // tpad rounds a frame period to its input time base. Resampling the
-      // clones on the global grid prevents accumulated fractional-tick drift.
-      ...wholeVodVideoFilters(clock, fps, start, length),
-    ]
-  } else {
-    filters = [
-      ...(clock.end > (clock.videoEnd ?? clock.end)
-        ? [`tpad=stop_mode=clone:stop_duration=${length + 1 / fps}`]
-        : []),
-      ...wholeVodVideoFilters(clock, fps, start, length, -origin),
-    ]
+    readDuration = Math.min(videoEnd + 1, start + length + 1) - seek,
+    audioStart = origin + start,
+    begin = Math.round(start * VOD_CLOCK_RATE),
+    last = clock.lastFrame
+  const filters: string[] = []
+  if (clock.end > videoEndTicks) {
+    if (
+      typeof last === 'number' &&
+      Number.isSafeInteger(last) &&
+      last >= clock.phase &&
+      last < clock.end
+    ) {
+      if (begin > last) {
+        const seek = Math.max(0, last / VOD_CLOCK_RATE - PREROLL)
+        return {
+          seek,
+          readDuration: last / VOD_CLOCK_RATE - seek + 1,
+          held: true,
+          filters: heldVideoFilters(clock, fps, start, length, origin, last),
+          audioStart,
+        }
+      }
+    } else if (begin >= videoEndTicks) {
+      throw new HttpError(503, 'The final source picture was not verified.')
+    }
+    filters.push(`tpad=stop_mode=clone:stop_duration=${length + 1 / fps}`)
   }
-  return { seek, readDuration, filters, audioStart: origin + start }
+  filters.push(...wholeVodVideoFilters(clock, fps, start, length, -origin))
+  return { seek, readDuration, filters, audioStart, held: false }
+}
+
+export function heldPictureCheck(pts: number | undefined) {
+  if (pts === undefined) return undefined
+  return (diagnostics: string) => {
+    const pictures = [
+      ...diagnostics.matchAll(
+        /^\[showinfo@lantern_held @ 0x[0-9a-f]+\] n:\s*\d+ pts:\s*(-?\d+) /gm,
+      ),
+    ]
+    if (pictures.length !== 1 || Number(pictures[0][1]) !== pts) throw new TransportVodClockError()
+  }
 }
 
 /** A successful encoder exit can still contain no video after a TS seek. */

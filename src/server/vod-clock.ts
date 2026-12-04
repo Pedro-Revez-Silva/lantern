@@ -1,8 +1,8 @@
 /** Whole-file Auto uses one source clock, including any initial audio lead. */
 export const VOD_CLOCK_RATE = 90000
-export const VOD_CLOCK_VERSION = 'segment-clock-v4'
+export const VOD_CLOCK_VERSION = 'segment-clock-v5'
 /** Only non-TS whole-file sources with an audio tail use this renderer. */
-export const VOD_TAIL_VERSION = 'whole-tail-v1'
+export const VOD_TAIL_VERSION = 'whole-tail-v2'
 export const VOD_VIDEO_CLOCK_ARGS = ['-enc_time_base:v', '1:90000', '-fps_mode', 'passthrough']
 const MAXIMUM = 172800
 export type WholeVodClock = {
@@ -146,25 +146,35 @@ export function wholeVodTailCut(
       held: false,
       filters: [...hold(fps, length), ...wholeVodVideoFilters(clock, fps, start, length)],
     }
-  const seek = Math.max(0, Math.min(start, last / VOD_CLOCK_RATE) - 2),
-    begin = Math.round(start * VOD_CLOCK_RATE),
-    first = gridTimestamp(clock.phase, fps, firstGridFrame(clock.phase, fps, begin)) - begin
+  const seek = Math.max(0, Math.min(start, last / VOD_CLOCK_RATE) - 2)
   return {
     seek,
     readDuration: last / VOD_CLOCK_RATE - seek + 1,
     separateAudio: true,
     held: true,
-    filters: [
-      'settb=1/90000',
-      `setpts=PTS-(${Math.round(origin * VOD_CLOCK_RATE)})`,
-      `trim=start_pts=${last}:end_pts=${last + 1}`,
-      'setpts=PTS-STARTPTS',
-      `fps=fps=${fps}:round=near:eof_action=pass`,
-      ...hold(fps, length),
-      `setpts=PTS+(${first})`,
-      // Resample clones again: tpad's rounded frame period must not drift on
-      // fractional 90 kHz grids. The final trim bounds the extra padding.
-      ...wholeVodVideoFilters(clock, fps, start, length),
-    ],
+    filters: heldVideoFilters(clock, fps, start, length, origin, last),
   }
+}
+
+export function heldVideoFilters(
+  clock: WholeVodClock,
+  fps: number,
+  start: number,
+  length: number,
+  origin: number,
+  last: number,
+) {
+  const begin = Math.round(start * VOD_CLOCK_RATE),
+    first = gridTimestamp(clock.phase, fps, firstGridFrame(clock.phase, fps, begin)) - begin
+  return [
+    'settb=1/90000',
+    `setpts=PTS-(${Math.round(origin * VOD_CLOCK_RATE)})`,
+    `trim=start_pts=${last}:end_pts=${last + 1}`,
+    'showinfo@lantern_held=checksum=0',
+    'setpts=PTS-STARTPTS',
+    `fps=fps=${fps}:round=near:eof_action=pass`,
+    ...hold(fps, length),
+    `setpts=PTS+(${first})`,
+    ...wholeVodVideoFilters(clock, fps, start, length),
+  ]
 }

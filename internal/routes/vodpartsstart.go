@@ -87,6 +87,7 @@ func (v vodRoutes) startParts(r *api.Request, input versionStartInput) (*jsjson.
 		if err := v.probePart(r, &parts.members[index]); err != nil {
 			return nil, err
 		}
+		parts.plan.Parts[index].Clock.LastFrame = parts.members[index].lastFrame
 		if err := v.checkParts(r, parts, owner.claim); err != nil {
 			return nil, err
 		}

@@ -164,6 +164,11 @@ func packetAndFrameArgs(interval string, index float64) []string {
 		"-select_streams", num(index), "-show_packets", "-show_frames", "-show_entries", "packet=pts,flags,duration_time:" + frameEntries, "-of", "json"}
 }
 
+func picturePacketsArgs(interval string, index float64) []string {
+	return []string{"-v", "error", "-protocol_whitelist", "file,pipe", "-read_intervals", interval,
+		"-select_streams", num(index), "-show_packets", "-show_entries", "packet=pts", "-of", "json"}
+}
+
 func movTailRows(output []byte) (packets, frames []any, count int, err error) {
 	parsed, err := ParseJSON(output)
 	if err != nil {
@@ -546,6 +551,17 @@ func VideoClock(metadata, video any, verifyTail bool, read Reader) (Clock, error
 		}
 	}
 	videoIndex, videoPresent := field(video, "index")
+	lastPacket := func(rows []any) float64 {
+		last := math.Inf(-1)
+		for _, row := range rows {
+			at, ok := sourceTicks(optional(row, "pts"), tb)
+			if !ok {
+				return math.Inf(-1)
+			}
+			last = math.Max(last, at)
+		}
+		return last
+	}
 	for _, start := range unique(starts) {
 		if !finite(start) || start > clockMaximum {
 			continue
@@ -603,6 +619,32 @@ func VideoClock(metadata, video any, verifyTail bool, read Reader) (Clock, error
 			clock, err := WholeClock(origin, first, end, tick, ends.max())
 			if err != nil {
 				return Clock{}, err
+			}
+			if transport && clock.End > clock.videoEnd() {
+				last := lastPacket(c.ofVideo(packets))
+				if selector, ok := videoIndex.(float64); !finite(last) && ok && selector >= 0 && safeInteger(selector) {
+					for _, at := range unique([]float64{math.Max(0, end-2), math.Max(0, end-origin-2)}) {
+						output, err := read(picturePacketsArgs(num(at)+"%+#4096", selector), false)
+						if err != nil {
+							return Clock{}, err
+						}
+						parsed, err := ParseJSON(output)
+						if err != nil {
+							return Clock{}, err
+						}
+						rows, _ := arrayOf(parsed, "packets")
+						if len(rows) < 4096 {
+							last = lastPacket(rows)
+							if finite(last) {
+								break
+							}
+						}
+					}
+				}
+				if finite(last) {
+					stamp := last - Round(origin*ClockRate)
+					clock.LastFrame = &stamp
+				}
 			}
 			return finish(clock)
 		}
