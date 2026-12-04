@@ -80,9 +80,11 @@ docker compose -f compose.yaml -f compose.subtitle-owner.yaml build
 ```
 
 Use an image digest for `LANTERN_SUBTITLE_BASE_IMAGE` when a fixed artifact is
-required. The base must use Debian Bookworm; the optional build refuses a
-different release. Build a VAAPI base separately if needed so the same base
-drivers are retained. This overlay does not add a GPU device or privileges.
+required. The overlay uses Debian 13 (Trixie) by default. For an existing
+Debian 12 base, set `LANTERN_SUBTITLE_DEBIAN_RELEASE=bookworm`. The overlay
+requires the base and Python runtime to use the same release. Build a VAAPI
+base separately if needed so the same base drivers are retained. This overlay
+does not add a GPU device or privileges.
 
 Inspect the resolved mounts and environment before explicitly starting your
 deployment. Starting is an operator action; the commands above only build and

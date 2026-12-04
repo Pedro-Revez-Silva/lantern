@@ -8,6 +8,7 @@ services:
       dockerfile: Dockerfile.subtitle-owner
       args:
         LANTERN_BASE_IMAGE: ${LANTERN_SUBTITLE_BASE_IMAGE:?Set the already-built Lantern base image}
+        DEBIAN_RELEASE: ${LANTERN_SUBTITLE_DEBIAN_RELEASE:-trixie}
       additional_contexts:
         subtitler-source: ${LANTERN_SUBTITLER_SOURCE:?Set the reviewed Subtitler checkout}
     image: ${LANTERN_IMAGE:-lantern:local-subtitle-owner}

@@ -41,7 +41,7 @@ RUN cc -std=gnu11 -O2 -Wall -Wextra -Werror -fstack-protector-strong -D_FORTIFY_
     /build/media-fs.c -o /build/lantern-media-fs \
     && /build/lantern-media-fs --version
 
-FROM node:24.22.3-bookworm-slim AS runtime-base
+FROM node:24.22.3-trixie-slim AS runtime-base
 # Opt-in VAAPI userspace drivers (docs/hardware-encoding.md). Empty by default, so the
 # default image keeps exactly the software package set. LANTERN_VAAPI_NONFREE=true also
 # enables Debian's non-free component, needed by intel-media-va-driver-non-free.
@@ -85,7 +85,7 @@ RUN sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/sources.li
     && apt-get update \
     && apt-get install -y --no-install-recommends mesa-va-drivers intel-media-va-driver-non-free \
     && rm -rf /var/lib/apt/lists/* /usr/local /opt \
-    && ! command -v node && ! command -v nodejs && ! command -v npm
+    && ! command -v node && ! command -v nodejs && ! command -v npm && ! command -v bun
 
 FROM scratch AS standalone
 COPY --from=standalone-filesystem / /

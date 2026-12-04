@@ -39,7 +39,7 @@ The hardware pipeline decodes in software, applies the same scale and `setsar` a
 
 ## FFmpeg and driver requirements
 
-The runtime image uses Debian bookworm FFmpeg 5.1. All options above (`-init_hw_device`, `-filter_hw_device`, `hwupload`, `h264_vaapi` `-profile`, `-level`, `-rc_mode`) exist in FFmpeg 5.1, per the [FFmpeg VAAPI guide](https://trac.ffmpeg.org/wiki/Hardware/VAAPI) and [codec documentation](https://ffmpeg.org/ffmpeg-codecs.html#VAAPI-encoders). The verified host uses a newer FFmpeg. The opt-in image now passes all four real-device tests with FFmpeg 5.1 and its packaged Intel driver, plus a compiled-handler hardware render and startup-environment check. Other drivers and devices remain unverified; availability failures refuse instead of guessing.
+The runtime image uses the FFmpeg 7.1 package from Debian 13 (Trixie). The VAAPI options are described in the [FFmpeg VAAPI guide](https://trac.ffmpeg.org/wiki/Hardware/VAAPI) and [codec documentation](https://ffmpeg.org/ffmpeg-codecs.html#VAAPI-encoders). The earlier Debian 12 opt-in image passed all four real-device tests with FFmpeg 5.1 and its packaged Intel driver, plus a compiled-handler hardware render and startup-environment check.
 
 VAAPI also needs a userspace driver matching the GPU. The standalone image includes `intel-media-va-driver-non-free` for Intel Gen9+ and `mesa-va-drivers` for AMD. The default two-process image installs no VAAPI driver. Debian's free `intel-media-va-driver` omits the non-free media kernels, so standard (non-low-power) H.264 encoding may not be available. Low-power mode on the verified Intel GPU supports only constant-QP rate control, which cannot honour the bitrate ladder, so Lantern does not use it.
 
