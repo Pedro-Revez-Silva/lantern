@@ -2,11 +2,11 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { pgsVideo } from './helpers/pgs-fixture.ts'
 import { dvdHarness } from './helpers/dvd-harness.ts'
 import { dvdVideo } from './helpers/dvd-fixture.ts'
-import { decodeFrames } from './helpers/dvd-frames.ts'
+import { decodeFrames, sourceFrameTimes } from './helpers/dvd-frames.ts'
 
 async function own(
   h: Awaited<ReturnType<typeof dvdHarness>>,
@@ -118,6 +118,8 @@ for (const audioSeconds of [20, 85])
     ])
     h.file('ts-file', path)
     const session = await own(h, 'ts-file', 2)
+    const firstVideoTick = Math.round(sourceFrameTimes(path)[0] * 90000)
+    const firstCutFrames = Math.ceil((8 * 90000 - firstVideoTick) / 3750)
     assert.ok(
       session.duration >= audioSeconds && session.duration < audioSeconds + 0.12,
       'the actual audio end is included, not the TS duration estimate',
@@ -133,9 +135,11 @@ for (const audioSeconds of [20, 85])
         )
       else
         assert.deepEqual(
-          frames.slice(0, 192),
-          Array.from({ length: 192 }, (_, n) => n),
+          frames,
+          Array.from({ length: firstCutFrames }, (_, n) => Math.min(n, 191)),
         )
+      const sample = join(h.root, 'audio-sample.ts')
+      await writeFile(sample, body)
       const pcm = execFileSync(
         'ffmpeg',
         [
@@ -144,7 +148,7 @@ for (const audioSeconds of [20, 85])
           '-f',
           'mpegts',
           '-i',
-          'pipe:0',
+          sample,
           '-ss',
           '0.2',
           '-map',
@@ -160,7 +164,7 @@ for (const audioSeconds of [20, 85])
           's16le',
           'pipe:1',
         ],
-        { input: body, maxBuffer: 1048576 },
+        { maxBuffer: 1048576 },
       )
       let crossings = 0
       for (let n = 2; n < pcm.length; n += 2)

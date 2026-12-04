@@ -143,3 +143,46 @@ func TestEveryFamilyWorksThroughTheSourceDescriptor(t *testing.T) {
 		t.Fatalf("remux through the descriptor: %q", mp4[:min(64, len(mp4))])
 	}
 }
+
+func TestTransportAudioTailKeepsTheVerifiedFrameGrid(t *testing.T) {
+	transport := fixture(t, "tail.ts", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=24:d=2", "-f", "lavfi", "-i", "sine=sample_rate=48000:duration=11",
+		"-c:v", "libx264", "-preset", "ultrafast", "-threads:v", "1", "-c:a", "aac", "-f", "mpegts")
+	source, err := os.Open(transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	runner := mediaproc.New(mediaproc.Config{Slots: 1})
+	defer runner.Close()
+	metadata, err := ParseJSON([]byte(runThrough(t, runner, mediaproc.FFprobe, MetadataArgs(), []*os.File{source})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	streams, _ := arrayOf(metadata, "streams")
+	clock, err := VideoClock(metadata, streams[0], false, func(args []string) ([]byte, error) {
+		return []byte(runThrough(t, runner, mediaproc.FFprobe, args, []*os.File{source})), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin, _ := ClockSeconds(optional(optional(metadata, "format"), "start_time"))
+	work, err := SegmentArgs(Segment{Clock: &clock, Transport: true, FormatStart: origin, FrameRate: 24, Duration: (clock.End - clock.Phase) / ClockRate,
+		Index: 1, Video: 0, Audio: ptr(1), Level: Level{Width: 160, VideoHeight: 90, Height: 90, Bitrate: 350000}})
+	if err != nil || !work.SeparateAudio {
+		t.Fatalf("transport audio tail: %+v %v", work, err)
+	}
+	segment := runThrough(t, runner, mediaproc.FFmpeg, RenderArgs(work.Args), []*os.File{source})
+	path := filepath.Join(t.TempDir(), "held.ts")
+	if err := os.WriteFile(path, []byte(segment), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	output, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer output.Close()
+	frames := runThrough(t, runner, mediaproc.FFprobe, TransportVerifyArgs(), []*os.File{output})
+	if err := CheckTransportFrames([]byte(frames), clock, 24, work.Start, work.Length); err != nil {
+		t.Fatal(err)
+	}
+}

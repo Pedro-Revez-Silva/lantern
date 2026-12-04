@@ -4,6 +4,7 @@ import (
 	"math"
 	"math/big"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -331,10 +332,8 @@ func VideoClock(metadata, video any, verifyTail bool, read Reader) (Clock, error
 		return 0, false
 	}
 	formatName, namePresent := field(format, "format_name")
-	transport := false
-	for _, name := range strings.Split(jsString(formatName, namePresent), ",") {
-		transport = transport || name == "mpegts"
-	}
+	formats := strings.Split(jsString(formatName, namePresent), ",")
+	transport := slices.Contains(formats, "mpegts")
 	rate := optional(video, "avg_frame_rate")
 	if !Truthy(rate) {
 		rate = optional(video, "r_frame_rate")
@@ -354,11 +353,12 @@ func VideoClock(metadata, video any, verifyTail bool, read Reader) (Clock, error
 		}
 		end := clock.videoEnd()/ClockRate + origin
 		starts := unique([]float64{math.Max(0, end-2), math.Max(0, clock.videoEnd()/ClockRate-2)})
-		final := func(rows []any, frame bool) *Clock {
+		final := func(rows []any, frame, reachedEnd bool) *Clock {
 			if len(rows) == 0 {
 				return nil
 			}
 			observedEnd, last := math.Inf(-1), math.Inf(-1)
+			previous := math.Inf(-1)
 			for _, row := range rows {
 				var point any
 				var length float64
@@ -383,9 +383,16 @@ func VideoClock(metadata, video any, verifyTail bool, read Reader) (Clock, error
 					step = length
 				}
 				observedEnd = jsMax(observedEnd, ticks/ClockRate+step)
-				last = jsMax(last, ticks)
+				if ticks > last {
+					previous, last = last, ticks
+				} else if ticks < last {
+					previous = math.Max(previous, ticks)
+				}
 			}
-			if math.Abs(observedEnd-end) <= (clock.Slack+2)/ClockRate && last/ClockRate < end {
+			close := func(a, b float64) bool { return math.Abs(a-b) <= (clock.Slack+2)/ClockRate }
+			clippedPacketDuration := reachedEnd && slices.Contains(formats, "mov") && first > 0 &&
+				close(observedEnd+first, end) && close((2*last-previous)/ClockRate, end)
+			if (close(observedEnd, end) || clippedPacketDuration) && last/ClockRate < end {
 				held := clock
 				lastFrame := last - Round(origin*ClockRate)
 				held.LastFrame = &lastFrame
@@ -400,7 +407,7 @@ func VideoClock(metadata, video any, verifyTail bool, read Reader) (Clock, error
 				if err != nil {
 					return Clock{}, err
 				}
-				if value := final(c.ofVideo(rows), false); value != nil {
+				if value := final(c.ofVideo(rows), false, len(rows) < 4096); value != nil {
 					return *value, nil
 				}
 			}
@@ -423,7 +430,7 @@ func VideoClock(metadata, video any, verifyTail bool, read Reader) (Clock, error
 				return Clock{}, &Failure{500, "the frame listing is null"}
 			}
 			if frames, ok := arrayOf(info, "frames"); ok {
-				if value := final(frames, true); value != nil {
+				if value := final(frames, true, false); value != nil {
 					return *value, nil
 				}
 			}

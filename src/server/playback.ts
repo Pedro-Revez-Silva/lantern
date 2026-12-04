@@ -702,7 +702,8 @@ function videoClock(
       return start !== null && span !== null && span > 0 ? start + span : null
     }
     const declared = tracks.map(declaredEnd)
-    const transport = String(metadata.format?.format_name).split(',').includes('mpegts')
+    const formats = String(metadata.format?.format_name).split(',')
+    const transport = formats.includes('mpegts')
     const ratio = String(video.avg_frame_rate || video.r_frame_rate || '24/1')
       .split('/')
       .map(Number)
@@ -734,7 +735,7 @@ function videoClock(
           at = Number(n < 0n ? -magnitude : magnitude)
         return Number.isSafeInteger(at) ? at : null
       }
-      const final = (rows: Row[], frame: boolean) => {
+      const final = (rows: Row[], frame: boolean, reachedEnd = false) => {
         const samples = rows.map((row) => ({
           at: sourceTicks(frame ? row.best_effort_timestamp : row.pts),
           length: clockSeconds(
@@ -751,15 +752,25 @@ function videoClock(
           ),
         )
         const last = Math.max(...timed.map((s) => s.at))
-        return Math.abs(observedEnd - end) <= (clock.slack + 2) / 90000 && last / 90000 < end
+        const previous = Math.max(...timed.map((s) => (s.at < last ? s.at : -Infinity)))
+        const close = (a: number, b: number) => Math.abs(a - b) <= (clock.slack + 2) / 90000
+        const clippedPacketDuration =
+          reachedEnd &&
+          formats.includes('mov') &&
+          first! > 0 &&
+          close(observedEnd + first!, end) &&
+          close((2 * last - previous) / 90000, end)
+        return (close(observedEnd, end) || clippedPacketDuration) && last / 90000 < end
           ? { ...clock, lastFrame: last - Math.round(origin * 90000) }
           : null
       }
       if (['h264', 'hevc'].includes(video.codec_name))
         for (const at of starts) {
+          const packets = await read(`${at}%+#4096`)
           const value = final(
-            (await read(`${at}%+#4096`)).filter((p) => p.stream_index === video.index),
+            packets.filter((p) => p.stream_index === video.index),
             false,
+            packets.length < 4096,
           )
           if (value) return value
         }
@@ -1867,7 +1878,7 @@ export async function playbackResource(
         extension = 'ts'
         type = 'video/mp2t'
         key = [
-          'segment-range-v2',
+          'segment-range-v3',
           SEGMENT_CONTRACT,
           s.fingerprint,
           s.segment.row.set_id,
@@ -1993,6 +2004,7 @@ export async function playbackResource(
           : [
               '-c:v',
               'libx264',
+              ...(s.wholeClock ? ['-x264-params', `fps=${s.dto.frameRate}`] : []),
               '-preset',
               'veryfast',
               '-profile:v',
@@ -2505,8 +2517,12 @@ function segmentArgs(
     '-dn',
     '-fps_mode',
     'passthrough',
+    '-enc_time_base:v',
+    `${t.video.fpsDen}:${t.video.fpsNum}`,
     '-c:v',
     'libx264',
+    '-x264-params',
+    `fps=${t.video.fpsNum}/${t.video.fpsDen}`,
     '-preset',
     'veryfast',
     // Keep PTS and DTS together: decoder reordering otherwise shifts the

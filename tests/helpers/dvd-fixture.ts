@@ -299,10 +299,16 @@ export async function dvdVideo(
     /** Extra video output options (for example colour metadata). */
     videoArgs?: string[]
     disposition?: string[]
+    aacPrimingLead?: boolean
   },
 ) {
   const seconds = options.seconds ?? 30,
     size = options.size ?? { width: 720, height: 480 }
+  const audioRate = 48000,
+    aacFrameSamples = 1024,
+    audioSeconds = options.aacPrimingLead
+      ? seconds
+      : Math.max(0, seconds - (2 * aacFrameSamples) / audioRate)
   await mkdir(dirname(path), { recursive: true })
   const bases = options.tracks.map((_, i) => `${path}.dvd-${i}`)
   const idx = await Promise.all(
@@ -336,11 +342,11 @@ export async function dvdVideo(
       '-f',
       'lavfi',
       '-i',
-      `sine=frequency=440:sample_rate=48000:duration=${seconds}`,
+      `sine=frequency=440:sample_rate=${audioRate}:duration=${audioSeconds}`,
       '-f',
       'lavfi',
       '-i',
-      `sine=frequency=1320:sample_rate=48000:duration=${seconds}`,
+      `sine=frequency=1320:sample_rate=${audioRate}:duration=${audioSeconds}`,
       ...idx.flatMap((s) => ['-i', s]),
       ...extra.flatMap((s) => ['-i', s]),
       '-map',
@@ -362,6 +368,7 @@ export async function dvdVideo(
       ...(options.sar ? ['-vf', `setsar=${options.sar.replace(':', '/')}`] : []),
       ...(options.videoArgs ?? []),
       ...(options.disposition ?? []),
+      ...(options.aacPrimingLead ? [] : ['-af', `asetpts=PTS+${aacFrameSamples}`]),
       '-c:a',
       'aac',
       '-c:s',

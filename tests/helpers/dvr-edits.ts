@@ -279,6 +279,8 @@ export async function frameNumbers(file: string, width = 320) {
       file,
       '-vf',
       `crop=${width}:24:0:0,scale=16:1:flags=area,format=gray`,
+      '-fps_mode',
+      'passthrough',
       '-f',
       'rawvideo',
       '-',

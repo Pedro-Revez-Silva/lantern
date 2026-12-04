@@ -1164,6 +1164,7 @@ test('a DVD track in an MP4 container renders too; unknown canvases and unsuppor
     seconds: 4,
     size: { width: 320, height: 240 },
     tracks: [{ size: { width: 320, height: 240 }, palette: DVD_PALETTE, packets }],
+    aacPrimingLead: true,
   })
   const mp4 = join(h.media, 'film', 'dvd.mp4')
   execFileSync('ffmpeg', [

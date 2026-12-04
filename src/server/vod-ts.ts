@@ -1,6 +1,7 @@
 import { HttpError } from './store.ts'
 import {
   VOD_CLOCK_RATE,
+  wholeVodGrid,
   wholeVodPlan,
   wholeVodVideoFilters,
   type WholeVodClock,
@@ -37,7 +38,9 @@ export function transportVodCut(
 ) {
   const videoEnd = (clock.videoEnd ?? clock.end) / VOD_CLOCK_RATE,
     video = wholeVodPlan({ ...clock, end: clock.videoEnd ?? clock.end }, fps),
-    last = Math.round((video.duration - 1 / fps) * VOD_CLOCK_RATE),
+    pictures = Math.round((video.duration - clock.phase / VOD_CLOCK_RATE) * fps),
+    lastOnGrid = ((pictures - 1) * VOD_CLOCK_RATE) / fps,
+    last = clock.phase + Math.round(lastOnGrid),
     seek = Math.max(0, Math.min(start, videoEnd) - PREROLL),
     readDuration = Math.min(videoEnd + 1, start + length + 1) - seek
   let filters: string[]
@@ -46,10 +49,10 @@ export function transportVodCut(
       first =
         clock.phase + Math.round((n * VOD_CLOCK_RATE) / fps) - Math.round(start * VOD_CLOCK_RATE)
     filters = [
-      ...wholeVodVideoFilters(clock, fps, 0, video.duration, -origin),
-      `trim=start_pts=${last}`,
-      `setpts=PTS+(${first - last})`,
+      ...wholeVodGrid(clock, fps, -origin),
+      `trim=start_pts=${Math.floor(lastOnGrid)}:end_pts=${Math.floor((pictures * VOD_CLOCK_RATE) / fps)}`,
       `tpad=stop_mode=clone:stop_duration=${length + 1 / fps}`,
+      `setpts=PTS+(${first - Math.round(lastOnGrid)})`,
       // tpad rounds a frame period to its input time base. Resampling the
       // clones on the global grid prevents accumulated fractional-tick drift.
       ...wholeVodVideoFilters(clock, fps, start, length),

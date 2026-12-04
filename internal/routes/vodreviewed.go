@@ -294,7 +294,7 @@ func rangeSegmentKey(s *vodSession, level vod.PlaybackLevel, index int) string {
 		audio = strconv.Itoa(*s.audio)
 	}
 	levelKey := level.ID + ":" + jsjson.FormatNumber(level.Width) + "x" + jsjson.FormatNumber(level.VideoHeight) + ":" + jsjson.FormatNumber(level.Bitrate)
-	return strings.Join([]string{"segment-range-v2", strconv.Itoa(segmentContract), s.fingerprint, r.set, r.id,
+	return strings.Join([]string{"segment-range-v3", strconv.Itoa(segmentContract), s.fingerprint, r.set, r.id,
 		strconv.Itoa(r.plan.First), strconv.Itoa(r.plan.End), r.digest, strconv.Itoa(s.video), audio,
 		levelKey, jsjson.FormatNumber(s.dto.frameRate), strconv.Itoa(index)}, "|")
 }

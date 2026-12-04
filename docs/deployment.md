@@ -1,5 +1,7 @@
 # Container deployment and recovery
 
+Lantern supports FFmpeg and ffprobe from 7.1 through 9.1. Use both tools from the same package and make them available on `PATH` when running outside the container.
+
 The image builds lanternd with Go 1.26.6 and the web application with Bun and Node 24.22.3. Tini runs as PID 1. The supervisor starts Node on container loopback at `127.0.0.1:4318` and waits for `/api/health` before starting lanternd on `0.0.0.0:4317`. Both processes run as `node` with one environment and one set of mounts. Either process exiting unexpectedly makes the container exit with an error so Compose can restart both.
 
 Node owns the SQLite schema. Both processes use `/data/db/lantern.sqlite` and the same recording archive. Node uses `/data/cache/vod` for VOD and `/data/cache/live` for live TV. Native VOD uses `/data/cache/vod-lanternd` on the same volume. Keep the three directories separate and allow disk space for both playback caches during the port. Go uses durable SQLite commits by default. Only designated transient playback and grant state can lose its most recent updates after a power loss.

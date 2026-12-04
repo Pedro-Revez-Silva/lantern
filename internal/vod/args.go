@@ -207,8 +207,12 @@ func SegmentArgs(s Segment) (SegmentWork, error) {
 		video = VAAPIVideoArgs(level, s.Level.Bitrate, gopValue)
 	} else {
 		bitrate := s.Level.Bitrate
-		video = []string{"-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", "-level:v", strconv.FormatFloat(float64(level)/10, 'f', 1, 64), "-threads", "2",
-			"-b:v", strconv.Itoa(bitrate), "-maxrate", num(math.Ceil(float64(bitrate) * 1.15)), "-bufsize", strconv.Itoa(bitrate * 2), "-g", gop, "-keyint_min", gop, "-sc_threshold", "0", "-flags", "+cgop"}
+		video = []string{"-c:v", "libx264"}
+		if s.Clock != nil {
+			video = append(video, "-x264-params", "fps="+num(s.FrameRate))
+		}
+		video = append(video, "-preset", "veryfast", "-profile:v", "high", "-level:v", strconv.FormatFloat(float64(level)/10, 'f', 1, 64), "-threads", "2",
+			"-b:v", strconv.Itoa(bitrate), "-maxrate", num(math.Ceil(float64(bitrate)*1.15)), "-bufsize", strconv.Itoa(bitrate*2), "-g", gop, "-keyint_min", gop, "-sc_threshold", "0", "-flags", "+cgop")
 	}
 	var encode []string
 	if s.Clock != nil {

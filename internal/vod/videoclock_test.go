@@ -93,6 +93,52 @@ func TestTheVideoClockReaderDecidesAndAsksAsNodesDoes(t *testing.T) {
 	}
 }
 
+func TestMP4TailVerifiesAnEndPacketWithClippedDuration(t *testing.T) {
+	metadata, err := ParseJSON([]byte(`{
+		"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2","start_time":"0.000000"},
+		"streams":[
+			{"index":0,"codec_type":"video","codec_name":"h264","time_base":"1/16000","start_time":"0.021000","duration":"3.999000","avg_frame_rate":"32000/1333"},
+			{"index":1,"codec_type":"audio","start_time":"0.000000","duration":"4.031500"}
+		]
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	streams, _ := arrayOf(metadata, "streams")
+	for _, test := range []struct {
+		name    string
+		pts     int
+		packets int
+		want    bool
+	}{
+		{name: "end packet", pts: 63664, packets: 2, want: true},
+		{name: "missing final picture", pts: 63008, packets: 2},
+		{name: "packet read limit", pts: 63664, packets: 4096},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			packets := make([]map[string]any, test.packets)
+			packets[0] = map[string]any{"stream_index": 0, "pts": test.pts - 656, "duration_time": "0.041000"}
+			packets[1] = map[string]any{"stream_index": 0, "pts": test.pts, "duration_time": "0.020000"}
+			for i := 2; i < len(packets); i++ {
+				packets[i] = map[string]any{"stream_index": 1}
+			}
+			clock, err := VideoClock(metadata, streams[0], true, func(args []string) ([]byte, error) {
+				if slices.Contains(args, "-show_packets") {
+					return json.Marshal(map[string]any{"packets": packets})
+				}
+				return []byte(`{"frames":[]}`), nil
+			})
+			if test.want {
+				if err != nil || clock.LastFrame == nil || *clock.LastFrame != 358110 {
+					t.Fatalf("got clock %+v and %v, want final picture at 358110", clock, err)
+				}
+			} else if err == nil || err.Error() != messageFinalUnverified {
+				t.Fatalf("got clock %+v and %v, want refusal", clock, err)
+			}
+		})
+	}
+}
+
 func samePointer(a, b *float64) bool {
 	if a == nil || b == nil {
 		return a == b

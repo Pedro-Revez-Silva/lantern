@@ -188,10 +188,10 @@ policy can operate on the same archive. The eight packaged CLI checks use only
 generated fixtures. Actual removal, retention and orphan workflows remain separate.
 
 Whole-file Auto now uses the [source-clock revision](whole-file-vod-clock.md).
-Its `segment-clock-v3` entries replace affected derived segments within the
+Its `segment-clock-v4` entries replace affected derived segments within the
 existing quota; source bytes and saved positions are not rewritten. A bounded
-end-discovery refusal can require Original or a later retry. Original, Remux and
-reviewed-range cache identities retain their existing paths. The verified image
+end-discovery refusal can require Original or a later retry. Reviewed ranges
+and joined episodes also rebuild derived segments. The verified image
 checkpoint is isolated from the concurrently implemented recording-purge slice.
 
 [Recording permanent removal](recording-purge.md) is a separate, off-by-default,

@@ -59,6 +59,7 @@ export async function partsVideo(
   await mkdir(dirname(path), { recursive: true })
   const [n, d = 1] = options.rate.split('/').map(Number),
     seconds = (options.frames * d) / n,
+    videoTimescale = n * 1000,
     origin = options.origin ?? 0,
     lead = options.lead ?? 0,
     tail = options.tail ?? 0,
@@ -79,8 +80,8 @@ export async function partsVideo(
         d) /
       n
     : seconds
-  const video = `color=c=gray:s=${size}:r=${options.rate}:d=${seconds},format=yuv420p,geq=lum='if(bitand(N+${options.base}\\,pow(2\\,floor(X*8/W)+8*floor(Y*2/H)))\\,220\\,30)':cb=128:cr=128`
-  const vfr = options.vfr ? `setpts='(N+floor(N/${options.vfr}))*${d}/${n}/TB',` : ''
+  const selection = options.vfr ? `select='not(eq(mod(n,${options.vfr + 1}),${options.vfr}))',` : ''
+  const video = `color=c=gray:s=${size}:r=${options.rate}:d=${vfrDuration},${selection}format=yuv420p,geq=lum='if(bitand(N+${options.base}\\,pow(2\\,floor(X*8/W)+8*floor(Y*2/H)))\\,220\\,30)':cb=128:cr=128`
   const container = options.transport ? 'mpegts' : path.endsWith('.mkv') ? 'matroska' : 'mp4'
   const raw = options.transport ? `${path}.raw.mkv` : path
   await command('ffmpeg', [
@@ -88,29 +89,30 @@ export async function partsVideo(
     'error',
     '-f',
     'lavfi',
+    '-itsoffset',
+    String(origin + lead),
     '-i',
     video,
     ...audio.flatMap((f) => [
       '-f',
       'lavfi',
+      '-itsoffset',
+      String(origin),
       '-i',
       `aevalsrc=0.125*sin(2*PI*(${f}*t+10*t*t)):s=48000:d=${vfrDuration + lead + tail}`,
     ]),
     ...(srt ? ['-i', srt] : []),
     '-copyts',
-    '-filter_complex',
-    [
-      `[0:v]${vfr}setpts=PTS+${origin + lead}/TB[v]`,
-      ...audio.map((_, i) => `[${i + 1}:a]asetpts=PTS+${origin}/TB[a${i}]`),
-    ].join(';'),
     '-map',
-    '[v]',
-    ...audio.flatMap((_, i) => ['-map', `[a${i}]`]),
+    '0:v',
+    ...audio.flatMap((_, i) => ['-map', `${i + 1}:a`]),
     ...(srt
       ? ['-map', `${audio.length + 1}:s`, '-c:s', container === 'mp4' ? 'mov_text' : 'subrip']
       : []),
     '-c:v',
     'libx264',
+    '-x264-params',
+    `fps=${options.rate}`,
     '-preset',
     'ultrafast',
     '-threads',
@@ -123,9 +125,12 @@ export async function partsVideo(
     '36',
     '-sc_threshold',
     '0',
-    ...(options.vfr ? ['-fps_mode', 'passthrough'] : []),
+    '-enc_time_base:v',
+    `1:${videoTimescale}`,
+    '-fps_mode',
+    'passthrough',
     '-video_track_timescale',
-    '90000',
+    String(videoTimescale),
     '-c:a',
     'aac',
     '-b:a',

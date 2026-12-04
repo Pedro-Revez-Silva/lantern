@@ -158,7 +158,8 @@ func ReviewedSegmentArgs(s ReviewedSegment) (SegmentWork, error) {
 	args = append(args, audio...)
 	bitrate, fps := s.Level.Bitrate, t.FPS()
 	gop := num(math.Max(1, Round(fps*2)))
-	args = append(args, "-sn", "-dn", "-fps_mode", "passthrough", "-c:v", "libx264", "-preset", "veryfast", "-bf", "0", "-profile:v", "high",
+	args = append(args, "-sn", "-dn", "-fps_mode", "passthrough", "-enc_time_base:v", fmt.Sprintf("%d:%d", t.Video.FPSDen, t.Video.FPSNum), "-c:v", "libx264", "-x264-params", fmt.Sprintf("fps=%d/%d", t.Video.FPSNum, t.Video.FPSDen),
+		"-preset", "veryfast", "-bf", "0", "-profile:v", "high",
 		"-level:v", jsjson.FormatFixed(float64(H264Level(s.Level.Height, fps))/10, 1), "-threads", "2", "-b:v", strconv.Itoa(bitrate),
 		"-maxrate", num(math.Ceil(float64(bitrate)*1.15)), "-bufsize", strconv.Itoa(bitrate*2), "-g", gop, "-keyint_min", gop,
 		"-sc_threshold", "0", "-flags", "+cgop", "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2",

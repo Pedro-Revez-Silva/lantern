@@ -10,7 +10,7 @@ import { burnInFilter, type ChunkOverlay } from './pgs-captions.ts'
  * source-grid bitmap captions). The original arguments are unchanged when
  * none of those options is used.
  */
-export const EPISODE_PARTS_RENDER_VERSION = 'episode-parts-render-v2'
+export const EPISODE_PARTS_RENDER_VERSION = 'episode-parts-render-v3'
 
 /**
  * Held final picture over an audio tail. The exact clock keeps a fractional
@@ -212,6 +212,8 @@ export function episodePartRender(
       ...VOD_VIDEO_CLOCK_ARGS,
       '-c:v',
       'libx264',
+      '-x264-params',
+      `fps=${fps}`,
       '-preset',
       'veryfast',
       '-profile:v',
@@ -272,6 +274,8 @@ function encoder(input: { bitrate: number; level: string }, fps: number) {
     ...VOD_VIDEO_CLOCK_ARGS,
     '-c:v',
     'libx264',
+    '-x264-params',
+    `fps=${fps}`,
     '-preset',
     'veryfast',
     '-profile:v',

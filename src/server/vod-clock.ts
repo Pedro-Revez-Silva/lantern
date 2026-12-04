@@ -1,6 +1,6 @@
 /** Whole-file Auto uses one source clock, including any initial audio lead. */
 export const VOD_CLOCK_RATE = 90000
-export const VOD_CLOCK_VERSION = 'segment-clock-v3'
+export const VOD_CLOCK_VERSION = 'segment-clock-v4'
 /** Only non-TS whole-file sources with an audio tail use this renderer. */
 export const VOD_TAIL_VERSION = 'whole-tail-v1'
 export const VOD_VIDEO_CLOCK_ARGS = ['-enc_time_base:v', '1:90000', '-fps_mode', 'passthrough']
@@ -96,19 +96,18 @@ export function wholeVodVideoFilters(
   inputOffset = start,
 ) {
   return [
-    ...wholeVodGrid(clock, fps, start, inputOffset),
+    ...wholeVodGrid(clock, fps, inputOffset),
+    `setpts=PTS+(${clock.phase - Math.round(start * VOD_CLOCK_RATE)})`,
     `trim=start_pts=0:end_pts=${Math.round(length * VOD_CLOCK_RATE)}`,
   ]
 }
 
-function wholeVodGrid(clock: WholeVodClock, fps: number, start: number, inputOffset: number) {
-  const at = Math.round(start * VOD_CLOCK_RATE)
+export function wholeVodGrid(clock: WholeVodClock, fps: number, inputOffset: number) {
   return [
     'settb=1/90000',
     `setpts=PTS+(${Math.round(inputOffset * VOD_CLOCK_RATE) - clock.phase})`,
     `fps=fps=${fps}:round=near:eof_action=pass`,
     'settb=1/90000',
-    `setpts=PTS+(${clock.phase - at})`,
   ]
 }
 
@@ -155,9 +154,8 @@ export function wholeVodTailCut(
       `trim=start_pts=${last}:end_pts=${last + 1}`,
       'setpts=PTS-STARTPTS',
       `fps=fps=${fps}:round=near:eof_action=pass`,
-      'settb=1/90000',
-      `setpts=PTS+(${first})`,
       ...hold(fps, length),
+      `setpts=PTS+(${first})`,
       // Resample clones again: tpad's rounded frame period must not drift on
       // fractional 90 kHz grids. The final trim bounds the extra padding.
       ...wholeVodVideoFilters(clock, fps, start, length),

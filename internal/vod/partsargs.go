@@ -10,7 +10,7 @@ import (
 	"lantern/internal/jsjson"
 )
 
-const PartsRenderVersion = "episode-parts-render-v2"
+const PartsRenderVersion = "episode-parts-render-v3"
 
 type PartGeometry struct {
 	Width, Height int
@@ -140,7 +140,7 @@ func PartSegmentArgs(s PartSegment) (SegmentWork, error) {
 	level := jsjson.FormatFixed(float64(H264Level(s.Level.Height, s.LadderFPS))/10, 1)
 	gop := num(math.Max(1, Round(fps*2)))
 	args = append(args, VideoClockArgs...)
-	args = append(args, "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", "-level:v", level, "-bf", "0", "-threads", "2",
+	args = append(args, "-c:v", "libx264", "-x264-params", "fps="+num(fps), "-preset", "veryfast", "-profile:v", "high", "-level:v", level, "-bf", "0", "-threads", "2",
 		"-b:v", strconv.Itoa(bitrate), "-maxrate", num(math.Ceil(float64(bitrate)*1.15)), "-bufsize", strconv.Itoa(bitrate*2),
 		"-g", gop, "-keyint_min", gop, "-sc_threshold", "0", "-flags", "+cgop")
 	if s.Audio != nil {

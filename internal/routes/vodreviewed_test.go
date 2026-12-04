@@ -12,7 +12,7 @@ func TestVODReviewedRangeKeysUseTheChunkAndBothStreamIndices(t *testing.T) {
 		src: sourceRef{reviewed: &vodRangeSource{id: "segment", set: "set", digest: "timeline", plan: vod.ReviewedPlan{First: 21, End: 180}}}}
 	level := vod.PlaybackLevel{ID: "144", Width: 256, VideoHeight: 144, Bitrate: 150000}
 	key := rangeSegmentKey(s, level, 0)
-	if key != "segment-range-v2|1|fingerprint|set|segment|21|180|timeline|0|1|144:256x144:150000|12|0" {
+	if key != "segment-range-v3|1|fingerprint|set|segment|21|180|timeline|0|1|144:256x144:150000|12|0" {
 		t.Fatalf("range cache key %q", key)
 	}
 	if rangeSegmentKey(s, level, 1) == key {

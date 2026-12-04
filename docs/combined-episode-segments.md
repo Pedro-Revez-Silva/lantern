@@ -227,11 +227,12 @@ chunk's exact length if needed, and muxed with the whole-file MPEG-TS
 convention (presentation offset `r0 + 1.4`). No frame or sample of another
 episode, a gap, the head or the tail reaches the encoder. Serving is generic
 by segment id: nothing downstream depends on how many ranges a file has. Cache keys
-(`segment-range-v2`) include the renderer contract, physical fingerprint,
+(`segment-range-v3`) include the renderer contract, physical fingerprint,
 set, segment, frame range, timeline digest, streams, rendition and chunk; the
 existing processing slots, queue, cancellation, timeouts and cache budget
 apply, and every response (including cache hits) re-authorizes. Range video
-uses no B-frame reordering: its PTS and DTS agree. The shared raw media clock
+uses the reviewed frame period as its encoder time base. It uses no B-frame
+reordering, so its PTS and DTS agree. The shared raw media clock
 starts one AAC frame (1024/48000 s) before picture zero. Web and Samsung add
 that declared offset for media seeks and subtract it for episode positions,
 captions, history and native time callbacks. The server duration stays the

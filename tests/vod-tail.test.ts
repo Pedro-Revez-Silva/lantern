@@ -68,16 +68,17 @@ async function sourceAudioEnd(path: string) {
       'a:0',
       '-show_packets',
       '-show_entries',
-      'packet=pts_time,duration_time:format=start_time',
+      'packet=pts_time,duration_time:stream=start_time,duration:format=start_time',
       '-of',
       'json',
       path,
     ]),
   )
-  return (
-    Math.max(...info.packets.map((p: any) => Number(p.pts_time) + Number(p.duration_time))) -
-    Number(info.format.start_time)
-  )
+  const declaredEnd = Number(info.streams?.[0]?.start_time) + Number(info.streams?.[0]?.duration)
+  const end = Number.isFinite(declaredEnd)
+    ? declaredEnd
+    : Math.max(...info.packets.map((p: any) => Number(p.pts_time) + Number(p.duration_time)))
+  return end - Number(info.format.start_time)
 }
 async function chunk(h: Harness, s: PlaybackSession, index: number, expected: number[]) {
   const response = await h.resource(s, `segment/240/${index}.ts`)
@@ -417,6 +418,7 @@ test('Forced DVD captions authored over a fractional tail draw on every advertis
     offset: 0,
     rate: '12',
     size: { width: 320, height: 240 },
+    aacPrimingLead: true,
     strip: true,
     tracks: [],
   })
@@ -425,6 +427,7 @@ test('Forced DVD captions authored over a fractional tail draw on every advertis
     offset: 0,
     rate: '12',
     size: { width: 320, height: 240 },
+    aacPrimingLead: true,
     tracks: [
       {
         size: { width: 320, height: 240 },
@@ -524,7 +527,7 @@ async function oldKey(
     metadata.streams.find((r: any) => r.codec_type === 'video'),
   )
   return digest(
-    `segment-clock-v3:${clock.phase}:${clock.end}:${clock.videoEnd}:${clock.slack}:${s.frameRate}|${fingerprint}|${s.selectedAudio}|240|0${audioSeam ? '|audio-seam-v1' : ''}${transport ? '|ts-preroll-v2' : ''}`,
+    `segment-clock-v4:${clock.phase}:${clock.end}:${clock.videoEnd}:${clock.slack}:${s.frameRate}|${fingerprint}|${s.selectedAudio}|240|0${audioSeam ? '|audio-seam-v1' : ''}${transport ? '|ts-preroll-v2' : ''}`,
   )
 }
 for (const mode of ['no-audio', 'transport', 'tail'])
@@ -577,8 +580,16 @@ for (const offset of [0, 4])
   test(`48000 Hz source-clock offset ${offset}: a late cut holds the actual final picture`, async (t) => {
     const h = await dvdHarness(t),
       seed = join(h.media, 'seed.mp4'),
-      path = join(h.media, 'precision.mp4')
-    await partsVideo(seed, { frames: 25, rate: '12', base: 0, size: '320x240', tail: 10.013 })
+      path = join(h.media, 'precision.mp4'),
+      sourceRate = 12,
+      sourceOffset = (offset * sourceRate * 1000) / 48000
+    await partsVideo(seed, {
+      frames: 25,
+      rate: String(sourceRate),
+      base: 0,
+      size: '320x240',
+      tail: 10.013,
+    })
     await command('ffmpeg', [
       '-v',
       'error',
@@ -589,22 +600,10 @@ for (const offset of [0, 4])
       '0:v',
       '-map',
       '0:a',
-      '-vf',
-      `settb=1/48000,setpts=PTS+${offset}`,
-      '-enc_time_base:v',
-      '1:48000',
-      '-fps_mode',
-      'passthrough',
-      '-c:v',
-      'libx264',
-      '-preset',
-      'ultrafast',
-      '-threads',
-      '1',
-      '-bf',
-      '2',
-      '-c:a',
+      '-c',
       'copy',
+      '-bsf:v',
+      `setts=pts=PTS+${sourceOffset}:dts=DTS+${sourceOffset}`,
       '-video_track_timescale',
       '48000',
       '-movie_timescale',

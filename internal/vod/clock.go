@@ -10,7 +10,7 @@ import (
 
 const (
 	ClockRate        = 90000
-	ClockVersion     = "segment-clock-v3"
+	ClockVersion     = "segment-clock-v4"
 	TailVersion      = "whole-tail-v1"
 	TSVersion        = "ts-preroll-v2"
 	AudioSeamVersion = "audio-seam-v1"
@@ -134,17 +134,17 @@ func hold(fps, length float64) []string {
 }
 
 func VideoFilters(c Clock, fps, start, length, inputOffset float64) []string {
-	return append(grid(c, fps, start, inputOffset), "trim=start_pts=0:end_pts="+num(Round(length*ClockRate)))
+	return append(grid(c, fps, inputOffset),
+		"setpts=PTS+("+num(c.Phase-Round(start*ClockRate))+")",
+		"trim=start_pts=0:end_pts="+num(Round(length*ClockRate)))
 }
 
-func grid(c Clock, fps, start, inputOffset float64) []string {
-	at := Round(start * ClockRate)
+func grid(c Clock, fps, inputOffset float64) []string {
 	return []string{
 		"settb=1/90000",
 		"setpts=PTS+(" + num(Round(inputOffset*ClockRate)-c.Phase) + ")",
 		"fps=fps=" + num(fps) + ":round=near:eof_action=pass",
 		"settb=1/90000",
-		"setpts=PTS+(" + num(c.Phase-at) + ")",
 	}
 }
 
@@ -179,10 +179,10 @@ func TailCut(c Clock, fps, start, length, origin float64) (*Cut, error) {
 		"trim=start_pts=" + num(last) + ":end_pts=" + num(last+1),
 		"setpts=PTS-STARTPTS",
 		"fps=fps=" + num(fps) + ":round=near:eof_action=pass",
-		"settb=1/90000",
-		"setpts=PTS+(" + num(first) + ")",
 	}
-	filters = append(append(filters, hold(fps, length)...), VideoFilters(c, fps, start, length, start)...)
+	filters = append(filters, hold(fps, length)...)
+	filters = append(filters, "setpts=PTS+("+num(first)+")")
+	filters = append(filters, VideoFilters(c, fps, start, length, start)...)
 	return &Cut{Seek: seek, ReadDuration: &read, SeparateAudio: true, Held: true, Filters: filters}, nil
 }
 
@@ -195,15 +195,18 @@ func TransportCut(c Clock, fps, start, length, origin float64) (*Cut, error) {
 	if err != nil {
 		return nil, err
 	}
-	last := Round((video.Duration - 1/fps) * ClockRate)
+	pictures := Round((video.Duration - c.Phase/ClockRate) * fps)
+	lastOnGrid := (pictures - 1) * ClockRate / fps
+	last := c.Phase + Round(lastOnGrid)
 	seek := math.Max(0, math.Min(start, videoEnd)-tsPreroll)
 	read := math.Min(videoEnd+1, start+length+1) - seek
 	var filters []string
 	if Round(start*ClockRate) > last {
 		n := math.Max(0, math.Ceil((start-c.Phase/ClockRate)*fps-1e-7))
 		first := c.Phase + Round(n*ClockRate/fps) - Round(start*ClockRate)
-		filters = append(filters, VideoFilters(c, fps, 0, video.Duration, -origin)...)
-		filters = append(filters, "trim=start_pts="+num(last), "setpts=PTS+("+num(first-last)+")", "tpad=stop_mode=clone:stop_duration="+num(length+1/fps))
+		filters = append(filters, grid(c, fps, -origin)...)
+		filters = append(filters, "trim=start_pts="+num(math.Floor(lastOnGrid))+":end_pts="+num(math.Floor(pictures*ClockRate/fps)),
+			"tpad=stop_mode=clone:stop_duration="+num(length+1/fps), "setpts=PTS+("+num(first-Round(lastOnGrid))+")")
 		filters = append(filters, VideoFilters(c, fps, start, length, start)...)
 	} else {
 		if c.End > videoEndTicks {
