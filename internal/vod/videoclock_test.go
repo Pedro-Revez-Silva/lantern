@@ -59,7 +59,7 @@ func TestTheVideoClockReaderDecidesAndAsksAsNodesDoes(t *testing.T) {
 		metadata, _ := ParseJSON(c.Metadata)
 		video, _ := ParseJSON(c.Video)
 		calls := 0
-		read := func(args []string) ([]byte, error) {
+		read := func(args []string, strict bool) ([]byte, error) {
 			if calls >= len(c.Calls) {
 				t.Fatalf("%s tail=%v: Go asks %q beyond Node's %d calls", c.Name, c.VerifyTail, args, len(c.Calls))
 			}
@@ -67,6 +67,9 @@ func TestTheVideoClockReaderDecidesAndAsksAsNodesDoes(t *testing.T) {
 			calls++
 			if want := append(append(slices.Clone(prefix), args...), c.Path); !slices.Equal(call.Argv, want) {
 				t.Errorf("%s tail=%v call %d: Go asks %q, Node asked %q", c.Name, c.VerifyTail, calls, want, call.Argv)
+			}
+			if strict != slices.Contains(call.Argv, "-err_detect") {
+				t.Errorf("%s tail=%v call %d: strict diagnostic handling = %v", c.Name, c.VerifyTail, calls, strict)
 			}
 			return []byte(call.Stdout), nil
 		}
@@ -108,25 +111,31 @@ func TestMP4TailVerifiesAnEndPacketWithClippedDuration(t *testing.T) {
 	for _, test := range []struct {
 		name    string
 		pts     int
+		decoded int
+		flags   string
 		packets int
 		want    bool
 	}{
-		{name: "end packet", pts: 63664, packets: 2, want: true},
-		{name: "missing final picture", pts: 63008, packets: 2},
-		{name: "packet read limit", pts: 63664, packets: 4096},
+		{name: "end packet decoded", pts: 63664, decoded: 63664, flags: "___", packets: 2, want: true},
+		{name: "missing final packet", pts: 63008, decoded: 63008, flags: "___", packets: 2},
+		{name: "missing final decoded picture", pts: 63664, decoded: 63008, flags: "___", packets: 2},
+		{name: "corrupt packet", pts: 63664, decoded: 63664, flags: "_C_", packets: 2},
+		{name: "packet read limit", pts: 63664, decoded: 63664, flags: "___", packets: 4096},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			packets := make([]map[string]any, test.packets)
-			packets[0] = map[string]any{"stream_index": 0, "pts": test.pts - 656, "duration_time": "0.041000"}
-			packets[1] = map[string]any{"stream_index": 0, "pts": test.pts, "duration_time": "0.020000"}
-			for i := 2; i < len(packets); i++ {
-				packets[i] = map[string]any{"stream_index": 1}
+			rows := []map[string]any{
+				{"type": "packet", "pts": test.pts - 656, "flags": "___", "duration_time": "0.041000"},
+				{"type": "packet", "pts": test.pts, "flags": test.flags, "duration_time": "0.020000"},
+				{"type": "frame", "best_effort_timestamp": test.decoded},
 			}
-			clock, err := VideoClock(metadata, streams[0], true, func(args []string) ([]byte, error) {
-				if slices.Contains(args, "-show_packets") {
-					return json.Marshal(map[string]any{"packets": packets})
+			for i := 2; i < test.packets; i++ {
+				rows = append(rows, map[string]any{"type": "packet", "flags": "D__"})
+			}
+			clock, err := VideoClock(metadata, streams[0], true, func(args []string, strict bool) ([]byte, error) {
+				if !strict || !slices.Contains(args, "-show_packets") || !slices.Contains(args, "-show_frames") {
+					t.Fatalf("expected strict packet and frame probe, got %v, %q", strict, args)
 				}
-				return []byte(`{"frames":[]}`), nil
+				return json.Marshal(map[string]any{"packets_and_frames": rows})
 			})
 			if test.want {
 				if err != nil || clock.LastFrame == nil || *clock.LastFrame != 358110 {

@@ -113,6 +113,80 @@ function expectedTimes(
     .map((at) => at + 126000)
 }
 
+for (const codec of ['libx264', 'libx265'])
+  test(`MP4 Auto refuses a truncated ${codec} packet at the advertised final picture`, async (t) => {
+    const h = await dvdHarness(t, { concurrency: 1 }),
+      complete = join(h.media, 'complete.mp4'),
+      damaged = join(h.media, 'damaged.mp4')
+    await command('ffmpeg', [
+      '-v',
+      'error',
+      '-f',
+      'lavfi',
+      '-itsoffset',
+      '0.021',
+      '-i',
+      'testsrc2=s=160x90:r=24:d=4',
+      '-f',
+      'lavfi',
+      '-i',
+      'sine=r=48000:d=12',
+      '-c:v',
+      codec,
+      '-preset',
+      'ultrafast',
+      '-threads:v',
+      '1',
+      '-bf',
+      '0',
+      ...(codec === 'libx265' ? ['-x265-params', 'pools=1:frame-threads=1:log-level=error'] : []),
+      '-video_track_timescale',
+      '90000',
+      '-c:a',
+      'aac',
+      '-movflags',
+      '+faststart',
+      complete,
+    ])
+    const { packets } = JSON.parse(
+      await command('ffprobe', [
+        '-v',
+        'error',
+        '-select_streams',
+        'v:0',
+        '-show_entries',
+        'packet=pos',
+        '-of',
+        'json',
+        complete,
+      ]),
+    )
+    assert.equal(packets.length, 96)
+    await writeFile(damaged, (await readFile(complete)).subarray(0, Number(packets[95].pos) + 2))
+    assert.equal(
+      await command('ffprobe', [
+        '-v',
+        'error',
+        '-select_streams',
+        'v:0',
+        '-count_frames',
+        '-show_entries',
+        'stream=nb_read_frames',
+        '-of',
+        'csv=p=0',
+        damaged,
+      ]),
+      '95\n',
+    )
+    h.file('complete', complete)
+    const good = await h.open('complete', { mode: 'auto' })
+    await h.call(`playback/${good.id}/stop`, 'POST', {})
+    h.file('damaged', damaged)
+    const bad = await h.status('damaged', { mode: 'auto' })
+    assert.equal(bad.status, 503)
+    assert.match(bad.message, /final video picture could not be verified/)
+  })
+
 test('whole-file tail measurements preserve the durable multipart member facts', async (t) => {
   const h = await dvdHarness(t),
     path = join(h.media, 'member.mkv')

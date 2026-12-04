@@ -143,7 +143,7 @@ func (v vodRoutes) openSource(ctx context.Context, kernel *api.Kernel, ref sourc
 	return file, nil
 }
 
-func (v vodRoutes) metadataProcessContext(ctx context.Context, kernel *api.Kernel, ref sourceRef, args []string, maximum int, check func() bool) ([]byte, error) {
+func (v vodRoutes) metadataProcessContext(ctx context.Context, kernel *api.Kernel, ref sourceRef, args []string, maximum int, check func() bool, strict bool) ([]byte, error) {
 	if check != nil && !check() {
 		return nil, api.Fail(499, messageReadStopped)
 	}
@@ -181,7 +181,11 @@ func (v vodRoutes) metadataProcessContext(ctx context.Context, kernel *api.Kerne
 	if check != nil && !check() {
 		return nil, api.Fail(499, messageReadStopped)
 	}
-	output, err := v.runner.Run(ctx, slot, mediaproc.Job{Program: mediaproc.FFprobe, Args: probeArgs, Inputs: []mediaproc.Input{mediaproc.Source(file)}, Timeout: probeTimeout, MaxOutput: maximum})
+	job := mediaproc.Job{Program: mediaproc.FFprobe, Args: probeArgs, Inputs: []mediaproc.Input{mediaproc.Source(file)}, Timeout: probeTimeout, MaxOutput: maximum}
+	if strict {
+		job.CheckDiagnostics = vod.RejectFinalPictureDiagnostics
+	}
+	output, err := v.runner.Run(ctx, slot, job)
 	if err != nil {
 		return nil, mapped(err)
 	}
@@ -329,7 +333,7 @@ func (v vodRoutes) probe(kernel *api.Kernel, ref sourceRef, key string) (any, er
 
 func (v vodRoutes) probeContext(ctx context.Context, kernel *api.Kernel, ref sourceRef, key string) (any, error) {
 	return v.probes.metadata.await(ctx, key, func(work context.Context, check func() bool) (any, error) {
-		output, err := v.metadataProcessContext(work, kernel, ref, vod.MetadataArgs(), probeOutput, check)
+		output, err := v.metadataProcessContext(work, kernel, ref, vod.MetadataArgs(), probeOutput, check, false)
 		if err != nil {
 			return nil, err
 		}
@@ -347,8 +351,8 @@ func (v vodRoutes) videoClockContext(ctx context.Context, kernel *api.Kernel, re
 		clockKey += "|" + vod.TailVersion
 	}
 	return v.probes.clocks.await(ctx, clockKey, func(work context.Context, check func() bool) (vod.Clock, error) {
-		clock, err := vod.VideoClock(metadata, video, verifyTail, func(args []string) ([]byte, error) {
-			return v.metadataProcessContext(work, kernel, ref, args, probeOutput, check)
+		clock, err := vod.VideoClock(metadata, video, verifyTail, func(args []string, strict bool) ([]byte, error) {
+			return v.metadataProcessContext(work, kernel, ref, args, probeOutput, check, strict)
 		})
 		return clock, mapped(err)
 	})

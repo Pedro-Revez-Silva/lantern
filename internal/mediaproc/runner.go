@@ -43,6 +43,7 @@ const (
 	MessageQueueFull      = "The playback encoder queue is full. Retry shortly."
 	MessageTooSlow        = "The playback encoder is too slow for this request. Try a lower quality."
 	MessageOutputTooLarge = "The media metadata response is too large."
+	MessageLogTooLarge    = "The media diagnostics response is too large."
 	MessageSegmentNoRoom  = "The generated segment could not fit in the playback cache."
 	MessageNotConverted   = "This source could not be converted. Choose Original or try another audio track."
 	MessageStopping       = "The server is stopping."
@@ -139,16 +140,17 @@ type Destination struct {
 }
 
 type Job struct {
-	Program     Program
-	Args        []Arg
-	Inputs      []Input
-	Timeout     time.Duration
-	MaxOutput   int
-	Destination *Destination
-	Stream      chan<- []byte
-	transport   io.ReadCloser
-	liveDir     *os.File
-	trim        *recordingTrimIO
+	Program          Program
+	Args             []Arg
+	Inputs           []Input
+	Timeout          time.Duration
+	MaxOutput        int
+	Destination      *Destination
+	Stream           chan<- []byte
+	CheckDiagnostics func([]byte) error
+	transport        io.ReadCloser
+	liveDir          *os.File
+	trim             *recordingTrimIO
 }
 
 type Config struct {
@@ -601,13 +603,21 @@ func (r *Runner) render(job Job) ([]string, []*os.File, []byte, error) {
 }
 
 func (r *Runner) Run(ctx context.Context, slot *Slot, job Job) (string, error) {
+	if job.CheckDiagnostics != nil {
+		return r.run(ctx, slot, job, &encoderLog{})
+	}
 	return r.run(ctx, slot, job, nil)
 }
 
-type encoderLog struct{ output bytes.Buffer }
+type encoderLog struct {
+	output   bytes.Buffer
+	overflow bool
+}
 
 func (log *encoderLog) Write(data []byte) (int, error) {
-	_, _ = log.output.Write(data[:min(len(data), 8192-log.output.Len())])
+	available := 8192 - log.output.Len()
+	log.overflow = log.overflow || len(data) > available
+	_, _ = log.output.Write(data[:min(len(data), available)])
 	return len(data), nil
 }
 
@@ -741,7 +751,7 @@ func (r *Runner) run(ctx context.Context, slot *Slot, job Job, diagnostics *enco
 	output := make(chan error, 1)
 	var captured []byte
 	workers.Go(func() {
-		output <- r.consume(reader, job, maxOutput, diagnostics != nil, &captured, &failure, halt, stop)
+		output <- r.consume(reader, job, maxOutput, diagnostics != nil && job.CheckDiagnostics == nil, &captured, &failure, halt, stop)
 	})
 	exited := make(chan struct{})
 	workers.Go(func() {
@@ -800,8 +810,16 @@ func (r *Runner) run(ctx context.Context, slot *Slot, job Job, diagnostics *enco
 	if err := failure.get(); err != nil {
 		return "", err
 	}
+	if job.CheckDiagnostics != nil {
+		if diagnostics.overflow {
+			return "", fail(503, MessageLogTooLarge)
+		}
+		if err := job.CheckDiagnostics(diagnostics.output.Bytes()); err != nil {
+			return "", err
+		}
+	}
 	if exit != nil {
-		if diagnostics != nil && missingEncoder.Match(diagnostics.output.Bytes()) {
+		if diagnostics != nil && job.CheckDiagnostics == nil && missingEncoder.Match(diagnostics.output.Bytes()) {
 			return "", ErrEncoderMissing
 		}
 		return "", fail(503, MessageNotConverted)

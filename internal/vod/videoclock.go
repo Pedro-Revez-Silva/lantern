@@ -31,7 +31,14 @@ type Failure struct {
 
 func (f *Failure) Error() string { return f.Message }
 
-type Reader func(args []string) ([]byte, error)
+type Reader func(args []string, strict bool) ([]byte, error)
+
+func RejectFinalPictureDiagnostics(diagnostics []byte) error {
+	if len(diagnostics) != 0 {
+		return &Failure{503, messageFinalUnverified}
+	}
+	return nil
+}
 
 type Object = *jsjson.Object
 
@@ -152,6 +159,35 @@ func frameArgs(interval string, index float64) []string {
 	return []string{"-v", "error", "-protocol_whitelist", "file,pipe", "-read_intervals", interval, "-select_streams", strconv.FormatInt(int64(index), 10), "-show_frames", "-show_entries", frameEntries, "-of", "json"}
 }
 
+func packetAndFrameArgs(interval string, index float64) []string {
+	return []string{"-v", "error", "-err_detect", "explode", "-protocol_whitelist", "file,pipe", "-read_intervals", interval,
+		"-select_streams", num(index), "-show_packets", "-show_frames", "-show_entries", "packet=pts,flags,duration_time:" + frameEntries, "-of", "json"}
+}
+
+func movTailRows(output []byte) (packets, frames []any, count int, err error) {
+	parsed, err := ParseJSON(output)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	rows, _ := arrayOf(parsed, "packets_and_frames")
+	for _, row := range rows {
+		switch optional(row, "type") {
+		case "packet":
+			count++
+			flags, ok := optional(row, "flags").(string)
+			if !ok || strings.Contains(flags, "C") {
+				return nil, nil, 0, &Failure{503, messageFinalUnverified}
+			}
+			if !strings.Contains(flags, "D") {
+				packets = append(packets, row)
+			}
+		case "frame":
+			frames = append(frames, row)
+		}
+	}
+	return packets, frames, count, nil
+}
+
 func MetadataArgs() []string {
 	return []string{"-v", "error", "-protocol_whitelist", "file,pipe", "-show_streams", "-show_format", "-of", "json"}
 }
@@ -162,7 +198,7 @@ type clockReader struct {
 }
 
 func (c clockReader) packets(interval string) ([]any, error) {
-	output, err := c.read(readArgs(interval))
+	output, err := c.read(readArgs(interval), false)
 	if err != nil {
 		return nil, err
 	}
@@ -401,13 +437,15 @@ func VideoClock(metadata, video any, verifyTail bool, read Reader) (Clock, error
 			return nil
 		}
 		codec, present := field(video, "codec_name")
-		if strictlyEqual(codec, present, "h264", true) || strictlyEqual(codec, present, "hevc", true) {
+		packetCodec := strictlyEqual(codec, present, "h264", true) || strictlyEqual(codec, present, "hevc", true)
+		strictMOV := packetCodec && slices.Contains(formats, "mov")
+		if packetCodec && !strictMOV {
 			for _, start := range starts {
 				rows, err := c.packets(jsjson.FormatNumber(start) + "%+#4096")
 				if err != nil {
 					return Clock{}, err
 				}
-				if value := final(c.ofVideo(rows), false, len(rows) < 4096); value != nil {
+				if value := final(c.ofVideo(rows), false, false); value != nil {
 					return *value, nil
 				}
 			}
@@ -418,7 +456,32 @@ func VideoClock(metadata, video any, verifyTail bool, read Reader) (Clock, error
 			return Clock{}, &Failure{503, mediaproc.MessageNotConverted}
 		}
 		for _, start := range starts {
-			output, err := read(frameArgs(jsjson.FormatNumber(start)+"%+#4096", selector))
+			interval := num(start) + "%+#4096"
+			if strictMOV {
+				output, err := read(packetAndFrameArgs(interval, selector), true)
+				if err != nil {
+					return Clock{}, err
+				}
+				packets, frames, count, err := movTailRows(output)
+				if err != nil {
+					return Clock{}, err
+				}
+				if value := final(packets, false, count < 4096); value != nil {
+					last := math.Inf(-1)
+					for _, frame := range frames {
+						at, ok := sourceTicks(optional(frame, "best_effort_timestamp"), tb)
+						if !ok {
+							return Clock{}, &Failure{503, messageFinalUnverified}
+						}
+						last = math.Max(last, at)
+					}
+					if last-Round(origin*ClockRate) == *value.LastFrame {
+						return *value, nil
+					}
+				}
+				continue
+			}
+			output, err := read(frameArgs(interval, selector), false)
 			if err != nil {
 				return Clock{}, err
 			}

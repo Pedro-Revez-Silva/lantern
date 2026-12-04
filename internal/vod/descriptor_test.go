@@ -2,6 +2,8 @@ package vod
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,6 +26,15 @@ func fixture(t *testing.T, name string, args ...string) string {
 
 func runThrough(t *testing.T, r *mediaproc.Runner, program mediaproc.Program, tokens []string, inputs []*os.File) string {
 	t.Helper()
+	out, err := runMedia(t, r, program, tokens, inputs, nil)
+	if err != nil {
+		t.Fatalf("%s %q: %v", program, tokens, err)
+	}
+	return out
+}
+
+func runMedia(t *testing.T, r *mediaproc.Runner, program mediaproc.Program, tokens []string, inputs []*os.File, checkDiagnostics func([]byte) error) (string, error) {
+	t.Helper()
 	slot, err := r.Acquire(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -42,11 +53,75 @@ func runThrough(t *testing.T, r *mediaproc.Runner, program mediaproc.Program, to
 	for _, file := range inputs {
 		typed = append(typed, mediaproc.Source(file))
 	}
-	out, err := r.Run(context.Background(), slot, mediaproc.Job{Program: program, Args: args, Inputs: typed, Timeout: time.Minute, MaxOutput: 50_000_000})
+	return r.Run(context.Background(), slot, mediaproc.Job{Program: program, Args: args, Inputs: typed, Timeout: time.Minute, MaxOutput: 50_000_000, CheckDiagnostics: checkDiagnostics})
+}
+
+func descriptorClock(t *testing.T, runner *mediaproc.Runner, path string) (Clock, error) {
+	t.Helper()
+	file, err := os.Open(path)
 	if err != nil {
-		t.Fatalf("%s %q: %v", program, tokens, err)
+		t.Fatal(err)
 	}
-	return out
+	defer file.Close()
+	input := []*os.File{file}
+	metadata, err := ParseJSON([]byte(runThrough(t, runner, mediaproc.FFprobe, MetadataArgs(), input)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	streams, _ := arrayOf(metadata, "streams")
+	return VideoClock(metadata, streams[0], true, func(args []string, strict bool) ([]byte, error) {
+		var diagnostics func([]byte) error
+		if strict {
+			diagnostics = RejectFinalPictureDiagnostics
+		}
+		out, err := runMedia(t, runner, mediaproc.FFprobe, args, input, diagnostics)
+		return []byte(out), err
+	})
+}
+
+func TestMP4TailRejectsAReportedPacketThatDoesNotDecode(t *testing.T) {
+	runner := mediaproc.New(mediaproc.Config{Slots: 1})
+	defer runner.Close()
+	for _, codec := range []string{"libx264", "libx265"} {
+		t.Run(codec, func(t *testing.T) {
+			args := []string{"-f", "lavfi", "-itsoffset", "0.021", "-i", "testsrc2=s=160x90:r=24:d=4",
+				"-f", "lavfi", "-i", "sine=r=48000:d=12", "-c:v", codec, "-preset", "ultrafast", "-threads:v", "1", "-bf", "0"}
+			if codec == "libx265" {
+				args = append(args, "-x265-params", "pools=1:frame-threads=1:log-level=error")
+			}
+			seed := fixture(t, "complete.mp4", append(args, "-video_track_timescale", "90000", "-c:a", "aac", "-movflags", "+faststart")...)
+			data, err := exec.Command("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pos,pts", "-of", "json", seed).Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var listing struct {
+				Packets []struct {
+					Position int64   `json:"pos,string"`
+					PTS      float64 `json:"pts"`
+				}
+			}
+			if err := json.Unmarshal(data, &listing); err != nil || len(listing.Packets) != 96 {
+				t.Fatalf("authored packets: %d %v", len(listing.Packets), err)
+			}
+			last := listing.Packets[95]
+			complete, err := descriptorClock(t, runner, seed)
+			if err != nil || complete.LastFrame == nil || *complete.LastFrame != last.PTS {
+				t.Fatalf("complete clock = %+v, %v, want final picture at %g", complete, err, last.PTS)
+			}
+			if err := os.Truncate(seed, last.Position+2); err != nil {
+				t.Fatal(err)
+			}
+			frames, err := exec.Command("ffprobe", "-v", "error", "-select_streams", "v:0", "-count_frames", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", seed).Output()
+			if err != nil || string(frames) != "95\n" {
+				t.Fatalf("damaged source decodes %q pictures, want 95: %v", frames, err)
+			}
+			_, err = descriptorClock(t, runner, seed)
+			var refused *Failure
+			if !errors.As(err, &refused) || refused.Status != 503 || refused.Message != messageFinalUnverified {
+				t.Fatalf("damaged source: %v, want final-picture HTTP 503", err)
+			}
+		})
+	}
 }
 
 func TestEveryFamilyWorksThroughTheSourceDescriptor(t *testing.T) {
@@ -76,7 +151,7 @@ func TestEveryFamilyWorksThroughTheSourceDescriptor(t *testing.T) {
 	}
 	streams, _ := arrayOf(metadata, "streams")
 	video := streams[0]
-	clock, err := VideoClock(metadata, video, true, func(args []string) ([]byte, error) {
+	clock, err := VideoClock(metadata, video, true, func(args []string, _ bool) ([]byte, error) {
 		return []byte(runThrough(t, r, mediaproc.FFprobe, args, []*os.File{source})), nil
 	})
 	if err != nil || clock.LastFrame == nil {
@@ -100,7 +175,7 @@ func TestEveryFamilyWorksThroughTheSourceDescriptor(t *testing.T) {
 	ts := open(transport)
 	tsMetadata, _ := ParseJSON([]byte(runThrough(t, r, mediaproc.FFprobe, MetadataArgs(), []*os.File{ts})))
 	tsStreams, _ := arrayOf(tsMetadata, "streams")
-	tsClock, err := VideoClock(tsMetadata, tsStreams[0], false, func(args []string) ([]byte, error) {
+	tsClock, err := VideoClock(tsMetadata, tsStreams[0], false, func(args []string, _ bool) ([]byte, error) {
 		return []byte(runThrough(t, r, mediaproc.FFprobe, args, []*os.File{ts})), nil
 	})
 	if err != nil {
@@ -159,7 +234,7 @@ func TestTransportAudioTailKeepsTheVerifiedFrameGrid(t *testing.T) {
 		t.Fatal(err)
 	}
 	streams, _ := arrayOf(metadata, "streams")
-	clock, err := VideoClock(metadata, streams[0], false, func(args []string) ([]byte, error) {
+	clock, err := VideoClock(metadata, streams[0], false, func(args []string, _ bool) ([]byte, error) {
 		return []byte(runThrough(t, runner, mediaproc.FFprobe, args, []*os.File{source})), nil
 	})
 	if err != nil {

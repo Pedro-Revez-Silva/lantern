@@ -486,6 +486,7 @@ function processFile(
   maxOutput = 2e6,
   destination?: { path: string; maximum: number },
   input?: Buffer,
+  checkDiagnostics?: (diagnostics: string) => void,
 ) {
   return new Promise<string>((resolveResult, reject) => {
     if (signal?.aborted) {
@@ -502,7 +503,8 @@ function processFile(
     }
     let output = '',
       failure: Error | undefined,
-      settled = false
+      settled = false,
+      diagnostics = ''
     let written = 0
     const writing = destination
       ? pipeline(
@@ -551,7 +553,10 @@ function processFile(
         child.kill('SIGKILL')
       }
     })
-    child.stderr.on('data', () => {})
+    child.stderr.on('data', (data: Buffer) => {
+      if (checkDiagnostics)
+        diagnostics += data.subarray(0, 8193 - diagnostics.length).toString('latin1')
+    })
     child.on('error', () => {
       failure = new HttpError(
         503,
@@ -560,6 +565,14 @@ function processFile(
     })
     child.on('close', async (code) => {
       await writing
+      if (!failure && checkDiagnostics) {
+        try {
+          if (diagnostics.length > 8192) fail(503, 'The media diagnostics response is too large.')
+          checkDiagnostics(diagnostics)
+        } catch (error) {
+          failure = error as Error
+        }
+      }
       finish(
         failure ??
           (code
@@ -577,7 +590,13 @@ function processFile(
  * the process and its output closed (processFile settles only at `close`),
  * so a shared probe outlives any one start that is waiting for it.
  */
-async function metadataProcess(store: Store, ref: SourceRef, args: string[], maximum = 2e6) {
+async function metadataProcess(
+  store: Store,
+  ref: SourceRef,
+  args: string[],
+  maximum = 2e6,
+  checkDiagnostics?: (diagnostics: string) => void,
+) {
   const claim = acquireMediaClaim(store, 'cache', [sourceScope(ref)])
   const controller = new AbortController(),
     dispose = () => controller.abort()
@@ -589,7 +608,16 @@ async function metadataProcess(store: Store, ref: SourceRef, args: string[], max
     // The slot may have waited: no process starts for a changed or unowned source.
     claim.check()
     verifySource(store, ref)
-    return await processFile('ffprobe', args, signal, 15000, maximum)
+    return await processFile(
+      'ffprobe',
+      args,
+      signal,
+      15000,
+      maximum,
+      undefined,
+      undefined,
+      checkDiagnostics,
+    )
   } finally {
     release?.()
     store.disposers.delete(dispose)
@@ -646,6 +674,15 @@ const clockSeconds = (value: unknown) => {
   if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null
   const number = Number(value)
   return Number.isFinite(number) ? number : null
+}
+
+const FINAL_PICTURE_UNVERIFIED =
+  'The final video picture could not be verified within the processing limit. Try Original or reopen playback.'
+const FRAME_CLOCK_ENTRIES =
+  'frame=best_effort_timestamp,best_effort_timestamp_time,duration_time,pkt_duration_time'
+
+function rejectFinalPictureDiagnostics(diagnostics: string) {
+  if (diagnostics.length) fail(503, FINAL_PICTURE_UNVERIFIED)
 }
 
 /** Bounded packet reads establish A/V end without guessing container end/span conventions. */
@@ -764,17 +801,72 @@ function videoClock(
           ? { ...clock, lastFrame: last - Math.round(origin * 90000) }
           : null
       }
-      if (['h264', 'hevc'].includes(video.codec_name))
+      const packetCodec = ['h264', 'hevc'].includes(video.codec_name)
+      const strictMOV = packetCodec && formats.includes('mov')
+      if (packetCodec && !strictMOV)
         for (const at of starts) {
           const packets = await read(`${at}%+#4096`)
           const value = final(
             packets.filter((p) => p.stream_index === video.index),
             false,
-            packets.length < 4096,
           )
           if (value) return value
         }
       for (const at of starts) {
+        const interval = `${at}%+#4096`
+        if (strictMOV) {
+          const info = JSON.parse(
+            await metadataProcess(
+              store,
+              ref,
+              [
+                '-v',
+                'error',
+                '-err_detect',
+                'explode',
+                '-protocol_whitelist',
+                'file,pipe',
+                '-read_intervals',
+                interval,
+                '-select_streams',
+                String(video.index),
+                '-show_packets',
+                '-show_frames',
+                '-show_entries',
+                `packet=pts,flags,duration_time:${FRAME_CLOCK_ENTRIES}`,
+                '-of',
+                'json',
+                ref.path,
+              ],
+              2e6,
+              rejectFinalPictureDiagnostics,
+            ),
+          )
+          const rows: Row[] = Array.isArray(info.packets_and_frames) ? info.packets_and_frames : []
+          const packets = rows.filter((row) => row.type === 'packet')
+          if (
+            packets.some((packet) => typeof packet.flags !== 'string' || packet.flags.includes('C'))
+          )
+            fail(503, FINAL_PICTURE_UNVERIFIED)
+          const value = final(
+            packets.filter((packet) => !packet.flags.includes('D')),
+            false,
+            packets.length < 4096,
+          )
+          if (value) {
+            const timestamps = rows
+              .filter((row) => row.type === 'frame')
+              .map((frame) => sourceTicks(frame.best_effort_timestamp))
+            if (timestamps.some((timestamp) => timestamp === null))
+              fail(503, FINAL_PICTURE_UNVERIFIED)
+            if (
+              Math.max(...(timestamps as number[])) - Math.round(origin * 90000) ===
+              value.lastFrame
+            )
+              return value
+          }
+          continue
+        }
         const info = JSON.parse(
           await metadataProcess(store, ref, [
             '-v',
@@ -782,12 +874,12 @@ function videoClock(
             '-protocol_whitelist',
             'file,pipe',
             '-read_intervals',
-            `${at}%+#4096`,
+            interval,
             '-select_streams',
             String(video.index),
             '-show_frames',
             '-show_entries',
-            'frame=best_effort_timestamp,best_effort_timestamp_time,duration_time,pkt_duration_time',
+            FRAME_CLOCK_ENTRIES,
             '-of',
             'json',
             ref.path,
@@ -796,10 +888,7 @@ function videoClock(
         const value = Array.isArray(info.frames) ? final(info.frames, true) : null
         if (value) return value
       }
-      return fail(
-        503,
-        'The final video picture could not be verified within the processing limit. Try Original or reopen playback.',
-      )
+      return fail(503, FINAL_PICTURE_UNVERIFIED)
     }
     // The TS demuxer's duration estimate can end audio several frames early.
     // Read its tail to EOF even when every stream has a declared duration.
