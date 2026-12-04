@@ -51,6 +51,15 @@ function hold(fps: number, length: number) {
   return ['settb=1/90000', `tpad=stop_mode=clone:stop_duration=${length + 1 / fps}`]
 }
 
+export function gridTimestamp(phase: number, fps: number, index: number) {
+  return phase + Math.round((index * VOD_CLOCK_RATE) / fps)
+}
+
+export function firstGridFrame(phase: number, fps: number, begin: number) {
+  const index = Math.max(0, Math.floor(((begin - phase) * fps) / VOD_CLOCK_RATE))
+  return gridTimestamp(phase, fps, index) < begin ? index + 1 : index
+}
+
 /** Eight-second cuts, with a sub-frame final tail kept with its last picture. */
 export function wholeVodPlan(clock: WholeVodClock, fps: number) {
   if (!Number.isFinite(fps) || fps < 1 || fps > 60) throw new Error('Invalid video frame rate.')
@@ -63,9 +72,9 @@ export function wholeVodPlan(clock: WholeVodClock, fps: number) {
         ? nearest
         : Math.ceil(amount),
     ),
-    last = phase + (frames - 1) / fps,
+    last = gridTimestamp(clock.phase, fps, frames - 1),
     duration = phase + frames / fps,
-    count = Math.max(1, Math.floor((last + 1e-8) / 8) + 1)
+    count = Math.max(1, Math.floor(last / (8 * VOD_CLOCK_RATE)) + 1)
   const chunk = (index: number) => {
     if (!Number.isSafeInteger(index) || index < 0 || index >= count)
       throw new Error('Invalid video segment.')
@@ -138,11 +147,8 @@ export function wholeVodTailCut(
       filters: [...hold(fps, length), ...wholeVodVideoFilters(clock, fps, start, length)],
     }
   const seek = Math.max(0, Math.min(start, last / VOD_CLOCK_RATE) - 2),
-    firstIndex = Math.max(0, Math.ceil((start - clock.phase / VOD_CLOCK_RATE) * fps - 1e-7)),
-    first =
-      clock.phase +
-      Math.round((firstIndex * VOD_CLOCK_RATE) / fps) -
-      Math.round(start * VOD_CLOCK_RATE)
+    begin = Math.round(start * VOD_CLOCK_RATE),
+    first = gridTimestamp(clock.phase, fps, firstGridFrame(clock.phase, fps, begin)) - begin
   return {
     seek,
     readDuration: last / VOD_CLOCK_RATE - seek + 1,

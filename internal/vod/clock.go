@@ -99,6 +99,18 @@ type Plan struct {
 
 func (p Plan) Chunk(index int) (Chunk, error) { return p.chunk(index) }
 
+func gridTimestamp(phase, fps, index float64) float64 {
+	return phase + Round(index*ClockRate/fps)
+}
+
+func firstGridFrame(phase, fps, begin float64) float64 {
+	index := math.Max(0, math.Floor((begin-phase)*fps/ClockRate))
+	if gridTimestamp(phase, fps, index) < begin {
+		index++
+	}
+	return index
+}
+
 func WholePlan(c Clock, fps float64) (Plan, error) {
 	if !finite(fps) || fps < 1 || fps > 60 {
 		return Plan{}, ErrFrameRate
@@ -111,9 +123,9 @@ func WholePlan(c Clock, fps float64) (Plan, error) {
 		frames = nearest
 	}
 	frames = math.Max(1, frames)
-	last := phase + (frames-1)/fps
+	last := gridTimestamp(c.Phase, fps, frames-1)
 	duration := phase + frames/fps
-	count := int(math.Max(1, math.Floor((last+1e-8)/8)+1))
+	count := int(math.Max(1, math.Floor(last/(8*ClockRate))+1))
 	chunk := func(index int) (Chunk, error) {
 		if index < 0 || index >= count {
 			return Chunk{}, ErrSegment
@@ -170,8 +182,8 @@ func TailCut(c Clock, fps, start, length, origin float64) (*Cut, error) {
 		return &Cut{Seek: start, Filters: append(hold(fps, length), VideoFilters(c, fps, start, length, start)...)}, nil
 	}
 	seek := math.Max(0, math.Min(start, last/ClockRate)-2)
-	firstIndex := math.Max(0, math.Ceil((start-c.Phase/ClockRate)*fps-1e-7))
-	first := c.Phase + Round(firstIndex*ClockRate/fps) - Round(start*ClockRate)
+	begin := Round(start * ClockRate)
+	first := gridTimestamp(c.Phase, fps, firstGridFrame(c.Phase, fps, begin)) - begin
 	read := last/ClockRate - seek + 1
 	filters := []string{
 		"settb=1/90000",
@@ -201,9 +213,9 @@ func TransportCut(c Clock, fps, start, length, origin float64) (*Cut, error) {
 	seek := math.Max(0, math.Min(start, videoEnd)-tsPreroll)
 	read := math.Min(videoEnd+1, start+length+1) - seek
 	var filters []string
-	if Round(start*ClockRate) > last {
-		n := math.Max(0, math.Ceil((start-c.Phase/ClockRate)*fps-1e-7))
-		first := c.Phase + Round(n*ClockRate/fps) - Round(start*ClockRate)
+	begin := Round(start * ClockRate)
+	if begin > last {
+		first := gridTimestamp(c.Phase, fps, firstGridFrame(c.Phase, fps, begin)) - begin
 		filters = append(filters, grid(c, fps, -origin)...)
 		filters = append(filters, "trim=start_pts="+num(math.Floor(lastOnGrid))+":end_pts="+num(math.Floor(pictures*ClockRate/fps)),
 			"tpad=stop_mode=clone:stop_duration="+num(length+1/fps), "setpts=PTS+("+num(first-Round(lastOnGrid))+")")
@@ -247,14 +259,12 @@ func CheckTransportFrames(output []byte, c Clock, fps, start, length float64) er
 	begin := Round(start * ClockRate)
 	end := Round((start + length) * ClockRate)
 	var expected []float64
-	for n := math.Max(0, math.Floor((begin-c.Phase)*fps/ClockRate)); len(expected) <= 482; n++ {
-		at := c.Phase + Round(n*ClockRate/fps)
+	for n := firstGridFrame(c.Phase, fps, begin); len(expected) <= 482; n++ {
+		at := gridTimestamp(c.Phase, fps, n)
 		if at >= end {
 			break
 		}
-		if at >= begin {
-			expected = append(expected, at+126000)
-		}
+		expected = append(expected, at+126000)
 	}
 	if len(expected) == 0 || len(expected) > 482 || frames == nil || len(frames) != len(expected) {
 		return errTransportClock

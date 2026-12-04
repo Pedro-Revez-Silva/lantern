@@ -203,3 +203,11 @@ func TestTransportTailSelectsTheFinalPictureAtAHalfTick(t *testing.T) {
 		t.Fatalf("the half-open hold range must contain the final picture at tick 7508: %v", cut.Filters)
 	}
 }
+
+func TestNonTransportHeldCutIncludesItsRoundedBoundaryPicture(t *testing.T) {
+	clock := Clock{Phase: 6787, End: 900000, VideoEnd: ptr(186787.0), LastFrame: ptr(183213.0), Slack: 2}
+	cut, err := TailCut(clock, 24000.0/1001, 8, 2, 1.4)
+	if err != nil || !cut.Held || !slices.Contains(cut.Filters, "setpts=PTS+(0)") {
+		t.Fatalf("the rounded picture at tick 720000 must start the cut: %+v, %v", cut, err)
+	}
+}

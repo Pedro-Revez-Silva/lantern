@@ -8,6 +8,55 @@ import { dvdHarness } from './helpers/dvd-harness.ts'
 import { dvdVideo } from './helpers/dvd-fixture.ts'
 import { decodeFrames, sourceFrameTimes } from './helpers/dvd-frames.ts'
 
+function fractionalTransport(path: string, seconds: number, phase: number) {
+  execFileSync('ffmpeg', [
+    '-v',
+    'error',
+    '-copyts',
+    '-f',
+    'lavfi',
+    '-i',
+    `color=s=320x240:r=24000/1001:d=${seconds},format=gray,geq=lum='if(lt(Y,32),if(mod(floor(N/pow(2,floor(X*12/W))),2),235,16),128)',format=yuv420p`,
+    '-f',
+    'lavfi',
+    '-itsoffset',
+    '0.021333333',
+    '-i',
+    'sine=r=48000:d=10',
+    '-c:v',
+    'libx264',
+    '-threads:v',
+    '1',
+    '-preset',
+    'ultrafast',
+    '-qp',
+    '0',
+    '-g',
+    '28',
+    '-bf',
+    '0',
+    '-enc_time_base:v',
+    '1:90000',
+    '-vf',
+    `settb=1/90000,setpts=PTS+${phase}`,
+    '-fps_mode',
+    'passthrough',
+    '-x264-params',
+    'fps=24000/1001',
+    '-c:a',
+    'aac',
+    '-avoid_negative_ts',
+    'disabled',
+    '-output_ts_offset',
+    '1.4',
+    '-mpegts_copyts',
+    '1',
+    '-f',
+    'mpegts',
+    path,
+  ])
+}
+
 async function own(
   h: Awaited<ReturnType<typeof dvdHarness>>,
   file: string,
@@ -21,6 +70,22 @@ async function own(
   assert.equal(r.status, 200, await r.clone().text())
   return r.json() as Promise<typeof offer>
 }
+
+test('a late MPEG-TS cut contains the held picture at its rounded half-tick boundary', async (t) => {
+  const h = await dvdHarness(t, { concurrency: 1 }),
+    path = join(h.media, 'boundary.ts')
+  fractionalTransport(path, 2, 6787)
+  assert.equal(Math.round(sourceFrameTimes(path)[0] * 90000), 6787)
+  h.file('boundary', path)
+  const session = await own(h, 'boundary'),
+    bytes = (await h.segment(session, 240, 1)).body,
+    frames = decodeFrames(bytes, 320, 240, 240)
+  assert.deepEqual(
+    frames.map((frame) => frame.index),
+    Array(49).fill(47),
+  )
+  await h.call(`playback/${session.id}/stop`, 'POST', {})
+})
 
 for (const { m2ts, rate, audio } of [
   { m2ts: false, rate: '24', audio: true },

@@ -1,6 +1,8 @@
 import { HttpError } from './store.ts'
 import {
   VOD_CLOCK_RATE,
+  firstGridFrame,
+  gridTimestamp,
   wholeVodGrid,
   wholeVodPlan,
   wholeVodVideoFilters,
@@ -44,10 +46,9 @@ export function transportVodCut(
     seek = Math.max(0, Math.min(start, videoEnd) - PREROLL),
     readDuration = Math.min(videoEnd + 1, start + length + 1) - seek
   let filters: string[]
-  if (Math.round(start * VOD_CLOCK_RATE) > last) {
-    const n = Math.max(0, Math.ceil((start - clock.phase / VOD_CLOCK_RATE) * fps - 1e-7)),
-      first =
-        clock.phase + Math.round((n * VOD_CLOCK_RATE) / fps) - Math.round(start * VOD_CLOCK_RATE)
+  const begin = Math.round(start * VOD_CLOCK_RATE)
+  if (begin > last) {
+    const first = gridTimestamp(clock.phase, fps, firstGridFrame(clock.phase, fps, begin)) - begin
     filters = [
       ...wholeVodGrid(clock, fps, -origin),
       `trim=start_pts=${Math.floor(lastOnGrid)}:end_pts=${Math.floor((pictures * VOD_CLOCK_RATE) / fps)}`,
@@ -80,11 +81,11 @@ export function checkTransportVodFrames(
   const begin = Math.round(start * VOD_CLOCK_RATE),
     end = Math.round((start + length) * VOD_CLOCK_RATE),
     expected: number[] = []
-  let n = Math.max(0, Math.floor(((begin - clock.phase) * fps) / VOD_CLOCK_RATE))
+  let n = firstGridFrame(clock.phase, fps, begin)
   for (; expected.length <= 482; n++) {
-    const at = clock.phase + Math.round((n * VOD_CLOCK_RATE) / fps)
+    const at = gridTimestamp(clock.phase, fps, n)
     if (at >= end) break
-    if (at >= begin) expected.push(at + 126000)
+    expected.push(at + 126000)
   }
   if (
     !expected.length ||
