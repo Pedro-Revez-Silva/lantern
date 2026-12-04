@@ -14,13 +14,15 @@ import (
 
 const sampleAPK = "abcdefghijk"
 
-func writeAndroidRelease(t *testing.T, data, hash string) string {
+func writeAndroidRelease(t *testing.T, data, hash, homeServer string) string {
 	t.Helper()
 	dir := t.TempDir()
-	raw, err := json.Marshal(androidRelease{
-		SchemaVersion: 1, PackageName: "local.lantern.client", VersionCode: 12, VersionName: "2026.12.1",
-		SizeBytes: int64(len(data)), SHA256: hash, MinSDK: 26, APKPath: "//wrong.example/payload",
-		HomeServer: "https://lantern.example.net",
+	raw, err := json.Marshal(androidReleaseManifest{
+		androidRelease: androidRelease{
+			SchemaVersion: 1, PackageName: "local.lantern.client", VersionCode: 12, VersionName: "2026.12.1",
+			SizeBytes: int64(len(data)), SHA256: hash, MinSDK: 26, APKPath: "//wrong.example/payload",
+		},
+		HomeServer: homeServer,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -43,7 +45,6 @@ func TestAndroidAppHTTP(t *testing.T) {
 	}
 	var app AndroidApp
 	digest := api.Digest(sampleAPK)
-	dir := writeAndroidRelease(t, sampleAPK, digest)
 	routes := app.Routes()
 	router, disabled, err := api.NewRouter(t.Context(), f.kernel, routes, api.Selection{Groups: StandaloneGroups(routes)})
 	if err != nil || len(disabled) != 0 {
@@ -87,18 +88,22 @@ func TestAndroidAppHTTP(t *testing.T) {
 			}
 		}
 	}
-	if err := app.Load(dir); err != nil {
-		t.Fatal(err)
-	}
 	t.Cleanup(app.Close)
-	for _, auth := range []string{"member", "paired"} {
-		w := serve("GET", androidAppPath+"release", auth)
-		var release androidRelease
-		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &release) != nil ||
-			release != app.release || release.APKPath != path || release.HomeServer != "https://lantern.example.net" ||
-			w.Header().Get("Cache-Control") != androidAppCache ||
-			w.Header().Get("Content-Type") != "application/json" || w.Header().Get("X-Content-Type-Options") != "nosniff" {
-			t.Fatalf("%s: %d %v %s", auth, w.Code, w.Header(), w.Body)
+	for _, homeServer := range []string{"", "https://lantern.example.net"} {
+		app.Close()
+		if err := app.Load(writeAndroidRelease(t, sampleAPK, digest, homeServer)); err != nil {
+			t.Fatal(err)
+		}
+		for _, auth := range []string{"member", "paired"} {
+			w := serve("GET", androidAppPath+"release", auth)
+			var release androidReleaseManifest
+			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &release) != nil ||
+				release != app.release || release.APKPath != path || release.HomeServer != homeServer ||
+				strings.Contains(w.Body.String(), `"homeServer":`) != (homeServer != "") ||
+				w.Header().Get("Cache-Control") != androidAppCache ||
+				w.Header().Get("Content-Type") != "application/json" || w.Header().Get("X-Content-Type-Options") != "nosniff" {
+				t.Fatalf("%s: %d %v %s", auth, w.Code, w.Header(), w.Body)
+			}
 		}
 	}
 	if w := serve("HEAD", androidAppPath+"release", "member"); w.Code != 200 || w.Body.Len() != 0 {
@@ -158,7 +163,7 @@ func TestAndroidAppRejectsUnverifiedArtifacts(t *testing.T) {
 			if test == "digest" {
 				hash = api.Digest("something else")
 			}
-			dir := writeAndroidRelease(t, sampleAPK, hash)
+			dir := writeAndroidRelease(t, sampleAPK, hash, "")
 			apk := filepath.Join(dir, "lantern.apk")
 			if test == "missing" || test == "symlink" {
 				if err := os.Remove(apk); err != nil {
@@ -166,7 +171,7 @@ func TestAndroidAppRejectsUnverifiedArtifacts(t *testing.T) {
 				}
 			}
 			if test == "symlink" {
-				source := filepath.Join(writeAndroidRelease(t, sampleAPK, hash), "lantern.apk")
+				source := filepath.Join(writeAndroidRelease(t, sampleAPK, hash, ""), "lantern.apk")
 				if err := os.Symlink(source, apk); err != nil {
 					t.Fatal(err)
 				}

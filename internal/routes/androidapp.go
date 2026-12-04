@@ -41,11 +41,15 @@ type androidRelease struct {
 	SHA256        string `json:"sha256"`
 	MinSDK        int    `json:"minSdk"`
 	APKPath       string `json:"apkPath"`
-	HomeServer    string `json:"homeServer,omitempty"`
+}
+
+type androidReleaseManifest struct {
+	androidRelease
+	HomeServer string `json:"homeServer,omitempty"`
 }
 
 type AndroidApp struct {
-	release  androidRelease
+	release  androidReleaseManifest
 	file     *os.File
 	identity syscall.Stat_t
 }
@@ -94,7 +98,7 @@ func (a *AndroidApp) Load(directory string) error {
 	if err != nil {
 		return err
 	}
-	var release androidRelease
+	var release androidReleaseManifest
 	if len(raw) > 4096 || json.Unmarshal(raw, &release) != nil ||
 		release.SchemaVersion != 1 || release.PackageName != "local.lantern.client" ||
 		release.VersionCode < 1 || release.VersionCode > 2100000000 ||
@@ -168,7 +172,10 @@ func (a *AndroidApp) describe(r *api.Request) (api.Response, error) {
 	if err := androidPackageAvailable(r, a); err != nil {
 		return api.Response{}, err
 	}
-	response := api.JSON(a.release)
+	response := api.JSON(a.release.androidRelease)
+	if a.release.HomeServer != "" {
+		response.Body = a.release
+	}
 	response.CacheControl = androidAppCache
 	return response, nil
 }
