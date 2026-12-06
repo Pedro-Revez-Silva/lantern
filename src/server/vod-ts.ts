@@ -10,6 +10,7 @@ import {
 
 /** TS seeking is not keyframe-aware. Never reuse chunks built without preroll. */
 export const VOD_TS_VERSION = 'ts-preroll-v3'
+export const HELD_PICTURE_LOG_ARGS = ['-loglevel', 'repeat+level+info', '-nostats'] as const
 const PREROLL = 30
 const WRAP = 2 ** 33
 
@@ -77,10 +78,15 @@ export function heldPictureCheck(pts: number | undefined) {
   return (diagnostics: string) => {
     const pictures = [
       ...diagnostics.matchAll(
-        /^\[showinfo@lantern_held @ 0x[0-9a-f]+\] n:\s*\d+ pts:\s*(-?\d+) /gm,
+        /^\[showinfo@lantern_held @ 0x[0-9a-f]+\] \[info\] n:\s*\d+ pts:\s*(-?\d+) /gm,
       ),
     ]
-    if (pictures.length !== 1 || Number(pictures[0][1]) !== pts) throw new TransportVodClockError()
+    if (
+      pictures.length !== 1 ||
+      Number(pictures[0][1]) !== pts ||
+      /^\[vist#0:[^\]\r\n]+\](?: \[dec:[^\]\r\n]+\])? \[(?:error|fatal|panic)\]/m.test(diagnostics)
+    )
+      throw new TransportVodClockError()
   }
 }
 

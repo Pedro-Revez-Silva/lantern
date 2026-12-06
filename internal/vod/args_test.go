@@ -35,7 +35,7 @@ func TestSegmentArgsReproduceNodesRecordedSegments(t *testing.T) {
 		}
 		prefix := recordedPrefix
 		if strings.HasPrefix(c.want, "-err_detect:v ") {
-			prefix = "-hide_banner -loglevel info -nostdin "
+			prefix = "-hide_banner -loglevel repeat+level+info -nostdin -nostats "
 		}
 		node := strings.Fields("ffmpeg -format_whitelist " + mediaproc.LocalMediaFormats + " " + prefix + c.want)
 		if got := RenderArgs(work.Args); !slices.Equal(got, node[3:]) {

@@ -855,3 +855,72 @@ test('a recoverable AAC error during an otherwise verifiable held-video cut', as
     await h.call(`playback/${session.id}/stop`, 'POST', {})
   }
 })
+
+test('a held cut refuses a damaged video reference picture before cache publication', async (t) => {
+  const h = await dvdHarness(t, { concurrency: 1 })
+  const complete = join(h.media, 'healthy-reference.mkv')
+  const damaged = join(h.media, 'damaged-reference.mkv')
+  await command('ffmpeg', [
+    '-v',
+    'error',
+    '-f',
+    'lavfi',
+    '-i',
+    'testsrc2=s=320x240:r=24:d=4',
+    '-f',
+    'lavfi',
+    '-i',
+    'sine=r=48000:d=12',
+    '-c:v',
+    'libx264',
+    '-threads:v',
+    '1',
+    '-preset',
+    'ultrafast',
+    '-bf',
+    '0',
+    '-g',
+    '48',
+    '-c:a',
+    'aac',
+    complete,
+  ])
+  const { packets }: { packets: { pos: string; size: string }[] } = JSON.parse(
+    await command('ffprobe', [
+      '-v',
+      'error',
+      '-select_streams',
+      'v:0',
+      '-show_entries',
+      'packet=pos,size',
+      '-of',
+      'json',
+      complete,
+    ]),
+  )
+  assert.equal(packets.length, 96)
+  const reference = packets.at(-2)!
+  assert.ok(Number(reference.size) > 32)
+  const offset = Number(reference.pos) + Math.floor(Number(reference.size) / 2)
+  const data = await readFile(complete)
+  data.fill(255, offset, offset + 16)
+  await writeFile(damaged, data)
+
+  for (const [file, path, status] of [
+    ['healthy', complete, 200],
+    ['damaged', damaged, 503],
+  ] as const) {
+    h.file(file, path)
+    const session = await tracked(h, file, { audioTrack: 1 })
+    const resource = `segment/${session.levels[0].id}/1.ts`
+    const cachedBefore = await h.cacheFiles('.ts')
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const part = await h.resource(session, resource)
+      assert.equal(part.status, status, `${file} held cut, attempt ${attempt + 1}`)
+      await part.arrayBuffer()
+    }
+    const cachedAfter = await h.cacheFiles('.ts')
+    assert.equal(cachedAfter.length - cachedBefore.length, status === 200 ? 1 : 0)
+    await h.call(`playback/${session.id}/stop`, 'POST', {})
+  }
+})

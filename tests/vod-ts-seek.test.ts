@@ -161,8 +161,16 @@ test('a joined transport cut at 24000/1001 holds picture three when the reported
 test('the held-picture verifier requires one decoded picture at the observed source timestamp', () => {
   const check = heldPictureCheck(7508)!
   const print = (ticks: number) =>
-    `[showinfo@lantern_held @ 0x7f071b] n:   0 pts:   ${ticks} pts_time:0.083422\n`
+    `[showinfo@lantern_held @ 0x7f071b] [info] n:   0 pts:   ${ticks} pts_time:0.083422\n`
   check(print(7508))
+  check('[aist#1:1/aac @ 0x7f071b] [dec:aac @ 0x7f071b] [error] Decoding error\n' + print(7508))
+  assert.throws(
+    () =>
+      check(
+        '[vist#0:0/h264 @ 0x7f071b] [dec:h264 @ 0x7f071b] [error] Decoding error\n' + print(7508),
+      ),
+    /video cut could not be verified/,
+  )
   assert.throws(() => check(print(3754)), /video cut could not be verified/)
   assert.throws(() => check(print(7508) + print(7508)), /video cut could not be verified/)
   assert.throws(() => check(''), /video cut could not be verified/)

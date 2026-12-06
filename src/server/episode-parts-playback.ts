@@ -59,7 +59,7 @@ import {
   partsFit,
 } from './episode-parts-render.ts'
 import type { WholeVodClock } from './vod-clock.ts'
-import { heldPictureCheck, VOD_TS_VERSION } from './vod-ts.ts'
+import { HELD_PICTURE_LOG_ARGS, heldPictureCheck, VOD_TS_VERSION } from './vod-ts.ts'
 import { encoderFor, ENCODER_CHANGED, sameEncoder, type EncoderChoice } from './vod-encoder.ts'
 import {
   BITMAP_FRAME_RENDERER,
@@ -1168,8 +1168,7 @@ export async function partsPlaybackResource(
             'ffmpeg',
             [
               '-hide_banner',
-              '-loglevel',
-              work.heldPicture === undefined ? 'error' : 'info',
+              ...(work.heldPicture === undefined ? ['-loglevel', 'error'] : HELD_PICTURE_LOG_ARGS),
               '-nostdin',
               ...work.args,
               'pipe:1',

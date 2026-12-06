@@ -38,6 +38,7 @@ import {
 } from './vod-clock.ts'
 import {
   checkTransportVodFrames,
+  HELD_PICTURE_LOG_ARGS,
   heldPictureCheck,
   transportVodCut,
   VOD_TS_VERSION,
@@ -2358,8 +2359,7 @@ export async function playbackResource(
           'ffmpeg',
           [
             '-hide_banner',
-            '-loglevel',
-            heldPicture === undefined ? 'error' : 'info',
+            ...(heldPicture === undefined ? ['-loglevel', 'error'] : HELD_PICTURE_LOG_ARGS),
             '-nostdin',
             ...work.args,
             'pipe:1',

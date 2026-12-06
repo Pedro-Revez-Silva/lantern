@@ -290,11 +290,10 @@ func SubtitleArgs(stream int) ([]string, error) {
 const SubtitleEstimate = 3145728
 
 func RenderArgs(work []string) []string {
-	level := "error"
 	if slices.Contains(work, heldVideoErrorDetection) {
-		level = "info"
+		return append(append([]string{"-hide_banner", "-loglevel", "repeat+level+info", "-nostdin", "-nostats"}, work...), "pipe:1")
 	}
-	return append(append([]string{"-hide_banner", "-loglevel", level, "-nostdin"}, work...), "pipe:1")
+	return append(append([]string{"-hide_banner", "-loglevel", "error", "-nostdin"}, work...), "pipe:1")
 }
 
 func RenderAllowance(estimate float64) int64 {

@@ -243,7 +243,9 @@ const tsWrap = 1 << 33
 
 var errTransportClock = &Failure{503, "The video cut could not be verified within the processing limit. Try Original or reopen playback."}
 
-var heldPictureLog = regexp.MustCompile(`(?m)^\[showinfo@lantern_held @ 0x[0-9a-f]+\] n:\s*\d+ pts:\s*(-?\d+) `)
+var heldPictureLog = regexp.MustCompile(`(?m)^\[showinfo@lantern_held @ 0x[0-9a-f]+\] \[info\] n:\s*\d+ pts:\s*(-?\d+) `)
+
+var heldVideoDecodeError = regexp.MustCompile(`(?m)^\[vist#0:[^\]\r\n]+\](?: \[dec:[^\]\r\n]+\])? \[(?:error|fatal|panic)\]`)
 
 func HeldPictureCheck(pts *float64) func([]byte) error {
 	if pts == nil {
@@ -251,7 +253,7 @@ func HeldPictureCheck(pts *float64) func([]byte) error {
 	}
 	return func(diagnostics []byte) error {
 		matches := heldPictureLog.FindAllSubmatch(diagnostics, 2)
-		if len(matches) != 1 || string(matches[0][1]) != num(*pts) {
+		if len(matches) != 1 || string(matches[0][1]) != num(*pts) || heldVideoDecodeError.Match(diagnostics) {
 			return errTransportClock
 		}
 		return nil
