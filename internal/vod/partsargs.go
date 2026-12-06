@@ -73,7 +73,6 @@ func PartSegmentArgs(s PartSegment) (SegmentWork, error) {
 		filters, speed, audioStart = transport.Filters, transport.Seek, *transport.AudioStart
 		if transport.Held {
 			heldPicture = part.Clock.LastFrame
-			args = append(args, heldVideoErrorDetection, "explode")
 		}
 		args = append(args, "-copyts")
 		if cut.SourceStart > 0 {

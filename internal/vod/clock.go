@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"regexp"
+	"strconv"
 
 	"lantern/internal/jsjson"
 )
@@ -245,16 +246,23 @@ var errTransportClock = &Failure{503, "The video cut could not be verified withi
 
 var heldPictureLog = regexp.MustCompile(`(?m)^\[showinfo@lantern_held @ 0x[0-9a-f]+\] \[info\] n:\s*\d+ pts:\s*(-?\d+) `)
 
-var heldVideoDecodeError = regexp.MustCompile(`(?m)^\[vist#0:[^\]\r\n]+\](?: \[dec:[^\]\r\n]+\])? \[(?:error|fatal|panic)\]`)
+var heldVideoDecodeError = regexp.MustCompile(`(?m)^\[vist#0:[^\]\r\n]+\](?: \[dec:[^\]\r\n]+\])? (?:\[(?:error|fatal|panic)\]|\[[a-z]+\] corrupt decoded frame\b)`)
+var heldCorruptPacket = regexp.MustCompile(`(?m)^\[in#0/[^\]\r\n]+\] \[[a-z]+\] corrupt input packet in stream ([0-9]+)\b`)
 
-func HeldPictureCheck(pts *float64) func([]byte) error {
+func HeldPictureCheck(pts *float64, video int) func([]byte) error {
 	if pts == nil {
 		return nil
 	}
+	index := strconv.Itoa(video)
 	return func(diagnostics []byte) error {
 		matches := heldPictureLog.FindAllSubmatch(diagnostics, 2)
 		if len(matches) != 1 || string(matches[0][1]) != num(*pts) || heldVideoDecodeError.Match(diagnostics) {
 			return errTransportClock
+		}
+		for _, packet := range heldCorruptPacket.FindAllSubmatch(diagnostics, -1) {
+			if string(packet[1]) == index {
+				return errTransportClock
+			}
 		}
 		return nil
 	}

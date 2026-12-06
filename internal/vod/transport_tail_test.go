@@ -70,7 +70,7 @@ func checkTransportTailPictures(t *testing.T, runner *mediaproc.Runner, seconds 
 				t.Fatal(err)
 			}
 			inputs := []*os.File{source, source}
-			segment, err := runMedia(t, runner, mediaproc.FFmpeg, RenderArgs(work.Args), inputs, HeldPictureCheck(work.HeldPicture))
+			segment, err := runMedia(t, runner, mediaproc.FFmpeg, RenderArgs(work.Args, work.HeldPicture), inputs, HeldPictureCheck(work.HeldPicture, 0))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -115,7 +115,7 @@ func checkTransportTailPictures(t *testing.T, runner *mediaproc.Runner, seconds 
 					wrong[i] = strings.ReplaceAll(token, "trim=start_pts=7508:end_pts=7509", "trim=start_pts=3754:end_pts=3755")
 				}
 				var diagnostics []byte
-				wrongSegment, err := runMedia(t, runner, mediaproc.FFmpeg, RenderArgs(wrong), inputs, func(data []byte) error {
+				wrongSegment, err := runMedia(t, runner, mediaproc.FFmpeg, RenderArgs(wrong, work.HeldPicture), inputs, func(data []byte) error {
 					diagnostics = slices.Clone(data)
 					return nil
 				})
@@ -136,7 +136,7 @@ func checkTransportTailPictures(t *testing.T, runner *mediaproc.Runner, seconds 
 				if err := CheckTransportFrames([]byte(wrongFrames), clock, fps, work.Start, work.Length); err != nil || len(wrongLuma) != len(want) || wrongLuma[0] != 41 {
 					t.Fatalf("the deliberately wrong hold must still satisfy the output clock: %v, %v", wrongLuma, err)
 				}
-				if err := HeldPictureCheck(work.HeldPicture)(diagnostics); !errors.Is(err, errTransportClock) {
+				if err := HeldPictureCheck(work.HeldPicture, 0)(diagnostics); !errors.Is(err, errTransportClock) {
 					t.Fatalf("penultimate picture passed verification: %v", err)
 				}
 				parts, err := NewPartsClock([]PartClockInput{
@@ -151,7 +151,7 @@ func checkTransportTailPictures(t *testing.T, runner *mediaproc.Runner, seconds 
 				if err != nil || part.HeldPicture == nil || *part.HeldPicture != 7508 {
 					t.Fatalf("joined cut lacks the verified picture: %+v, %v", part, err)
 				}
-				partSegment, err := runMedia(t, runner, mediaproc.FFmpeg, RenderArgs(part.Args), inputs, HeldPictureCheck(part.HeldPicture))
+				partSegment, err := runMedia(t, runner, mediaproc.FFmpeg, RenderArgs(part.Args, part.HeldPicture), inputs, HeldPictureCheck(part.HeldPicture, 0))
 				if err != nil {
 					t.Fatal(err)
 				}

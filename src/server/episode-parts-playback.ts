@@ -1178,7 +1178,7 @@ export async function partsPlaybackResource(
             2e6,
             { path, maximum: Math.floor(estimate / 4096) * 4096 },
             work.input,
-            heldPictureCheck(work.heldPicture),
+            heldPictureCheck(work.heldPicture, renderInput.video),
           )
           .then(async () => {
             // Publication gate inside this build's slot and claim: taking

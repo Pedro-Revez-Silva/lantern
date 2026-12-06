@@ -90,7 +90,7 @@ func FuzzReviewedRangeArguments(f *testing.F) {
 		if count != 1 || result.Length <= 0 || result.Length > 9 || !strings.Contains(strings.Join(result.Args, " "), "-f mpegts") {
 			t.Fatal("the range render escaped the bounded segment contract")
 		}
-		if _, err := FFmpegArgs(RenderArgs(result.Args)); err != nil {
+		if _, err := FFmpegArgs(RenderArgs(result.Args, result.HeldPicture)); err != nil {
 			t.Fatal(err)
 		}
 	})

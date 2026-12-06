@@ -337,7 +337,7 @@ func (v vodRoutes) extractCaptions(ctx context.Context, ref sourceRef, fingerpri
 	if err != nil {
 		return nil, vodProcessError(err)
 	}
-	argv, err := vod.FFmpegArgs(vod.RenderArgs(args))
+	argv, err := vod.FFmpegArgs(vod.RenderArgs(args, nil))
 	if err != nil {
 		return nil, vodProcessError(err)
 	}

@@ -856,71 +856,162 @@ test('a recoverable AAC error during an otherwise verifiable held-video cut', as
   }
 })
 
-test('a held cut refuses a damaged video reference picture before cache publication', async (t) => {
-  const h = await dvdHarness(t, { concurrency: 1 })
-  const complete = join(h.media, 'healthy-reference.mkv')
-  const damaged = join(h.media, 'damaged-reference.mkv')
-  await command('ffmpeg', [
-    '-v',
-    'error',
-    '-f',
-    'lavfi',
-    '-i',
-    'testsrc2=s=320x240:r=24:d=4',
-    '-f',
-    'lavfi',
-    '-i',
-    'sine=r=48000:d=12',
-    '-c:v',
-    'libx264',
-    '-threads:v',
-    '1',
-    '-preset',
-    'ultrafast',
-    '-bf',
-    '0',
-    '-g',
-    '48',
-    '-c:a',
-    'aac',
-    complete,
-  ])
-  const { packets }: { packets: { pos: string; size: string }[] } = JSON.parse(
-    await command('ffprobe', [
+for (const extension of ['mkv', 'ts'])
+  test(`held ${extension.toUpperCase()} cuts refuse a damaged B-frame reference before caching`, async (t) => {
+    const h = await dvdHarness(t, { concurrency: 1 })
+    const complete = join(h.media, `healthy-reference.${extension}`)
+    const damaged = join(h.media, `damaged-reference.${extension}`)
+    await command('ffmpeg', [
       '-v',
       'error',
-      '-select_streams',
-      'v:0',
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc2=s=320x240:r=24:d=4',
+      '-f',
+      'lavfi',
+      '-i',
+      'sine=r=48000:d=12',
+      '-c:v',
+      'libx264',
+      '-threads:v',
+      '1',
+      '-preset',
+      'veryfast',
+      '-bf',
+      '3',
+      '-x264-params',
+      'b-pyramid=0',
+      '-g',
+      '48',
+      '-c:a',
+      'aac',
+      complete,
+    ])
+    const {
+      frames,
+      packets,
+    }: {
+      frames: { pts: number; pict_type: string }[]
+      packets: { pts: number; pos: string; size: string }[]
+    } = await heldReferenceProbe(complete)
+    assert.equal(frames.length, 96)
+    assert.ok(frames.some((frame) => frame.pict_type === 'B'))
+    const last = Math.max(...frames.map((frame) => frame.pts))
+    const reference = Math.max(
+      ...frames
+        .filter((frame) => frame.pts < last && ['I', 'P'].includes(frame.pict_type))
+        .map((frame) => frame.pts),
+    )
+    const packet = packets.find((packet) => packet.pts === reference)
+    assert.ok(packet)
+    const data = await readFile(complete)
+    const pos = Number(packet.pos),
+      size = Number(packet.size)
+    if (extension === 'ts') {
+      const dropped = pos + 2 * 188
+      assert.ok(size > 2 * 188 && dropped % 188 === 0 && data[dropped] === 0x47)
+      await writeFile(
+        damaged,
+        Buffer.concat([data.subarray(0, dropped), data.subarray(dropped + 188)]),
+      )
+    } else {
+      assert.ok(size > 32)
+      const offset = pos + Math.floor(size / 2)
+      data.fill(255, offset, offset + 16)
+      await writeFile(damaged, data)
+    }
+
+    for (const [file, path, status] of [
+      ['healthy', complete, 200],
+      ['damaged', damaged, 503],
+    ] as const) {
+      h.file(file, path)
+      const session = await tracked(h, file, { audioTrack: 1 })
+      const resource = `segment/${session.levels[0].id}/1.ts`
+      const cachedBefore = await h.cacheFiles('.ts')
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const part = await h.resource(session, resource)
+        assert.equal(part.status, status, `${file} held cut, attempt ${attempt + 1}`)
+        await part.arrayBuffer()
+      }
+      const cachedAfter = await h.cacheFiles('.ts')
+      assert.equal(cachedAfter.length - cachedBefore.length, status === 200 ? 1 : 0)
+      await h.call(`playback/${session.id}/stop`, 'POST', {})
+    }
+  })
+
+async function heldReferenceProbe(path: string) {
+  const prefix = ['-v', 'error', '-select_streams', 'v:0']
+  const frameData = JSON.parse(
+    await command('ffprobe', [
+      ...prefix,
       '-show_entries',
-      'packet=pos,size',
+      'frame=pts,pict_type',
       '-of',
       'json',
-      complete,
+      path,
     ]),
   )
-  assert.equal(packets.length, 96)
-  const reference = packets.at(-2)!
-  assert.ok(Number(reference.size) > 32)
-  const offset = Number(reference.pos) + Math.floor(Number(reference.size) / 2)
-  const data = await readFile(complete)
-  data.fill(255, offset, offset + 16)
-  await writeFile(damaged, data)
+  const packetData = JSON.parse(
+    await command('ffprobe', [
+      ...prefix,
+      '-show_entries',
+      'packet=pts,pos,size',
+      '-of',
+      'json',
+      path,
+    ]),
+  )
+  return { frames: frameData.frames, packets: packetData.packets }
+}
 
-  for (const [file, path, status] of [
-    ['healthy', complete, 200],
-    ['damaged', damaged, 503],
-  ] as const) {
-    h.file(file, path)
-    const session = await tracked(h, file, { audioTrack: 1 })
-    const resource = `segment/${session.levels[0].id}/1.ts`
-    const cachedBefore = await h.cacheFiles('.ts')
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const part = await h.resource(session, resource)
-      assert.equal(part.status, status, `${file} held cut, attempt ${attempt + 1}`)
-      await part.arrayBuffer()
+for (const { codec, encoder } of [
+  { codec: 'H.264', encoder: ['-c:v', 'libx264', '-preset', 'veryfast', '-g', '120'] },
+  {
+    codec: 'HEVC',
+    encoder: [
+      '-c:v',
+      'libx265',
+      '-preset',
+      'ultrafast',
+      '-x265-params',
+      'keyint=120:log-level=error:pools=2:frame-threads=1',
+    ],
+  },
+])
+  test(`a healthy ${codec} held TS cut plays after seeking into a GOP`, async (t) => {
+    const h = await dvdHarness(t, { concurrency: 1 })
+    const path = join(h.media, 'healthy-long-tail.ts')
+    await command('ffmpeg', [
+      '-v',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc2=s=320x240:r=24:d=41',
+      '-f',
+      'lavfi',
+      '-i',
+      'sine=r=48000:d=60',
+      ...encoder,
+      '-c:a',
+      'aac',
+      path,
+    ])
+    h.file('held', path)
+    const session = await tracked(h, 'held', { audioTrack: 1 })
+    try {
+      const part = await h.call(
+        `playback/${session.id}/segment/${session.levels[0].id}/7.ts?profile=${h.first.profile}`,
+        'GET',
+        undefined,
+        h.first,
+        AbortSignal.timeout(6000),
+      )
+      assert.equal(part.status, 200, `healthy ${codec} held cut`)
+      assert.ok((await part.arrayBuffer()).byteLength > 0)
+    } finally {
+      await h.call(`playback/${session.id}/stop`, 'POST', {})
     }
-    const cachedAfter = await h.cacheFiles('.ts')
-    assert.equal(cachedAfter.length - cachedBefore.length, status === 200 ? 1 : 0)
-    await h.call(`playback/${session.id}/stop`, 'POST', {})
-  }
-})
+  })

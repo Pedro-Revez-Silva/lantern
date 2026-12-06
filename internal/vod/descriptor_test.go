@@ -167,7 +167,7 @@ func TestEveryFamilyWorksThroughTheSourceDescriptor(t *testing.T) {
 		if index == 1 && !work.SeparateAudio {
 			t.Fatal("the second segment is not the two-input held tail")
 		}
-		out := runThrough(t, r, mediaproc.FFmpeg, RenderArgs(work.Args), []*os.File{source})
+		out := runThrough(t, r, mediaproc.FFmpeg, RenderArgs(work.Args, work.HeldPicture), []*os.File{source})
 		if len(out) < 1000 || out[0] != 0x47 {
 			t.Fatalf("segment %d through the descriptor: %d bytes", index, len(out))
 		}
@@ -190,7 +190,7 @@ func TestEveryFamilyWorksThroughTheSourceDescriptor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	segment := runThrough(t, r, mediaproc.FFmpeg, RenderArgs(work.Args), []*os.File{ts})
+	segment := runThrough(t, r, mediaproc.FFmpeg, RenderArgs(work.Args, work.HeldPicture), []*os.File{ts})
 	partial.WriteString(segment)
 	partial.Close()
 	written := open(partial.Name())
@@ -202,7 +202,7 @@ func TestEveryFamilyWorksThroughTheSourceDescriptor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if vtt := runThrough(t, r, mediaproc.FFmpeg, RenderArgs(subtitle), []*os.File{source}); !strings.Contains(vtt, "WEBVTT") || !strings.Contains(vtt, "hello") {
+	if vtt := runThrough(t, r, mediaproc.FFmpeg, RenderArgs(subtitle, nil), []*os.File{source}); !strings.Contains(vtt, "WEBVTT") || !strings.Contains(vtt, "hello") {
 		t.Fatalf("subtitle extraction through the descriptor: %q", vtt)
 	}
 	copyArgs := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "file,pipe", "-i", SourceInput, "-map", "0:2", "-c", "copy", "-avoid_negative_ts", "disabled", "-f", "matroska", "pipe:1"}
@@ -246,7 +246,7 @@ func TestTransportAudioTailKeepsTheVerifiedFrameGrid(t *testing.T) {
 	if err != nil || !work.SeparateAudio {
 		t.Fatalf("transport audio tail: %+v %v", work, err)
 	}
-	segment := runThrough(t, runner, mediaproc.FFmpeg, RenderArgs(work.Args), []*os.File{source})
+	segment := runThrough(t, runner, mediaproc.FFmpeg, RenderArgs(work.Args, work.HeldPicture), []*os.File{source})
 	path := filepath.Join(t.TempDir(), "held.ts")
 	if err := os.WriteFile(path, []byte(segment), 0o600); err != nil {
 		t.Fatal(err)

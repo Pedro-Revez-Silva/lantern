@@ -114,7 +114,6 @@ export function episodePartRender(
       cut,
       heldPicture,
       args: [
-        ...(heldPicture === undefined ? [] : ['-err_detect:v', 'explode']),
         ...(transport ? ['-copyts'] : []),
         ...(transport && cut.sourceStart === 0
           ? []
@@ -182,7 +181,6 @@ export function episodePartRender(
     cut,
     heldPicture,
     args: [
-      ...(heldPicture === undefined ? [] : ['-err_detect:v', 'explode']),
       ...(transport ? ['-copyts'] : []),
       // -ss 0 can skip audio preceding the first TS video packet.
       ...(transport && cut.sourceStart === 0

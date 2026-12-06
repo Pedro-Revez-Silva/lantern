@@ -75,7 +75,7 @@ func TestPartRenderMatchesNodeArgumentsAndCumulativeClocks(t *testing.T) {
 				}
 				t.Fatalf("got %d arguments, Node used %d: %v", len(work.Args), len(row.Args), err)
 			}
-			if _, err := FFmpegArgs(RenderArgs(work.Args)); err != nil {
+			if _, err := FFmpegArgs(RenderArgs(work.Args, work.HeldPicture)); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -104,7 +104,7 @@ func FuzzPartSegmentArguments(f *testing.F) {
 				t.Fatal("the builder put an unmanaged source into the argument vector")
 			}
 		}
-		if _, err := FFmpegArgs(RenderArgs(work.Args)); err != nil {
+		if _, err := FFmpegArgs(RenderArgs(work.Args, work.HeldPicture)); err != nil {
 			t.Fatal(err)
 		}
 	})

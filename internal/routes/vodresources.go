@@ -342,7 +342,7 @@ func (v vodRoutes) segment(r *api.Request, s *vodSession, read *vodRead, level v
 	if segment.VAAPI != "" {
 		key += "|" + vod.VAAPIContract + ":" + segment.VAAPI
 	}
-	derived := vodDerived{estimate: work.Estimate, tokens: work.Args, verify: verify, session: s, heldPicture: work.HeldPicture}
+	derived := vodDerived{estimate: work.Estimate, tokens: work.Args, verify: verify, session: s, heldPicture: work.HeldPicture, heldVideo: segment.Video}
 	if choice := s.caption; choice != nil {
 		ctx, cancel := r.Kernel().WithCancellation(r.Context(), read.ctx)
 		defer cancel()
@@ -420,6 +420,7 @@ type vodDerived struct {
 	compose     func(context.Context) ([]string, []byte, error)
 	verify      func(context.Context, *mediaproc.Slot, *os.File) error
 	heldPicture *float64
+	heldVideo   int
 }
 
 func (v vodRoutes) derived(r *api.Request, ref sourceRef, read *vodRead, key, extension, contentType string, work vodDerived) (api.Response, error) {
@@ -446,7 +447,7 @@ func (v vodRoutes) derived(r *api.Request, ref sourceRef, read *vodRead, key, ex
 }
 
 func (v vodRoutes) cachedVOD(ctx context.Context, ref sourceRef, key, extension string, work vodDerived, current func() error) (*cacheHandle, error) {
-	args, err := vod.FFmpegArgs(vod.RenderArgs(work.tokens))
+	args, err := vod.FFmpegArgs(vod.RenderArgs(work.tokens, work.heldPicture))
 	if err != nil {
 		return nil, vodProcessError(err)
 	}
@@ -464,14 +465,14 @@ func (v vodRoutes) cachedVOD(ctx context.Context, ref sourceRef, key, extension 
 			}
 			job := mediaproc.Job{Program: mediaproc.FFmpeg, Args: args,
 				Destination:      &mediaproc.Destination{File: partial, Maximum: vod.RenderAllowance(work.estimate)},
-				CheckDiagnostics: vod.HeldPictureCheck(work.heldPicture)}
+				CheckDiagnostics: vod.HeldPictureCheck(work.heldPicture, work.heldVideo)}
 			var atlas []byte
 			if work.compose != nil {
 				tokens, pixels, err := work.compose(ctx)
 				if err != nil {
 					return err
 				}
-				job.Args, err = vod.FFmpegArgs(vod.RenderArgs(tokens))
+				job.Args, err = vod.FFmpegArgs(vod.RenderArgs(tokens, work.heldPicture))
 				if err != nil {
 					return vodProcessError(err)
 				}

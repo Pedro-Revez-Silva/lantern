@@ -159,7 +159,7 @@ test('a joined transport cut at 24000/1001 holds picture three when the reported
 })
 
 test('the held-picture verifier requires one decoded picture at the observed source timestamp', () => {
-  const check = heldPictureCheck(7508)!
+  const check = heldPictureCheck(7508, 2)!
   const print = (ticks: number) =>
     `[showinfo@lantern_held @ 0x7f071b] [info] n:   0 pts:   ${ticks} pts_time:0.083422\n`
   check(print(7508))
@@ -168,6 +168,18 @@ test('the held-picture verifier requires one decoded picture at the observed sou
     () =>
       check(
         '[vist#0:0/h264 @ 0x7f071b] [dec:h264 @ 0x7f071b] [error] Decoding error\n' + print(7508),
+      ),
+    /video cut could not be verified/,
+  )
+  const packet = (stream: number, input = 0) =>
+    `[in#${input}/mpegts @ 0x7f071b] [warning] corrupt input packet in stream ${stream}\n`
+  check(packet(0) + packet(2, 1) + packet(20) + print(7508))
+  assert.throws(() => check(packet(2) + print(7508)), /video cut could not be verified/)
+  assert.throws(
+    () =>
+      check(
+        '[vist#0:2/h264 @ 0x7f071b] [dec:h264 @ 0x7f071b] [warning] corrupt decoded frame\n' +
+          print(7508),
       ),
     /video cut could not be verified/,
   )

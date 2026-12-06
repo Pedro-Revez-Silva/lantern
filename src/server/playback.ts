@@ -2103,7 +2103,6 @@ export async function playbackResource(
           ...(hardware ? VAAPI_UPLOAD : ['format=yuv420p']),
         ]
         const source = [
-            ...(heldPicture === undefined ? [] : ['-err_detect:v', 'explode']),
             ...(transport || tail?.held ? ['-copyts'] : []),
             // A zero seek in AVI can skip the initial reference picture.
             ...(tail && seek === 0 ? [] : ['-ss', String(seek)]),
@@ -2369,7 +2368,7 @@ export async function playbackResource(
           2e6,
           { path, maximum: Math.floor(estimate / 4096) * 4096 },
           work.input,
-          heldPictureCheck(heldPicture),
+          heldPictureCheck(heldPicture, s.video),
         )
           .then(
             () => {

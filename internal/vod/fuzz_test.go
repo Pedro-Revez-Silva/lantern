@@ -12,7 +12,7 @@ import (
 var builderFlags = map[string]bool{}
 
 func init() {
-	for _, flag := range strings.Fields("-hide_banner -loglevel -nostdin -nostats -err_detect:v -format_whitelist -copyts -ss -noaccurate_seek -t -protocol_whitelist -i -map -an -sn -dn -vf -enc_time_base:v -fps_mode -r -c:v -x264-params -preset -profile:v -level:v -threads -b:v -maxrate -bufsize -g -keyint_min -sc_threshold -flags -c:a -b:a -ar -ac -af -avoid_negative_ts -output_ts_offset -muxdelay -muxpreload -mpegts_copyts -f -init_hw_device -filter_hw_device -rc_mode -bf -v -read_intervals -select_streams -show_packets -show_entries -of -show_frames -vn -c:s -movflags") {
+	for _, flag := range strings.Fields("-hide_banner -loglevel -nostdin -nostats -format_whitelist -copyts -ss -noaccurate_seek -t -protocol_whitelist -i -map -an -sn -dn -vf -enc_time_base:v -fps_mode -r -c:v -x264-params -preset -profile:v -level:v -threads -b:v -maxrate -bufsize -g -keyint_min -sc_threshold -flags -c:a -b:a -ar -ac -af -avoid_negative_ts -output_ts_offset -muxdelay -muxpreload -mpegts_copyts -f -init_hw_device -filter_hw_device -rc_mode -bf -v -read_intervals -select_streams -show_packets -show_entries -of -show_frames -vn -c:s -movflags") {
 		builderFlags[flag] = true
 	}
 }
@@ -83,7 +83,7 @@ func FuzzSegmentArgs(f *testing.F) {
 				continue
 			}
 			family := fmt.Sprintf("segment whole=%v transport=%v tail=%v held=%v audio=%v vaapi=%v seeks=%v reads=%v separate=%v later=%v", whole, work.Transport, work.Tail, work.HeldPicture != nil, audio >= 0, device != "", work.Seeks, work.ReadsAhead, work.SeparateAudio, work.Start > 0)
-			sameShape(t, family, RenderArgs(work.Args))
+			sameShape(t, family, RenderArgs(work.Args, work.HeldPicture))
 			for i, arg := range work.Args {
 				if arg == "-i" && work.Args[i+1] != SourceInput {
 					t.Fatalf("an input other than the source descriptor: %q", work.Args[i+1])
@@ -137,6 +137,6 @@ func FuzzSubtitleArgs(f *testing.F) {
 		if err != nil {
 			return
 		}
-		sameShape(t, "subtitle", RenderArgs(args))
+		sameShape(t, "subtitle", RenderArgs(args, nil))
 	})
 }

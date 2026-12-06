@@ -10,7 +10,7 @@ import {
 
 /** TS seeking is not keyframe-aware. Never reuse chunks built without preroll. */
 export const VOD_TS_VERSION = 'ts-preroll-v3'
-export const HELD_PICTURE_LOG_ARGS = ['-loglevel', 'repeat+level+info', '-nostats'] as const
+export const HELD_PICTURE_LOG_ARGS = ['-loglevel', 'level+info', '-nostats'] as const
 const PREROLL = 30
 const WRAP = 2 ** 33
 
@@ -73,7 +73,7 @@ export function transportVodCut(
   return { seek, readDuration, filters, audioStart, held: false }
 }
 
-export function heldPictureCheck(pts: number | undefined) {
+export function heldPictureCheck(pts: number | undefined, video: number) {
   if (pts === undefined) return undefined
   return (diagnostics: string) => {
     const pictures = [
@@ -81,10 +81,16 @@ export function heldPictureCheck(pts: number | undefined) {
         /^\[showinfo@lantern_held @ 0x[0-9a-f]+\] \[info\] n:\s*\d+ pts:\s*(-?\d+) /gm,
       ),
     ]
+    const videoDecodeError =
+      /^\[vist#0:[^\]\r\n]+\](?: \[dec:[^\]\r\n]+\])? (?:\[(?:error|fatal|panic)\]|\[[a-z]+\] corrupt decoded frame\b)/m
+    const corruptPackets = diagnostics.matchAll(
+      /^\[in#0\/[^\]\r\n]+\] \[[a-z]+\] corrupt input packet in stream ([0-9]+)\b/gm,
+    )
     if (
       pictures.length !== 1 ||
       Number(pictures[0][1]) !== pts ||
-      /^\[vist#0:[^\]\r\n]+\](?: \[dec:[^\]\r\n]+\])? \[(?:error|fatal|panic)\]/m.test(diagnostics)
+      videoDecodeError.test(diagnostics) ||
+      Array.from(corruptPackets).some((packet) => Number(packet[1]) === video)
     )
       throw new TransportVodClockError()
   }

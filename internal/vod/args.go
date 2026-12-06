@@ -4,16 +4,14 @@ import (
 	"errors"
 	"math"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 )
 
 const (
-	SourceInput             = "/proc/self/fd/3"
-	VAAPIContract           = "vaapi-h264-v1"
-	heldVideoErrorDetection = "-err_detect:v"
-	maxStream               = 1023
+	SourceInput   = "/proc/self/fd/3"
+	VAAPIContract = "vaapi-h264-v1"
+	maxStream     = 1023
 )
 
 var (
@@ -176,9 +174,6 @@ func SegmentArgs(s Segment) (SegmentWork, error) {
 		heldPicture = s.Clock.LastFrame
 	}
 	var source []string
-	if heldPicture != nil {
-		source = append(source, heldVideoErrorDetection, "explode")
-	}
 	if transport != nil || held {
 		source = append(source, "-copyts")
 	}
@@ -289,9 +284,9 @@ func SubtitleArgs(stream int) ([]string, error) {
 
 const SubtitleEstimate = 3145728
 
-func RenderArgs(work []string) []string {
-	if slices.Contains(work, heldVideoErrorDetection) {
-		return append(append([]string{"-hide_banner", "-loglevel", "repeat+level+info", "-nostdin", "-nostats"}, work...), "pipe:1")
+func RenderArgs(work []string, heldPicture *float64) []string {
+	if heldPicture != nil {
+		return append(append([]string{"-hide_banner", "-loglevel", "level+info", "-nostdin", "-nostats"}, work...), "pipe:1")
 	}
 	return append(append([]string{"-hide_banner", "-loglevel", "error", "-nostdin"}, work...), "pipe:1")
 }

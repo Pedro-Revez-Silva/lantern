@@ -211,3 +211,27 @@ func TestNonTransportHeldCutIncludesItsRoundedBoundaryPicture(t *testing.T) {
 		t.Fatalf("the rounded picture at tick 720000 must start the cut: %+v, %v", cut, err)
 	}
 }
+
+func TestHeldPictureCheckRejectsOnlyRelevantDecoderDamage(t *testing.T) {
+	const picture = "[showinfo@lantern_held @ 0x7f071b] [info] n:   0 pts:   7508 pts_time:0.083422\n"
+	const decoder = "[vist#0:2/h264 @ 0x7f071b] [dec:h264 @ 0x7f071b] "
+	const packet = "[in#0/mpegts @ 0x7f071b] [warning] corrupt input packet in stream "
+	check := HeldPictureCheck(ptr(7508.0), 2)
+	for _, tc := range []struct {
+		name, diagnostic string
+		refused          bool
+	}{
+		{"video error", decoder + "[error] Decoding error\n", true},
+		{"corrupt decoded frame", decoder + "[warning] corrupt decoded frame\n", true},
+		{"mapped video packet", packet + "2\n", true},
+		{"other packet", packet + "20\n", false},
+		{"second input packet", "[in#1/mpegts @ 0x7f071b] [warning] corrupt input packet in stream 2\n", false},
+		{"audio decoder", "[aist#1:0/aac @ 0x7f071b] [dec:aac @ 0x7f071b] [error] Decoding error\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := check([]byte(tc.diagnostic + picture)); (err != nil) != tc.refused {
+				t.Fatalf("verification returned %v; want refusal=%v", err, tc.refused)
+			}
+		})
+	}
+}

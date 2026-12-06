@@ -23,7 +23,7 @@ func FuzzBitmapSegmentArgs(f *testing.F) {
 		if err != nil {
 			return
 		}
-		tokens := RenderArgs(work.Args)
+		tokens := RenderArgs(work.Args, work.HeldPicture)
 		if _, err := FFmpegArgs(tokens); err != nil {
 			t.Fatal(err)
 		}

@@ -24,7 +24,7 @@ func TestSegmentArgsReproduceNodesRecordedSegments(t *testing.T) {
 		{"video only", Segment{Clock: &Clock{Phase: 0, End: 180000, VideoEnd: ptr(180000.0), Slack: 16}, FrameRate: 25, Duration: 2, Index: 0, Video: 0, Level: Level{Width: 320, VideoHeight: 180, Height: 180, Bitrate: 350000}},
 			"-ss 0 -noaccurate_seek -protocol_whitelist file,pipe -i /proc/self/fd/3 -t 2 -map 0:0 -an -sn -dn -vf settb=1/90000,setpts=PTS+(0),fps=fps=25:round=near:eof_action=pass,settb=1/90000,setpts=PTS+(0),trim=start_pts=0:end_pts=180000,scale=320:180,setsar=1,format=yuv420p -enc_time_base:v 1:90000 -fps_mode passthrough -c:v libx264 -x264-params fps=25 -preset veryfast -profile:v high -level:v 3.1 -threads 2 -b:v 350000 -maxrate 402500 -bufsize 700000 -g 50 -keyint_min 50 -sc_threshold 0 -flags +cgop -c:a aac -b:a 128k -ar 48000 -ac 2 -avoid_negative_ts disabled -output_ts_offset 1.4 -muxdelay 0 -muxpreload 0 -mpegts_copyts 1 -f mpegts pipe:1"},
 		{"held final picture", Segment{Clock: &Clock{Phase: 0, End: 1080000, VideoEnd: ptr(719910.0), Slack: 180, LastFrame: ptr(716220.0)}, FrameRate: 24, Duration: 12, Index: 1, Video: 0, Audio: ptr(2), Level: Level{Width: 320, VideoHeight: 240, Height: 240, Bitrate: 350000}},
-			"-err_detect:v explode -copyts -ss 5.958 -t 3 -protocol_whitelist file,pipe -i /proc/self/fd/3 -ss 8 -protocol_whitelist file,pipe -i /proc/self/fd/3 -t 4 -map 0:0 -map 1:2 -sn -dn -vf settb=1/90000,setpts=PTS-(0),trim=start_pts=716220:end_pts=716221,showinfo@lantern_held=checksum=0,setpts=PTS-STARTPTS,fps=fps=24:round=near:eof_action=pass,settb=1/90000,tpad=stop_mode=clone:stop_duration=4.041666666666667,setpts=PTS+(0),settb=1/90000,setpts=PTS+(720000),fps=fps=24:round=near:eof_action=pass,settb=1/90000,setpts=PTS+(-720000),trim=start_pts=0:end_pts=360000,scale=320:240,setsar=1,format=yuv420p -enc_time_base:v 1:90000 -fps_mode passthrough -c:v libx264 -x264-params fps=24 -preset veryfast -profile:v high -level:v 3.1 -threads 2 -b:v 350000 -maxrate 402500 -bufsize 700000 -g 48 -keyint_min 48 -sc_threshold 0 -flags +cgop -c:a aac -b:a 128k -ar 48000 -ac 2 -af atrim=start=8:end=12,asetpts=PTS-8/TB,aresample=48000:async=1:first_pts=0,atrim=end_sample=192000,apad=whole_len=192000 -avoid_negative_ts disabled -output_ts_offset 9.4 -muxdelay 0 -muxpreload 0 -mpegts_copyts 1 -f mpegts pipe:1"},
+			"-copyts -ss 5.958 -t 3 -protocol_whitelist file,pipe -i /proc/self/fd/3 -ss 8 -protocol_whitelist file,pipe -i /proc/self/fd/3 -t 4 -map 0:0 -map 1:2 -sn -dn -vf settb=1/90000,setpts=PTS-(0),trim=start_pts=716220:end_pts=716221,showinfo@lantern_held=checksum=0,setpts=PTS-STARTPTS,fps=fps=24:round=near:eof_action=pass,settb=1/90000,tpad=stop_mode=clone:stop_duration=4.041666666666667,setpts=PTS+(0),settb=1/90000,setpts=PTS+(720000),fps=fps=24:round=near:eof_action=pass,settb=1/90000,setpts=PTS+(-720000),trim=start_pts=0:end_pts=360000,scale=320:240,setsar=1,format=yuv420p -enc_time_base:v 1:90000 -fps_mode passthrough -c:v libx264 -x264-params fps=24 -preset veryfast -profile:v high -level:v 3.1 -threads 2 -b:v 350000 -maxrate 402500 -bufsize 700000 -g 48 -keyint_min 48 -sc_threshold 0 -flags +cgop -c:a aac -b:a 128k -ar 48000 -ac 2 -af atrim=start=8:end=12,asetpts=PTS-8/TB,aresample=48000:async=1:first_pts=0,atrim=end_sample=192000,apad=whole_len=192000 -avoid_negative_ts disabled -output_ts_offset 9.4 -muxdelay 0 -muxpreload 0 -mpegts_copyts 1 -f mpegts pipe:1"},
 		{"transport stream", Segment{Clock: &Clock{Phase: 0, End: 3712470, VideoEnd: ptr(3712470.0), Slack: 2}, Transport: true, FormatStart: 1.483, FrameRate: 24, Duration: 41.25, Index: 5, Video: 0, Level: Level{Width: 320, VideoHeight: 240, Height: 240, Bitrate: 350000}},
 			"-copyts -ss 10 -noaccurate_seek -t 32.24966666666667 -protocol_whitelist file,pipe -i /proc/self/fd/3 -t 1.25 -map 0:0 -an -sn -dn -vf settb=1/90000,setpts=PTS+(-133470),fps=fps=24:round=near:eof_action=pass,settb=1/90000,setpts=PTS+(-3600000),trim=start_pts=0:end_pts=112500,scale=320:240,setsar=1,format=yuv420p -enc_time_base:v 1:90000 -fps_mode passthrough -c:v libx264 -x264-params fps=24 -preset veryfast -profile:v high -level:v 3.1 -threads 2 -b:v 350000 -maxrate 402500 -bufsize 700000 -g 48 -keyint_min 48 -sc_threshold 0 -flags +cgop -c:a aac -b:a 128k -ar 48000 -ac 2 -avoid_negative_ts disabled -output_ts_offset 41.4 -muxdelay 0 -muxpreload 0 -mpegts_copyts 1 -f mpegts pipe:1"},
 	}
@@ -34,14 +34,14 @@ func TestSegmentArgsReproduceNodesRecordedSegments(t *testing.T) {
 			t.Fatalf("%s: %v", c.name, err)
 		}
 		prefix := recordedPrefix
-		if strings.HasPrefix(c.want, "-err_detect:v ") {
-			prefix = "-hide_banner -loglevel repeat+level+info -nostdin -nostats "
+		if work.HeldPicture != nil {
+			prefix = "-hide_banner -loglevel level+info -nostdin -nostats "
 		}
 		node := strings.Fields("ffmpeg -format_whitelist " + mediaproc.LocalMediaFormats + " " + prefix + c.want)
-		if got := RenderArgs(work.Args); !slices.Equal(got, node[3:]) {
+		if got := RenderArgs(work.Args, work.HeldPicture); !slices.Equal(got, node[3:]) {
 			t.Errorf("%s: builder tokens differ from Node's:\n got %q\nwant %q", c.name, got, node[3:])
 		}
-		args, err := FFmpegArgs(RenderArgs(work.Args))
+		args, err := FFmpegArgs(RenderArgs(work.Args, work.HeldPicture))
 		if err != nil {
 			t.Fatal(err)
 		}
