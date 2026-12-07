@@ -77,6 +77,14 @@ func changedWhile(t *testing.T, f *fixture, change []string, method, path, body 
 }
 
 func writeSlotTaken(f *fixture) bool {
+	if !writeRefusedBeforeSQLite(f) {
+		return false
+	}
+	time.Sleep(store.DefaultFairness.Window)
+	return writeRefusedBeforeSQLite(f)
+}
+
+func writeRefusedBeforeSQLite(f *fixture) bool {
 	err := f.store.ExecEphemeralWithoutWaiting(context.Background(), "UPDATE settings SET value=value WHERE 0")
 	return errors.Is(err, store.ErrBusy) && !store.IsBusy(err)
 }
