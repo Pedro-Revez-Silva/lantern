@@ -1,6 +1,7 @@
 package media
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,5 +63,44 @@ func TestArchiveUsageCountsAssetsRemovedRightAfterAPublish(t *testing.T) {
 	used, err := writer.Usage(options, identity)
 	if err != nil || used != 0 {
 		t.Fatalf("usage after the only asset was removed: %d %v, want 0", used, err)
+	}
+}
+
+func TestArchiveQuotaCountsStagingAfterCancelledPublish(t *testing.T) {
+	root := t.TempDir()
+	options := Options{RecordingsRoot: filepath.Join(root, "archive"), PlaybackCacheRoot: filepath.Join(root, "vod"), LiveCacheRoot: filepath.Join(root, "live")}
+	identity := "0123456789abcdef0123456789abcdef"
+	var writer ArchiveWriter
+	if err := writer.Initialize(options, identity); err != nil {
+		t.Fatal(err)
+	}
+	publish := func(text string, maximum float64, check func() error) error {
+		data := []byte(text)
+		return writer.Publish(options, identity, maximum, ArchiveHash(data), data, check)
+	}
+	allow := func() error { return nil }
+	if err := publish("first", 1<<20, allow); err != nil {
+		t.Fatal(err)
+	}
+	used, err := writer.Usage(options, identity)
+	if err != nil || used <= 0 {
+		t.Fatalf("usage after publishing the first fragment: %d %v", used, err)
+	}
+	cancelled := errors.New("publication cancelled")
+	checks := 0
+	if err := publish("second", float64(used*2), func() error {
+		checks++
+		if checks == 2 {
+			return cancelled
+		}
+		return nil
+	}); !errors.Is(err, cancelled) {
+		t.Fatalf("publish should stop after staging: %v", err)
+	}
+	if writer.cached {
+		t.Fatal("cancellation after staging kept the pre-write usage cached")
+	}
+	if err := publish("third", float64(used*2), allow); err == nil || !strings.Contains(err.Error(), "full") {
+		t.Fatalf("staging should still count toward the quota: %v", err)
 	}
 }

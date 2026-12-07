@@ -212,6 +212,7 @@ func (a *ArchiveWriter) Publish(options Options, identity string, maximum float6
 	var nonce [16]byte
 	_, _ = rand.Read(nonce[:])
 	temp := hex.EncodeToString(nonce[:]) + ".part"
+	a.cached = false
 	if err := staging.writeExclusive(temp, data); err != nil {
 		return err
 	}
