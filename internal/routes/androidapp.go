@@ -15,6 +15,9 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
 
 	"lantern/internal/api"
 )
@@ -121,6 +124,9 @@ func (a *AndroidApp) Load(directory string) error {
 	if info.Size != release.SizeBytes {
 		return errors.New("Android package size does not match the release description")
 	}
+	if err := waitUntilLaterChangesGetNewTimestamps(info.Ctim); err != nil {
+		return err
+	}
 	n, err := io.Copy(hash, io.LimitReader(file, release.SizeBytes+1))
 	if err != nil || n != release.SizeBytes || hex.EncodeToString(hash.Sum(nil)) != release.SHA256 ||
 		syscall.Fstat(int(file.Fd()), &verified) != nil || !sameReadIdentity(info, verified) || info.Ctim != verified.Ctim {
@@ -130,6 +136,19 @@ func (a *AndroidApp) Load(directory string) error {
 	a.release, a.file, a.identity = release, file, verified
 	keep = true
 	return nil
+}
+
+func waitUntilLaterChangesGetNewTimestamps(changed syscall.Timespec) error {
+	for {
+		var now unix.Timespec
+		if err := unix.ClockGettime(unix.CLOCK_REALTIME_COARSE, &now); err != nil {
+			return err
+		}
+		if now.Sec > changed.Sec {
+			return nil
+		}
+		time.Sleep(time.Second - time.Duration(now.Nsec) + time.Millisecond)
+	}
 }
 
 func (a *AndroidApp) Close() {
