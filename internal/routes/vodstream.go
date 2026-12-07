@@ -345,15 +345,17 @@ func parseRange(values []string, size int64) (*byteRange, bool) {
 }
 
 type fileBody struct {
-	file     *os.File
-	identity syscall.Stat_t
-	position int64
-	end      int64
+	file              *os.File
+	identity          syscall.Stat_t
+	requireChangeTime bool
+	position          int64
+	end               int64
 }
 
 func (b *fileBody) unchanged() error {
 	var now syscall.Stat_t
-	if err := syscall.Fstat(int(b.file.Fd()), &now); err != nil || !sameReadIdentity(b.identity, now) {
+	if err := syscall.Fstat(int(b.file.Fd()), &now); err != nil || !sameReadIdentity(b.identity, now) ||
+		(b.requireChangeTime && b.identity.Ctim != now.Ctim) {
 		return api.Fail(409, messageFileChanged)
 	}
 	return nil

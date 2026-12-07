@@ -139,6 +139,7 @@ func (a *AndroidApp) Load(directory string) error {
 }
 
 func waitUntilLaterChangesGetNewTimestamps(changed syscall.Timespec) error {
+	deadline := time.Now().Add(time.Second + time.Millisecond)
 	for {
 		var now unix.Timespec
 		if err := unix.ClockGettime(unix.CLOCK_REALTIME_COARSE, &now); err != nil {
@@ -147,7 +148,11 @@ func waitUntilLaterChangesGetNewTimestamps(changed syscall.Timespec) error {
 		if now.Sec > changed.Sec {
 			return nil
 		}
-		time.Sleep(time.Second - time.Duration(now.Nsec) + time.Millisecond)
+		remaining := time.Until(deadline)
+		if now.Sec < changed.Sec || remaining <= 0 {
+			return errors.New("Android package change time is not older than the system clock")
+		}
+		time.Sleep(min(remaining, time.Second-time.Duration(now.Nsec)+time.Millisecond))
 	}
 }
 
@@ -231,7 +236,7 @@ func (a *AndroidApp) download(r *api.Request) (api.Response, error) {
 			}}, nil
 		}
 	}
-	body := &fileBody{file: a.file, identity: a.identity, end: size}
+	body := &fileBody{file: a.file, identity: a.identity, requireChangeTime: true, end: size}
 	status := http.StatusOK
 	if span != nil {
 		status = http.StatusPartialContent

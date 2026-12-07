@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"lantern/internal/api"
 )
@@ -210,4 +212,68 @@ func TestAndroidAppRejectsUnverifiedArtifacts(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAndroidPackageChangeTimeAheadOfClock(t *testing.T) {
+	done := make(chan error, 1)
+	go func() {
+		done <- waitUntilLaterChangesGetNewTimestamps(syscall.Timespec{Sec: time.Now().Add(time.Minute).Unix()})
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("accepted a package timestamp ahead of the system clock")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("waiting for package timestamps blocked startup")
+	}
+}
+
+type androidEditOnHeader struct {
+	*httptest.ResponseRecorder
+	edit func()
+}
+
+func (w androidEditOnHeader) WriteHeader(status int) {
+	w.ResponseRecorder.WriteHeader(status)
+	w.edit()
+}
+
+func TestAndroidDownloadAbortsWhenPackageChangesAfterAdmission(t *testing.T) {
+	digest := api.Digest(sampleAPK)
+	dir := writeAndroidRelease(t, sampleAPK, digest, "")
+	var app AndroidApp
+	if err := app.Load(dir); err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+
+	f := newFixture(t)
+	router, _, err := api.NewRouter(t.Context(), f.kernel, app.Routes(), api.Selection{Groups: []string{AndroidAppGroup}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, app.release.APKPath, nil)
+	req.AddCookie(&http.Cookie{Name: "lantern_device", Value: ownerToken})
+	handler, ok := router.Claim(req)
+	if !ok {
+		t.Fatal("download route not claimed")
+	}
+	recorder := httptest.NewRecorder()
+	writer := androidEditOnHeader{ResponseRecorder: recorder, edit: func() {
+		apk := filepath.Join(dir, "lantern.apk")
+		if err := os.WriteFile(apk, []byte("12345678901"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		mtime := time.Unix(app.identity.Mtim.Sec, app.identity.Mtim.Nsec)
+		if err := os.Chtimes(apk, mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	defer func() {
+		if got := recover(); got != http.ErrAbortHandler || recorder.Code != http.StatusOK || recorder.Body.Len() != 0 {
+			t.Fatalf("download should abort before sending changed bytes: panic=%v status=%d body=%q", got, recorder.Code, recorder.Body.String())
+		}
+	}()
+	handler.ServeHTTP(writer, req)
 }
