@@ -139,7 +139,7 @@ func (a *AndroidApp) Load(directory string) error {
 }
 
 func waitUntilLaterChangesGetNewTimestamps(changed syscall.Timespec) error {
-	deadline := time.Now().Add(time.Second + time.Millisecond)
+	deadline := time.Now().Add(2 * time.Second)
 	for {
 		var now unix.Timespec
 		if err := unix.ClockGettime(unix.CLOCK_REALTIME_COARSE, &now); err != nil {
