@@ -155,7 +155,7 @@ func (a *ArchiveWriter) Usage(options Options, identity string) (int64, error) {
 		return 0, err
 	}
 	defer staging.close()
-	return a.storageUsage(dir, assets, staging)
+	return archiveUsage(dir, assets, staging)
 }
 
 func (a *ArchiveWriter) Publish(options Options, identity string, maximum float64, hash string, data []byte, check func() error) error {
@@ -196,7 +196,9 @@ func (a *ArchiveWriter) Publish(options Options, identity string, maximum float6
 		return err
 	}
 	defer staging.close()
-	used, err := a.storageUsage(dir, assets, staging)
+	reservation := int64((len(data) + 4095) / 4096 * 4096)
+	exceedsQuota := func(used int64) bool { return float64(used+reservation) > maximum }
+	used, err := a.storageUsage(dir, assets, staging, exceedsQuota)
 	if err != nil {
 		return err
 	}
@@ -204,8 +206,7 @@ func (a *ArchiveWriter) Publish(options Options, identity string, maximum float6
 	if err := unix.Fstatfs(dir.fd, &free); err != nil {
 		return err
 	}
-	reservation := int64((len(data) + 4095) / 4096 * 4096)
-	if float64(used+reservation) > maximum || float64(free.Bavail)*float64(free.Bsize) < float64(len(data)+64*1048576) {
+	if exceedsQuota(used) || float64(free.Bavail)*float64(free.Bsize) < float64(len(data)+64*1048576) {
 		return &Refusal{507, MessageArchiveFull}
 	}
 	var nonce [16]byte
@@ -365,9 +366,9 @@ func archiveUsageRevision(root, assets, staging archiveDirectory) (archiveRevisi
 	return archiveRevision{first, second}, aErr == nil && sErr == nil
 }
 
-func (a *ArchiveWriter) storageUsage(root, assets, staging archiveDirectory) (int64, error) {
+func (a *ArchiveWriter) storageUsage(root, assets, staging archiveDirectory, refuses func(int64) bool) (int64, error) {
 	revision, valid := archiveUsageRevision(root, assets, staging)
-	if valid && a.cached && revision == a.revision {
+	if valid && a.cached && revision == a.revision && !refuses(a.usage) {
 		return a.usage, nil
 	}
 	return archiveUsage(root, assets, staging)

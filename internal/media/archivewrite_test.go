@@ -43,3 +43,24 @@ func TestArchiveWriterPreservesQuotaAndRecognizesDirectoryChanges(t *testing.T) 
 		t.Fatal(err)
 	}
 }
+
+func TestArchiveUsageCountsAssetsRemovedRightAfterAPublish(t *testing.T) {
+	root := t.TempDir()
+	options := Options{RecordingsRoot: filepath.Join(root, "archive"), PlaybackCacheRoot: filepath.Join(root, "vod"), LiveCacheRoot: filepath.Join(root, "live")}
+	identity := "0123456789abcdef0123456789abcdef"
+	writer := ArchiveWriter{}
+	if err := writer.Initialize(options, identity); err != nil {
+		t.Fatal(err)
+	}
+	data := []byte("first")
+	if err := writer.Publish(options, identity, 1<<20, ArchiveHash(data), data, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(options.RecordingsRoot, "assets", ArchiveHash(data)+".bin")); err != nil {
+		t.Fatal(err)
+	}
+	used, err := writer.Usage(options, identity)
+	if err != nil || used != 0 {
+		t.Fatalf("usage after the only asset was removed: %d %v, want 0", used, err)
+	}
+}
