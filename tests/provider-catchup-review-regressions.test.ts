@@ -267,7 +267,7 @@ test('an unrepresentable child archive interval refuses before provider or tuner
     `/coarse/${date}.m3u8`,
     f.provider.archives.get(f.archivePath('Family past'))!,
   )
-  await f.enable(1)
+  await f.enable(2)
   await selectProfile(f.store, f.device, f.child.id)
   const reads = f.provider.requests.length
   const body = { channelId: f.channel, programmeId: p.id }
