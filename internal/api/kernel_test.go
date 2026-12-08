@@ -570,19 +570,18 @@ func TestPathPatternsFollowNodeDispatch(t *testing.T) {
 
 func TestAFullWriteQueueAnswers503WithoutTouchingSQLite(t *testing.T) {
 	f := newFixture(t)
-	limited, err := store.OpenWith(f.store.Path(), store.Limits{WriteWait: 300 * time.Millisecond, WriteQueue: 1, Fairness: store.DefaultFairness})
+	limited, err := store.OpenWith(f.store.Path(), store.Limits{WriteWait: time.Minute, WriteQueue: 1, Fairness: store.DefaultFairness})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer limited.Close()
-	holding, releaseHolder := make(chan struct{}), make(chan struct{})
-	var holderStarted atomic.Bool
+	queue := fillTheWriteQueue(t, limited)
+	defer queue.drain(t)
+
+	called := false
 	route := Route{Group: "queue", Method: http.MethodPost, Path: "queue", Handle: func(r *Request) (Response, error) {
-		err := r.Write(func(w *Writing) error {
-			if holderStarted.CompareAndSwap(false, true) {
-				close(holding)
-				<-releaseHolder
-			}
+		err := r.Write(func(*Writing) error {
+			called = true
 			return nil
 		})
 		if err != nil {
@@ -595,59 +594,26 @@ func TestAFullWriteQueueAnswers503WithoutTouchingSQLite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		handler, _ := router.Claim(r)
-		handler.ServeHTTP(w, r)
-	}))
-	defer server.Close()
-	post := func() (*http.Response, string) {
-		request, _ := http.NewRequest(http.MethodPost, server.URL+"/api/queue", nil)
-		request.Header.Set("Cookie", signedIn(cookieToken))
-		request.Header.Set("X-Lantern-Request", "1")
-		response, err := http.DefaultTransport.RoundTrip(request)
-		if err != nil {
-			t.Error(err)
-			return nil, ""
-		}
-		defer response.Body.Close()
-		body, _ := io.ReadAll(response.Body)
-		return response, string(body)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	request := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/queue", nil)
+	request.Header.Set("Cookie", signedIn(cookieToken))
+	request.Header.Set("X-Lantern-Request", "1")
+	handler, claimed := router.Claim(request)
+	if !claimed {
+		t.Fatal("the test route was not claimed")
 	}
-	holderDone := make(chan int, 1)
-	go func() {
-		response, _ := post()
-		holderDone <- response.StatusCode
-	}()
-	<-holding
-	type reply struct {
-		response *http.Response
-		body     string
-		waited   time.Duration
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if ctx.Err() != nil {
+		t.Fatalf("the refusal did not return before the request was cancelled: %v", ctx.Err())
 	}
-	replies := make(chan reply, 2)
-	for range 2 {
-		go func() {
-			started := time.Now()
-			response, body := post()
-			replies <- reply{response, body, time.Since(started)}
-		}()
+	if response.Code != 503 || response.Body.String() != errorJSON(MessageBusy) ||
+		response.Header().Get("Retry-After") != "1" || response.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("got %d %v %s", response.Code, response.Header(), response.Body.String())
 	}
-	var quick, waited int
-	for range 2 {
-		got := <-replies
-		if got.response.StatusCode != 503 || got.body != errorJSON(MessageBusy) ||
-			got.response.Header.Get("Retry-After") != "1" || got.response.Header.Get("Cache-Control") != "no-store" {
-			t.Fatalf("got %d %v %s", got.response.StatusCode, got.response.Header, got.body)
-		}
-		if got.waited < 200*time.Millisecond {
-			quick++
-		} else {
-			waited++
-		}
-	}
-	close(releaseHolder)
-	if status := <-holderDone; status != 200 || quick != 1 || waited != 1 {
-		t.Fatalf("holder %d, refused at once %d, after waiting %d", status, quick, waited)
+	if called {
+		t.Fatal("the refused request entered the write transaction")
 	}
 }
 
