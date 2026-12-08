@@ -6,11 +6,12 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { PGS_COLORS, colour, frames, tone, type PgsDisplaySet } from './helpers/pgs-fixture.ts'
 import { DVD_PALETTE, DVD_COLOR, dvdVideo, image } from './helpers/dvd-fixture.ts'
-import { dvbVideo } from './helpers/dvb-fixture.ts'
+import { cuePackets, type Box } from './helpers/dvb-media.ts'
+import { muxDvb, transport } from './helpers/dvb-writer.ts'
 import { pgsVideo } from './helpers/pgs-fixture.ts'
 import { partsFixture, playlist } from './helpers/episode-parts.ts'
 
@@ -63,7 +64,23 @@ test('three members: PGS, DVD and DVB mapped captions stay inside their files; F
       },
     ],
   })
-  const three = await dvbVideo(join(f.shows, 'c', 'Gamma S01E03.mkv'), { origin: 0 })
+  const three = join(f.shows, 'c', 'Gamma S01E03.mkv')
+  const threeBase = await pgsVideo(`${three}.base.mkv`, { seconds: 12, offset: 0, tracks: [] })
+  const box: Box = { region: 1, x: 40, y: 50, width: 32, height: 16, color: 'red', depth: 8 }
+  const display = { width: 640, height: 360 }
+  muxDvb(
+    threeBase,
+    transport(
+      cuePackets([
+        { ticks: 112500, boxes: [box], display },
+        { ticks: 337500, boxes: [], display },
+        { ticks: 731250, boxes: [box], display },
+        { ticks: 900000, boxes: [], display },
+      ]),
+    ),
+    three,
+  )
+  await Promise.all([threeBase, `${three}.dvb.ts`].map((x) => rm(x, { force: true })))
   // A sidecar of the third file whose cue crosses that file's end.
   await writeFile(
     join(f.shows, 'c', 'Gamma S01E03.en.srt'),
