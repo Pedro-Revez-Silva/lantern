@@ -1948,10 +1948,10 @@ async function dispatchUpgrade(
     return exclude(
       'The downloader already holds that release outside a reviewed upgrade destination. It was not adopted; another release will be considered.',
     )
-  const plan = await planDestination(store, attempt)
   const options = store.options as AcquisitionOptions
   const rootOption = options.downloadRoot,
     clientOption = options.downloadClientPath
+  const plan = await planDestination(store, attempt)
   const flags = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW
   await using rootHandle = await open(plan.root, flags).catch(() =>
     fail(409, 'The local download root is unavailable. Nothing was submitted.'),
