@@ -578,10 +578,11 @@ func TestAFullWriteQueueAnswers503WithoutTouchingSQLite(t *testing.T) {
 	queue := fillTheWriteQueue(t, limited)
 	defer queue.drain(t)
 
-	called := false
+	reachedHandler, enteredWrite := false, false
 	route := Route{Group: "queue", Method: http.MethodPost, Path: "queue", Handle: func(r *Request) (Response, error) {
+		reachedHandler = true
 		err := r.Write(func(*Writing) error {
-			called = true
+			enteredWrite = true
 			return nil
 		})
 		if err != nil {
@@ -612,7 +613,10 @@ func TestAFullWriteQueueAnswers503WithoutTouchingSQLite(t *testing.T) {
 		response.Header().Get("Retry-After") != "1" || response.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("got %d %v %s", response.Code, response.Header(), response.Body.String())
 	}
-	if called {
+	if !reachedHandler {
+		t.Fatal("the request did not reach the route's overload check")
+	}
+	if enteredWrite {
 		t.Fatal("the refused request entered the write transaction")
 	}
 }

@@ -233,6 +233,12 @@ type fullQueue struct {
 func fillTheWriteQueue(t *testing.T, s *store.Store) *fullQueue {
 	t.Helper()
 	q := &fullQueue{store: s, unblock: make(chan struct{}), done: make(chan error, 2)}
+	filled := false
+	defer func() {
+		if !filled {
+			close(q.unblock)
+		}
+	}()
 	entered := make(chan struct{})
 	go func() {
 		q.done <- s.Write(context.Background(), func(*store.Tx) error {
@@ -241,7 +247,13 @@ func fillTheWriteQueue(t *testing.T, s *store.Store) *fullQueue {
 			return nil
 		})
 	}()
-	<-entered
+	select {
+	case <-entered:
+	case err := <-q.done:
+		t.Fatalf("the queue holder exited before reaching its transaction: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the queue holder never reached its transaction")
+	}
 	go func() {
 		for {
 			err := s.Write(context.Background(), func(*store.Tx) error { return nil })
@@ -261,6 +273,7 @@ func fillTheWriteQueue(t *testing.T, s *store.Store) *fullQueue {
 		}
 		time.Sleep(time.Millisecond)
 	}
+	filled = true
 	return q
 }
 
