@@ -954,8 +954,11 @@ test(
         // Restriction keeps the slot (live continues): the archive's own close
         // kills the held FFprobe and frees its validator slot asynchronously.
         const { providerValidatorsActive } = await import('../src/server/provider-hls-timeshift.ts')
-        await wait(() => providerValidatorsActive(s.store) === 0, 'the validator gate drains', 5000)
-        assert.equal(archive.diagnostics.timers, 0)
+        await wait(
+          () => providerValidatorsActive(s.store) === 0 && archive.diagnostics.timers === 0,
+          'the validator gate and archive timers drain',
+          5000,
+        )
         await s.finish()
       })
   },
