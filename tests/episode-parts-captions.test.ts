@@ -6,6 +6,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { PGS_COLORS, colour, frames, tone, type PgsDisplaySet } from './helpers/pgs-fixture.ts'
@@ -249,7 +250,29 @@ test('three members: PGS, DVD and DVB mapped captions stay inside their files; F
   assert.equal(vtt.status, 200)
   const text = vtt.bytes.toString()
   const stampOf = (v: number) => new Date(Math.round(v * 1000)).toISOString().slice(11, 23)
-  assert.ok(text.includes(`${stampOf(starts[0] + 1)} --> ${stampOf(starts[0] + 4)}`), text)
+  const embedded = JSON.parse(
+    execFileSync(
+      'ffprobe',
+      [
+        '-v',
+        'error',
+        '-select_streams',
+        's:1',
+        '-show_packets',
+        '-show_entries',
+        'format=start_time:packet=pts_time,duration_time',
+        '-of',
+        'json',
+        one,
+      ],
+      { encoding: 'utf8' },
+    ),
+  )
+  assert.equal(embedded.packets.length, 1)
+  const [packet] = embedded.packets
+  const cueStart = starts[0] + Number(packet.pts_time) - Number(embedded.format.start_time)
+  const cueEnd = cueStart + Number(packet.duration_time)
+  assert.ok(text.includes(`${stampOf(cueStart)} --> ${stampOf(cueEnd)}`), text)
   const end = starts[2] + burned.parts.members[2].duration
   assert.ok(
     text.includes(`${stampOf(starts[2] + 11.5)} --> ${stampOf(Math.floor(end * 1000) / 1000)}`),
