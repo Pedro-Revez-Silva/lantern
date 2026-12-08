@@ -85,6 +85,25 @@ function find(b: Buffer, path: string): Found {
   return found!
 }
 const copy = (b: Buffer) => Buffer.from(b)
+function movieClock(b: Buffer) {
+  const at = find(b, 'moov/mvhd').at
+  return b.readUInt32BE(at + (b[at + 8] === 1 ? 28 : 20))
+}
+function emptyEdit(b: Buffer, track: string) {
+  const at = find(b, `moov/${track}/edts/elst`).at
+  const wide = b[at + 8] === 1
+  const duration = wide ? b.readBigUInt64BE(at + 16) : BigInt(b.readUInt32BE(at + 16))
+  const mediaTime = wide ? b.readBigInt64BE(at + 24) : BigInt(b.readInt32BE(at + 20))
+  return mediaTime === -1n ? duration : 0n
+}
+const edits = (media: Fmp4Media) => [emptyEdit(media.init, 'trak'), emptyEdit(media.init, 'trak:1')]
+function nearSamples(empty: bigint, movie: number, samples: number) {
+  const tick = 48000 / movie
+  assert.ok(
+    Math.abs(Number(empty) * tick - samples) < tick,
+    `${empty}/${movie} is not ${samples}/48000`,
+  )
+}
 /** Rewrite every enclosing box size after inserting `delta` bytes inside `path`'s last box. */
 function grow(b: Buffer, path: string, delta: number) {
   const parts = path.split('/')
@@ -149,15 +168,19 @@ test('EXT-X-MAP playlists: RFC 8216 attributes, version, scope, byte ranges, AES
 
 test('real FFmpeg initialization sections parse to one exact configuration; edits and identities are explicit', () => {
   const init = parseProviderInit(plain.init)
-  assert.equal(init.movieTimescale, 48000)
+  const movie = movieClock(plain.init)
+  assert.equal(init.movieTimescale, movie)
   assert.deepEqual(
-    [init.video.timescale, init.video.mediaTime, init.video.empty, init.video.codec],
-    [12800, 1024n, 3840n, 'avc1.4d400d'],
+    [init.video.timescale, init.video.mediaTime, init.video.codec],
+    [12800, 1024n, 'avc1.4d400d'],
   )
   assert.deepEqual(
-    [init.audio.timescale, init.audio.mediaTime, init.audio.empty, init.audio.language],
-    [48000, 0n, 2816n, 'eng'],
+    [init.audio.timescale, init.audio.mediaTime, init.audio.language],
+    [48000, 0n, 'eng'],
   )
+  assert.deepEqual([init.video.empty, init.audio.empty], edits(plain))
+  nearSamples(init.video.empty, movie, 3840)
+  nearSamples(init.audio.empty, movie, 2816)
   assert.deepEqual([init.video.width, init.video.height], [320, 240])
   assert.deepEqual(
     [init.audio.sampleRate, init.audio.channels, init.audio.rateIndex],
@@ -167,11 +190,17 @@ test('real FFmpeg initialization sections parse to one exact configuration; edit
   inspectProviderSps(init.video.sps)
   // Signed composition offsets need no media_time; the empty edit carries it.
   const signed = parseProviderInit(negative.init)
-  assert.deepEqual([signed.video.mediaTime, signed.video.empty], [0n, 3840n])
+  assert.equal(signed.movieTimescale, movieClock(negative.init))
+  assert.equal(signed.video.mediaTime, 0n)
+  assert.deepEqual([signed.video.empty, signed.audio.empty], edits(negative))
+  nearSamples(signed.video.empty, signed.movieTimescale, 3840)
   assert.notEqual(signed.config, init.config)
   // No B-frames: FFmpeg delays video by the AAC priming instead.
   const flat = parseProviderInit(noB.init)
-  assert.deepEqual([flat.video.mediaTime, flat.video.empty, flat.audio.empty], [0n, 1027n, 0n])
+  assert.equal(flat.movieTimescale, movieClock(noB.init))
+  assert.deepEqual([flat.video.mediaTime, flat.audio.empty], [0n, 0n])
+  assert.deepEqual([flat.video.empty, flat.audio.empty], edits(noB))
+  nearSamples(flat.video.empty, flat.movieTimescale, 1027)
   // FFmpeg's frag_every_frame writes media into its "init" file: refused.
   assert.equal(
     code(() => parseProviderInit(every.init)),
