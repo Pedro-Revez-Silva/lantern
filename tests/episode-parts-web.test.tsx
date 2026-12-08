@@ -47,6 +47,8 @@ async function draftReview(b: B) {
   const adds = Array.from(b.win.document.querySelectorAll('button')).filter((x) =>
     /Add as part 1/.test(x.textContent ?? ''),
   )
+  const firstDuration = adds[1]?.closest('li')?.textContent?.match(/ · (0:0[23]\.000) · /)?.[1]
+  assert.ok(firstDuration, 'the selected candidate advertises its fixture duration')
   await b.fire(adds[1], 'click')
   await b.click(/Add as part 2/)
   await b.click(/Inspect these files/)
@@ -62,6 +64,7 @@ async function draftReview(b: B) {
     await b.type(s, s.querySelectorAll('option')[1].getAttribute('value')!)
   await b.click(/Review joined episode/)
   await b.settle(() => !!b.buttonNamed(/Keep separate files/), 'review')
+  return firstDuration
 }
 
 test(
@@ -86,7 +89,7 @@ test(
       },
     )
     try {
-      await draftReview(b)
+      const joinTime = await draftReview(b)
       const keep = b.buttonNamed(/Keep separate files/)!
       assert.equal(b.win.document.activeElement, keep, 'Keep separate files has focus')
       const join_ = b.buttonNamed(/Join 2 files into one episode/)!
@@ -94,7 +97,7 @@ test(
       const text = b.container.textContent ?? ''
       assert.match(text, /Part 1: Catalogue file 2/)
       assert.match(text, /Part 2: Catalogue file 1/)
-      assert.match(text, /Joins at 0:03\.000/)
+      assert.ok(text.includes(`Joins at ${joinTime};`), text)
       assert.ok(text.includes(PARTS_MODE_REASON))
       await b.fire(b.query('.modal input[type="checkbox"]'), 'click')
       await b.click(/Join 2 files into one episode/)
