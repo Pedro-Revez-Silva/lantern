@@ -236,12 +236,10 @@ test(
         () => sent.some((r) => r.path.includes(`/sidecar/${english}.vtt`)),
         'clipped sidecar',
       )
-      await new Promise((r) => setTimeout(r, 50))
-      listener.oncurrentplaytime?.(3500 + 1024 / 48)
-      await wait(
-        () => win.document.getElementById('captions')!.textContent === 'SIDE-A-INSIDE',
-        'relative cue',
-      )
+      await wait(() => {
+        listener.oncurrentplaytime?.(3500 + 1024 / 48)
+        return win.document.getElementById('captions')!.textContent === 'SIDE-A-INSIDE'
+      }, 'relative cue')
       listener.oncurrentplaytime?.(13100 + 1024 / 48)
       assert.equal(win.document.getElementById('captions')!.textContent, 'SIDE-A-TO-GAP')
       // Audio reopen keeps this exact range and its relative position.
