@@ -238,16 +238,25 @@ test('equivalent origins keep equal served clocks after a labelled timestamp epo
   for (let n = 0; n <= 6; n++) await s.advance(n)
   const view = await s.json(`tv/timeshift/${s.lease.id}`, 'POST', { oldest: true })
   const variants = urls(await (await s.get(view.streamUrl)).text())
-  const clocks: { ids: number[]; video: number[]; audio: number[] }[][] = []
+  const received: string[][] = []
   for (let member = 0; member < variants.length; member++) {
     const list = await (await s.get(variants[member])).text()
     assert.equal([...list.matchAll(/^#EXT-X-DISCONTINUITY$/gm)].length, 1)
-    const output = []
+    const files: string[] = []
     for (const [n, url] of urls(list).entries()) {
       const response = await s.get(url)
       assert.equal(response.status, 200)
       const file = join(s.root, `epoch-${member}-${n}.ts`)
       await writeFile(file, Buffer.from(await response.arrayBuffer()))
+      files.push(file)
+    }
+    received.push(files)
+  }
+  await s.finish()
+  const clocks: { ids: number[]; video: number[]; audio: number[] }[][] = []
+  for (const files of received) {
+    const output = []
+    for (const [n, file] of files.entries()) {
       const ids = await frameIds(file)
       assert.deepEqual(
         ids,
@@ -263,5 +272,4 @@ test('equivalent origins keep equal served clocks after a labelled timestamp epo
     clocks[1],
     'source-equivalent variants share every served clock before and after the epoch',
   )
-  await s.finish()
 })

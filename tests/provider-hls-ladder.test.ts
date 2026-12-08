@@ -30,6 +30,7 @@ test('two aligned variants produce one bounded snapshot ladder with exact pictur
   const variants = urls(master)
   assert.equal(variants.length, 2)
   assert.doesNotMatch(master, /127\.0\.0\.1|public-root/)
+  const received: { file: string; frames: number[] }[] = []
   for (let i = 0; i < variants.length; i++) {
     const list = await (await s.get(variants[i])).text()
     const segments = urls(list)
@@ -45,10 +46,7 @@ test('two aligned variants produce one bounded snapshot ladder with exact pictur
         'unreordered TS stays byte-identical, including AAC',
       )
       await writeFile(file, bytes)
-      assert.deepEqual(
-        await frameIds(file),
-        Array.from({ length: 25 }, (_, k) => n * 25 + k),
-      )
+      received.push({ file, frames: Array.from({ length: 25 }, (_, k) => n * 25 + k) })
     }
   }
   const capped = new URL(view.streamUrl, 'http://fixture')
@@ -61,6 +59,7 @@ test('two aligned variants produce one bounded snapshot ladder with exact pictur
   const next = await s.json(`tv/timeshift/${s.lease.id}`, 'POST', { at: view.end })
   assert.equal(next.position, view.end, 'one common exact continuation point')
   await s.finish()
+  for (const { file, frames } of received) assert.deepEqual(await frameIds(file), frames)
 })
 
 test('original master topology is bounded before quality caps, allocations or provider reads', async (t) => {
