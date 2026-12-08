@@ -60,7 +60,7 @@ const press = async (b: Browser, label: string | RegExp) => {
   await b.fire(button, 'click')
 }
 const labelled = (b: Browser, label: RegExp) =>
-  Array.from(b.win.document.querySelectorAll('label'))
+  Array.from(section(b)?.querySelectorAll('label') ?? [])
     .find((l) => label.test(l.textContent ?? ''))
     ?.querySelector('input') as unknown as HTMLInputElement
 const ack = (b: Browser) =>
@@ -176,7 +176,14 @@ test('move review: lost reply is recorded before sending and survives unmount, p
     let b = await page(f, hooks)
     await ready(b)
     await press(b, 'Open proposal')
-    await b.settle(() => /Film alpha/.test(text(b)), 'items')
+    await b.settle(
+      () =>
+        !!labelled(b, /Film alpha/) &&
+        Array.from(b.win.document.querySelectorAll('label')).filter((label) =>
+          /Film alpha/.test(label.textContent ?? ''),
+        ).length === 2,
+      'the proposed and manual recovery choices for Film alpha',
+    )
     await b.fire(labelled(b, /Film alpha/), 'click')
     await press(b, /Review moving selected \(1 of up to 8/)
     await b.settle(() => !!dialog(b), 'move review')
