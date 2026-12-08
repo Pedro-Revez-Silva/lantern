@@ -1985,8 +1985,12 @@ async function dispatchUpgrade(
     const childInfo = await lstat(plan.localPath, { bigint: true }).catch(() =>
       fail(409, 'The upgrade destination disappeared. Nothing was submitted.'),
     )
+    const childPath = await realpath(plan.localPath).catch(() =>
+      fail(409, 'The upgrade destination disappeared. Nothing was submitted.'),
+    )
     if (
       root !== plan.root ||
+      childPath !== plan.localPath ||
       String(rootInfo.dev) !== plan.rootDevice ||
       String(rootInfo.ino) !== plan.rootInode ||
       !childInfo.isDirectory() ||
