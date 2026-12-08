@@ -14,6 +14,12 @@ const HD = { size: '1920x1080', color: 'blue', frequency: 880 }
 const CHILD = new URL('./helpers/acquisition-upgrade-child.mts', import.meta.url).pathname
 type F = Awaited<ReturnType<typeof upgradeFixture>>
 
+function signal() {
+  let resolve!: () => void
+  const promise = new Promise<void>((complete) => (resolve = complete))
+  return { promise, resolve }
+}
+
 /** One child process with its own Store/SQLite connection; resolves with its JSON lines. */
 function child(
   f: F,
@@ -56,7 +62,7 @@ test('two processes evaluating one policy at once reserve one attempt and send e
   await f.film('film', 'Race Fixture', 2026)
   f.offer('Race Fixture 2026 English 1080p')
   const { policy } = await reviewAndConfirm(f, 'film')
-  const bothSearching = Promise.withResolvers<void>()
+  const bothSearching = signal()
   f.state.beforeSearchReply = () => {
     if (f.state.searches.length === 2) bothSearching.resolve()
     return bothSearching.promise
@@ -122,8 +128,7 @@ test('authority is read again after a lock wait: a demotion committed by another
       intent: qualityIntent(),
     })
   ).json
-  let locked!: () => void
-  const ready = new Promise<void>((r) => (locked = r))
+  const ready = signal()
   const holder = child(
     f,
     'lock',
@@ -131,9 +136,9 @@ test('authority is read again after a lock wait: a demotion committed by another
       LANTERN_UPGRADE_SQL: `UPDATE accounts SET is_admin=0 WHERE id='${f.account}'`,
       LANTERN_UPGRADE_HOLD: '700',
     },
-    (line) => line.locked && locked(),
+    (line) => line.locked && ready.resolve(),
   )
-  await ready
+  await ready.promise
   const started = Date.now()
   assert.throws(
     () => confirmUpgrade(f.store, f.owner, review.id, { digest: review.digest, acknowledge: true }),
@@ -154,8 +159,8 @@ test('a policy paused by another process during a provider wait sends nothing', 
   await f.film('film', 'Pause Fixture', 2026)
   f.offer('Pause Fixture 2026 English 1080p')
   const { policy } = await reviewAndConfirm(f, 'film')
-  const searching = Promise.withResolvers<void>()
-  const reply = Promise.withResolvers<void>()
+  const searching = signal()
+  const reply = signal()
   f.state.beforeSearchReply = () => {
     searching.resolve()
     return reply.promise
