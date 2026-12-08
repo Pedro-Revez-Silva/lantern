@@ -159,7 +159,7 @@ test(
         }
         assert.equal(raw.size, 2, 'fixture really alternates its integer-tick delay')
         assert.equal(configs.size, 1, 'rounding is not a format change')
-        const s = await setup(subtest, { media })
+        const s = await setup(subtest, { media, paced: true })
         await wait(async () => {
           const status = await s.status()
           if (!status.available) assert.equal(status.reason, 'starting', status.message)
@@ -171,6 +171,7 @@ test(
         const urls = links(await root.text())
         assert.ok(urls.length >= 2)
         const first = s.provider.state.segmentRequests[0]
+        const received: { servedPath: string; sourcePath: string }[] = []
         for (const url of urls) {
           const response = await s.get(url)
           assert.equal(response.status, 200)
@@ -179,14 +180,16 @@ test(
           const sourcePath = join(s.root, `fractional-source-${seqOf(url)}.ts`)
           await writeFile(servedPath, bytes)
           await writeFile(sourcePath, media.segments[first + seqOf(url)])
+          received.push({ servedPath, sourcePath })
+        }
+        await s.json(`tv/session/${s.lease.id}`, 'DELETE', {})
+        await settleLiveStreams(s.store)
+        for (const { servedPath, sourcePath } of received)
           assert.deepEqual(
             await frameIds(servedPath),
             await frameIds(sourcePath),
             'every served picture decodes as its source picture',
           )
-        }
-        await s.json(`tv/session/${s.lease.id}`, 'DELETE', {})
-        await settleLiveStreams(s.store)
       })
     }
   },

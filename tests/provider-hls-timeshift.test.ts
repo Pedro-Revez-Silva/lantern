@@ -1026,7 +1026,7 @@ test('entitlement and source changes during reads, validation, publication and l
   await t.test(
     'the only eligible viewer becomes restricted mid-body: nothing is published',
     async (t) => {
-      const s = await setup(t, { speed: 2 })
+      const s = await setup(t, { speed: 2, paced: true })
       const { lease } = await play(s)
       await s.ready(lease.id, s.request, 5)
       const archive = s.archive()!
@@ -1044,12 +1044,16 @@ test('entitlement and source changes during reads, validation, publication and l
         res.end(body.subarray(188 * 8))
         return true
       }
-      await wait(() => reached, 'a held segment body')
-      const before = archive.diagnostics.entries
-      await selectProfile(s.store, s.device, s.child.id)
-      release()
-      await wait(() => archive.state === 'stopped', 'stop on lost eligibility')
-      assert.ok(archive.diagnostics.entries <= Math.max(before, committed))
+      try {
+        await wait(() => reached, 'a held segment body')
+        const before = archive.diagnostics.entries
+        await selectProfile(s.store, s.device, s.child.id)
+        release()
+        await wait(() => archive.state === 'stopped', 'stop on lost eligibility')
+        assert.ok(archive.diagnostics.entries <= Math.max(before, committed))
+      } finally {
+        release()
+      }
       await wait(() => (s.manager.cache?.reservedBytes ?? 0) === 0, 'release')
       assert.deepEqual(await cacheFiles(s.store.options.iptvCacheRoot!), [])
       await s.settle().catch(() => {})

@@ -30,7 +30,7 @@ before(async () => {
 
 async function app(t: TestContext) {
   const f = await tvFixture(t)
-  const provider = await rollingProvider(t, { media, speed: 3, master: true })
+  const provider = await rollingProvider(t, { media, speed: 3, master: true, paced: true })
   f.store.options.iptvCacheRoot = join(f.root, 'live-cache')
   f.store.options.iptvCacheBytes = 1024 * 1048576
   f.store.options.iptvTimeshiftMinutes = '1'
@@ -347,7 +347,7 @@ test(
       await a.wait(
         () => (archive()?.bounds()?.live ?? 0) + firstRemote - 1 >= a.provider.newest(),
         'paused producer fully admitted',
-        2000,
+        5000,
       )
       a.button('Oldest available')
       await a.wait(
