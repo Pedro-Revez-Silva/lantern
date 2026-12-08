@@ -67,6 +67,10 @@ func helper(mode string, args []string) int {
 	case "flood":
 		n, _ := strconv.Atoi(args[0])
 		os.Stdout.Write(make([]byte, n))
+	case "diagnostics":
+		n, _ := strconv.Atoi(args[0])
+		_, _ = os.Stderr.WriteString(strings.Repeat("x", n))
+		fmt.Print("media output")
 	case "units":
 		n, _ := strconv.Atoi(args[0])
 		os.Stdout.WriteString(strings.Repeat("é", n))
@@ -317,6 +321,33 @@ func TestFailuresAnswerNodesMessages(t *testing.T) {
 	failure(t, missing.Available(FFmpeg), 503, "FFmpeg is required for this playback mode.")
 	_, err = run(t, missing, context.Background(), Job{Program: FFprobe, Args: []Arg{InputAt(0)}, Inputs: []Input{Source(inputFile(t))}})
 	failure(t, err, 503, "FFprobe is required for this playback mode.")
+}
+
+func TestRunnerChecksDiagnosticsAtTheByteLimit(t *testing.T) {
+	const limit = 64 * 1024
+	runner := testRunner(t, 1)
+	for _, size := range []int{limit - 1, limit, limit + 1} {
+		t.Run(strconv.Itoa(size), func(t *testing.T) {
+			job := probeJob(t, "diagnostics", strconv.Itoa(size))
+			checked := false
+			job.CheckDiagnostics = func(data []byte) error {
+				checked = true
+				if string(data) != strings.Repeat("x", size) {
+					t.Fatalf("diagnostic handler received %d bytes, want %d", len(data), size)
+				}
+				return nil
+			}
+			out, err := run(t, runner, t.Context(), job)
+			if size > limit {
+				failure(t, err, 503, MessageLogTooLarge)
+				if checked || out != "" {
+					t.Fatalf("an oversized log reached the checker or published output: checked=%t, out=%q", checked, out)
+				}
+			} else if err != nil || !checked || out != "media output" {
+				t.Fatalf("in-budget log lost the check or media output: checked=%t, out=%q, err=%v", checked, out, err)
+			}
+		})
+	}
 }
 
 func TestFailurePrecedenceFollowsNodesAssignments(t *testing.T) {
