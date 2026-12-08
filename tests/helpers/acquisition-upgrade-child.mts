@@ -31,9 +31,9 @@ if (command === 'lock') {
       'SELECT p.*,a.name account_name,a.age_limit account_age_limit,a.can_request account_can_request FROM profiles p JOIN accounts a ON a.id=p.account_id WHERE p.id=?',
       policy.actor_id,
     )!
-    await new Promise((r) =>
-      setTimeout(r, Math.max(0, Number(process.env.LANTERN_UPGRADE_AT) - Date.now())),
-    )
+    const at = process.env.LANTERN_UPGRADE_AT
+    if (at)
+      await new Promise((resolve) => setTimeout(resolve, Math.max(0, Number(at) - Date.now())))
     const outcome = await automaticUpgrade(store, profileDto(row), policy.id, {})
     console.log(JSON.stringify({ outcome }))
   } catch (error) {

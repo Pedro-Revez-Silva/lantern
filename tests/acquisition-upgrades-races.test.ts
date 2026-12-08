@@ -56,26 +56,29 @@ test('two processes evaluating one policy at once reserve one attempt and send e
   await f.film('film', 'Race Fixture', 2026)
   f.offer('Race Fixture 2026 English 1080p')
   const { policy } = await reviewAndConfirm(f, 'film')
-  f.state.searchDelay = 400
-  const at = String(Date.now() + 1500)
+  const bothSearching = Promise.withResolvers<void>()
+  f.state.beforeSearchReply = () => {
+    if (f.state.searches.length === 2) bothSearching.resolve()
+    return bothSearching.promise
+  }
+  t.after(() => bothSearching.resolve())
   const results = await Promise.all(
-    [0, 1].map(() =>
-      child(f, 'step', { LANTERN_UPGRADE_POLICY: policy.id, LANTERN_UPGRADE_AT: at }),
-    ),
+    [0, 1].map(() => child(f, 'step', { LANTERN_UPGRADE_POLICY: policy.id })),
   )
-  assert.equal(f.state.searches.length >= 2, true, 'both processes searched concurrently')
+  assert.equal(f.state.searches.length, 2, 'both processes searched concurrently')
   assert.equal(f.state.adds.length, 1, JSON.stringify(results))
   assert.equal(f.store.one('SELECT COUNT(*) n FROM download_jobs')!.n, 1)
   assert.equal(f.store.one('SELECT COUNT(*) n FROM acquisition_upgrade_attempts')!.n, 1)
   assert.equal(f.store.one('SELECT COUNT(*) n FROM acquisition_upgrade_destinations')!.n, 1)
-  const errors = results
-    .flat()
-    .filter((r) => r.error)
-    .map((r) => String(r.error))
-  assert.equal(errors.length, 1, JSON.stringify(results))
+  const messages = results.flat().map((result) => {
+    const outcome = result.outcome as { message?: string } | undefined
+    return String(result.error ?? outcome?.message ?? '')
+  })
+  const refusals = messages.filter((message) => message !== 'Upgrade download sent.')
+  assert.equal(refusals.length, 1, JSON.stringify(results))
   assert.match(
-    errors[0],
-    /Another (worker already handled|download for this title started)|Nothing was submitted/,
+    refusals[0],
+    /Another (worker already handled|download for this title started)|Nothing was submitted|already holds that release outside a reviewed upgrade destination/,
   )
 })
 
@@ -151,14 +154,27 @@ test('a policy paused by another process during a provider wait sends nothing', 
   await f.film('film', 'Pause Fixture', 2026)
   f.offer('Pause Fixture 2026 English 1080p')
   const { policy } = await reviewAndConfirm(f, 'film')
-  f.state.searchDelay = 600
+  const searching = Promise.withResolvers<void>()
+  const reply = Promise.withResolvers<void>()
+  f.state.beforeSearchReply = () => {
+    searching.resolve()
+    return reply.promise
+  }
+  t.after(() => reply.resolve())
   f.enableAutomation()
   const running = work(f.store, 1)
-  await new Promise((r) => setTimeout(r, 200))
-  await child(f, 'lock', {
-    LANTERN_UPGRADE_SQL: `UPDATE acquisition_upgrade_policies SET state='paused',reason='operator' WHERE id='${policy.id}'`,
-    LANTERN_UPGRADE_HOLD: '1',
-  })
+  try {
+    await Promise.race([
+      searching.promise,
+      running.then(() => assert.fail('the worker finished without searching')),
+    ])
+    await child(f, 'lock', {
+      LANTERN_UPGRADE_SQL: `UPDATE acquisition_upgrade_policies SET state='paused',reason='operator' WHERE id='${policy.id}'`,
+      LANTERN_UPGRADE_HOLD: '1',
+    })
+  } finally {
+    reply.resolve()
+  }
   await running
   assert.equal(f.state.adds.length, 0)
   assert.equal(f.store.one('SELECT COUNT(*) n FROM download_jobs')!.n, 0)

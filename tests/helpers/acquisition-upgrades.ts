@@ -145,8 +145,7 @@ export async function upgradeFixture(t: TestContext, options: { root?: string } 
     rejectAdd: false,
     ignoreSavePath: false,
     beforeAdd: null as null | (() => Promise<void> | void),
-    /** Hold each search reply, so concurrent workers overlap. */
-    searchDelay: 0,
+    beforeSearchReply: null as null | (() => Promise<void> | void),
   }
   const server = createServer(async (req, res) => {
     const u = new URL(req.url!, 'http://fixture')
@@ -167,7 +166,7 @@ export async function upgradeFixture(t: TestContext, options: { root?: string } 
       )
     if (u.pathname === '/prowlarr/api/v1/search') {
       state.searches.push(u.searchParams)
-      if (state.searchDelay) await new Promise((r) => setTimeout(r, state.searchDelay))
+      await state.beforeSearchReply?.()
       const port = (server.address() as { port: number }).port
       return res.end(
         JSON.stringify(
