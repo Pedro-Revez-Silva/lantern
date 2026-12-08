@@ -23,7 +23,6 @@ import {
 import { createBackup, verifyBackup, restoreBackup } from '../src/server/operations.ts'
 import { lifecycleFixture, BASE } from './helpers/recording-lifecycle.ts'
 
-const SRC = '/data/Repos/Personal/lantern/src/server/'
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 test('active and paused tracked viewers, held per-pull responses and actual closure gate maintenance', async (t) => {
@@ -283,7 +282,7 @@ test('backup v2 keeps every hidden byte; restore turns actions off, forgets revi
   }
   assert.equal(f.native(), before)
   // The inline restore block is exactly the module's restore contract.
-  const operations = await readFile(SRC + 'operations.ts', 'utf8')
+  const operations = await readFile(new URL('../src/server/operations.ts', import.meta.url), 'utf8')
   for (const sql of RECORDING_LIFECYCLE_RESTORE_SQL)
     assert.equal(operations.includes(sql), true, sql)
   // A restored instance starts with actions off and strict admission not reapplied,
