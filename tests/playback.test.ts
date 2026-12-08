@@ -19,6 +19,7 @@ import {
   playbackStats,
   stopPlayback,
   playbackLevels,
+  playbackInternals,
   recordPlaybackMetrics,
   recentPlaybackMetrics,
 } from '../src/server/playback.ts'
@@ -123,6 +124,46 @@ async function fixture(t: TestContext) {
     playbackResource(store, pedro, device, session, path, req(`playback/${session}/${path}`))
   return { store, pedro, kids, device, path, root, media, req, resource }
 }
+test('media diagnostics accept exactly 64 KiB and reject one additional byte', async (t) => {
+  const base = resolve('.data/test-tmp')
+  await mkdir(base, { recursive: true })
+  const bin = await mkdtemp(join(base, 'playback-diagnostics-'))
+  t.after(() => rm(bin, { recursive: true, force: true }))
+  await writeFile(
+    join(bin, 'ffmpeg'),
+    `#!${process.execPath}
+process.stderr.write('x'.repeat(Number(process.argv[4])))
+`,
+    { mode: 0o700 },
+  )
+  const originalPath = process.env.PATH
+  process.env.PATH = `${bin}:${originalPath ?? ''}`
+  t.after(() => {
+    if (originalPath === undefined) delete process.env.PATH
+    else process.env.PATH = originalPath
+  })
+
+  const received: string[] = []
+  const collect = (diagnostics: string) => {
+    received.push(diagnostics)
+  }
+  const runWithDiagnostics = (bytes: number) =>
+    playbackInternals.processFile(
+      'ffmpeg',
+      [String(bytes)],
+      undefined,
+      5000,
+      undefined,
+      undefined,
+      undefined,
+      collect,
+    )
+  await runWithDiagnostics(65536)
+  assert.deepEqual(received, ['x'.repeat(65536)])
+  await assert.rejects(runWithDiagnostics(65537), /The media diagnostics response is too large/)
+  assert.equal(received.length, 1)
+})
+
 test('native playback enumerates tracks, creates real ladders and enforces profile/device/source authorization', async (t) => {
   const { store, pedro, kids, device, req, resource } = await fixture(t)
   const session = await startPlayback(store, pedro, device, {
