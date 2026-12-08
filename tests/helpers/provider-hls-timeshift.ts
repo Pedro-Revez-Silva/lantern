@@ -207,7 +207,9 @@ export async function rollingProvider(t: TestContext, options: RollingOptions) {
     const elapsed = ((Date.now() - state.started) / 1000) * state.speed
     // Durations are 1 s; the first segment is complete after its duration.
     const clock = Math.min(state.media.segments.length - 1, Math.max(0, Math.floor(elapsed)))
-    return state.paced && state.highest >= 0 ? Math.min(clock, state.highest + state.window) : clock
+    return state.paced && state.highest >= 0
+      ? Math.min(clock, state.highest + Math.max(1, state.window - 1))
+      : clock
   }
   const token = (n: number) => `public-${(n * 7919) % 100003}`
   const mediaText = () => {
