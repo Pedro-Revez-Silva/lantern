@@ -206,12 +206,12 @@ export function sourceMarks(path: string, audioTrack: number, scratch: string) {
       '-read_intervals',
       '%+#1',
       '-show_entries',
-      'frame=best_effort_timestamp_time',
+      'frame=best_effort_timestamp_time:format=start_time',
       '-of',
       'json',
       path,
     ]).toString(),
-  ) as { frames: { best_effort_timestamp_time: string }[] }
+  ) as { frames: { best_effort_timestamp_time: string }[]; format: { start_time: string } }
   const pcm = execFileSync(
     'ffmpeg',
     [
@@ -231,8 +231,9 @@ export function sourceMarks(path: string, audioTrack: number, scratch: string) {
     ],
     { maxBuffer: 256 * 1048576 },
   )
+  const sourceStart = Number(first.format.start_time)
   return {
-    flashes: videoFlashes(readFileSync(path), scratch),
-    onsets: onsetsOf(pcm, Number(first.frames[0].best_effort_timestamp_time)),
+    flashes: videoFlashes(readFileSync(path), scratch).map((pts) => pts - sourceStart),
+    onsets: onsetsOf(pcm, Number(first.frames[0].best_effort_timestamp_time) - sourceStart),
   }
 }
