@@ -351,7 +351,7 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 	if slices.Contains(chosen.Groups, routes.CombinedReviewGroup) {
 		for _, group := range []string{"vod", "jellyfin", routes.CombinedReviewGroup} {
 			if !slices.Contains(router.Enabled(), group) {
-				return nil, nil, fmt.Errorf("%s cannot start because %s is unavailable", routes.CombinedReviewGroup, group)
+				return nil, nil, fmt.Errorf("%s cannot start because %s is unavailable%s", routes.CombinedReviewGroup, group, withheldReason(disabled, group))
 			}
 		}
 	}
@@ -454,6 +454,15 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 	started = true
 	keepMetadata = true
 	return router, func() { closeRoutes(); releaseMetadata() }, nil
+}
+
+func withheldReason(disabled []api.Disabled, group string) string {
+	for _, withheld := range disabled {
+		if withheld.Group == group && withheld.Reason != "" {
+			return ": " + withheld.Reason
+		}
+	}
+	return ""
 }
 
 func deliverySelection(logger *slog.Logger, env nodeenv.Options, chosen api.Selection) (bool, error) {
