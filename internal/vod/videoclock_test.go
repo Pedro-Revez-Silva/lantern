@@ -154,3 +154,50 @@ func samePointer(a, b *float64) bool {
 	}
 	return *a == *b
 }
+
+func TestTransportLastPictureRequiresAudioBeyondVideo(t *testing.T) {
+	metadata, err := ParseJSON([]byte(`{
+		"format":{"format_name":"mpegts","start_time":"0","duration":"1"},
+		"streams":[
+			{"index":0,"codec_type":"video","start_time":"0","time_base":"1/90000","avg_frame_rate":"2/1"},
+			{"index":1,"codec_type":"audio","start_time":"0"}
+		]
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	streams, _ := arrayOf(metadata, "streams")
+	for _, tc := range []struct {
+		name, audioDuration string
+		wantEnd             float64
+		wantLastPicture     bool
+	}{
+		{name: "audio ends before video", audioDuration: "0.999989", wantEnd: ClockRate},
+		{name: "audio ends with video", audioDuration: "1.000000", wantEnd: ClockRate},
+		{name: "audio ends one tick later", audioDuration: "1.000011", wantEnd: ClockRate + 1, wantLastPicture: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			clock, err := VideoClock(metadata, streams[0], true, func(args []string, strict bool) ([]byte, error) {
+				calls++
+				if calls != 1 || strict || !slices.Contains(args, "0%+#4096") {
+					t.Fatalf("unexpected packet probe %d: strict=%t args=%q", calls, strict, args)
+				}
+				return []byte(`{"packets":[
+					{"stream_index":0,"pts":45000,"pts_time":"0.5","duration_time":"0.5"},
+					{"stream_index":1,"pts_time":"0","duration_time":"` + tc.audioDuration + `"}
+				]}`), nil
+			})
+			if err != nil || calls != 1 || clock.End != tc.wantEnd || clock.videoEnd() != ClockRate {
+				t.Fatalf("video clock = %+v after %d probes, err=%v", clock, calls, err)
+			}
+			if tc.wantLastPicture {
+				if clock.LastFrame == nil || *clock.LastFrame != 45000 {
+					t.Fatalf("last picture timestamp = %v, want 45000", clock.LastFrame)
+				}
+			} else if clock.LastFrame != nil {
+				t.Fatalf("unexpected last picture timestamp %v", *clock.LastFrame)
+			}
+		})
+	}
+}
