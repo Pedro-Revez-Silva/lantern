@@ -139,7 +139,7 @@ test('a joined transport cut at 24000/1001 holds picture three when the reported
     },
     { fileId: 'following', fpsNum: 24, fpsDen: 1, clock: { phase: 0, end: 180000, slack: 2 } },
   ])
-  const { args, cut } = episodePartRender(clock, 1, {
+  const { args, cut, heldPicture } = episodePartRender(clock, 1, {
     path,
     origin: 1.4,
     transport: true,
@@ -150,6 +150,7 @@ test('a joined transport cut at 24000/1001 holds picture three when the reported
     bitrate: 350000,
     level: '3.1',
   })
+  assert.equal(heldPicture, timestamps[2], 'the renderer requests verification of the held frame')
   execFileSync('ffmpeg', ['-v', 'error', ...args, output])
   assert.equal(cut.frameTicks.length, 49)
   assert.deepEqual(
