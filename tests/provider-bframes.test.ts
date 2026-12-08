@@ -58,11 +58,16 @@ async function setup(
     media?: Encoded
     clock?: boolean
     cacheMb?: number
+    paced?: boolean
     arrange?: (provider: Awaited<ReturnType<typeof rollingProvider>>) => void
   } = {},
 ) {
   const f = await tvFixture(t)
-  const provider = await rollingProvider(t, { media: options.media ?? bframes, speed: 3 })
+  const provider = await rollingProvider(t, {
+    media: options.media ?? bframes,
+    speed: 3,
+    paced: options.paced,
+  })
   options.arrange?.(provider)
   f.store.options.iptvCacheRoot = join(f.root, 'live-cache')
   f.store.options.iptvCacheBytes = (options.cacheMb ?? 512) * 1048576
@@ -208,7 +213,7 @@ test(
       for (const p of await aacPackets(file)) sourceAudio.set(p.pts, p.hash)
       await rm(file)
     }
-    const s = await setup(t)
+    const s = await setup(t, { paced: true })
     await wait(async () => {
       const status = await s.status()
       return status.available && status.window.live - status.window.oldest >= 24

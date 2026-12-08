@@ -36,7 +36,7 @@ before(async () => {
 async function app(t: TestContext) {
   const f = await tvFixture(t)
   // A direct media root (no master, so no saved quality cap applies).
-  const provider = await rollingProvider(t, { media, speed: 3 })
+  const provider = await rollingProvider(t, { media, speed: 3, paced: true })
   f.store.options.iptvCacheRoot = join(f.root, 'live-cache')
   f.store.options.iptvCacheBytes = 1024 * 1048576
   f.store.options.iptvTimeshiftMinutes = '1'

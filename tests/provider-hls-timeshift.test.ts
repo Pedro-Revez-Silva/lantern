@@ -70,6 +70,7 @@ type Setup = {
   master?: boolean
   minutes?: string
   speed?: number
+  paced?: boolean
   cacheMB?: number
   media?: Encoded
 }
@@ -78,6 +79,7 @@ async function setup(t: TestContext, options: Setup = {}) {
   const provider = await rollingProvider(t, {
     media: options.media ?? media,
     speed: options.speed ?? 4,
+    paced: options.paced,
     master: options.master,
     window: options.window,
   })
@@ -590,7 +592,7 @@ test('one slot-owned sampler: explicit unrestricted GET only, decoded snapshots,
 })
 
 test('a held point expires honestly, pruned files never reopen, readers defer only their own unlink, and continuation keeps the same clock', async (t) => {
-  const s = await setup(t, { speed: 5, window: 12 })
+  const s = await setup(t, { speed: 5, window: 12, paced: true })
   const { request, store } = s
   const { lease } = await play(s)
   await s.ready(lease.id)
