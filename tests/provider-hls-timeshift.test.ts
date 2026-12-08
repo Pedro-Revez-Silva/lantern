@@ -1094,10 +1094,13 @@ test('entitlement and source changes during reads, validation, publication and l
       const held = await s.call(
         s.request(`tv/timeshift/${again.lease.id}`, 'POST', { oldest: true }),
       )
+      clearInterval(s.manager.timer)
       s.store.options.iptvAllowedOrigins = [s.provider.origin, 'http://public-fixture.invalid']
-      // The lease's existing binding check refuses (another source) before any view work.
-      assert.ok([403, 409].includes((await s.get(s.request(apiPath(held.streamUrl)))).status))
+      const pausedResource = apiPath(held.streamUrl)
+      const refused = await s.get(s.request(pausedResource))
+      assert.ok([403, 409].includes(refused.status), `status ${refused.status}`)
       s.manager.sweep()
+      assert.equal((await s.get(s.request(pausedResource))).status, 410)
       await wait(
         () => archive.state !== 'recording' && archive.state !== 'starting',
         'source change',
