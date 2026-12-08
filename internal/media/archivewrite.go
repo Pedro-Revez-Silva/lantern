@@ -217,6 +217,12 @@ func (a *ArchiveWriter) Publish(options Options, identity string, maximum float6
 		return err
 	}
 	if err := check(); err != nil {
+		if removeErr := unix.Unlinkat(staging.fd, temp, 0); removeErr != nil && !missing(removeErr) {
+			return errors.Join(err, removeErr)
+		}
+		if syncErr := unix.Fsync(staging.fd); syncErr != nil {
+			return errors.Join(err, syncErr)
+		}
 		return err
 	}
 	err = unix.Linkat(staging.fd, temp, assets.fd, name, 0)

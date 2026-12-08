@@ -268,6 +268,17 @@ export class RecordingStorage {
       await this.writeExclusive(temp, data)
       try {
         check()
+      } catch (error) {
+        try {
+          await unlink(temp)
+        } catch (cleanupError) {
+          if (!missing(cleanupError)) throw cleanupError
+        } finally {
+          this.invalidateUsage()
+        }
+        throw error
+      }
+      try {
         await link(temp, path)
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e

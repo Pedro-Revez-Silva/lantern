@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readdirSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Store, HttpError, id, digest } from '../src/server/store.ts'
@@ -82,6 +83,30 @@ test('asset publication pins survive put completion, deduplication and competing
     first.release()
     second.release()
   }
+})
+
+test('cancellation after staging releases the archive quota for another publication', async (t) => {
+  const f = await tvFixture(t, true)
+  f.store.options.recordingsRoot = join(f.root, 'archive')
+  f.store.options.recordingsBytes = 8192
+  const storage = recordingStorage(f.store)
+  const first = Buffer.from('published fragment')
+  await storage.put(first)
+  const before = await storage.usage()
+  const staging = join(storage.root, 'staging')
+  const cancelled = new Error('publication cancelled')
+  const abandoned = Buffer.from('cancelled fragment')
+  const hash = digest(abandoned.toString('base64'))
+  await assert.rejects(
+    storage['write'](abandoned, hash, () => {
+      if (readdirSync(staging).length > 0) throw cancelled
+    }),
+    (error) => error === cancelled,
+  )
+  assert.deepEqual(readdirSync(staging), [])
+  assert.deepEqual(await storage.usage(), before)
+  const replacement = Buffer.from('replacement fragment')
+  assert.deepEqual(await storage.get(await storage.put(replacement)), replacement)
 })
 
 test('a lost asset pin cannot validate a reference even though the bytes were already written', async (t) => {

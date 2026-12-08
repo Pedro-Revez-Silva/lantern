@@ -66,7 +66,7 @@ func TestArchiveUsageCountsAssetsRemovedRightAfterAPublish(t *testing.T) {
 	}
 }
 
-func TestArchiveQuotaCountsStagingAfterCancelledPublish(t *testing.T) {
+func TestArchiveQuotaRecoversStagingAfterCancelledPublish(t *testing.T) {
 	root := t.TempDir()
 	options := Options{RecordingsRoot: filepath.Join(root, "archive"), PlaybackCacheRoot: filepath.Join(root, "vod"), LiveCacheRoot: filepath.Join(root, "live")}
 	identity := "0123456789abcdef0123456789abcdef"
@@ -100,7 +100,15 @@ func TestArchiveQuotaCountsStagingAfterCancelledPublish(t *testing.T) {
 	if writer.cached {
 		t.Fatal("cancellation after staging kept the pre-write usage cached")
 	}
-	if err := publish("third", float64(used*2), allow); err == nil || !strings.Contains(err.Error(), "full") {
-		t.Fatalf("staging should still count toward the quota: %v", err)
+	staged, err := os.ReadDir(filepath.Join(options.RecordingsRoot, "staging"))
+	if err != nil || len(staged) != 0 {
+		t.Fatalf("cancelled publication left staging entries: %v %v", staged, err)
 	}
+	if current, err := writer.Usage(options, identity); err != nil || current != used {
+		t.Fatalf("cancelled publication changed archive usage: %d %v, want %d", current, err, used)
+	}
+	if err := publish("third", float64(used*2), allow); err != nil {
+		t.Fatalf("the next publication should fit after cancellation: %v", err)
+	}
+
 }
