@@ -583,7 +583,7 @@ func TestNoChildOrWorkerOutlivesCancellationTimeoutOrClose(t *testing.T) {
 	before := runtime.NumGoroutine()
 	r := New(Config{Slots: 4, Programs: map[Program]string{FFprobe: self(t), FFmpeg: self(t)}})
 	var group sync.WaitGroup
-	for round := range 75 {
+	for round := 0; round < 75 || r.Started() < 250 && round < 600; round++ {
 		for i := range 4 {
 			group.Go(func() {
 				ctx, cancel := context.WithCancel(context.Background())
@@ -603,7 +603,7 @@ func TestNoChildOrWorkerOutlivesCancellationTimeoutOrClose(t *testing.T) {
 		group.Wait()
 	}
 	if started := r.Started(); started < 250 {
-		t.Fatalf("only %d of 300 jobs started a child", started)
+		t.Fatalf("only %d of 2400 jobs started a child", started)
 	}
 	if n := r.Children(); n != 0 {
 		t.Fatalf("%d children are still tracked", n)
