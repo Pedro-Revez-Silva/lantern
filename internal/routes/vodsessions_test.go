@@ -337,6 +337,51 @@ func TestVODStartDuringStopRetainsTheRemuxOwnerUntilTheBodyCloses(t *testing.T) 
 	}
 }
 
+func TestVODStoppedRemuxFreesItsProcessingSlotWhileItsBodyIsBlocked(t *testing.T) {
+	f := newSessionControl(t)
+	session := f.session("remux")
+	if response := f.mutate(session, "ownership"); response.Code != 200 {
+		t.Fatal(response.Body.String())
+	}
+	w := &blockedPlaybackWriter{ResponseRecorder: httptest.NewRecorder(), first: make(chan struct{}), resume: make(chan struct{})}
+	req := httptest.NewRequest("GET", "/api/playback/"+session.id+"/remux.mp4", nil).WithContext(t.Context())
+	req.Header.Set("Cookie", "lantern_device="+ownerToken)
+	done := make(chan any, 1)
+	go func() {
+		defer func() { done <- recover() }()
+		f.handler.ServeHTTP(w, req)
+	}()
+	var release sync.Once
+	defer release.Do(func() { close(w.resume) })
+	select {
+	case <-w.first:
+	case err := <-done:
+		t.Fatalf("remux never opened: %v", err)
+	case <-t.Context().Done():
+		t.Fatal(t.Context().Err())
+	}
+	if active, _ := f.v.runner.Load(); active != 1 {
+		t.Fatalf("the open remux holds %d slots", active)
+	}
+	if response := f.mutate(session, "stop"); response.Code != 200 {
+		t.Fatal(response.Body.String())
+	}
+	observeVODState(t, func() bool {
+		active, _ := f.v.runner.Load()
+		return active == 0
+	})
+	select {
+	case <-session.owner.settled:
+		t.Fatal("the owner settled while the body was still open")
+	default:
+	}
+	release.Do(func() { close(w.resume) })
+	if stopped := <-done; stopped != nil && stopped != http.ErrAbortHandler {
+		t.Fatalf("remux stopped with %v", stopped)
+	}
+	<-session.owner.settled
+}
+
 func observeVODState(t *testing.T, inState func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)

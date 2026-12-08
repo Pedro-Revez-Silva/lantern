@@ -585,6 +585,7 @@ func (v vodRoutes) remux(r *api.Request, s *vodSession, read *vodRead) (api.Resp
 		var runErr error
 		if !v.tasks.Go(func() {
 			_, runErr = v.runner.Run(ctx, slot, mediaproc.Job{Program: mediaproc.FFmpeg, Args: processArgs, Inputs: []mediaproc.Input{mediaproc.Source(file)}, Stream: chunks, Timeout: timeout})
+			slot.Release()
 			close(done)
 		}) {
 			panic(http.ErrAbortHandler)
