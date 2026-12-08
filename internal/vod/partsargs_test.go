@@ -75,6 +75,9 @@ func TestPartRenderMatchesNodeArgumentsAndCumulativeClocks(t *testing.T) {
 				}
 				t.Fatalf("got %d arguments, Node used %d: %v", len(work.Args), len(row.Args), err)
 			}
+			if seek := slices.Contains(row.Args, "-ss"); work.Seeks != seek {
+				t.Fatalf("seek metadata %t does not match the recorded FFmpeg arguments: %q", work.Seeks, row.Args)
+			}
 			if _, err := FFmpegArgs(RenderArgs(work.Args, work.HeldPicture)); err != nil {
 				t.Fatal(err)
 			}
