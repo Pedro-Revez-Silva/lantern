@@ -17,7 +17,7 @@
     "start": "node scripts/serve.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test tests/*.test.ts",
-    "test:web": "bun test --timeout 60000 --preload ./tests/helpers/bun-vite-url.mjs ./tests/*-web.test.tsx",
+    "test:web": "bun test --parallel=3 --timeout 60000 --preload ./tests/helpers/bun-vite-url.mjs ./tests/*-web.test.tsx",
     "test:production-tv": "node --experimental-strip-types --test tests/production-tv.test.mts",
     "demo:media": "node scripts/demo-media.mjs",
     "format": "prettier --write .",
