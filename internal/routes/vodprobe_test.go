@@ -123,3 +123,32 @@ func TestCancelledStartDoesNotRunItsQueuedProbe(t *testing.T) {
 	}
 	f.waitForNoClaims("claims after the cancelled probe")
 }
+
+func TestVODProbeOnlyChecksStrictDiagnostics(t *testing.T) {
+	installTestProbe(t)
+	f := newVodFixture(t)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(f.moviePath), "diagnostic-probe"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	options := nativeOptions(f.fixture, filepath.Join(t.TempDir(), "native"))
+	v := vodRoutes{media: options, ownership: newVodOwnership(), manager: newVodManager(), vodRuntime: &vodRuntime{media: options}}
+	if reason := v.open(f.kernel); reason != "" {
+		t.Fatal(reason)
+	}
+	actual, err := filepath.EvalSymlinks(f.moviePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := statPath(actual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := sourceRef{fileID: "movie", libraryID: "films", rowPath: f.moviePath, path: actual, identity: identity}
+	if _, err := v.probeContext(t.Context(), f.kernel, ref, "ordinary-probe"); err != nil {
+		t.Fatalf("routine metadata probe rejected optional diagnostic output: %v", err)
+	}
+	_, err = v.metadataProcessContext(t.Context(), f.kernel, ref, vod.MetadataArgs(), probeOutput, nil, true)
+	if errMessage(err) != "The final video picture could not be verified within the processing limit. Try Original or reopen playback." {
+		t.Fatalf("strict probe got %v, want the final-picture refusal", err)
+	}
+}

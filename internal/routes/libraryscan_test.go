@@ -211,6 +211,11 @@ func TestMain(m *testing.M) {
 		if err != nil {
 			os.Exit(1)
 		}
+		if _, err := os.Stat(filepath.Join(filepath.Dir(source), "diagnostic-probe")); err == nil {
+			fmt.Print(`{"streams":[]}`)
+			fmt.Fprint(os.Stderr, "probe diagnostic")
+			os.Exit(0)
+		}
 		ready := filepath.Join(filepath.Dir(source), "ready")
 		if err := os.WriteFile(ready, nil, 0o600); err != nil {
 			os.Exit(1)
@@ -228,7 +233,7 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func installPausedScanProbe(t *testing.T) {
+func installTestProbe(t *testing.T) {
 	t.Helper()
 	root := t.TempDir()
 	exe, err := os.Executable()
@@ -295,7 +300,7 @@ func pauseScanProbe(t *testing.T, f *fixture, library string) func() string {
 }
 
 func TestLibraryScannerRefusesFileChangedDuringProbe(t *testing.T) {
-	installPausedScanProbe(t)
+	installTestProbe(t)
 	f, library, _ := newScanFixture(t, "", false)
 	target := scanWriteFixture(t, library, "Replace.mp4")
 	resume := pauseScanProbe(t, f, library)
@@ -352,7 +357,7 @@ func scanFileTitle(t *testing.T, f *fixture, path string) string {
 }
 
 func TestLibraryScannerRefusesPublicationAfterConsolidation(t *testing.T) {
-	installPausedScanProbe(t)
+	installTestProbe(t)
 	f, library, _ := newScanFixture(t, "", false)
 	storetest.Exec(t, f.raw, "UPDATE accounts SET age_limit=NULL WHERE id='home'")
 	original := scanWriteFixture(t, library, "Pioneers - S01E01.mp4")
@@ -390,7 +395,7 @@ func TestLibraryScannerRefusesPublicationAfterConsolidation(t *testing.T) {
 }
 
 func TestLibraryScannerRetainsLabelledSidecarsForEveryMatchingVideo(t *testing.T) {
-	installPausedScanProbe(t)
+	installTestProbe(t)
 	f, library, _ := newScanFixture(t, "", false)
 	film := scanWriteFixture(t, library, "Film.mp4")
 	commentary := scanWriteFixture(t, library, "Film.commentary.mp4")
@@ -426,7 +431,7 @@ func TestLibraryScannerRetainsLabelledSidecarsForEveryMatchingVideo(t *testing.T
 }
 
 func TestLibraryScannerFindsCaptionRenamedDuringProbe(t *testing.T) {
-	installPausedScanProbe(t)
+	installTestProbe(t)
 	f, library, _ := newScanFixture(t, "", false)
 	film := scanWriteFixture(t, library, "Film with captions.mp4")
 	caption := scanWriteFixture(t, library, "Film with captions.en.srt")
@@ -480,7 +485,7 @@ func TestLibraryScannerPublishesCaptionsWhenDirectoryEntriesDecodeToTheSamePath(
 }
 
 func TestLibraryScannerRefusesCaptionRemovedBeforePublication(t *testing.T) {
-	installPausedScanProbe(t)
+	installTestProbe(t)
 	f, library, scanner := newScanFixture(t, "", false)
 	film := scanWriteFixture(t, library, "Film.mp4")
 	caption := scanWriteFixture(t, library, "Film.en.srt")
