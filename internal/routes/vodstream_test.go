@@ -331,3 +331,29 @@ func TestConcurrentRawReadsAndTheCutoverLeaveNoClaimsBehind(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+func TestFileBodyRefusesAnMtimeChangeWithoutTheAndroidCheck(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "source")
+	if err := os.WriteFile(path, []byte("video bytes"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	info, err := statPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, err := (&fileBody{file: file, identity: info, end: info.Size}).next(); err != nil || string(data) != "video bytes" {
+		t.Fatalf("stable media read = %q, err=%v", data, err)
+	}
+	stamp := time.Unix(info.Mtim.Sec+1, 0)
+	if err := os.Chtimes(path, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := (&fileBody{file: file, identity: info, end: info.Size}).next(); errMessage(err) != messageFileChanged || len(data) != 0 {
+		t.Fatalf("changed media read = %q, err=%v", data, err)
+	}
+}
