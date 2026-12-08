@@ -158,6 +158,18 @@ func (a *acquisitionRoutes) dispatchRelease(access acquisitionAccess, id, key, e
 	if err != nil {
 		return nil, err
 	}
+	heldRoot, err := os.OpenFile(root, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, api.Fail(409, "The local download root is unavailable. Restore its mapping before dispatch.")
+	}
+	defer heldRoot.Close()
+	pinnedRoot, err := heldRoot.Stat()
+	if err != nil {
+		return nil, api.Fail(409, "The local download root is unavailable. Restore its mapping before dispatch.")
+	}
+	if !os.SameFile(initialRoot, pinnedRoot) {
+		return nil, api.Fail(409, "The local download root changed. Restore its mapping before dispatch.")
+	}
 	guard := func(s *api.Scope) error {
 		if err := s.RequireAcquisitionAdministrator(); err != nil {
 			return err
@@ -172,7 +184,7 @@ func (a *acquisitionRoutes) dispatchRelease(access acquisitionAccess, id, key, e
 		if err != nil {
 			return err
 		}
-		if current != root || !os.SameFile(initialRoot, st) {
+		if current != root || !os.SameFile(pinnedRoot, st) {
 			return api.Fail(409, "The local download root changed. Restore its mapping before dispatch.")
 		}
 		return access.read(guard)

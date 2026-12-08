@@ -1,5 +1,5 @@
-import { existsSync } from 'node:fs'
-import { realpath, stat } from 'node:fs/promises'
+import { constants, existsSync } from 'node:fs'
+import { open, realpath, stat } from 'node:fs/promises'
 import { resolve, relative, isAbsolute, extname } from 'node:path'
 import type { AcquisitionContext, DownloadJob, Profile, ReleaseCandidate } from '../lib/types.ts'
 import { Store, id, digest, fail, HttpError, type Row } from './store.ts'
@@ -364,8 +364,17 @@ export async function dispatchRelease(
   const root = await realpath(rootOption).catch(() =>
     fail(409, 'The local download root is unavailable. Restore its mapping before dispatch.'),
   )
-  const rootInfo = await stat(root)
-  if (!rootInfo.isDirectory()) fail(409, 'The download root must be a directory.')
+  const initialRoot = await stat(root, { bigint: true })
+  if (!initialRoot.isDirectory()) fail(409, 'The download root must be a directory.')
+  await using rootHandle = await open(
+    root,
+    constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+  ).catch(() =>
+    fail(409, 'The local download root is unavailable. Restore its mapping before dispatch.'),
+  )
+  const rootInfo = await rootHandle.stat({ bigint: true })
+  if (rootInfo.dev !== initialRoot.dev || rootInfo.ino !== initialRoot.ino)
+    fail(409, 'The local download root changed. Restore its mapping before dispatch.')
   const beforeMutation = async () => {
     if (
       store.options.downloadRoot !== rootOption ||
@@ -375,7 +384,7 @@ export async function dispatchRelease(
     const actual = await realpath(rootOption).catch(() =>
       fail(409, 'The local download root is unavailable. Restore its mapping before dispatch.'),
     )
-    const currentRoot = await stat(actual).catch(() =>
+    const currentRoot = await stat(actual, { bigint: true }).catch(() =>
       fail(409, 'The local download root is unavailable. Restore its mapping before dispatch.'),
     )
     if (
