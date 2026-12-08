@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readdir, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readlink, rmdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { BackgroundWorker } from '../src/server/jobs.ts'
@@ -8,6 +8,7 @@ import { automaticAcquisition } from '../src/server/automatic-acquisition.ts'
 import { requestTitle, titleDto, titleRow } from '../src/server/domain.ts'
 import { importDownload } from '../src/server/acquisition.ts'
 import { decoded, qualityIntent, sha256, upgradeFixture } from './helpers/acquisition-upgrades.ts'
+import { delugeFixture } from './helpers/deluge.ts'
 
 const OLD = { size: '1280x720', color: 'red', frequency: 440 }
 const NEW = { size: '1920x1080', color: 'blue', frequency: 880 }
@@ -238,4 +239,64 @@ test('reviewed film quality upgrade: one dispatch into its own destination, prob
   await work(store, 3)
   assert.equal(state.adds.length, 1)
   assert.equal(store.one('SELECT COUNT(*) n FROM media_default_promotions')!.n, 1)
+})
+
+test('reviewed upgrade refuses a replaced destination before the downloader add', async (t) => {
+  const f = await upgradeFixture(t)
+  const deluge = await delugeFixture(t)
+  const { store } = f
+  Object.assign(store.options, {
+    downloader: 'deluge',
+    delugeUrl: deluge.options.delugeUrl,
+    delugeHostId: deluge.options.delugeHostId,
+    delugePassword: deluge.options.delugePassword,
+  })
+  await f.film('film', 'Upgrade Fixture', 2026, OLD)
+  f.offer('Upgrade Fixture 2026 English 1080p WEB-DL', 'v1')
+  const reviewed = await review(f, 'film')
+  const confirmation = await f.call(
+    `manage/acquisition-upgrades/reviews/${reviewed.id}/confirm`,
+    'POST',
+    {
+      digest: reviewed.digest,
+      acknowledge: true,
+    },
+  )
+  assert.equal(confirmation.status, 200, confirmation.text)
+  const directoryDescriptors = async () =>
+    Promise.all(
+      (await readdir('/proc/self/fd')).map((fd) => readlink(`/proc/self/fd/${fd}`).catch(() => '')),
+    )
+  let pinned: boolean[] | undefined
+  let destination: string | undefined
+  deluge.state.beforeCall = async (method) => {
+    if (method !== 'web.connected' || pinned) return
+    const plan = store.one('SELECT local_path FROM acquisition_upgrade_destinations')
+    if (!plan) return
+    destination = String(plan.local_path)
+    const descriptors = await directoryDescriptors()
+    pinned = [f.downloads, destination].map((path) => descriptors.includes(path))
+    const parent = join(f.downloads, 'lantern-upgrades')
+    await rmdir(destination)
+    await rmdir(parent)
+    await rmdir(f.downloads)
+    await mkdir(destination, { recursive: true })
+  }
+  f.enableAutomation()
+  await work(store, 3)
+  assert.deepEqual(
+    pinned,
+    [true, true],
+    'both directory identities must be held during remote validation',
+  )
+  assert.equal(deluge.state.addCalls, 0)
+  assert.equal(store.one('SELECT state FROM download_jobs')?.state, 'failed')
+  assert.match(
+    String(store.one('SELECT message FROM download_jobs')?.message),
+    /upgrade destination changed/,
+  )
+  for (const descriptor of await directoryDescriptors()) {
+    assert.notEqual(descriptor, f.downloads + ' (deleted)')
+    assert.notEqual(descriptor, destination + ' (deleted)')
+  }
 })

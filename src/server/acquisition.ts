@@ -364,7 +364,9 @@ export async function dispatchRelease(
   const root = await realpath(rootOption).catch(() =>
     fail(409, 'The local download root is unavailable. Restore its mapping before dispatch.'),
   )
-  const initialRoot = await stat(root, { bigint: true })
+  const initialRoot = await stat(root, { bigint: true }).catch(() =>
+    fail(409, 'The local download root is unavailable. Restore its mapping before dispatch.'),
+  )
   if (!initialRoot.isDirectory()) fail(409, 'The download root must be a directory.')
   await using rootHandle = await open(
     root,
@@ -372,7 +374,11 @@ export async function dispatchRelease(
   ).catch(() =>
     fail(409, 'The local download root is unavailable. Restore its mapping before dispatch.'),
   )
-  const rootInfo = await rootHandle.stat({ bigint: true })
+  const rootInfo = await rootHandle
+    .stat({ bigint: true })
+    .catch(() =>
+      fail(409, 'The local download root is unavailable. Restore its mapping before dispatch.'),
+    )
   if (rootInfo.dev !== initialRoot.dev || rootInfo.ino !== initialRoot.ino)
     fail(409, 'The local download root changed. Restore its mapping before dispatch.')
   const beforeMutation = async () => {

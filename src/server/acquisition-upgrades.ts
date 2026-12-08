@@ -12,7 +12,8 @@
  * still complete before any provider call, and no policy exists until a
  * native acquisition administrator confirms an exact review.
  */
-import { mkdir, lstat, readdir, realpath, stat } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { mkdir, lstat, open, readdir, realpath, stat } from 'node:fs/promises'
 import { join, basename, extname } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
@@ -1854,7 +1855,9 @@ async function planDestination(store: Store, attempt: Row) {
   const root = await realpath(options.downloadRoot!).catch(() =>
     fail(409, 'The local download root is unavailable. Nothing was submitted.'),
   )
-  const rootInfo = await stat(root)
+  const rootInfo = await stat(root, { bigint: true }).catch(() =>
+    fail(409, 'The local download root is unavailable. Nothing was submitted.'),
+  )
   if (!rootInfo.isDirectory()) fail(409, 'The download root must be a directory.')
   const parent = join(root, 'lantern-upgrades')
   await mkdir(parent, { recursive: true })
@@ -1871,7 +1874,7 @@ async function planDestination(store: Store, attempt: Row) {
   await mkdir(child).catch(() =>
     fail(409, 'The upgrade destination already exists. Nothing was submitted.'),
   )
-  const info = await lstat(child)
+  const info = await lstat(child, { bigint: true })
   if (!info.isDirectory() || info.isSymbolicLink() || (await realpath(child)) !== child)
     fail(409, 'The upgrade destination is not a plain directory. Nothing was submitted.')
   const clientRoot = (options.downloadClientPath || options.downloadRoot!)
@@ -1949,14 +1952,37 @@ async function dispatchUpgrade(
   const options = store.options as AcquisitionOptions
   const rootOption = options.downloadRoot,
     clientOption = options.downloadClientPath
+  const flags = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW
+  await using rootHandle = await open(plan.root, flags).catch(() =>
+    fail(409, 'The local download root is unavailable. Nothing was submitted.'),
+  )
+  await using childHandle = await open(plan.localPath, flags).catch(() =>
+    fail(409, 'The upgrade destination is not a plain directory. Nothing was submitted.'),
+  )
+  const rootIdentity = await rootHandle
+    .stat({ bigint: true })
+    .catch(() => fail(409, 'The local download root is unavailable. Nothing was submitted.'))
+  const childIdentity = await childHandle
+    .stat({ bigint: true })
+    .catch(() => fail(409, 'The upgrade destination disappeared. Nothing was submitted.'))
+  if (
+    String(rootIdentity.dev) !== plan.rootDevice ||
+    String(rootIdentity.ino) !== plan.rootInode ||
+    String(childIdentity.dev) !== plan.device ||
+    String(childIdentity.ino) !== plan.inode
+  )
+    fail(409, 'The upgrade destination changed. Nothing was submitted.')
   const beforeMutation = async () => {
-    if (options.downloadRoot !== rootOption || options.downloadClientPath !== clientOption)
+    const current = store.options as AcquisitionOptions
+    if (current.downloadRoot !== rootOption || current.downloadClientPath !== clientOption)
       fail(409, 'The download mapping changed. Nothing was submitted.')
     const root = await realpath(rootOption!).catch(() =>
       fail(409, 'The download root is unavailable.'),
     )
-    const rootInfo = await stat(root)
-    const childInfo = await lstat(plan.localPath).catch(() =>
+    const rootInfo = await stat(root, { bigint: true }).catch(() =>
+      fail(409, 'The download root is unavailable.'),
+    )
+    const childInfo = await lstat(plan.localPath, { bigint: true }).catch(() =>
       fail(409, 'The upgrade destination disappeared. Nothing was submitted.'),
     )
     if (

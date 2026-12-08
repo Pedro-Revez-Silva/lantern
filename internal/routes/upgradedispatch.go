@@ -21,6 +21,7 @@ type upgradeDestinationPlan struct {
 	AcquisitionUpgradeDestination
 	root, relative      string
 	rootStat, childStat os.FileInfo
+	close               func()
 }
 
 func (a *upgradeRoutes) planDestination(record media.Row) (upgradeDestinationPlan, error) {
@@ -37,7 +38,16 @@ func (a *upgradeRoutes) planDestination(record media.Row) (upgradeDestinationPla
 	if err != nil {
 		return plan, api.Fail(409, "The local download root is unavailable. Nothing was submitted.")
 	}
-	defer root.Close()
+	keepRoot := false
+	defer func() {
+		if !keepRoot {
+			root.Close()
+		}
+	}()
+	pinnedRoot, err := root.Stat(".")
+	if err != nil || !os.SameFile(info, pinnedRoot) {
+		return plan, api.Fail(409, "The upgrade destination changed. Nothing was submitted.")
+	}
 	const parent = "lantern-upgrades"
 	if err := root.Mkdir(parent, 0777); err != nil && !errors.Is(err, os.ErrExist) {
 		return plan, err
@@ -73,6 +83,20 @@ func (a *upgradeRoutes) planDestination(record media.Row) (upgradeDestinationPla
 	plan.childStat, err = directory.Lstat(name)
 	if err != nil || !plan.childStat.IsDir() {
 		return plan, api.Fail(409, "The upgrade destination is not a plain directory. Nothing was submitted.")
+	}
+	pinnedChild, err := directory.OpenRoot(name)
+	if err != nil {
+		return plan, api.Fail(409, "The upgrade destination is not a plain directory. Nothing was submitted.")
+	}
+	childInfo, err := pinnedChild.Stat(".")
+	if err != nil || !os.SameFile(plan.childStat, childInfo) {
+		pinnedChild.Close()
+		return plan, api.Fail(409, "The upgrade destination changed. Nothing was submitted.")
+	}
+	keepRoot = true
+	plan.close = func() {
+		pinnedChild.Close()
+		root.Close()
 	}
 	dev, ino := acquisitionPhysical(plan.childStat)
 	plan.Device, plan.Inode = strconv.FormatUint(dev, 10), strconv.FormatUint(ino, 10)
@@ -206,6 +230,7 @@ func (r *upgradeRun) dispatch(record media.Row, chosen upgradeCandidate) (backgr
 	if err != nil {
 		return empty, err
 	}
+	defer plan.close()
 	job := randomID()
 	err = r.access.write(func(w *api.Writing) error {
 		return r.reserveDispatch(w, record, chosen, assessed, policy, signature, artifact, endpoint, plan, job)

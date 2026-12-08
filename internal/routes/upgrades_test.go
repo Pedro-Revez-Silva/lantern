@@ -163,6 +163,7 @@ func TestUpgradeDestinationCannotOverwriteAnExistingPayload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(plan.close)
 	incoming := filepath.Join(plan.LocalPath, "incoming.mp4")
 	if err := os.Link(former, incoming); err != nil {
 		t.Fatal(err)
@@ -228,6 +229,7 @@ func TestUpgradeRejectsUnprovenPayloadAndKeepsTheFormerVersion(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			t.Cleanup(plan.close)
 			destination := plan.LocalPath
 			const hash = "cccccccccccccccccccccccccccccccccccccccc"
 			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -334,5 +336,37 @@ func TestUpgradeRejectsUnprovenPayloadAndKeepsTheFormerVersion(t *testing.T) {
 				t.Fatalf("payload was removed: %v", err)
 			}
 		})
+	}
+}
+
+func TestUpgradeDestinationPinsBothDirectoriesUntilRelease(t *testing.T) {
+	f, _, upgrades, _ := upgradeReviewFixture(t)
+	plan, err := upgrades.planDestination(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(plan.close)
+	descriptors, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]bool{}
+	for _, descriptor := range descriptors {
+		path, err := os.Readlink(filepath.Join("/proc/self/fd", descriptor.Name()))
+		if err == nil {
+			found[path] = true
+		}
+	}
+	if !found[plan.root] || !found[plan.LocalPath] {
+		t.Fatalf("destination handles: root=%t, child=%t", found[plan.root], found[plan.LocalPath])
+	}
+	if err := os.Remove(plan.LocalPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(plan.LocalPath, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := plan.beforeMutation(f.env.Media.DownloadRoot); !strings.Contains(fmt.Sprint(err), "destination changed") {
+		t.Fatalf("replaced destination was not refused: %v", err)
 	}
 }
