@@ -157,6 +157,7 @@ export async function fmp4Provider(
     speed?: number
     window?: number
     sequence?: number
+    paced?: boolean
   },
 ) {
   const provider = await rollingProvider(t, {
@@ -165,6 +166,7 @@ export async function fmp4Provider(
     master: options.master,
     window: options.window,
     sequence: options.sequence,
+    paced: options.paced,
   })
   const fmp4 = {
     maps: new Map<string, Buffer>([['main', options.media.init]]),

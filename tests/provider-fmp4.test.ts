@@ -68,6 +68,7 @@ export async function setup(
     media,
     master: options.master,
     speed: options.speed ?? 3,
+    paced: true,
   })
   if (options.master)
     provider.state.masterText = `#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=320x240,CODECS="avc1.4d400d,mp4a.40.2",FRAME-RATE=25.000\nmedia.m3u8?token=public-variant\n`

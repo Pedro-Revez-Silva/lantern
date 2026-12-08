@@ -169,6 +169,7 @@ export type RollingOptions = {
   window?: number
   /** Serve a one-variant master at the channel root. */
   master?: boolean | ((origin: string) => string)
+  paced?: boolean
 }
 /**
  * Loopback rolling provider. The channel root is `/live/index.m3u8` (media)
@@ -180,6 +181,8 @@ export async function rollingProvider(t: TestContext, options: RollingOptions) {
     speed: options.speed ?? 1,
     sequence: options.sequence ?? 1000,
     window: options.window ?? 6,
+    paced: options.paced ?? false,
+    highest: -1,
     started: Date.now(),
     /** Virtual offset in segments; frozen by `pause()`. */
     frozen: null as number | null,
@@ -203,7 +206,8 @@ export async function rollingProvider(t: TestContext, options: RollingOptions) {
     if (state.frozen != null) return state.frozen
     const elapsed = ((Date.now() - state.started) / 1000) * state.speed
     // Durations are 1 s; the first segment is complete after its duration.
-    return Math.min(state.media.segments.length - 1, Math.max(0, Math.floor(elapsed)))
+    const clock = Math.min(state.media.segments.length - 1, Math.max(0, Math.floor(elapsed)))
+    return state.paced && state.highest >= 0 ? Math.min(clock, state.highest + state.window) : clock
   }
   const token = (n: number) => `public-${(n * 7919) % 100003}`
   const mediaText = () => {
@@ -253,6 +257,7 @@ export async function rollingProvider(t: TestContext, options: RollingOptions) {
         res.end()
         return
       }
+      state.highest = Math.max(state.highest, n)
       if (state.segment && (await state.segment(n, req, res, body))) return
       return send('video/mp2t', body, state.headers)
     }
