@@ -150,8 +150,12 @@ func TestUpgradeDestinationCannotOverwriteAnExistingPayload(t *testing.T) {
 	if err := os.Symlink(filepath.Dir(former), parent); err != nil {
 		t.Fatal(err)
 	}
+	before := openUpgradeDirectories(t)[root]
 	if _, err := upgrades.planDestination(nil); err == nil || !strings.Contains(err.Error(), "plain directory") {
 		t.Fatal(err)
+	}
+	if after := openUpgradeDirectories(t)[root]; after != before {
+		t.Fatalf("refused staging changed the number of open root descriptors: %d to %d", before, after)
 	}
 	if _, err := os.Stat(former); err != nil {
 		t.Fatal(err)
@@ -346,19 +350,9 @@ func TestUpgradeDestinationPinsBothDirectoriesUntilRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(plan.close)
-	descriptors, err := os.ReadDir("/proc/self/fd")
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := map[string]bool{}
-	for _, descriptor := range descriptors {
-		path, err := os.Readlink(filepath.Join("/proc/self/fd", descriptor.Name()))
-		if err == nil {
-			found[path] = true
-		}
-	}
-	if !found[plan.root] || !found[plan.LocalPath] {
-		t.Fatalf("destination handles: root=%t, child=%t", found[plan.root], found[plan.LocalPath])
+	found := openUpgradeDirectories(t)
+	if found[plan.root] != 1 || found[plan.LocalPath] != 1 {
+		t.Fatalf("destination handles: root=%d, child=%d", found[plan.root], found[plan.LocalPath])
 	}
 	if err := os.Remove(plan.LocalPath); err != nil {
 		t.Fatal(err)
@@ -369,4 +363,24 @@ func TestUpgradeDestinationPinsBothDirectoriesUntilRelease(t *testing.T) {
 	if err := plan.beforeMutation(f.env.Media.DownloadRoot); !strings.Contains(fmt.Sprint(err), "destination changed") {
 		t.Fatalf("replaced destination was not refused: %v", err)
 	}
+	plan.close()
+	if after := openUpgradeDirectories(t); after[plan.root] != 0 || after[plan.LocalPath] != 0 {
+		t.Fatalf("released destination holds descriptors: root=%d, child=%d", after[plan.root], after[plan.LocalPath])
+	}
+}
+
+func openUpgradeDirectories(t *testing.T) map[string]int {
+	t.Helper()
+	descriptors, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]int{}
+	for _, descriptor := range descriptors {
+		path, err := os.Readlink(filepath.Join("/proc/self/fd", descriptor.Name()))
+		if err == nil {
+			found[strings.TrimSuffix(path, " (deleted)")]++
+		}
+	}
+	return found
 }
