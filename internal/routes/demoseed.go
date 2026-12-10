@@ -35,21 +35,33 @@ var retiredDemoArtwork = []any{
 	"/art/wing-it.jpg",
 }
 
-func SeedDemo(ctx context.Context, kernel *api.Kernel) error {
-	found := false
+func ClearRetiredDemoArtwork(ctx context.Context, kernel *api.Kernel) error {
 	hasRetiredArtwork := false
 	if err := kernel.BackgroundRead(ctx, func(b *api.Background) error {
-		if err := b.QueryRow("SELECT EXISTS(SELECT 1 FROM accounts WHERE id=?)", api.DemoHousehold).Scan(&found); err != nil {
-			return err
-		}
-		if !found {
-			return nil
-		}
 		return b.QueryRow(`SELECT EXISTS(
 			SELECT 1 FROM titles WHERE sample=1 AND (
 				poster IN (?,?,?,?) OR backdrop IN (?,?,?,?)
 			)
 		)`, append(append([]any{}, retiredDemoArtwork...), retiredDemoArtwork...)...).Scan(&hasRetiredArtwork)
+	}); err != nil {
+		return err
+	}
+	if !hasRetiredArtwork {
+		return nil
+	}
+	return kernel.BackgroundWrite(ctx, func(w *api.Background) error {
+		if _, err := w.Exec("UPDATE titles SET poster='' WHERE sample=1 AND poster IN (?,?,?,?)", retiredDemoArtwork...); err != nil {
+			return err
+		}
+		_, err := w.Exec("UPDATE titles SET backdrop='' WHERE sample=1 AND backdrop IN (?,?,?,?)", retiredDemoArtwork...)
+		return err
+	})
+}
+
+func SeedDemo(ctx context.Context, kernel *api.Kernel) error {
+	found := false
+	if err := kernel.BackgroundRead(ctx, func(b *api.Background) error {
+		return b.QueryRow("SELECT EXISTS(SELECT 1 FROM accounts WHERE id=?)", api.DemoHousehold).Scan(&found)
 	}); err != nil {
 		return err
 	}
@@ -63,16 +75,8 @@ func SeedDemo(ctx context.Context, kernel *api.Kernel) error {
 		}); err != nil {
 			return err
 		}
-	} else if hasRetiredArtwork {
-		if err := kernel.BackgroundWrite(ctx, func(w *api.Background) error {
-			if _, err := w.Exec("UPDATE titles SET poster='' WHERE sample=1 AND poster IN (?,?,?,?)", retiredDemoArtwork...); err != nil {
-				return err
-			}
-			_, err := w.Exec("UPDATE titles SET backdrop='' WHERE sample=1 AND backdrop IN (?,?,?,?)", retiredDemoArtwork...)
-			return err
-		}); err != nil {
-			return err
-		}
+	} else if err := ClearRetiredDemoArtwork(ctx, kernel); err != nil {
+		return err
 	}
 	return registerDemoFiles(ctx, kernel)
 }

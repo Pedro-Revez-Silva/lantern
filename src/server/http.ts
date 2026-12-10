@@ -138,6 +138,7 @@ import {
   id,
   registerDemoFiles,
   type StoreOptions,
+  clearRetiredDemoArtwork,
   seedDemo,
 } from './store.ts'
 import {
@@ -2579,6 +2580,7 @@ export function getStore() {
       if (unlockRecordingCleanup) store.disposers.add(unlockRecordingCleanup)
       if (unlock) store.disposers.add(unlock)
       if (unlockSubtitle) store.disposers.add(unlockSubtitle)
+      clearRetiredDemoArtwork(store)
       if (demo) {
         await seedDemo(store)
         registerDemoFiles(store)

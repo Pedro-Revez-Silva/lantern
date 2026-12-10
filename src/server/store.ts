@@ -579,7 +579,7 @@ const retiredDemoArtwork = [
   '/art/wing-it.jpg',
 ] as const
 
-function clearRetiredDemoArtwork(store: Store) {
+export function clearRetiredDemoArtwork(store: Store) {
   const placeholders = retiredDemoArtwork.map(() => '?').join(',')
   const hasRetired = store.one(
     `SELECT 1 AS hit FROM titles WHERE sample=1 AND (poster IN (${placeholders}) OR backdrop IN (${placeholders})) LIMIT 1`,
