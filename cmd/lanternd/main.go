@@ -23,6 +23,7 @@ import (
 
 const usage = `Usage: lanternd [-h | --help | --version]
        lanternd ops <backup|verify|restore|inspect|status> [options]
+       lanternd create-admin --username <household-username> [--name <household-name>]
        lanternd reset-password --username <household-username>
 
 lanternd is Lantern's front door: it serves the routes it owns natively and
@@ -56,7 +57,7 @@ func version() string {
 
 func commandLine(args []string, out, problems io.Writer) (int, bool) {
 	switch {
-	case len(args) > 0 && (args[0] == "ops" || args[0] == "reset-password"):
+	case len(args) > 0 && slices.Contains([]string{"ops", "create-admin", "reset-password"}, args[0]):
 		return operatorCommand(args, os.Stdin, out, problems), true
 	case len(args) == 0:
 		return 0, false

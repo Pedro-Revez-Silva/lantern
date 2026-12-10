@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"maps"
@@ -29,6 +30,7 @@ import (
 )
 
 const operationsUsage = "Use backup --destination NEW_DIR, verify --source BACKUP, restore --source BACKUP --destination NEW_DIR, inspect/repair --recordings ARCHIVE [--source BACKUP], inspect-orphans --recordings ARCHIVE --asset HASH [--asset HASH...], recover --recordings ARCHIVE --source BACKUP --quarantine NEW_DIR, or status [--source BACKUP --max-age-hours 48]. Optional: --database DB."
+const adminUsage = "Usage: lanternd create-admin --username <household-username> [--name <household-name>]"
 const recoveryUsage = "Usage: lanternd reset-password --username <household-username>"
 
 func operatorCommand(args []string, in *os.File, out, problems io.Writer) int {
@@ -39,13 +41,17 @@ func operatorCommand(args []string, in *os.File, out, problems io.Writer) int {
 		fmt.Fprintln(problems, err)
 		return 1
 	}
-	if args[0] == "reset-password" {
-		err = resetPassword(ctx, args[1:], env.database, in, out)
+	if args[0] == "create-admin" || args[0] == "reset-password" {
+		command, cancelled := resetPassword, "Password recovery cancelled."
+		if args[0] == "create-admin" {
+			command, cancelled = createAdmin, "Account creation cancelled."
+		}
+		err = command(ctx, args[1:], env.database, in, out)
 		if err == nil {
 			return 0
 		}
 		if ctx.Err() != nil {
-			fmt.Fprintln(problems, "Password recovery cancelled.")
+			fmt.Fprintln(problems, cancelled)
 			return 130
 		}
 		fmt.Fprintln(problems, err)
@@ -331,6 +337,38 @@ func resetPassword(ctx context.Context, args []string, database string, in *os.F
 	if len(args) != 2 || args[0] != "--username" || args[1] == "" {
 		return errors.New(recoveryUsage)
 	}
+	err := withNewPassword(ctx, database, in, out, func(db *store.Store, password string) error {
+		return routes.RecoverAccount(ctx, db, args[1], password)
+	})
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(out, "Password updated. All sign-ins for this household were revoked; profiles and history were kept.")
+	return err
+}
+
+func createAdmin(ctx context.Context, args []string, database string, in *os.File, out io.Writer) error {
+	options := flag.NewFlagSet("create-admin", flag.ContinueOnError)
+	options.SetOutput(io.Discard)
+	username := options.String("username", "", "")
+	name := options.String("name", "", "")
+	if err := options.Parse(args); err != nil || options.NArg() != 0 || *username == "" {
+		return errors.New(adminUsage)
+	}
+	if *name == "" {
+		*name = *username
+	}
+	err := withNewPassword(ctx, database, in, out, func(db *store.Store, password string) error {
+		return routes.CreateFirstAdministrator(ctx, db, *username, *name, password)
+	})
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(out, "Administrator created. Sign in to Lantern with this username and password.")
+	return err
+}
+
+func withNewPassword(ctx context.Context, database string, in *os.File, out io.Writer, apply func(*store.Store, string) error) error {
 	if _, err := os.Stat(database); errors.Is(err, os.ErrNotExist) {
 		return errors.New("The configured Lantern database does not exist.")
 	} else if err != nil {
@@ -352,11 +390,7 @@ func resetPassword(ctx context.Context, args []string, database string, in *os.F
 		return err
 	}
 	defer db.Close()
-	if err := routes.RecoverAccount(ctx, db, args[1], password); err != nil {
-		return err
-	}
-	_, err = fmt.Fprintln(out, "Password updated. All sign-ins for this household were revoked; profiles and history were kept.")
-	return err
+	return apply(db, password)
 }
 
 func passwordTerminal(in *os.File) (*unix.Termios, error) {
