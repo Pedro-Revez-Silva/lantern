@@ -46,6 +46,7 @@ PACKAGE = 'local.lantern.client'
 CODE = EA.CODE
 FPS = 25
 PAIR = re.compile(r'(\w+)=(\S*)')
+SCRATCH_ROOT = L.SCRATCH / 'timeshift'
 
 
 def frame_ids(path: str, crop: str = 'iw:ih/2:0:0') -> list[int]:
@@ -839,11 +840,12 @@ def main():
     parser.add_argument('kind', choices=['phone', 'tv'])
     parser.add_argument('--apk', required=True)
     parser.add_argument('--report', required=True)
-    parser.add_argument('--media', default='/path/to/scratch/lantern-android-timeshift/media')
+    parser.add_argument('--media', default=str(SCRATCH_ROOT / 'media'))
     args = parser.parse_args()
     report = Path(args.report)
     report.mkdir(parents=True, exist_ok=True)
-    scratch = Path(tempfile.mkdtemp(prefix='lantern-android-timeshift-', dir='/path/to/scratch/lantern-android-timeshift'))
+    SCRATCH_ROOT.mkdir(parents=True, exist_ok=True)
+    scratch = Path(tempfile.mkdtemp(prefix='lantern-android-timeshift-', dir=SCRATCH_ROOT))
     os.chmod(scratch, 0o700)
     password = secrets.token_urlsafe(18)
     result: dict = {'kind': args.kind, 'evidence': 'task-owned Android emulator (software decoders); not a physical device', 'checks': []}

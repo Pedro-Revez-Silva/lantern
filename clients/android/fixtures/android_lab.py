@@ -25,11 +25,11 @@ import uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-SDK = Path('/path/to/android-sdk')
+SDK = Path(os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT') or Path.home() / '.cache/lantern/android-sdk')
+SCRATCH = Path(os.environ.get('LANTERN_ANDROID_LAB_DIR') or Path.home() / '.cache/lantern/android-lab')
 ADB = SDK / 'platform-tools/adb'
 AVDMANAGER = SDK / 'cmdline-tools/22.0/bin/avdmanager'
 EMULATOR = SDK / 'emulator/emulator'
-JAVA = '/path/to/jdk'
 IMAGES = {
     'phone': ('system-images;android-36;default;x86_64', 'pixel_2'),
     'tv': ('system-images;android-36;android-tv;x86_64', 'tv_1080p'),
@@ -55,8 +55,9 @@ def redact(text: str) -> str:
 
 class Lab:
     def __init__(self, root: Path | None = None):
-        base = Path('/path/to/scratch')
-        self.work = Path(tempfile.mkdtemp(prefix='lantern-android-lab-', dir=root or base))
+        base = Path(root or SCRATCH)
+        base.mkdir(parents=True, exist_ok=True)
+        self.work = Path(tempfile.mkdtemp(prefix='lantern-android-lab-', dir=base))
         os.chmod(self.work, 0o700)
         self.processes: list[subprocess.Popen] = []
         self.ports: list[int] = []
@@ -66,7 +67,7 @@ class Lab:
             ANDROID_HOME=str(SDK), ANDROID_SDK_ROOT=str(SDK), ANDROID_USER_HOME=str(self.work / 'user'),
             ANDROID_EMULATOR_HOME=str(self.work / 'emulator-home'), ANDROID_AVD_HOME=str(self.work / 'avds'),
             JAVA_TOOL_OPTIONS=f"-Djava.util.prefs.userRoot={self.work / 'java-prefs'} -Djava.util.prefs.systemRoot={self.work / 'java-system-prefs'} -Djava.io.tmpdir={self.work / 'tmp'}",
-            ADB_MDNS_AUTO_CONNECT='0', ADB_MDNS_OPENSCREEN='0', ADB_LIBUSB='0', JAVA_HOME=JAVA, TMPDIR=str(self.work / 'tmp'),
+            ADB_MDNS_AUTO_CONNECT='0', ADB_MDNS_OPENSCREEN='0', ADB_LIBUSB='0', TMPDIR=str(self.work / 'tmp'),
         )
         for name in ['user', 'emulator-home', 'avds', 'java-prefs', 'java-system-prefs', 'tmp']:
             (self.work / name).mkdir()
@@ -267,7 +268,7 @@ if __name__ == '__main__':
     # Interactive iteration: boot one owned emulator and keep it until SIGTERM.
     import sys
     kind = sys.argv[1] if len(sys.argv) > 1 else 'phone'
-    state = Path(sys.argv[2]) if len(sys.argv) > 2 else Path('/path/to/scratch/lantern-android-impl/lab-state.json')
+    state = Path(sys.argv[2]) if len(sys.argv) > 2 else SCRATCH / 'lab-state.json'
     lab = Lab()
     stopping = False
 

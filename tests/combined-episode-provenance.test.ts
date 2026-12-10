@@ -6,8 +6,6 @@ import { combinedFixture, register, candidate } from './helpers/combined-episode
 import { requestTitle } from '../src/server/domain.ts'
 import { torrentHash } from '../src/server/acquisition-connectors.ts'
 
-// Run from a UNIQUE directory under /path/to/scratch. No network:
-// fetch throws unless a synthetic downloader/indexer endpoint is intercepted.
 test('production downloader import, rename, then registration provenance', async (t) => {
   const f = await combinedFixture(t)
   f.store.run("UPDATE titles SET year=2020 WHERE id='show'")

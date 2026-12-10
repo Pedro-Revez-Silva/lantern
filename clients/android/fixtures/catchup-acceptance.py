@@ -38,7 +38,7 @@ EA = TS.EA
 CODE = EA.CODE
 PACKAGE = 'local.lantern.client'
 PAIR = re.compile(r'(\w+)=(\S*)')
-SCRATCH_ROOT = Path('/path/to/scratch/provider-catchup/emulator')
+SCRATCH_ROOT = L.SCRATCH / 'catchup'
 
 
 class Fixture(TS.Fixture):
