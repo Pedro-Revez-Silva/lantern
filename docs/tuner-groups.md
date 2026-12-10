@@ -197,7 +197,3 @@ and permissions can change the outcome.
   unavailable until the current source is loaded.
 
 Tests are in `tests/tuner-groups.test.ts` and `tests/tuner-groups-web.test.tsx`.
-
-## Acceptance checkpoint · 2026-11-08
-
-The post-redirect integration checkpoint passes 538 Node tests and 29 web tests. Independent source review covered admission, forecast and identity boundaries; a redirect-hop race is fixed with six failing-before regressions. Production-browser acceptance passed decoded synthetic live playback, budget and global contention, same-channel sharing, original-source redirects, DVR retry/release, future conflicts, profiles and mobile layout. Its stale retry-status finding is fixed with a real worker/API captured-fragment regression that preserves history. Final affected checks pass 50 Node / 29 web after that status-only change, with TypeScript, formatting and rebuilt production/package evidence; the full 538 checkpoint predates it. Original-image browser evidence is distinct from both final fixes. All temporary environments were removed. Real-provider, contractual TCP and physical Samsung acceptance remain separate.

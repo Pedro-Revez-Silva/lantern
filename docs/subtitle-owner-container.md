@@ -14,7 +14,8 @@ the existing Go and Python dependencies; model/provider/paid work is separate.
 
 ## Prepare the existing owner
 
-Use a reviewed Subtitler checkout supporting `scoped-requests-v1`. Keep its
+Use a checkout of [Subtitler](https://github.com/Pedro-Revez-Silva/subtitler), Lantern's public
+companion project, that supports `scoped-requests-v1`. Keep its
 existing configuration and inventory. The optional Compose overlay mounts:
 
 | Container path      | Existing operator input                                                            |
@@ -101,34 +102,14 @@ remain the owner's responsibility.
 
 ## Verification scope
 
-The 2026-11-11 amd64 image build passes on frozen 1,129-file Lantern and 95-file
-Subtitler inputs. Its Node binary, compiled application, launcher and native
-filesystem helper are byte-identical to the base image; user, entrypoint,
-healthcheck and command are inherited unchanged. The packaged Python 3.12.16,
-CLI, dependencies and tools run as uid 1000 with a read-only root, dropped
-capabilities and no network.
+The overlay keeps the base image's Node binary, application, launcher and native
+filesystem helper, and inherits its user, entrypoint, healthcheck and command.
+The packaged Python, CLI and tools run as uid 1000 with a read-only root,
+dropped capabilities and no network.
 
-All 160 Python checks pass, including the Matroska cleanup check previously
-skipped on the host without `mkvmerge`. Three existing cross-repository tests
-pass with zero skips using the packaged CLI/Python. A separate probe drives
-the actual compiled HTTP launcher through generation, repair, reporting and
-exact confirmation replay on generated video. It checks scanner attachment,
-retained original inode/bytes, unrelated queue/settings/paid-ledger/caption
-rows, media decoding, viewing-state preservation and released claims. Its
-unlabelled/no-reference control refuses publication. The example configuration
-also refuses requests without creating owner state.
-
-Candidate acquisition, audio reference and word-verifier answers in the
-positive flow use local stand-ins. They prove publication and lifetime
-integration, not caption quality or speech verification. Earlier harness
-quoting and fixture-assumption failures are retained separately. All owned
-containers and scratch are removed. Source-level review acceptance remains
-separate from these root-run artifact checks; no new independent image review
-is claimed.
-
-Evidence: `subtitle-owner-packaged-runtime/selected-results.json` under
-`/path/to/reports/`. The exact owner
-image id is `sha256:677b43a393090d51ea88d1a60b40e74dce7512a16f64c45eb7afe7daf98095e7`.
-Real providers, paid services, speech models, browser/device and existing real
-owner-inventory deployment acceptance remain separate. Nothing was enabled or
-run against real media.
+The end-to-end check drives the compiled launcher through generation, repair,
+reporting and exact confirmation replay on generated video, using local
+stand-ins for candidate search, audio reference and word verification. It proves
+publication and lifetime integration, not caption quality or speech
+verification. Real providers, paid services, speech models, browsers and devices
+remain separate acceptance.

@@ -88,7 +88,7 @@ No SQLite write transaction spans a helper, an fsync or an await.
 
 Linux has no "unlink this inode" call: `unlinkat` removes a name, has no
 expected-inode argument (its only flag is `AT_REMOVEDIR`; an empty path with
-`AT_EMPTY_PATH` is `EINVAL` — see the probe in the agent report), and an
+`AT_EMPTY_PATH` is `EINVAL`), and an
 `O_PATH` descriptor does not make a later name removal conditional. So the
 helper:
 

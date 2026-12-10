@@ -33,22 +33,13 @@ does not claim to retract a sent request.
 
 ## Verification scope
 
-Root's frozen-source probes reproduce stale progress in the earlier web,
-recording and Samsung clients using production handlers and disk SQLite.
-The VOD repairs have paired runtime controls for a delayed final after close,
+The VOD checks have paired runtime controls for a delayed final after close,
 a failed completion, a late completion after a version switch, and unchanged
 Watch again behavior. Exact completion retries cover both a definite refusal
 and a real watchdog timeout. Normal repository regressions exercise these
 same boundaries. Media events use happy-dom; this is not browser playback.
 
-The shared recording and Samsung integration passes its focused probes,
-handoff and recovery checks, six guard controls and affected suites. All 62
-web files pass when the order-dependent files run in isolation. Two older TV
-tests expected a save on known ownership loss; their updated assertions pass
-both complete suites (8 checks). A newer unsigned Samsung package bundles the
-progress queue and retains the management controls. It has not been installed
-or run, and no browser, AVPlay, firmware or physical-device acceptance is
-established by these checks.
+No browser, AVPlay, firmware or physical-device acceptance is established by
+these checks.
 
-Implementation: `src/lib/playback-progress.ts`. Evidence is under
-`web-tv-progress-ordering/` in the 2026-11-09 report directory.
+Implementation: `src/lib/playback-progress.ts`.

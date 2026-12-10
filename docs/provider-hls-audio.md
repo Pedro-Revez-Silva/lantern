@@ -71,7 +71,7 @@ in order and at its original timestamp. All media are generated with FFmpeg;
 providers are loopback fixtures. These are host decoding tests, not a real
 provider, browser, Samsung or physical Android acceptance result.
 
-The wider G2 goal remains open for additional audio/variant combinations,
+Not yet covered: additional audio/variant combinations,
 different audio grids, external fMP4/encryption and source-bound catch-up.
 The HLS contract follows [RFC 8216 §4.3.4.1](https://www.rfc-editor.org/rfc/rfc8216.html#section-4.3.4.1)
 and [§6.2.4](https://www.rfc-editor.org/rfc/rfc8216.html#section-6.2.4).

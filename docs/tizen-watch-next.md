@@ -70,14 +70,9 @@ and each profile sees only its own progress and requests.
 ## Not covered
 
 API-backed happy-dom tests cover timing, malformed replies and state isolation.
-Independent browser acceptance used the actual current client compiled for
-Chromium 85 against the accepted production API image. Pairing, captions,
-deduplication, remote navigation, details, profile/age isolation, empty/reload
-and real connection-failure Retry passed. Protected state and all 12 synthetic
-media hashes matched each baseline; a deliberate fixture-only progress change
-verified Reload. No reproducible defect was found. The assigned environment
-and owned tabs were removed. Evidence: `tizen-watch-next-browser-qa.md` under
-`/path/to/reports/`.
+The client compiled for Chromium 85 was also exercised in a desktop browser:
+pairing, captions, deduplication, remote navigation, details, profile and age
+isolation, empty and reload states, and real connection-failure Retry.
 
 No physical Samsung TV, AVPlay, KeyManager or decoded playback was exercised.
 Desktop Chromium ran a Chromium-85-targeted bundle; this is not proof of a

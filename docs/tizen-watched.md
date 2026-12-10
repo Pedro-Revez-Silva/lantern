@@ -138,12 +138,4 @@ returns `{ ok: true }`.
 
 Tests: `tests/tizen-watched.test.ts`.
 
-Independent API/history review found no verified findings after 23 handler
-checks and all eight watched regressions. The reproducible probe and limits are
-recorded in the review report referenced by [verification](verification.md).
-Final-bundle browser acceptance also passed film, fileless, episode and bulk
-controls, safe confirmations and stale-scope refusal. Nine intended manual rows
-were added while original playback, peer/saved state and media bytes were
-preserved. Its exact environment and tabs were removed. Input was mixed
-browser/remote; physical Samsung, AVPlay, decoding and browser timing stress
-remain untested.
+Physical Samsung, AVPlay, decoding and browser timing stress remain untested.

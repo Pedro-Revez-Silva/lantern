@@ -133,7 +133,6 @@ DVR-captured recording, as a Viewer profile without recording permission. Only
 reply timing/tampering, the 15 s timer, HLS.js, AVPlay and the DOM are fakes; the
 fakes decode nothing. A fragment fetched through the exact viewer URL each player
 received decodes to consecutive captured frames with FFmpeg. These are not
-browser, MediaSource, AVPlay or physical TV acceptance. See [DVR](dvr.md) and the
-[implementation goals](implementation-goals.md) for the remaining work.
+browser, MediaSource, AVPlay or physical TV acceptance. See [DVR](dvr.md).
 
-The client review fixes also discard a late Samsung viewer-loss result after navigation or newer playback, and a Retry reload after Back. The web completion banner does not claim a progress write succeeded when its result is unknown. Focused regression evidence is under `recording-viewer-ui-review-*`; physical firmware/browser timer behavior remains separate acceptance.
+The client review fixes also discard a late Samsung viewer-loss result after navigation or newer playback, and a Retry reload after Back. The web completion banner does not claim a progress write succeeded when its result is unknown. Physical firmware and browser timer behavior remain separate acceptance.

@@ -245,12 +245,8 @@ parser; existing embedded callers that pass arrays keep their fingerprints.
 Malformed, duplicate or ambiguous JSON is refused before retention is
 initialized.
 
-A selected actual-launcher check on the integrated 1,136-input image passes
-proposal, reviewed media-and-caption quarantine, exact recovery and no
-reproposal after restart. Both original inodes, bytes and populated history
-are preserved. A second visible profile without completion history prevents a
-proposal. The fixture advances only its own server clock; it does not prove
-real elapsed retention or a real-library/browser/device deployment. The
-configuration regression and affected suites pass 29 host checks and two
-Node 24 checks. See [verification](verification.md) and the
-`library-retention-packaged-runtime/` report folder.
+A packaged-launcher check covers the proposal, the reviewed media-and-caption
+quarantine, exact recovery and no new proposal after a restart. Both original
+inodes, bytes and populated history are preserved, and a second visible profile
+without completion history prevents a proposal. The fixture advances its own
+server clock, so it does not prove real elapsed retention.

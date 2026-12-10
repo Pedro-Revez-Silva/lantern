@@ -1,6 +1,6 @@
 # Backups, restore and recording storage
 
-The remaining work queue is in [implementation goals](implementation-goals.md). Linux live-cache ownership now uses a [crash-released kernel lease](cache-recovery.md); util-linux is included in the container image. Do not remove `.lock` from a running cache. Empty flock guards recover despite reused PIDs after an abrupt exit. Legacy PID-only locks remain refused: stop all older servers and configure a new empty cache on the first upgrade. Never run or roll back an older image concurrently against that cache. Cache files are derived data and remain outside media backups.
+Linux live-cache ownership now uses a [crash-released kernel lease](cache-recovery.md); util-linux is included in the container image. Do not remove `.lock` from a running cache. Empty flock guards recover despite reused PIDs after an abrupt exit. Legacy PID-only locks remain refused: stop all older servers and configure a new empty cache on the first upgrade. Never run or roll back an older image concurrently against that cache. Cache files are derived data and remain outside media backups.
 
 [Hardware encoding](hardware-encoding.md) is an explicit VAAPI deployment option for whole-file SDR Auto. The separate Compose override needs one render node, its group and a matching userspace driver. Software is the default; availability is proven by an encode/decode check in each server process, and failures are shown without automatic backend substitution.
 

@@ -1,4 +1,4 @@
-# Jellyfin migration (G10)
+# Jellyfin migration
 
 Lantern can take over the costly part of an existing Jellyfin setup around the media files both servers already read: which file is which film or episode, curated details and artwork, provider numbers, cast and facts, subtitles Jellyfin knows about, the people who use it and their current watched, resume and favourite state. **No film or episode payload is copied or downloaded.** Media and subtitle sidecars stay where they are.
 

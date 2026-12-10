@@ -335,8 +335,6 @@ database.
   remote creation from series details with bounded pages, focus return,
   retained drafts, a double press, an unknown outcome and replay, late success
   and rejection after Back, a stale revision refusal and the Recordings entry.
-- The baseline evidence test
-  (`reports/…/dvr-native-identity-baseline.test.ts`) still passes.
 
 Not covered: real XMLTV providers or Schedules Direct/TheTVDB data, physical
 Samsung hardware or AVPlay, real browser layout, multiple server processes on

@@ -4,154 +4,11 @@
 
 The web application remains the place for household administration, requests, DVR scheduling and advanced settings.
 
-## Current verification queue · 2026-11-11
+## Status
 
-The retained emulator results below belong to their recorded APKs. Fresh offline
-builds now pass from both pinned sources: the 155-input before-repair archive
-passes101 JVM tests, and the repaired157-input archive passes114, including13
-save-ordering cases. Lint, assembly, signature and manifest checks pass for both.
-The repaired APK SHA256 is
-`9c569ed7d68a69209718b437a8667b8333d8bf00a397781bc97bbb16efd2bb74`.
-All157 inputs match the live client and build project after two isolated guard
-controls. Restoring an unbounded join fails the true cancellation-ignoring
-sender test; removing the completion fence sends a body after the stop and
-fails its test.
-
-The production-handler before phone run reproduces the race: the completion
-was acknowledged first, then an eight-second held partial reset the row to
-incomplete at1.371 seconds while the app still claimed it was saved. The
-repaired phone and TV runs each pass8/8: writes are sequential, the row stays
-completed at6 seconds, success follows the completion acknowledgement, and
-Back closes the session. The original harness used a stale JSON log snapshot
-in its final assertion; that failed result and the corrected evidence are both
-preserved. The same repaired APK now passes all45 phone and45 TV checks in the
-broader playback/ownership journeys, with zero crashes and complete owned
-cleanup. Both stale-reopen controls also pass8/8, including a14-second held save:
-only the intended A/B sessions start, B stays active, and Back leaves no session.
-The first full-TV attempt failed during adb installation before any app check;
-its log remains separate from the passing setup-only retry.
-An independent Sol-high source review finds no scoped issue and verifies all157
-pins; it runs no builds or tests.
-Each attempt captures its original profile, source and body; the ordering
-promise does not cover already-issued requests after timeout or other clients.
-
-Current-APK counters locate the live-snapshot loss before the decoder: 550
-contiguous pictures are served, 549 queued and 549 rendered, with no drops or
-skips. The exact Media3 1.11.1 extractor reproduces that loss outside playback.
-Its HLS EOF guard reparses scratch already reused for timestamps and fails to
-flush the held final H264 sample. A snapshot-only factory correction preserves
-the source bytes and restores all 550 samples with exact timestamps. Twelve
-actual production-factory checks on an owned emulator also preserve incomplete
-bounded PES and unchanged audio/caption samples.
-
-The subsequent 159-input APK passes the same 114 JVM tests, lint, assembly and
-signature checks; its SHA256 is
-`781c2f5f331fa29b04831d8ee0eec15b823b403c82d964a7f0be7089bca964c2`.
-Phone plain and B-frame natural ends each queue all 525 served pictures and reach
-the final source point. They report two and one early renderer drops respectively,
-so these are not clean all-frame display runs. TV plain queues all 550 pictures
-and reaches the last timestamp, with one reported startup drop. Its transient
-cleanup-holder failure and successful follow-up cleanup are preserved separately.
-Further continuation checks remain open. The earlier 45/45 journeys belong to APK
-`9c569ed7…`, before this EOF correction. Native adaptive video timestamps have a measured 80 ms offset from the
-playlist clock; the correct picture-clock mapping remains under verification. No physical-device acceptance is claimed.
-
-A paired plain-phone follow-up renders all 550 served pictures with no drops on
-APK `781c2f5f…`; the earlier APK still omits one of its 525 served pictures before
-the decoder. The same harness, encode cache and SDK image run serially, with
-fresh admissions and potentially different snapshot lengths. The earlier startup
-drops remain preserved. This establishes a clean plain-phone run, while the
-the native clock correction is still pending.
-
-The completed format matrix on that APK renders all 450 native-adaptive pictures,
-all 500 native-copy pictures and all 525 provider-fMP4 pictures on the phone,
-with no reported drops or skips. Native adaptive records 452 queued inputs for
-450 outputs; this surplus is retained without assigning it to a flush. Its
-source-frame sequence matches an uninterrupted conversion using the production
-FFmpeg graph, including the producer's duplicated initial picture. The TV
-B-frame case queues all 500 pictures and reaches the final picture, with one
-reported startup drop. Every case leaves no session or viewing state; TV's
-transient cleanup exit and confirmed supplemental cleanup remain separate.
-See `android-snapshot-eof-repair/matrix-results-v2.json` and
-`native-first-picture-check/` in that report folder. These runs use software
-emulator decoders. The native video-to-playlist offset is 80 ms; picture-clock mapping remains
-under verification in this APK.
-
-A later playlist-coordinate correction passes all 115 JVM tests on a frozen
-copy. The two regressions fail on the earlier source: 60.00 s becomes 60.08 s,
-and a target at 39.95 s crosses the 40 s segment boundary. Opens and seeks now
-select playlist time without adding the presentation delay. This source check
-does not change APK `781c2f5f…` or validate the ongoing renderer-clock repair.
-
-Retained paused screenshots distinguish the video timestamp from the player
-clock: one picture maps to 46.800 s while its video timestamp is 46.880 s and
-`getCurrentPosition()` is 46.834 s. Subtracting 80 ms from the latter worsens
-the picture error beyond one frame. Another pause differs by 55 ms. The clock
-repair must map the verified frame timestamp for paused position and expiry;
-a constant correction to the player clock is insufficient. The matched retained
-evidence is in `android-clock-integration-20261111/video-time-versus-player-position.json`.
-
-The recording-preemption gap is exercised on APK `781c2f5f…` in four
-phone/TV emulator scenarios. The fixture enables the reviewed policy through
-admin HTTP. A competing recording removes buffered playback and offers Retry
-without retuning; a same-channel capture preserves the exact viewer and shares
-one tuner. All four 450-picture captures match the production reference and
-decode with audio. Source pins, progress/history preservation and cleanup pass.
-The two corrected export/session-count harness failures remain retained. See
-`android-live-preemption-20261111/handoff.md` in the report directory.
-
-A newer exact-renderer-clock source checkpoint passes 158 JVM tests, lint,
-assembly and signature checks. Its paused-picture runtime verification is
-underway; the older four scenarios do not accept the newer clock behavior.
-
-The independent source review requests three changes to that clock checkpoint:
-unrequested mid-segment resets can seek backward, valid multi-keyframe copy
-inputs are refused, and pending targets can drive picture labels/expiry after
-a seek timeout. All five initial phone picture-clock checks pass against actual
-served video, but they do not cover those findings. Root now reproduces four
-failing assertions in the frozen Kotlin classes, with two passing controls.
-A real phone pair also reproduces the all-I regression: APK `781c2f5f…` plays,
-while clock APK `7afcd1d1…` refuses the identical served bytes with
-“3 keyframes in the window”. Both runs preserve viewing state and clean up.
-
-The first source-provenance repair passes 182 JVM tests, lint, assembly and
-signature checks. Its real all-I phone and TV runs play and pause with sourced
-clock proofs; both paused pictures match the served frame within 1 µs, and
-viewing-state, source-pin and cleanup checks pass. One initial failure was an
-invalid 30-second fixture for a 70-second test point; its correction and failing
-log are retained. A further source check proves Media3 keeps an ended primary
-playlist fixed. The all-parsed-rendition integration received an independent source review.
-Its two further findings now have executed before-failure controls and root
-repairs: rejecting a new load cannot reuse the old epoch's lead, and an early
-retry keeps the original segment origin. The current 167-input source passes
-195 JVM tests, lint, assembly and signature checks. That exact APK now passes
-all-I and five normal-format picture checks on both phone and TV. Both also
-show a primary-rendition picture after the sourced OPEN, then a non-primary
-picture after Resume, with exact picture clocks and no player replacement or
-extra seek. Native-copy backward/forward seeks pass on both; the TV trace proves
-a fetched backward target and a buffered forward target, including a measured
-21.331 ms re-anchor. The same adaptive seek checks now pass on both form
-factors. Actual delayed-video checks also pass: a five-second control completes,
-a fourteen-second hold abandons at 8.003 s and removes the picture, and Back
-followed by a new visit ignores the old read. The TV overlap uses a separate
-sixty-second hold; its original shorter overlap was not exercised. Audio selection,
-real one-minute paused expiry and explicit Oldest recovery pass on both form
-factors, with Portuguese preserved and exact recovered picture clocks. Neither
-audio choice triggers an implicit video reset, so that runtime path remains
-unexercised. All ten phone/TV ending diagnostics queue every served video unit
-and reach the final picture time. Phone B-frame/fMP4 runs report two/one early
-output drops; TV fMP4 reports one. This verifies EOF input delivery, with those
-display qualifications retained. Native-copy automatic continuation also passes
-on both: picture 449 at 17.960 s is followed by picture 450 at 18.000 s, using
-each view's own lead and the original lease. All-I snapshots held for an
-automatic changed-audio prompt prove the first picture, stay paused beyond
-eight seconds and resume only after an explicit choice on both form factors.
-That control changes only snapshot audio names in the test fixture; media bytes
-stay unchanged. The same APK also passes the unchanged broader 45-check journey
-on both phone and TV, with zero crashes, all owners closed, preserved rows/media
-and complete owned cleanup. These are software-emulator checks. See `android-snapshot-clock-sol-source-review.md`,
-`android-clock-short-gop-20261111/handoff.md` and
-`android-clock-source-before-probes/before-jvm/summary.json` in the report directory.
+The client is tested on software emulators for phones and Android TV. It has not been accepted on
+physical devices, and the app reports device decoding as unchecked. There is no published APK; build
+and sign your own.
 
 ## Build
 
@@ -203,9 +60,9 @@ downloaded again. Update checks and prompts are paused while you view recordings
 ## Build a signed APK with the standalone image
 
 Use the SDK and JDK listed above, Git, Python 3.12 or newer, and Docker Buildx. Keep the release
-key and its password file outside the repository. For example, keep the release key at
-`/path/to/lantern-android/lantern-release.p12`. Back up that key, its credentials and
-`version-code` securely. A different signing certificate requires users to uninstall before they
+key and its password file outside the repository, for example at
+`~/.config/lantern/android-release.p12`. Back up that key, its credentials and `version-code`
+securely. A different signing certificate requires users to uninstall before they
 can install a build signed with it. Keep application ID `local.lantern.client` for direct upgrades.
 
 For a new signing identity, create a PKCS12 key once with `keytool -genkeypair`. Write a private
@@ -214,11 +71,11 @@ and `keyAlias`. The optional `keyPassword` defaults to the store password. Use m
 the keystore and properties. In the same directory, put the certificate's lowercase SHA-256
 fingerprint in `signer-sha256` and initialize `version-code` to `1` for the first release.
 You can derive the fingerprint from the DER certificate produced by
-`keytool -exportcert -keystore /path/to/lantern-release.p12 -alias lantern`.
+`keytool -exportcert -keystore ~/.config/lantern/android-release.p12 -alias lantern`.
 
 ```sh
 export ANDROID_HOME=/path/to/android-sdk
-export LANTERN_ANDROID_SIGNING_FILE="$HOME/.config/lantern-android/release-signing.properties"
+export LANTERN_ANDROID_SIGNING_FILE="$HOME/.config/lantern/release-signing.properties"
 scripts/build-android-release.py --home-server https://lantern.example.net \
   "$HOME/lantern-releases/$(git rev-parse --short=8 HEAD)"
 ```
@@ -277,7 +134,7 @@ These remain explicit gaps, not hidden behaviour:
 
 - Live and recording quality caps, version labels, watched-status editing, Watch next, recommendations, collections, requests, activity/reports, DVR scheduling/rules/edits, discovery/import and administrative screens (use the web app).
 - An Android decoder evidence source for the capability contract. Adding one (for example from `MediaCodecInfo.VideoCapabilities`) needs a server contract change.
-- Release signing, distribution and update channels; physical phone, tablet and Android TV hardware acceptance; HDR, passthrough and DRM. Apple clients do not exist.
+- A published APK or app-store listing; physical phone, tablet and Android TV hardware acceptance; HDR, passthrough and DRM.
 
 ## Evidence
 
@@ -300,19 +157,6 @@ Media3 1.11 anchors an HLS snapshot at the first PES timestamp of the first chun
 
 The initial checkpoint advertised `clock=1` and used `presentationDelay` for labels and expiry. That was inaccurate on native media. The current source maps the actual epoch-tagged video picture through the chunk that supplied it, using the exact grid of each parsed aligned video rendition. Opens and seeks use playlist time; the picture clock uses that picture's own measured lead. The latest APK's paused screenshots match the exact served pictures on all five formats, on phone and TV. Its native-copy seek checks also measure a new 21.331 ms anchor without moving the labels to an unshown target.
 
-Continuations request exactly the previous snapshot's `end`. The initial checkpoint served contiguous pictures but lost one access unit before snapshot completion; the later snapshot-only EOF repair has separate before/after decoder evidence above. Full continuation and expiry acceptance on the newest clock APK remains open. Pause from live still lands at the keyframe at or before Media3's latency estimate: the original measurements replayed 1.1–3.9 s of pictures on Resume. Exact pause alignment is not claimed.
+Continuations request exactly the previous snapshot's `end`. The initial checkpoint served contiguous pictures but lost one access unit before snapshot completion; a later snapshot-only EOF repair fixed that. Full continuation and expiry acceptance on the newest clock APK remains open. Pause from live still lands at the keyframe at or before Media3's latency estimate: the original measurements replayed 1.1–3.9 s of pictures on Resume. Exact pause alignment is not claimed.
 
 Emulator note: after an ordinary-live ABR switch between rungs of different sizes the emulator's `goldfish` decoder showed a stale top-left crop (pre-existing live path, display only); the identity fixture uses single-rung native sources to keep screenshots decodable.
-
-## Completion-save message regression
-
-Root independently reproduces a completion banner claiming a saved position after
-a refused save on the API36 phone emulator. The message now claims success only
-after a confirmed save from a verified player; uncertain replies say that Lantern
-could not confirm the save. The rebuilt debug APK passes 48 JVM checks, lint,
-build and v2 signature verification, plus ten phone-emulator regression checks
-covering the refused-save trigger and successful-save control. Both sessions
-confirm ownership, decode real media and stop; protected rows, media hashes and
-owned cleanup checks pass. The earlier 45-phone/45-TV full journeys apply to the
-preceding ownership APK. Those journeys and physical devices were not rerun for
-this small message change.

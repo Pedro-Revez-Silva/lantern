@@ -23,11 +23,11 @@ registration internals exported from `src/server/combined-episodes.ts`
 (navigation tokens, bounded probes, exact-frame normalisation, review parts,
 receipts) and the shared serving/versions/progress code unchanged.
 
-A selected packaged-server run now covers conversion of an ordinarily scanned
+A packaged-server check covers conversion of an ordinarily scanned
 and labelled file into eight ranges, exact decoded pictures and clipped
 captions on every range, separate grants/history, raw denial and preserved
 provenance. This uses generated media; browser/device and real-library
-acceptance remain separate. See [verification](verification.md).
+acceptance remain separate.
 
 ## What a conversion keeps and what it changes
 

@@ -229,9 +229,3 @@ The web panel draws tuner use and media slots (active + queued) as a small nativ
   - observed, empty and error/Retry states;
   - health independence in both directions;
   - stale replies across a profile switch or unmount being discarded.
-
-## Acceptance checkpoint · 2026-11-08
-
-The integrated source passes 517 Node tests and 28 web tests, TypeScript, formatting, the rebuilt production image and two production-routing checks. Independent boundary review found three defects now covered by root regressions: partial timestamp-cohort coverage, expired-lease finalization/classification and automatic error retries. A real component timer check confirms manual recovery beyond the polling interval.
-
-Production-browser acceptance exercised a real library waiting attempt, decoded synthetic live/VOD gauges, tuner release, cache activity, access/privacy, contained mobile tables and actual process restart reset. That image predates the three fixes; final regression/build evidence is recorded separately in `docs/verification.md`. Protected state and media remained intact except intended owner playback progress/history. All disposable acceptance resources were removed. Physical Samsung, long-term monitoring and real-provider validation remain separate.

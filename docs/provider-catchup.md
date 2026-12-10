@@ -6,9 +6,9 @@ off by default. It is separate from the rolling [pause buffer](live-timeshift.md
 from ordinary live and from [DVR](dvr.md): nothing is recorded, retained or
 written to progress, history, requests, recordings or the library.
 
-This is one G2 increment: finite MPEG-TS provider HLS archives declared with
+It covers finite MPEG-TS provider HLS archives declared with
 Kodi's `default` or `append` conventions. Other transports, archive formats and
-proof shapes remain explicit G2 work (see [Not supported](#not-supported)). It
+proof shapes are not supported yet (see [Not supported](#not-supported)). It
 is not evidence that any real provider's archive matches its guide.
 
 The implementation is `src/server/tv-catchup.ts` (runtime),

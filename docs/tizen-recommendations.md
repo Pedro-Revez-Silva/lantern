@@ -123,11 +123,5 @@ fetch transport and remote keys are simulated. The tests cover:
 - list, favourite, progress, history, request, file, collection and
   other-profile feedback rows staying unchanged.
 
-Independent final-bundle browser checks passed feedback toggles/reset, server
-reasons, fileless-series feedback, empty/reload, Library search availability and
-profile/age isolation. All eight existing regressions passed independently,
-and focused source review found no new reproducible issue. Media, viewing state
-and peer feedback were preserved; the exact environment and tabs were removed.
-Input was mixed browser/remote; error and timing paths were exercised only in
-the handler-backed tests. Nothing was tried on physical Samsung hardware or
-decoded/played in this acceptance pass.
+Nothing was tried on physical Samsung hardware or
+decoded or played in these tests.

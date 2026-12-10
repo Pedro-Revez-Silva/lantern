@@ -43,14 +43,5 @@ delays. They cover films, series and exact unavailable episodes, validation,
 double presses, refusal/retry with retained choices, navigation/profile races,
 episode ownership, daily limits and streamed-body authorization changes.
 
-Independent production-browser QA created five reports and exercised an actual
-daily-limit refusal/retry, exact episode binding, conversation controls and
-profile isolation. Source media, resume and session counts were preserved. The
-focused source review found no new verified defect, and all 12 existing
-regressions passed independently. Input was mixed browser/remote; browser timing
-races and unknown-rated titles were not exercised in that pass. Its exact test
-environment and tabs were removed.
-
 Physical Samsung input, firmware, signing and installation remain untested.
 The tests' synthetic file row does not establish playable-media acceptance.
-See [verification](verification.md) for the tested snapshots and checks.

@@ -2,7 +2,7 @@
 
 Some downloads put two or more episodes in one file (`Show.S01E01-E04.mkv`).
 The ordinary download import maps one file to one episode and refuses to map
-one file to several. Product decision (2026-11-10) is to **review each
+one file to several. Lantern instead asks for a **review of each
 completed file's episode boundaries**: a native server administrator reviews
 **one exact completed file of one tracked ordinary series download**,
 explicitly choosing **two to eight** native episodes and their source-clock

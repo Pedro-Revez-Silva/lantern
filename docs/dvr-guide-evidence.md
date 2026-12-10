@@ -192,26 +192,6 @@ new` and states that existing schedules keep their choice. Channel pages show
   explanations, the sent and persisted policy, an omitted field on
   priority-only edits, an explicit switch, and a stale refusal.
 
-The final integration passes **589 Node tests and 31 web tests**, TypeScript,
-formatting, production image/routing and unsigned Chromium 85 package builds.
-Independent source review found two capture/retry races. Root added five real
-worker/handler regressions (two fail before the fixes), including controlled
-transport-close ordering and independent-profile behavior. All 87 affected
-checks pass. The transport-close fixture exercises the real slot manager with
-a controlled close implementation; it does not establish physical FFmpeg
-teardown timing.
-
-Original-image web QA passed guide filtering/corrections, capture refusal and
-recovery, and actual decoding of retained H.264/AAC fragments. Its native pairing
-did not finish. Root final-image checks completed pairing and the actual native
-policy flow: remote choice, default, Back-preserved draft, one new-only schedule
-plus four skips, reviewed change to all five airings, and a limited manager’s
-priority-only edit preserving policy and existing schedules. Final 375px rule
-actions have clear gaps and no overflow; native content fits 1920px. All exact
-fixtures, volumes, tabs and scratch were removed with media/personal
-state/history unchanged. See [verification](verification.md) for the separate
-original-image/final-fix evidence.
-
 Not covered: real XMLTV providers, multiple server writers, physical Samsung,
 AVPlay, actual Chromium 85 runtime, complete programme/assembled recording
 playback and every pending-save timing race.

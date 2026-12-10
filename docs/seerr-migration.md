@@ -1,4 +1,4 @@
-# Seerr request migration (G13)
+# Seerr request migration
 
 Lantern can bring the requests people made in an existing Seerr server across into its own request records: who asked, when, for which seasons, whether it was for 4K, and what Seerr decided. **Nothing is searched for or downloaded because of a move.** Every imported request arrives on hold, and Lantern only looks for it after a separate, current decision by the household.
 
@@ -64,7 +64,7 @@ The apply phase reads requests by number (a Seerr database read) and keeps the r
 
 ## People
 
-Each Seerr person is independent. Nothing is matched by name, username or e-mail: a Seerr person called `sofia` is not the Lantern profile called Sofia. A person is proposed only when an identity already proves it:
+Each Seerr person is independent. Nothing is matched by name, username or e-mail: a Seerr person called `maya` is not the Lantern profile called Maya. A person is proposed only when an identity already proves it:
 
 - an earlier move from the same Seerr instance linked them (`external_identities`, `source='seerr'`, server = instance, `kind='user'`); or
 - they are a Jellyfin-type Seerr user whose Jellyfin user id is linked to a Lantern profile by a reviewed Jellyfin move on the configured Jellyfin server (`source='jellyfin'`, `kind='user'`).

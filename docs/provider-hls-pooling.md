@@ -241,24 +241,6 @@ covers:
 `tests/provider-hls-pooling-web.test.tsx` renders the settings line.
 `setProviderHlsPoolLimitsForTest` is a test seam only.
 
-## Integration acceptance
-
-The final integrated checkpoint passes 573 Node / 30 web tests, TypeScript,
-formatting, the production image and two production-routing checks. Independent
-review found and root fixed handoff-listener cleanup, cancelled-wake retention,
-per-pull replay authorization and inflated sharing counts. The direct-path
-controls retain their existing late-access behavior; the stronger replay
-checks apply to pooled bodies.
-
-Production browser checks proved synthetic decoding, quality/caption controls,
-upstream-count-based root/resource sharing, freshness, cancellation, private
-fallback, ranges, restrictions and worker/live root sharing. They did not prove
-completed DVR capture or DVR resource sharing in a browser. Final-image layout
-checks fit 320px, 375px and desktop widths; all exact fixture resources were
-removed with protected personal state, history and original media unchanged.
-Physical Samsung and real-provider acceptance remain separate. See
-[verification](verification.md) for the original-image/final-fix evidence split.
-
 ## Provider pause-buffer sampler
 
 When a [provider-HLS pause buffer](provider-hls-timeshift.md) is running, its

@@ -44,7 +44,7 @@ HLS keeps six approximately two-second entries and a small deletion tail, using 
 
 The last lease aborts the source, kills the worker, waits for process exit and deletes only that generated directory. The tuner is not reused until cleanup completes. Shutdown closes workers and releases ownership. Failed/ended workers are replaced on an explicit retry; no unattended endless reconnection loop is enabled.
 
-The rolling live window is temporary output. [Native DVR](dvr.md) now archives scheduled/manual captures separately and shares this tuner/transport pool. Opt-in [live pause and rewind](live-timeshift.md) (`LANTERN_IPTV_TIMESHIFT_MINUTES`, off by default) keeps a bounded, indexed, ephemeral window for native raw-TS pipelines and, through a slot-owned sampler, for [supported single-variant provider HLS](provider-hls-timeshift.md), including [AES-128 identity-key media](provider-hls-aes.md),, for profiles without content limits; ordinary viewers and DVR keep this short window and the provider's current head. Provider catch-up and media retention remain separate work.
+The rolling live window is temporary output. [Native DVR](dvr.md) now archives scheduled/manual captures separately and shares this tuner/transport pool. Opt-in [live pause and rewind](live-timeshift.md) (`LANTERN_IPTV_TIMESHIFT_MINUTES`, off by default) keeps a bounded, indexed, ephemeral window for native raw-TS pipelines and, through a slot-owned sampler, for [supported single-variant provider HLS](provider-hls-timeshift.md), including [AES-128 identity-key media](provider-hls-aes.md), for profiles without content limits; ordinary viewers and DVR keep this short window and the provider's current head. Provider catch-up and media retention remain separate work.
 
 ## Verification and remaining acceptance
 
@@ -52,4 +52,4 @@ The rolling live window is temporary output. [Native DVR](dvr.md) now archives s
 
 Production-browser verification used a generated 640×360 HEVC TS source, two audio tracks, native adult/child profiles and a one-tuner budget. Both viewers decoded Lantern’s H.264/AAC output using one provider ingest. A 180p cap changed decoded dimensions to 320×180, and the alternate audio menu was exercised. A different channel was blocked until a slot was free; retry then decoded successfully. Stopping one viewer kept the other playing; the last Stop closed ingest and cleared output. The rolling cache remained approximately 3.2 MB across more than a minute of playback.
 
-This is generated-source evidence, not acceptance of a live provider, programme/broadcast alignment, audio quality, HDR, constrained server hardware, Samsung packaging/remote interaction or the full network/codec matrix. Those remain in the [parity tracker](parity.md).
+This is generated-source evidence, not acceptance of a live provider, programme/broadcast alignment, audio quality, HDR, constrained server hardware, Samsung packaging/remote interaction or the full network/codec matrix.

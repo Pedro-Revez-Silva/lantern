@@ -67,7 +67,7 @@ required. Tests use generated local files; network filesystems and physical
 devices have not been accepted. The observation can become stale after its lock
 closes, so a future effect must recheck it under its own positive ownership.
 
-This is the read-only recording-asset step of G7 orphan work. Staging/private
+This is the read-only recording-asset step of orphan handling. Staging/private
 entries, catalogue/offline-library and cache reports, journal-aware orphan
 quarantine/recovery/purge, administration controls, scale beyond the explicit
 budgets and final image/browser/device acceptance remain required. Existing

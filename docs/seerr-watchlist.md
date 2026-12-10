@@ -1,4 +1,4 @@
-# Watch later from Seerr (S3b)
+# Watch later from Seerr
 
 Settings → **Move from Seerr** → **Watch later from Seerr** brings each linked person's Seerr watchlist into their Lantern **Watch later**. It is separate from moving requests: it adds nothing to requests, likes or recommendations' request signal, and it never searches, downloads or notifies.
 

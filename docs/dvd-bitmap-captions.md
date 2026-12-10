@@ -138,5 +138,4 @@ held-unit fixture uses its probed picture/container origins, including AAC
 preroll, rather than assuming that its first picture is at source time zero.
 The actual unequal pair passes the replacement assertions; deliberate caption
 loss, wrong source frames, a shifted video clock and a shared mode cache key
-each fail their corresponding check. Durable evidence is recorded in
-`dvd-range-equivalence-diagnosis.md` under the 2026-11-09 agent report directory.
+each fail their corresponding check.

@@ -240,8 +240,7 @@ review.
   and outside transactions, concurrent connections, and old/new backup and restore.
   `tests/hybrid-layout.test.ts` has 2 tests and `tests/deluge-web.test.tsx` has 2 UI tests.
   Fourteen source mutants of the key guards were each detected by these suites.
-- **Live acceptance** (`deluge-real-daemon-acceptance.py` and `.mts` in the 2026-11-09 agent
-  reports) passed 10 cases on Deluge 2.2.0 / libtorrent 2.0.13.
+- **Live acceptance** passed 10 cases on Deluge 2.2.0 / libtorrent 2.0.13.
   - Isolation: the daemon ran with network `none`, no host ports, a read-only root, UID 1000 and
     all capabilities dropped. The Web UI password was generated in memory. Payloads were
     generated locally and verified by the daemon's hash check, with no tracker or peer traffic.
@@ -249,7 +248,7 @@ review.
     `.torrent` dispatch → real typed-hash proof → in-place import; adoption without an add; real
     duplicate and `btmh` error codes; refusal of declared-v2 magnets; a `btih` magnet awaiting
     metadata; fail-closed disconnect and resume after the operator reconnects.
-  - Lantern sent only the allowed methods. Cleanup of containers and scratch was verified.
+  - Lantern sent only the allowed methods.
 - **Not live-tested:** Deluge 2.1.x; a hybrid that gains metadata from peers (it is
   source-derived and model-tested); session expiry and re-login (the standalone Web UI does not
   expire sessions); Web UI HTTPS and reverse proxies; the in-daemon WebUi plugin; remote

@@ -14,4 +14,4 @@ New progress writes use a transactionally increasing SQLite `activity_order`, so
 
 Home prioritizes continue watching, next-up and ready personal requests. Continue-watching and next-up items sort by recent native activity. A position close to the beginning or end remains resumable until completion is actually recorded.
 
-These contracts currently cover native numbered seasons/episodes. Existing Jellyfin history migration, broader episode identity correction, editions, recommendation feedback and real device validation remain in the parity tracker. No retention or deletion policy follows from these watching states.
+These contracts currently cover native numbered seasons/episodes. No retention or deletion policy follows from these watching states.

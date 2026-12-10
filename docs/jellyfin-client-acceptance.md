@@ -1,4 +1,4 @@
-# Jellyfin client acceptance (G11)
+# Jellyfin client acceptance
 
 This records which official Jellyfin clients were run against Lantern's opt-in Jellyfin-compatible
 API (`docs/jellyfin-compatibility.md`), how they were set up, what was exercised through their real
@@ -25,7 +25,7 @@ every Jellyfin app works.
 
 A production build of Lantern (`scripts/serve.mjs`) with `LANTERN_JELLYFIN_COMPAT=on`, a disposable
 on-disk database, generated media (H.264/AAC MP4, H.264/AAC MKV, MPEG-2 video with two MP2 audio
-tracks and an embedded SubRip track in MKV, sidecar SubRip) and a reviewed G10 migration from a
+tracks and an embedded SubRip track in MKV, sidecar SubRip) and a reviewed migration from a
 local fake, read-only Jellyfin source, so that migrated titles keep their legacy ids, artwork and
 user state. `LANTERN_JELLYFIN_COMPAT_SERVER_ID` and `LANTERN_JELLYFIN_COMPAT_LEGACY_SERVER_ID` are the
 source server's id. Seerr and OIDC configuration are off.
@@ -146,7 +146,7 @@ Both servers ran the packaged production build (`scripts/serve.mjs`) with
 
 - **A, at the root URL.** A reviewed migration from a local fake Jellyfin source, so legacy ids,
   migrated users, a pending activation and private playlists and collections are present.
-  - Profiles: the owner, an age-limited Kid profile and Sofia.
+  - Profiles: the owner, an age-limited Kid profile and Maya.
   - Media: sidecar and embedded SubRip, and an MPEG-2 title with English and Portuguese audio.
 - **B, at `/jellyfin`.** Native layouts with no migration:
   - a movie with two versions;
@@ -169,8 +169,8 @@ Both servers ran the packaged production build (`scripts/serve.mjs`) with
 | Collection               | Favourites detail opens                                                                                    | Favourites detail lists its movies and series                                                                                  |
 | Episode queue            | Episode 2 from Next up played item `…0172`                                                                 | Same item `…0172`                                                                                                              |
 | Profile privacy          | Kid sees only Kids Film                                                                                    | Kid sees only Kids Film, including inside its playlist and collection                                                          |
-| Migrated user            | Sofia activated by password                                                                                | Activation went from pending to claimed                                                                                        |
-| Source stopped           | Both fake sources refused connections; Sofia signed in and played legacy item `d5`                         | Same                                                                                                                           |
+| Migrated user            | Maya activated by password                                                                                 | Activation went from pending to claimed                                                                                        |
+| Source stopped           | Both fake sources refused connections; Maya signed in and played legacy item `d5`                          | Same                                                                                                                           |
 | Revocation               | Native revoke returned 200; the client required sign-in; password sign-in worked with the source still off | Same                                                                                                                           |
 
 ### Defects found by the TV and fixed

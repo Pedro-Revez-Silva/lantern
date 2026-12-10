@@ -1,4 +1,4 @@
-# Radarr acquisition for approved films (Arr S1)
+# Radarr acquisition for approved films
 
 Lantern can hand approved film requests to an existing Radarr instead of its own Prowlarr and torrent client. Radarr then chooses the release, uses its own download client, imports the file into its root folder. Routed films use a quality profile without upgrades. Lantern keeps who asked, approval, allowances, history and playback, and it only calls a film available after it has found, read and checked the file in its own library.
 
@@ -138,7 +138,7 @@ All additions; with no route and no binding every response is byte-for-byte unch
 - A withdrawn or declined request leaves the Radarr entry and its files as they are, and the film stays bound until an administrator releases it.
 - Routed profiles must not allow upgrades. A file still replaced under exactly the same name (for example manually in Radarr) is detected and checked again before fulfilment, but the library keeps versions per path. That replacement is therefore treated as the same version, and its saved positions stay with it.
 
-# Sonarr acquisition for approved seasons (Arr S2)
+# Sonarr acquisition for approved seasons
 
 Off by default. With no series route and no series submission, nothing in this section runs, no series tables are created and every film and native output is unchanged. The contract is pinned to Sonarr `v4.0.20.3014` (commit `cab419a`), the deployed build; its add, refresh, scan, monitoring and search sources are byte-identical to the earlier representative `v4.0.16.2944` pin.
 

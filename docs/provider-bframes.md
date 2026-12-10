@@ -172,7 +172,7 @@ The web player sends this start position, maps the time it reports back with
 This was verified by running the installed hls.js `Transmuxer` source on
 bytes served by the production handler, from three different first
 fragments. The first picture always landed at `fragment start + 0.08`, with
-no SDK errors. The evidence is in the G2 B-frame handoff.
+no SDK errors.
 
 **Samsung AVPlay.** How physical AVPlay anchors reordered transport streams
 has not been established without hardware. The Samsung app therefore assumes

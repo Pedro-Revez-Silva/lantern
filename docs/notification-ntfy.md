@@ -78,8 +78,7 @@ and token changes, age/read/profile filtering, restart persistence and restore
 disablement. The post-review cases cover ambiguous topic/sequence path refusal, explicit proxy publishing and preventing repeated publications after a wrong-topic acknowledgement. The protected catalogue, files, requests, progress and viewing
 history stay unchanged.
 
-The existing webhook/API and External alerts UI checks also apply; their dated
-results are in [verification](verification.md).
+The existing webhook/API and External alerts UI checks also apply.
 
 Actual ntfy **2.37.2 and 2.28.0** daemons also pass six protocol scenarios each:
 authenticated native/test delivery, a lost acknowledgement after publication
@@ -92,11 +91,5 @@ which supports the at-least-once contract rather than server deduplication.
 Profile opt-out and restore cancellation send nothing, and catalogue/request/
 viewing state stays unchanged.
 
-These checks use the current source handler under Node 24.22.2, real loopback
-HTTPS with a fixture CA, and actual unprivileged read-only daemon containers
-without host ports or external network access. Both exact daemon/client
-containers and all private scratch, certificates and fixture state are removed.
-This proves those protocol versions in isolation; a rebuilt production bundle,
-remote operator deployment, mobile delivery and mobile sequence presentation
-remain separate acceptance. Notification transports are one part of the
-remaining [implementation goals](implementation-goals.md).
+This proves those protocol versions in isolation. Remote deployments, mobile
+delivery and mobile sequence presentation remain separate acceptance.

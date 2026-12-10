@@ -143,4 +143,4 @@ this feature restore unchanged.
   confirmation reply retried exactly once, turn-off, and a stale review refused with the
   draft kept.
 
-Independent production-browser and packaged-restore checks used only disposable synthetic data. Exactly 53 eligible events were removed while 130 events, eight jobs, three viewing-history rows and protected media/state were retained. Preview/Cancel, explicit confirmation, disable, expired-review refusal and restricted-profile controls passed. The browser bundle predates the final replay-notification fix; current component/handler tests cover replay after disabling, replacement or pause. The environment and owned tab were removed. See `job-retention-independent-qa.md` and `job-retention-review-resolution.md` under `/path/to/reports/`. No real job history was used.
+These checks use only disposable synthetic data.

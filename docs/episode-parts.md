@@ -6,15 +6,12 @@ catalogued files of one native episode into ONE playable episode. A selected
 packaged server flow now verifies scanned registration, exact media, progress
 and member-access refusal. [Completed combined downloads](combined-download-review.md)
 use their own per-file boundary review. Apple compilation, browser and
-physical-device acceptance remain open; this does not complete G4.
+physical-device acceptance remain open.
 
-The saved production baseline is `episode-parts-baseline.test.mts` in the goal
-report directory. Before this feature an ordinary scan mapped two files to the
+Before this feature an ordinary scan mapped two files to the
 same native episode as two alternative versions (36 and 60 pictures). Now the
 same two files, after explicit review, play as one 96-picture, eight-second
-episode with one duration, selection, resume position, grant and history. The
-baseline probe fails at its former-limitation assertion (the management route
-no longer answers 404).
+episode with one duration, selection, resume position, grant and history.
 
 ## Producer: review and confirmation
 
@@ -208,13 +205,11 @@ do not run an older server against such a database.
 - happy-dom, fake AVPlay and Android JVM tests do not decode media; the Node
   tests decode every served cut. Browser, physical Samsung, Android device and
   Apple acceptance remain.
-- Reviewed automatic combined-download mapping is a separate G4 requirement.
+- Reviewed automatic combined-download mapping is not supported.
 
 ## Verification scope
 
 `tests/episode-parts*.test.ts` (Node, production handler, on-disk SQLite,
 generated id-encoded media), `tests/episode-parts-web.test.tsx` (Bun),
 `tests/episode-parts-tizen.test.ts` and
-`clients/android/app/src/test/.../PartsContractTest.kt`. Run results, hashes and
-mutation controls are under `episode-parts-implementation-evidence/` in the
-goal report directory.
+`clients/android/app/src/test/.../PartsContractTest.kt`.

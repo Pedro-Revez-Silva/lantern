@@ -28,7 +28,7 @@ EN 300 743 has no forced-object or forced-display mark. A subtitling descriptor'
 
 ## Decoder semantics
 
-Primary sources: [ETSI EN 300 743 V1.6.1](https://www.etsi.org/deliver/etsi_en/300700_300799/300743/01.06.01_60/en_300743v010601p.pdf) (downloaded 2026-11-10, SHA-256 `1a5b2113…1e87` in the handoff) and, as an independent decoder/encoder/muxer, FFmpeg n9.0.2 `dvbsubdec.c`, `dvbsubenc.c`, `mpegtsenc.c` (hashes in the G5 evidence). Lantern's state machine is its own code (`src/server/dvb-captions.ts`); no decoder is vendored.
+Primary sources: [ETSI EN 300 743 V1.6.1](https://www.etsi.org/deliver/etsi_en/300700_300799/300743/01.06.01_60/en_300743v010601p.pdf) and, as an independent decoder/encoder/muxer, FFmpeg n9.0.2 `dvbsubdec.c`, `dvbsubenc.c`, `mpegtsenc.c`. Lantern's state machine is its own code (`src/server/dvb-captions.ts`); no decoder is vendored.
 
 - **Service and pages.** Only segments whose page id is the descriptor's composition or ancillary page are used; every other page in the stream is ignored, so another service's objects never appear. Page and region compositions on the ancillary page are refused (§8.2.2). An object or CLUT id defined on both pages is ambiguous and refused.
 - **Display sets.** Segments with one PTS up to an end-of-display-set segment form a display set; a PTS change also ends one. Within a set the display definition, page composition, region compositions and object data must come in that order (an image is drawn where the regions list it; a mode change discards earlier state). CLUTs may follow the page in any order (FFmpeg's encoder writes them before the regions). Display sets need distinct PTS (§8.3).

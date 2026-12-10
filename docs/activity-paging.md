@@ -63,4 +63,4 @@ The [Samsung Activity client](tizen-activity.md) uses the same paged API, with p
 
 - [Private complete viewing-history export](history-export.md) is available separately. Retention and pruning remain outstanding. Web refresh re-reads every loaded page, so the cost grows with how far a viewer has scrolled.
 - Existing indexes are `(profile_id, created_at|updated_at)`. All-profiles report paging has no dedicated `updated_at` index, which is fine at household scale.
-- Later web and Samsung production-browser paging checks are recorded in [verification](verification.md), with snapshot limits and the independent Samsung read-state findings/fixes tracked separately. Physical TV and live-provider acceptance remain outstanding.
+- Physical TV and live-provider acceptance remain outstanding.

@@ -90,15 +90,5 @@ after a durable intent and during a partial append. Fixture code performs the
 staging/recovery moves; no product filesystem consumer is inferred from them.
 Source hashes remain unchanged, and torn logs are never repaired.
 
-Five scratch mutations are caught after a clean baseline: missing database
-witness, bypassed ahead-of-database review, missing fsync, early unlock and a
-missing chain check. Product files remain unchanged during those checks.
-
-The same 12 checks also pass in an isolated Node 24 container with networking
-disabled, read-only source/root and task-owned writable fixtures. The existing
-image supplies the runtime; this code is mounted from the checkout. That is
-unbundled compatibility evidence, not acceptance of a newly built image.
-
-This is not image, browser, real-library, physical-device or full lifecycle
-acceptance. [Implementation goals](implementation-goals.md) retain the remaining
-work.
+This is not browser, real-library, physical-device or full lifecycle
+acceptance.

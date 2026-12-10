@@ -98,7 +98,7 @@ regained rights never resume it: a new review is required (new revision).
 
 - Release names only nominate candidates. Every ordinary rule stays in force:
   enabled Prowlarr torrent indexer, TMDB or exact title/year identity,
-  original-language or PT-PT indexer label evidence, camera exclusion,
+  original-language or regional-audio label evidence, camera exclusion,
   acquisition-policy resolution limits, seeders, typed v1/v2 identities and
   the exact downloader binding. Release-name warnings are never waived.
 - Quality goal: the candidate's declared height must exceed the current

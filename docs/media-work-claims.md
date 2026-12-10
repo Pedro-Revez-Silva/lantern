@@ -121,8 +121,7 @@ read claim is not proof of an entire viewing session or of time watched.
 Cleanup must also hold every relevant parent
 library and physical alias, validate permanent keeps and ownership, and perform
 fresh activity and identity checks. No cleanup, purge, retention or orphan action
-is enabled by this foundation. See [permanent protections](media-protections.md)
-and the [remaining implementation goals](implementation-goals.md).
+is enabled by this foundation. See [permanent protections](media-protections.md).
 
 The [private filesystem journal](media-lifecycle-journal.md) now records bounded,
 synced intent/outcome evidence and detects divergence from a database witness.

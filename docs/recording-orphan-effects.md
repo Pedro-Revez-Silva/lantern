@@ -92,7 +92,7 @@ its existing journal.
 
 ## Integration still required
 
-This boundary is not the complete G7 orphan feature. Before mounting any producer:
+This boundary is not the complete orphan feature. Before mounting any producer:
 
 - Add reviewed policy, exact-scope previews/confirm receipts and safe retry UI.
 - Bind reference, keep, publication and source checks to the held claims; include

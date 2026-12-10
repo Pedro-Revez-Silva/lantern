@@ -113,15 +113,10 @@ filters are kept.` with **Retry**. One bad entry makes the whole reply
 ## Not covered
 
 API-backed happy-dom tests cover full query contracts, malformed replies and
-late-result isolation. Independent source review and browser acceptance used
-the actual current client compiled for Chromium 85 against the accepted
-production API image. Every filter dimension, representative combinations,
-Apply/Cancel/Clear, details return, stale-choice retention, Child privacy and
-real network-error Retry passed, with no verified defect. Protected state,
-four media hashes and two missing-file states matched each baseline; the
-genre retirement was deliberate fixture setup. Owned tabs and the exact
-acceptance environment were removed. Evidence: `tizen-library-browser-qa.md`
-under `/path/to/reports/`.
+late-result isolation. The client compiled for Chromium 85 was also exercised
+in a desktop browser: every filter dimension, representative combinations,
+Apply/Cancel/Clear, details return, stale-choice retention, child privacy and
+real network-error Retry.
 
 Desktop Chromium ran a Chromium-85-targeted bundle. Physical Samsung, its
 Tizen engine, AVPlay, decoded playback and browser timing stress remain

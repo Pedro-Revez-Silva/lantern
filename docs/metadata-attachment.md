@@ -178,4 +178,4 @@ provider and body waits and at confirmation, replay with current state.
 write-nothing loading/choosing, focus and cancel, confirm, discarded late
 provider answer, failed preview, stale refusal and lost-reply retry.
 
-Root regression checks cover a real provider reorder through production history preview/commit, refusal to apply an unreviewed item, correct explicit choice and reuse. Web checks bound choices across provider/native search and pagination, including the supported 1500-provider/1500-native limit, and preserve one-to-one decisions across hidden pages.
+Regression checks cover a real provider reorder through production history preview/commit, refusal to apply an unreviewed item, correct explicit choice and reuse. Web checks bound choices across provider/native search and pagination, including the supported 1500-provider/1500-native limit, and preserve one-to-one decisions across hidden pages.

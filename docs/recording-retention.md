@@ -209,7 +209,7 @@ profile change are ignored; duplicate presses are ignored.
 - Web, plus post-freeze Samsung controls validated only in a simulated TV
   (happy-dom, a fake key manager and the production handler; no physical TV)
   ([recording-retention-samsung.md](recording-retention-samsung.md)). Android
-  retention controls are later G7 work; its players inherit the existing
+  retention controls are later work; its players inherit the existing
   hidden-media refusals.
 - Pause is detected lazily (reads, passes, confirms), not on a timer.
 - Automatic hides are attributed to the confirming administrator and count
@@ -218,5 +218,5 @@ profile change are ignored; duplicate presses are ignored.
 - The worker runs only in processes that call `startBackgroundJobs`, and only
   where that process's own viewer cutover is complete.
 - Library retention proposals, orphan byte handling and image/browser/device
-  acceptance remain separate requirements of the full goal. Verification uses
+  acceptance remain separate. Verification uses
   happy-dom and generated media; it is not browser or device acceptance.

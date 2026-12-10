@@ -108,8 +108,3 @@ restore-dropped reviews, superseded replay, busy presses, focus and late answers
 after Back or unmount, and assert that only keep metadata changes. Media files
 in the fixtures are placeholders; nothing is decoded. This is not browser,
 physical TV or production-image acceptance.
-
-Independent review found and root fixed lost recovery across season/refetch,
-stale status after an unknown write, contradictory answer flags and sample-title
-toggles. Fifteen web and seven Samsung checks pass; the added regressions use
-the production 15-second query-cache setting and actual lost handler replies.

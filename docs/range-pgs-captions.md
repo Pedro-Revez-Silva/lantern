@@ -7,7 +7,7 @@ range, with **All captions** or **Forced captions only**, on web, Samsung and
 Android. The whole-file renderer ([pgs-captions.md](pgs-captions.md),
 [pgs-forced-captions.md](pgs-forced-captions.md)) is unchanged.
 
-Out of scope here (still G5 work): DVD/DVB bitmaps, OCR, HDR, anamorphic
+Out of scope here: DVD/DVB bitmaps, OCR, HDR, anamorphic
 remapping, mapping a full Blu-ray canvas onto cropped video, and external
 bitmap sidecars. These keep their existing refusals.
 

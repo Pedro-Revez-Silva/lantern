@@ -2,7 +2,7 @@
 
 The backend registry in `src/server/media-keep.ts` records explicit keep
 protections for a native title, episode, catalogue file or DVR recording. This
-is a foundation for G7 lifecycle work. It has no HTTP route, product control,
+is a foundation for lifecycle work. It has no HTTP route, product control,
 automatic retention worker or filesystem deletion consumer yet. The actual
 restore path still needs its pending-review cleanup hook. Nothing currently
 removes media because of this registry.

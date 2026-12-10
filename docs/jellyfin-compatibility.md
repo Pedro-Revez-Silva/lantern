@@ -1,4 +1,4 @@
-# Jellyfin-compatible API (G11)
+# Jellyfin-compatible API
 
 Lantern can answer a documented subset of the Jellyfin HTTP API so that existing Jellyfin
 clients and Seerr can browse, play and track movies and series that Lantern already serves.
@@ -354,5 +354,4 @@ switched in jellyfin-web and both Android TV releases.
 upgrades, library-scoped versions and report binding) and
 `tests/jellyfin-client-library-data.test.ts` (stored people, studios, ratings and photos with the old
 server silent, native taste, private playlists and collections, consolidated series ids) use real
-FFmpeg media and on-disk SQLite. The packaged-route, Seerr and SDK probes are kept with the G11 acceptance
-report; route-handler tests are not TV acceptance.
+FFmpeg media and on-disk SQLite. Route-handler tests are not TV acceptance.

@@ -47,7 +47,7 @@ The production Store option, raw environment value, shared tuner types and admin
 
    Once that is in place, `RemuxTuners` can become `export type RemuxTuners = TvTuners`, or `stats()` can return `TvTuners` directly. No new playback DTO field is needed: `TvPlayback` and the stream URLs are unchanged.
 
-4. **Operations, deployment, parity and verification docs, plus compose/deploy examples.** Document `LANTERN_IPTV_VIDEO_MODE=adaptive|copy`. For the parity tracker, this delivers the "codec-compatible live remux" item from [tv-playback.md](tv-playback.md). Physical-device acceptance is still open (see Limits).
+4. **Configuration.** `LANTERN_IPTV_VIDEO_MODE=adaptive|copy` selects the mode. Physical-device acceptance is still open (see Limits).
 
 5. **Optional UI (no redesign needed).** `tv-settings.tsx` could show `c.videoMode === 'copy' ? 'Source quality (copy)' : 'Adaptive'` beside "Lantern live stream", and show `tuners.videoModeError` when it is set. The existing player and Samsung controls already handle a one-rung ladder.
 

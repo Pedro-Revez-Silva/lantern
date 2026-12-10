@@ -206,15 +206,6 @@ titles, profiles, notifications, reports and sessions. It covers:
 These tests use production remote keys and focus movement with a simple
 happy-dom geometry. They are not a physical TV or Tizen hardware test.
 
-Independent production-browser checks also passed visible pairing, 47 inbox
-rows, 50 history entries, 26 personal reports, older-report replies and
-close/reopen, read-only access to another profile’s report for an administrator,
-and age-restricted profile filtering. Session totals, private progress and the
-source-media hash were preserved; the test tabs and exact environment were
-removed. That bundle predates the read-reconciliation fixes and did not exercise
-delayed races; the final API-backed regressions cover those separately. See
-[verification](verification.md) for snapshot details and remaining acceptance.
-
 ## Limitations
 
 - Both individual and mark-all reads apply the current title visibility on

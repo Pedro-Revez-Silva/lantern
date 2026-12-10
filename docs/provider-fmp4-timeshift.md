@@ -19,7 +19,7 @@ parser and packetizer) and the fMP4 branch of `ingest` in
 
 ## Supported shape
 
-Everything in the [provider-HLS shape](provider-hls-timeshift.md#supported-shape-first-slice)
+Everything in the [provider-HLS shape](provider-hls-timeshift.md#supported-shape)
 still applies: a rolling direct media playlist, a one-variant master, or a supported [aligned ladder](provider-hls-ladder.md),
 1–6 s segments, ≤ 8 MiB and ≤ 8 Mbit/s, progressive 8-bit 4:2:0 SDR H.264
 (level ≤ 5.1, coded size ≤ 4096×2304, constant frame rate ≤ 60), one AAC-LC
