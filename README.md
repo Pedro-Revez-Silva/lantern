@@ -65,7 +65,7 @@ Everything has a working default. These are the settings most people change:
 | `LANTERN_PUBLIC_URL`                          | `.env`               | The HTTPS address people open, when behind a proxy                          |
 | `LANTERN_TRUSTED_PROXIES`                     | `.env`               | The proxy's address. Set it together with `LANTERN_PUBLIC_URL`              |
 | `LANTERN_TMDB_TOKEN`                          | `deploy/runtime.env` | TMDB token for posters and descriptions                                     |
-| `LANTERN_METADATA_COUNTRY`                    | `deploy/runtime.env` | Country whose age ratings apply. The example uses `US`                      |
+| `LANTERN_METADATA_COUNTRY`                    | `deploy/runtime.env` | Two-letter country whose age ratings apply (defaults to `PT` when unset)    |
 | `LANTERN_SCAN_MAX_FILES`                      | `deploy/runtime.env` | Most files in one scan. Default `500`, up to `50000`                        |
 | `LANTERN_IPTV_PLAYLIST`, `LANTERN_IPTV_GUIDE` | `deploy/runtime.env` | M3U playlist and XMLTV guide for live TV                                    |
 | `LANTERN_ARR_TARGETS`                         | `deploy/runtime.env` | Radarr and Sonarr servers for requests ([format](docs/arr-acquisition.md))  |

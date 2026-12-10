@@ -572,8 +572,38 @@ export class Store {
   }
 }
 
+const retiredDemoArtwork = [
+  '/art/agent-327.jpg',
+  '/art/tears-of-steel.jpg',
+  '/art/charge.jpg',
+  '/art/wing-it.jpg',
+] as const
+
+function clearRetiredDemoArtwork(store: Store) {
+  const placeholders = retiredDemoArtwork.map(() => '?').join(',')
+  const hasRetired = store.one(
+    `SELECT 1 AS hit FROM titles WHERE sample=1 AND (poster IN (${placeholders}) OR backdrop IN (${placeholders})) LIMIT 1`,
+    ...retiredDemoArtwork,
+    ...retiredDemoArtwork,
+  )
+  if (!hasRetired) return
+  store.transaction(() => {
+    store.run(
+      `UPDATE titles SET poster='' WHERE sample=1 AND poster IN (${placeholders})`,
+      ...retiredDemoArtwork,
+    )
+    store.run(
+      `UPDATE titles SET backdrop='' WHERE sample=1 AND backdrop IN (${placeholders})`,
+      ...retiredDemoArtwork,
+    )
+  })
+}
+
 export async function seedDemo(store: Store) {
-  if (store.one('SELECT id FROM accounts WHERE id = ?', 'demo-household')) return
+  if (store.one('SELECT id FROM accounts WHERE id = ?', 'demo-household')) {
+    clearRetiredDemoArtwork(store)
+    return
+  }
   const password = await hashPassword('lantern-demo') // Public fixture, never a real credential.
   store.transaction(() => {
     store.run(

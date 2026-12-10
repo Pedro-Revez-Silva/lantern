@@ -22,3 +22,61 @@ test('the demo catalogue shows only shipped artwork with a credited licence', as
     assert.match(credit, /\]\(https:\/\/creativecommons\.org\/licenses\/by\/[34]\.0\/\)/, image)
   }
 })
+
+test('upgrading an existing demo database clears retired sample artwork without losing viewing state', async (t) => {
+  const store = new Store(':memory:', { demo: true })
+  t.after(() => store.close())
+  await seedDemo(store)
+  for (const [id, art] of [
+    ['agent-327', '/art/agent-327.jpg'],
+    ['tears-of-steel', '/art/tears-of-steel.jpg'],
+    ['charge', '/art/charge.jpg'],
+    ['wing-it', '/art/wing-it.jpg'],
+  ] as const) {
+    store.run(
+      'INSERT INTO titles (id,name,kind,genres,poster,backdrop,sample) VALUES (?,?,?,?,?,?,1)',
+      id,
+      id,
+      'movie',
+      '[]',
+      art,
+      art,
+    )
+  }
+  store.run(
+    'INSERT INTO titles (id,name,kind,genres,poster,backdrop,sample) VALUES (?,?,?,?,?,?,0)',
+    'custom-title',
+    'Custom',
+    'movie',
+    '[]',
+    '/art/charge.jpg',
+    '/art/charge.jpg',
+  )
+  store.run(
+    'INSERT INTO progress (profile_id,item_id,title_id,position,duration) VALUES (?,?,?,?,?)',
+    'pedro',
+    'tears-of-steel',
+    'tears-of-steel',
+    42,
+    100,
+  )
+  store.run('INSERT INTO watchlist (profile_id,title_id) VALUES (?,?)', 'pedro', 'charge')
+  await seedDemo(store)
+  for (const id of ['agent-327', 'tears-of-steel', 'charge', 'wing-it']) {
+    const row = store.one('SELECT id,poster,backdrop FROM titles WHERE id=?', id)
+    assert.ok(row, `${id} should remain in the database`)
+    assert.equal(row.poster, '')
+    assert.equal(row.backdrop, '')
+  }
+  assert.equal(store.one('SELECT poster FROM titles WHERE id=?', 'sintel')?.poster, '/art/sintel.jpg')
+  assert.equal(
+    store.one('SELECT poster FROM titles WHERE id=?', 'custom-title')?.poster,
+    '/art/charge.jpg',
+  )
+  assert.equal(
+    store.one('SELECT position FROM progress WHERE profile_id=? AND title_id=?', 'pedro', 'tears-of-steel')
+      ?.position,
+    42,
+  )
+  assert.ok(store.one('SELECT 1 FROM watchlist WHERE profile_id=? AND title_id=?', 'pedro', 'charge'))
+})

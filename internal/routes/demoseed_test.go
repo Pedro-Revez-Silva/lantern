@@ -111,3 +111,53 @@ func TestDemoManifestRegistrationMatchesNode(t *testing.T) {
 		})
 	}
 }
+
+func TestDemoSeedingClearsRetiredSampleArtworkOnUpgrade(t *testing.T) {
+	t.Chdir(t.TempDir())
+	f := newFixture(t)
+	if err := SeedDemo(t.Context(), f.kernel); err != nil {
+		t.Fatal(err)
+	}
+	for _, legacy := range [][2]string{
+		{"agent-327", "/art/agent-327.jpg"},
+		{"tears-of-steel", "/art/tears-of-steel.jpg"},
+		{"charge", "/art/charge.jpg"},
+		{"wing-it", "/art/wing-it.jpg"},
+	} {
+		storetest.Exec(t, f.raw,
+			"INSERT INTO titles (id,name,kind,genres,poster,backdrop,sample) VALUES (?,?,'movie','[]',?,?,1)",
+			legacy[0], legacy[0], legacy[1], legacy[1],
+		)
+	}
+	storetest.Exec(t, f.raw,
+		"INSERT INTO titles (id,name,kind,genres,poster,backdrop,sample) VALUES ('custom-title','Custom','movie','[]','/art/charge.jpg','/art/charge.jpg',0)")
+	storetest.Exec(t, f.raw, "INSERT INTO progress (profile_id,item_id,title_id,position,duration) VALUES ('pedro','tears-of-steel','tears-of-steel',42,100)")
+	storetest.Exec(t, f.raw, "INSERT INTO watchlist (profile_id,title_id) VALUES ('pedro','charge')")
+	if err := SeedDemo(t.Context(), f.kernel); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"agent-327", "tears-of-steel", "charge", "wing-it"} {
+		var poster, backdrop string
+		if err := f.raw.QueryRow("SELECT poster,backdrop FROM titles WHERE id=?", id).Scan(&poster, &backdrop); err != nil {
+			t.Fatalf("%s missing after upgrade: %v", id, err)
+		}
+		if poster != "" || backdrop != "" {
+			t.Fatalf("%s retained retired artwork: poster=%q backdrop=%q", id, poster, backdrop)
+		}
+	}
+	var sintelPoster, customPoster string
+	var pos float64
+	var watchlistCount int
+	if err := f.raw.QueryRow("SELECT poster FROM titles WHERE id='sintel'").Scan(&sintelPoster); err != nil || sintelPoster != "/art/sintel.jpg" {
+		t.Fatalf("sintel poster = %q, %v", sintelPoster, err)
+	}
+	if err := f.raw.QueryRow("SELECT poster FROM titles WHERE id='custom-title'").Scan(&customPoster); err != nil || customPoster != "/art/charge.jpg" {
+		t.Fatalf("non-sample title poster changed: %q, %v", customPoster, err)
+	}
+	if err := f.raw.QueryRow("SELECT position FROM progress WHERE profile_id='pedro' AND title_id='tears-of-steel'").Scan(&pos); err != nil || pos != 42 {
+		t.Fatalf("progress lost: %v, %v", pos, err)
+	}
+	if err := f.raw.QueryRow("SELECT COUNT(*) FROM watchlist WHERE profile_id='pedro' AND title_id='charge'").Scan(&watchlistCount); err != nil || watchlistCount != 1 {
+		t.Fatalf("watchlist lost: %d, %v", watchlistCount, err)
+	}
+}

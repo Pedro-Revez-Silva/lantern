@@ -28,10 +28,28 @@ var demoTitles = []demoTitle{
 	{"film-club", "Blender Film Club", "series", "A Lantern demo anthology of official Blender open-film trailers. Each episode has independent progress, with automatic next-episode playback.", `["Animation","Adventure"]`, "spring", 2026, 12, 180},
 }
 
+var retiredDemoArtwork = []any{
+	"/art/agent-327.jpg",
+	"/art/tears-of-steel.jpg",
+	"/art/charge.jpg",
+	"/art/wing-it.jpg",
+}
+
 func SeedDemo(ctx context.Context, kernel *api.Kernel) error {
 	found := false
+	hasRetiredArtwork := false
 	if err := kernel.BackgroundRead(ctx, func(b *api.Background) error {
-		return b.QueryRow("SELECT EXISTS(SELECT 1 FROM accounts WHERE id=?)", api.DemoHousehold).Scan(&found)
+		if err := b.QueryRow("SELECT EXISTS(SELECT 1 FROM accounts WHERE id=?)", api.DemoHousehold).Scan(&found); err != nil {
+			return err
+		}
+		if !found {
+			return nil
+		}
+		return b.QueryRow(`SELECT EXISTS(
+			SELECT 1 FROM titles WHERE sample=1 AND (
+				poster IN (?,?,?,?) OR backdrop IN (?,?,?,?)
+			)
+		)`, append(append([]any{}, retiredDemoArtwork...), retiredDemoArtwork...)...).Scan(&hasRetiredArtwork)
 	}); err != nil {
 		return err
 	}
@@ -42,6 +60,16 @@ func SeedDemo(ctx context.Context, kernel *api.Kernel) error {
 		}
 		if err := kernel.BackgroundWrite(ctx, func(w *api.Background) error {
 			return seedDemoHousehold(w, password)
+		}); err != nil {
+			return err
+		}
+	} else if hasRetiredArtwork {
+		if err := kernel.BackgroundWrite(ctx, func(w *api.Background) error {
+			if _, err := w.Exec("UPDATE titles SET poster='' WHERE sample=1 AND poster IN (?,?,?,?)", retiredDemoArtwork...); err != nil {
+				return err
+			}
+			_, err := w.Exec("UPDATE titles SET backdrop='' WHERE sample=1 AND backdrop IN (?,?,?,?)", retiredDemoArtwork...)
+			return err
 		}); err != nil {
 			return err
 		}
