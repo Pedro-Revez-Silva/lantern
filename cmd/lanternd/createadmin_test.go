@@ -163,6 +163,31 @@ func TestCreateAdminRefusesWithoutChangingAccounts(t *testing.T) {
 	}
 }
 
+func TestCreateAdminRecordsTheAdministratorOrNothing(t *testing.T) {
+	for _, c := range []struct{ name, seed, want string }{
+		{"a working database", "", "1|1|1"},
+		{"a profile that cannot be saved", "CREATE TRIGGER no_profile BEFORE INSERT ON profiles BEGIN SELECT RAISE(ABORT,'injected failure'); END", "0|0|0"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			database := storetest.NewDatabase(t)
+			raw := storetest.Raw(t, database)
+			storetest.Exec(t, raw, "DELETE FROM accounts WHERE id='demo-household'")
+			if c.seed != "" {
+				storetest.Exec(t, raw, c.seed)
+			}
+			_, err := createAdminWith(t, database, twice(rand.Text()), "--username", "owner")
+			if failed := err != nil; failed != (c.seed != "") {
+				t.Fatal(err)
+			}
+			var counts string
+			if err := raw.QueryRow(`SELECT (SELECT count(*) FROM accounts)||'|'||(SELECT count(*) FROM profiles)||'|'||
+				(SELECT count(*) FROM identity_events WHERE kind='operator-admin-created')`).Scan(&counts); err != nil || counts != c.want {
+				t.Fatalf("accounts|profiles|events %q, %v, want %q", counts, err, c.want)
+			}
+		})
+	}
+}
+
 func TestCreateAdminLimitsNamesAndPasswords(t *testing.T) {
 	const name, password = "between 1 and 60", "between 8 and 256"
 	for _, c := range []struct {
