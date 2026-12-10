@@ -163,6 +163,35 @@ func TestCreateAdminRefusesWithoutChangingAccounts(t *testing.T) {
 	}
 }
 
+func TestCreateAdminLimitsNamesAndPasswords(t *testing.T) {
+	const name, password = "between 1 and 60", "between 8 and 256"
+	for _, c := range []struct {
+		name, password, want string
+	}{
+		{"O", strings.Repeat("p", 8), ""},
+		{strings.Repeat("n", 60), strings.Repeat("p", 256), ""},
+		{" ", strings.Repeat("p", 8), name},
+		{strings.Repeat("n", 61), strings.Repeat("p", 8), name},
+		{"Owner", strings.Repeat("p", 7), password},
+		{"Owner", strings.Repeat("p", 257), password},
+	} {
+		_, err := createAdminWith(t, storetest.NewDatabase(t), twice(c.password), "--username", "owner", "--name", c.name)
+		if c.want == "" && err != nil {
+			t.Errorf("name of %d, password of %d: %v", len(c.name), len(c.password), err)
+		}
+		if c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("name of %d, password of %d: %v, want %q", len(c.name), len(c.password), err, c.want)
+		}
+	}
+}
+
+func TestCreateAdminRefusesAnUninterpretableUsername(t *testing.T) {
+	_, err := createAdminWith(t, storetest.NewDatabase(t), twice(rand.Text()), "--username", "owner\U00016D67", "--name", "Owner")
+	if err == nil || !strings.Contains(err.Error(), "cannot interpret") {
+		t.Fatal(err)
+	}
+}
+
 func TestCreateAdminIsAnOperatorCommand(t *testing.T) {
 	var out, problems bytes.Buffer
 	code, handled := commandLine([]string{"create-admin"}, &out, &problems)
