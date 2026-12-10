@@ -30,7 +30,7 @@
     "@tanstack/react-start": "latest",
     "@ui-sdk/core": "0.1.0-beta.1",
     "@ui-sdk/react": "0.1.0-beta.1",
-    "fast-xml-parser": "^5.11.2",
+    "fast-xml-parser": "^5.12.1",
     "hls.js": "^1.7.3",
     "lucide-react": "latest",
     "oauth4webapi": "3.8.8",

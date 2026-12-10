@@ -29,7 +29,7 @@ Lantern uses the work of many other projects. This page lists its direct depende
 | [`hls.js`](https://github.com/video-dev/hls.js)                             | 1.7.3        | Apache-2.0 | Dailymotion                         |
 | [`lucide-react`](https://github.com/lucide-icons/lucide)                    | 1.61.0       | ISC        | Lucide Icons and contributors       |
 | [`zod`](https://github.com/colinhacks/zod)                                  | 4.6.7        | MIT        | Colin McDonnell                     |
-| [`fast-xml-parser`](https://github.com/NaturalIntelligence/fast-xml-parser) | 5.11.2       | MIT        | Amit Kumar Gupta                    |
+| [`fast-xml-parser`](https://github.com/NaturalIntelligence/fast-xml-parser) | 5.12.1       | MIT        | Amit Kumar Gupta                    |
 | [`oauth4webapi`](https://github.com/panva/oauth4webapi)                     | 3.8.8        | MIT        | Filip Skokan                        |
 | [`@hono/node-server`](https://github.com/honojs/node-server)                | 2.1.5        | MIT        | Yusuke Wada and Hono contributors   |
 
