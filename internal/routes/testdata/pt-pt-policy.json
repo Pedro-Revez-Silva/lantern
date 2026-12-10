@@ -1,0 +1,336 @@
+{
+  "indexers": [
+    {
+      "name": "id only",
+      "configuredId": 7,
+      "configuredName": null,
+      "releaseIndexerId": 7,
+      "indexer": {
+        "id": 7,
+        "name": "RegionalDub",
+        "definitionName": "RegionalDub",
+        "enable": true,
+        "protocol": "torrent"
+      },
+      "accepted": true
+    },
+    {
+      "name": "id only accepts any definition",
+      "configuredId": 7,
+      "configuredName": null,
+      "releaseIndexerId": 7,
+      "indexer": {
+        "id": 7,
+        "name": "Renamed",
+        "definitionName": "Other",
+        "enable": true,
+        "protocol": "torrent"
+      },
+      "accepted": true
+    },
+    {
+      "name": "a blank name counts as unset",
+      "configuredId": 7,
+      "configuredName": "  ",
+      "releaseIndexerId": 7,
+      "indexer": {
+        "id": 7,
+        "name": "RegionalDub",
+        "definitionName": "Other",
+        "enable": true,
+        "protocol": "torrent"
+      },
+      "accepted": true
+    },
+    {
+      "name": "id only refuses a release from another indexer",
+      "configuredId": 7,
+      "configuredName": null,
+      "releaseIndexerId": 8,
+      "indexer": {
+        "id": 8,
+        "name": "RegionalDub",
+        "definitionName": "RegionalDub",
+        "enable": true,
+        "protocol": "torrent"
+      },
+      "accepted": false
+    },
+    {
+      "name": "id only refuses an indexer Prowlarr no longer lists",
+      "configuredId": 7,
+      "configuredName": null,
+      "releaseIndexerId": 7,
+      "indexer": null,
+      "accepted": false
+    },
+    {
+      "name": "id only refuses an entry with another id",
+      "configuredId": 7,
+      "configuredName": null,
+      "releaseIndexerId": 7,
+      "indexer": {
+        "id": 9,
+        "name": "RegionalDub",
+        "definitionName": "RegionalDub",
+        "enable": true,
+        "protocol": "torrent"
+      },
+      "accepted": false
+    },
+    {
+      "name": "no id refuses everything",
+      "configuredId": null,
+      "configuredName": null,
+      "releaseIndexerId": 7,
+      "indexer": {
+        "id": 7,
+        "name": "RegionalDub",
+        "definitionName": "RegionalDub",
+        "enable": true,
+        "protocol": "torrent"
+      },
+      "accepted": false
+    },
+    {
+      "name": "no id refuses a matching name",
+      "configuredId": null,
+      "configuredName": "RegionalDub",
+      "releaseIndexerId": 7,
+      "indexer": {
+        "id": 7,
+        "name": "RegionalDub",
+        "definitionName": "RegionalDub",
+        "enable": true,
+        "protocol": "torrent"
+      },
+      "accepted": false
+    },
+    {
+      "name": "id and definition",
+      "configuredId": 7,
+      "configuredName": "RegionalDub",
+      "releaseIndexerId": 7,
+      "indexer": {
+        "id": 7,
+        "name": "RegionalDub",
+        "definitionName": "RegionalDub",
+        "enable": true,
+        "protocol": "torrent"
+      },
+      "accepted": true
+    },
+    {
+      "name": "the name ignores case, accents and punctuation",
+      "configuredId": 7,
+      "configuredName": " Régional-DUB ",
+      "releaseIndexerId": 7,
+      "indexer": {
+        "id": 7,
+        "name": "RegionalDub",
+        "definitionName": "regional.dub",
+        "enable": true,
+        "protocol": "torrent"
+      },
+      "accepted": true
+    },
+    {
+      "name": "a colliding display name cannot hide another definition",
+      "configuredId": 7,
+      "configuredName": "RegionalDub",
+      "releaseIndexerId": 7,
+      "indexer": {
+        "id": 7,
+        "name": "RegionalDub",
+        "definitionName": "Other",
+        "enable": true,
+        "protocol": "torrent"
+      },
+      "accepted": false
+    },
+    {
+      "name": "a reused id cannot carry another definition",
+      "configuredId": 7,
+      "configuredName": "RegionalDub",
+      "releaseIndexerId": 7,
+      "indexer": {
+        "id": 7,
+        "name": "Public",
+        "definitionName": "Other",
+        "enable": true,
+        "protocol": "torrent"
+      },
+      "accepted": false
+    },
+    {
+      "name": "a matching definition cannot replace the id",
+      "configuredId": 7,
+      "configuredName": "RegionalDub",
+      "releaseIndexerId": 8,
+      "indexer": {
+        "id": 8,
+        "name": "RegionalDub",
+        "definitionName": "RegionalDub",
+        "enable": true,
+        "protocol": "torrent"
+      },
+      "accepted": false
+    },
+    {
+      "name": "a matching definition on an entry with another id",
+      "configuredId": 7,
+      "configuredName": "RegionalDub",
+      "releaseIndexerId": 7,
+      "indexer": {
+        "id": 9,
+        "name": "RegionalDub",
+        "definitionName": "RegionalDub",
+        "enable": true,
+        "protocol": "torrent"
+      },
+      "accepted": false
+    },
+    {
+      "name": "the definition outranks the display name",
+      "configuredId": 7,
+      "configuredName": "RegionalDub",
+      "releaseIndexerId": 7,
+      "indexer": {
+        "id": 7,
+        "name": "Anything",
+        "definitionName": "RegionalDub",
+        "enable": true,
+        "protocol": "torrent"
+      },
+      "accepted": true
+    },
+    {
+      "name": "no definition falls back to the display name",
+      "configuredId": 7,
+      "configuredName": "RegionalDub",
+      "releaseIndexerId": 7,
+      "indexer": { "id": 7, "name": "Regional Dub", "enable": true, "protocol": "torrent" },
+      "accepted": true
+    },
+    {
+      "name": "an empty definition falls back to the display name",
+      "configuredId": 7,
+      "configuredName": "RegionalDub",
+      "releaseIndexerId": 7,
+      "indexer": {
+        "id": 7,
+        "name": "RegionalDub",
+        "definitionName": "",
+        "enable": true,
+        "protocol": "torrent"
+      },
+      "accepted": true
+    },
+    {
+      "name": "no definition and another display name",
+      "configuredId": 7,
+      "configuredName": "RegionalDub",
+      "releaseIndexerId": 7,
+      "indexer": { "id": 7, "name": "Other", "enable": true, "protocol": "torrent" },
+      "accepted": false
+    },
+    {
+      "name": "part of a name is not enough",
+      "configuredId": 7,
+      "configuredName": "RegionalDub",
+      "releaseIndexerId": 7,
+      "indexer": {
+        "id": 7,
+        "name": "RegionalDub",
+        "definitionName": "RegionalDub2",
+        "enable": true,
+        "protocol": "torrent"
+      },
+      "accepted": false
+    },
+    {
+      "name": "a name with nothing to compare never matches",
+      "configuredId": 7,
+      "configuredName": "日本",
+      "releaseIndexerId": 7,
+      "indexer": {
+        "id": 7,
+        "name": "日本",
+        "definitionName": "日本",
+        "enable": true,
+        "protocol": "torrent"
+      },
+      "accepted": false
+    },
+    {
+      "name": "a name with nothing to compare never matches a nameless indexer",
+      "configuredId": 7,
+      "configuredName": "日本",
+      "releaseIndexerId": 7,
+      "indexer": { "id": 7, "enable": true, "protocol": "torrent" },
+      "accepted": false
+    }
+  ],
+  "titles": [
+    {
+      "exceptions": "",
+      "name": "Harbour Lights",
+      "originalName": null,
+      "kind": "movie",
+      "exception": false
+    },
+    {
+      "exceptions": "Harbour Lights",
+      "name": "Harbour Lights",
+      "originalName": null,
+      "kind": "movie",
+      "exception": true
+    },
+    {
+      "exceptions": " harbour-lights , Moon Café 2",
+      "name": "Harbour Lights",
+      "originalName": null,
+      "kind": "movie",
+      "exception": true
+    },
+    {
+      "exceptions": " harbour-lights , Moon Café 2",
+      "name": "Moon Cafe 2",
+      "originalName": null,
+      "kind": "movie",
+      "exception": true
+    },
+    {
+      "exceptions": "Moon Café",
+      "name": "Moon Cafe 2",
+      "originalName": null,
+      "kind": "movie",
+      "exception": false
+    },
+    {
+      "exceptions": "Luzes do Porto",
+      "name": "Harbour Lights",
+      "originalName": "Luzes do Porto",
+      "kind": "movie",
+      "exception": true
+    },
+    {
+      "exceptions": "Harbour Lights",
+      "name": "Harbour Lights",
+      "originalName": null,
+      "kind": "series",
+      "exception": false
+    },
+    {
+      "exceptions": " , ,日本",
+      "name": "日本",
+      "originalName": null,
+      "kind": "movie",
+      "exception": false
+    }
+  ],
+  "exceptionReasons": [
+    "A configured PT-PT title exception applies.",
+    "Only the configured PT-PT Prowlarr indexer, with explicit PT-PT release evidence."
+  ]
+}

@@ -42,9 +42,15 @@ export async function fixture(t: TestContext, persistent = false) {
     torrents: [] as Row[],
     beforeFiles: null as null | (() => Promise<void>),
     indexers: [
-      { id: 7, name: 'PT-PT Indexer', definitionName: 'PT-PT Indexer', enable: true, protocol: 'torrent' },
+      {
+        id: 7,
+        name: 'RegionalDub',
+        definitionName: 'RegionalDub',
+        enable: true,
+        protocol: 'torrent',
+      },
       { id: 8, name: 'Public', definitionName: 'Other', enable: true, protocol: 'torrent' },
-      { id: 9, name: 'PT-PT Indexer', definitionName: 'Other', enable: true, protocol: 'torrent' },
+      { id: 9, name: 'RegionalDub', definitionName: 'Other', enable: true, protocol: 'torrent' },
     ],
   }
   const server = createServer(async (req, res) => {
@@ -165,6 +171,7 @@ export async function fixture(t: TestContext, persistent = false) {
     prowlarrUrl: `http://127.0.0.1:${port}/prowlarr/`,
     prowlarrKey: 'fixture-prowlarr-key',
     ptPtIndexerId: 7,
+    ptPtIndexerName: 'RegionalDub',
     qbittorrentUrl: `http://127.0.0.1:${port}/qb/`,
     qbittorrentUsername: 'fixture-user',
     qbittorrentPassword: 'fixture-password',

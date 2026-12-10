@@ -1,8 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { rm, writeFile } from 'node:fs/promises'
+import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
 import {
   requestTitle,
   requestDetails,
@@ -26,15 +28,110 @@ import {
 import { torrentHash, downloadArtifact } from '../src/server/acquisition-connectors.ts'
 import { handleRequest } from '../src/server/http.ts'
 import { fixture, video, torrent, hash } from './helpers/acquisition.ts'
-test('family acquisition classification preserves missing-rating fallbacks and named exceptions', async (t) => {
+const ptPt = JSON.parse(
+  await readFile(new URL('../internal/routes/testdata/pt-pt-policy.json', import.meta.url), 'utf8'),
+)
+const indexerRequired = 'The configured PT-PT Prowlarr indexer is required.'
+test('PT-PT title exceptions come only from configuration', async (t) => {
   const { store } = await fixture(t)
-  for (const name of ['Sample Family Film', 'Sample Family Film 2', 'Sample Family Film 3']) {
-    store.run('INSERT INTO titles (id,name,year,kind) VALUES (?,?,2024,?)', name, name, 'movie')
-    assert.equal(
-      acquisitionPolicy(store, store.one('SELECT * FROM titles WHERE id=?', name)!).audio,
-      'pt-PT',
+  for (const [i, c] of ptPt.titles.entries()) {
+    const id = `exception-${i}`
+    store.options.ptPtTitleExceptions = c.exceptions.split(',')
+    store.run(
+      'INSERT INTO titles (id,name,year,kind,age_rating) VALUES (?,?,2024,?,14)',
+      id,
+      c.name,
+      c.kind,
+    )
+    if (c.originalName)
+      store.run(
+        'INSERT INTO title_metadata (title_id,provider_id,kind,details) VALUES (?,?,?,?)',
+        id,
+        i + 1,
+        c.kind,
+        JSON.stringify({ originalName: c.originalName }),
+      )
+    const title = store.one('SELECT * FROM titles WHERE id=?', id)!
+    const policy = updateAcquisitionPolicy(store, title, {
+      audioMode: 'auto',
+      originalLanguage: 'en',
+      minHeight: 0,
+      maxHeight: null,
+      note: '',
+    })
+    assert.equal(policy.audio, c.exception ? 'pt-PT' : 'original', JSON.stringify(c))
+    assert.deepEqual(
+      policy.reasons,
+      c.exception ? ptPt.exceptionReasons : ['Original audio required: EN.'],
     )
   }
+  store.options.ptPtTitleExceptions = undefined
+  const listed = ptPt.titles.findIndex((c: { exception: boolean }) => c.exception)
+  const title = store.one('SELECT * FROM titles WHERE id=?', `exception-${listed}`)!
+  assert.equal(acquisitionPolicy(store, title).audio, 'original')
+})
+test('PT-PT releases need the configured indexer ID, and its name when one is set', async (t) => {
+  const { store } = await fixture(t)
+  const title = store.one('SELECT * FROM titles WHERE id=?', 'caminandes')!
+  const policy = acquisitionPolicy(store, title)
+  for (const c of ptPt.indexers) {
+    const assessed = assessRelease(
+      title,
+      policy,
+      {
+        title: 'Caminandes: Llamigos 2016 720p PT-PT',
+        protocol: 'torrent',
+        indexerId: c.releaseIndexerId,
+      },
+      c.indexer ?? undefined,
+      {
+        ptPtIndexerId: c.configuredId ?? undefined,
+        ptPtIndexerName: c.configuredName ?? undefined,
+      },
+    )
+    assert.equal(!assessed.rejected.includes(indexerRequired), c.accepted, c.name)
+  }
+})
+test('operator settings name the PT-PT indexer and the title exceptions', async (t) => {
+  const { root } = await fixture(t)
+  const server = new URL('../src/server/http.ts', import.meta.url).href
+  const settings = async (env: Record<string, string>) => {
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      [
+        '--experimental-strip-types',
+        '--no-warnings',
+        '--input-type=module',
+        '--eval',
+        `import { getStore } from ${JSON.stringify(server)}
+        const store = await getStore()
+        const { ptPtIndexerId, ptPtIndexerName, ptPtTitleExceptions } = store.options
+        console.log(JSON.stringify({ ptPtIndexerId, ptPtIndexerName, ptPtTitleExceptions }))
+        process.exit(0)`,
+      ],
+      {
+        cwd: root,
+        env: { PATH: process.env.PATH, LANTERN_DB: join(root, 'settings.sqlite'), ...env },
+      },
+    )
+    return JSON.parse(stdout)
+  }
+  assert.deepEqual(await settings({}), {})
+  assert.deepEqual(
+    await settings({
+      LANTERN_PT_PT_INDEXER_ID: '7',
+      LANTERN_PT_PT_INDEXER_NAME: 'RegionalDub',
+      LANTERN_PT_PT_TITLE_EXCEPTIONS: 'Harbour Lights,Moon Café',
+    }),
+    {
+      ptPtIndexerId: 7,
+      ptPtIndexerName: 'RegionalDub',
+      ptPtTitleExceptions: ['Harbour Lights', 'Moon Café'],
+    },
+  )
+})
+test('family acquisition classification preserves missing-rating fallbacks', async (t) => {
+  const { store } = await fixture(t)
   store.run(
     'INSERT INTO titles (id,name,genres) VALUES (?,?,?)',
     'family',
@@ -51,7 +148,7 @@ test('family acquisition classification preserves missing-rating fallbacks and n
     'blocked',
   )
 })
-test('PT-PT search enforces both trusted PT-PT indexer identity and explicit release evidence', async (t) => {
+test('PT-PT search enforces both the configured indexer identity and explicit release evidence', async (t) => {
   const { store, pedro, state } = await fixture(t)
   state.releaseTitle = 'Caminandes: Llamigos 2016 720p PT-BR'
   let search = await searchReleases(store, pedro, 'caminandes')
@@ -60,13 +157,24 @@ test('PT-PT search enforces both trusted PT-PT indexer identity and explicit rel
   state.releaseTitle = 'Caminandes: Llamigos 2016 720p PT-PT'
   state.indexerId = 8
   search = await searchReleases(store, pedro, 'caminandes')
-  assert.match(search.results[0].rejected.join(' '), /PT-PT/)
+  assert.deepEqual(search.results[0].rejected, [indexerRequired])
   state.indexerId = 9
   search = await searchReleases(store, pedro, 'caminandes')
-  assert.match(search.results[0].rejected.join(' '), /PT-PT/)
+  assert.deepEqual(search.results[0].rejected, [indexerRequired])
   state.indexerId = 7
   search = await searchReleases(store, pedro, 'caminandes')
   assert.deepEqual(search.results[0].rejected, [])
+  state.indexers[0].definitionName = 'Other'
+  search = await searchReleases(store, pedro, 'caminandes')
+  assert.deepEqual(search.results[0].rejected, [indexerRequired])
+  store.options.ptPtIndexerName = undefined
+  search = await searchReleases(store, pedro, 'caminandes')
+  assert.deepEqual(search.results[0].rejected, [])
+  store.options.ptPtIndexerId = undefined
+  await assert.rejects(searchReleases(store, pedro, 'caminandes'), {
+    status: 409,
+    message: 'Configure the PT-PT Prowlarr indexer ID before searching PT-PT acquisitions.',
+  })
   const serialized = JSON.stringify(search)
   for (const secret of ['fixture-prowlarr-key', 'private-guid', 'downloadUrl', 'magnetUrl'])
     assert.equal(serialized.includes(secret), false)
@@ -304,7 +412,7 @@ test('configured services reject public demo access and source identity changes 
   state.indexers[0].definitionName = 'Other'
   await assert.rejects(
     dispatchRelease(store, pedro, 'caminandes', search.results[0].id, '', null),
-    /PT-PT/,
+    /configured PT-PT Prowlarr indexer/,
   )
   assert.equal(state.addCalls, 0)
   store.options.allowDemoAcquisition = false
@@ -412,7 +520,7 @@ test('title words do not count as audio evidence and title/year matching has rea
     originalLanguage: 'en',
   }
   const release = { title: 'Johnny English 2003 720p', indexerId: 7, protocol: 'torrent', size: 1 }
-  const assessed = assessRelease(title, policy, release, state.indexers[0], 7)
+  const assessed = assessRelease(title, policy, release, state.indexers[0], store.options)
   assert.equal(assessed.rejected.length, 0)
   assert.ok(assessed.warnings.some((w) => w.includes('Original audio')))
   assert.ok(
@@ -421,7 +529,7 @@ test('title words do not count as audio evidence and title/year matching has rea
       policy,
       { ...release, title: 'Johnny English 20030 English 720p' },
       state.indexers[0],
-      7,
+      store.options,
     ).rejected.some((r) => r.includes('title/year')),
   )
 })

@@ -32,6 +32,7 @@ type Options struct {
 	SecureCookies           bool
 	Standalone              bool
 	NativeJellyfinMigration bool
+	PTPTTitleExceptions     []string
 	Shutdown                *shutdown.Grace
 }
 
@@ -48,6 +49,7 @@ type Kernel struct {
 	secureCookies           bool
 	standalone              bool
 	nativeJellyfinMigration bool
+	ptPTTitleExceptions     []string
 	life                    context.Context
 	cancel                  context.CancelFunc
 	closing                 sync.Mutex
@@ -149,6 +151,7 @@ func NewKernel(options Options) *Kernel {
 		secureCookies:           options.SecureCookies,
 		standalone:              options.Standalone,
 		nativeJellyfinMigration: options.NativeJellyfinMigration,
+		ptPTTitleExceptions:     options.PTPTTitleExceptions,
 		life:                    life,
 		cancel:                  cancel,
 		closeDone:               make(chan struct{}),

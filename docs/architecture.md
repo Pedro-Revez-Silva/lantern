@@ -103,13 +103,32 @@ Admin `title_overrides` preserve explicit age decisions across refresh. Only rec
 
 The acquisition adapter owns `acquisition_policies`, `download_jobs`, `download_files` and append-only `acquisition_audit`. It uses the official Prowlarr search/proxy contract and qBittorrent Web API login/add/info/files endpoints. Credentials and private proxy links live only in server configuration or bounded in-memory search/session caches. Browser DTOs contain opaque candidate IDs and normalized evidence; persisted snapshots exclude provider URLs and credentials. A source identity and current policy are rechecked before dispatch, along with approved personal interest and selected native season scope after network waits. Native account administration is enforced independently of shared library visibility.
 
-Title identity requires a matching provider ID or a complete title/year token match. Identity words are excluded from audio-label evidence. Each title has an audio rule: the original language by default, or a regional dub that needs explicit release evidence from a configured indexer. Titles with no age classification wait for an administrator. The regional rule currently applies to family films and cannot yet be changed in configuration. Quality policies have no invented default resolution floor/cap and no tracker seeding thresholds.
+Title identity requires a matching provider ID or a complete title/year token match. Identity words are excluded from audio-label evidence. Each title has an audio rule: the original language by default, or a regional dub that needs explicit release evidence from a configured indexer. Titles with no age classification wait for an administrator. The only regional dub supported is [Portugal Portuguese](#portugal-portuguese-pt-pt-films). Quality policies have no invented default resolution floor/cap and no tracker seeding thresholds.
 
 Torrent info hashes are calculated from raw bencoded info bytes or validated magnet BTIH values. Pending/unknown outcomes are idempotent and reconciled before further action. An existing payload is adopted through read-only client queries without mutation. Definitive rejection can be retried; missing imported files can be acquired again under the same native association. Previously mapped files are marked unavailable during replacement; the physical data and historical records are not deleted. File-independent interests and progress survive every stage.
 
 The payload root has an explicit server/client path mapping. Completed file paths are confined by realpath, and each series file maps to a known native episode within the selected scope. No scene-number parsing silently rewrites broadcast/native identities. FFprobe validates streams, nominal resolution (including wide cropped frames/portrait orientation) against both policy and release claims, and language evidence. Ambiguous language/variant cases require recorded administrator verification. Import writes native catalogue references only; it does not move payloads, create duplicates, alter audio, set seeding limits or cancel other people’s interests.
 
 Native status reconciliation is throttled and shared by concurrent page reads. It retains last-known state on service failure instead of inventing completion. The optional [background worker](background-jobs.md) schedules release selection, downloader reconciliation and unambiguous imports independently of page reads. References: [Prowlarr API schema, pinned source](https://github.com/Prowlarr/Prowlarr/blob/71c5435cf81b957c748080433ba3e4e4057cd779/src/Prowlarr.Api.V1/openapi.json), [Prowlarr search/proxy mapping](https://github.com/Prowlarr/Prowlarr/blob/71c5435cf81b957c748080433ba3e4e4057cd779/src/Prowlarr.Api.V1/Search/SearchController.cs), [qBittorrent 5.x API](https://github.com/qbittorrent/qBittorrent/wiki/WebUI-API-%28qBittorrent-5.0%29).
+
+### Portugal Portuguese (PT-PT) films
+
+Lantern asks for a Portugal Portuguese dub for:
+
+- films rated below age 12;
+- unrated films whose genre is family or animation;
+- films named in `LANTERN_PT_PT_TITLE_EXCEPTIONS`;
+- any title an administrator sets to PT-PT.
+
+A release qualifies only if its name says PT-PT and it comes from the indexer you configure:
+
+| Variable                         | Meaning                                                                                                                                                                                                                           |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `LANTERN_PT_PT_INDEXER_ID`       | The numeric Prowlarr ID of that indexer. Without it, PT-PT searches are refused                                                                                                                                                   |
+| `LANTERN_PT_PT_INDEXER_NAME`     | Optional. The indexer's `definitionName` in Prowlarr, or its name if it has none. When set, both the ID and the name must match, so an ID that Prowlarr reuses for another indexer is refused. Without it, only the ID is checked |
+| `LANTERN_PT_PT_TITLE_EXCEPTIONS` | Optional. Film names separated by commas, compared with the name and original name. Empty by default                                                                                                                              |
+
+Names ignore case, accents, spaces and punctuation. When Go and Node run together, give both the same values. Changing the indexer pauses reviewed upgrades until they are reviewed again.
 
 ## Durable background work
 

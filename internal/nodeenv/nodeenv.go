@@ -93,6 +93,8 @@ type Options struct {
 	ProwlarrURL               string
 	ProwlarrKey               string
 	PTPTIndexerID             string
+	PTPTIndexerName           string
+	PTPTTitleExceptions       []string
 }
 
 type SeerrImport struct {
@@ -190,6 +192,8 @@ func Load(lookup func(string) (string, bool)) Options {
 		ProwlarrURL:               text("LANTERN_PROWLARR_URL"),
 		ProwlarrKey:               text("LANTERN_PROWLARR_KEY"),
 		PTPTIndexerID:             text("LANTERN_PT_PT_INDEXER_ID"),
+		PTPTIndexerName:           text("LANTERN_PT_PT_INDEXER_NAME"),
+		PTPTTitleExceptions:       strings.Split(text("LANTERN_PT_PT_TITLE_EXCEPTIONS"), ","),
 
 		BackgroundWorkOwner:  text(backgroundjobs.OwnerVariable),
 		FileRecordOwner:      text(FileRecordOwnerVariable),

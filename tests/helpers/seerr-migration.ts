@@ -596,7 +596,13 @@ export async function seerrFixture(
     })
     if (url.pathname === '/prowlarr/api/v1/indexer')
       return json([
-        { id: 7, name: 'PT-PT Indexer', definitionName: 'PT-PT Indexer', enable: true, protocol: 'torrent' },
+        {
+          id: 7,
+          name: 'RegionalDub',
+          definitionName: 'RegionalDub',
+          enable: true,
+          protocol: 'torrent',
+        },
       ])
     if (url.pathname === '/prowlarr/api/v1/search')
       return json([

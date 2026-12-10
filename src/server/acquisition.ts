@@ -216,7 +216,7 @@ export async function searchReleases(
       policy,
       release,
       (raw as Row[]).find((i) => i.id === release.indexerId),
-      store.options.ptPtIndexerId,
+      store.options,
     )
     let series: ReturnType<typeof seriesReleaseMatch> | undefined
     if (title.kind === 'series') {
@@ -326,7 +326,7 @@ export async function dispatchRelease(
     policy,
     selected.release,
     Array.isArray(raw) ? raw.find((i) => i.id === selected.release.indexerId) : undefined,
-    store.options.ptPtIndexerId,
+    store.options,
   )
   if (assessed.rejected.length) fail(409, assessed.rejected.join(' '))
   const seriesMatch =
@@ -1278,7 +1278,7 @@ export async function reviewDownloadPolicy(
     policy,
     old.release,
     Array.isArray(indexers) ? indexers.find((i) => i.id === job.indexer_id) : undefined,
-    store.options.ptPtIndexerId,
+    store.options,
   )
   if (assessed.rejected.length) fail(409, assessed.rejected.join(' '))
   if (evidence.trim().length < 5)

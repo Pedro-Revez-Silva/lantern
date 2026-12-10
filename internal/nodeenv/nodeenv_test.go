@@ -3,6 +3,7 @@ package nodeenv
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"testing"
 )
 
@@ -81,5 +82,23 @@ func TestDemoAndSignUpFollowNodeRules(t *testing.T) {
 		if options.Demo != c.demo || options.AllowSignup != c.allowSignup {
 			t.Errorf("%q: demo %v sign-up %v, want %v %v", c.env, options.Demo, options.AllowSignup, c.demo, c.allowSignup)
 		}
+	}
+}
+
+func TestPTPTSettings(t *testing.T) {
+	values := map[string]string{
+		"LANTERN_PT_PT_INDEXER_ID":       "7",
+		"LANTERN_PT_PT_INDEXER_NAME":     "RegionalDub",
+		"LANTERN_PT_PT_TITLE_EXCEPTIONS": "Harbour Lights,Moon Café",
+	}
+	options := Load(func(name string) (string, bool) {
+		value, ok := values[name]
+		return value, ok
+	})
+	if options.PTPTIndexerID != "7" || options.PTPTIndexerName != "RegionalDub" {
+		t.Fatalf("indexer %q named %q", options.PTPTIndexerID, options.PTPTIndexerName)
+	}
+	if !slices.Equal(options.PTPTTitleExceptions, []string{"Harbour Lights", "Moon Café"}) {
+		t.Fatalf("title exceptions %q", options.PTPTTitleExceptions)
 	}
 }

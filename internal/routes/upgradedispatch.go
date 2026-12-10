@@ -12,7 +12,6 @@ import (
 	"lantern/internal/api"
 	"lantern/internal/backgroundjobs"
 	"lantern/internal/jsjson"
-	"lantern/internal/jsstring"
 	"lantern/internal/media"
 	"lantern/internal/vod"
 )
@@ -183,7 +182,7 @@ func (r *upgradeRun) dispatch(record media.Row, chosen upgradeCandidate) (backgr
 		}
 		release := chosen.release
 		assessed = assessAcquisitionRelease(r.context.title, r.context.original, policy, release,
-			releaseIndexer(indexers, vod.Optional(release, "indexerId")), jsstring.ToNumber(a.env.PTPTIndexerID))
+			releaseIndexer(indexers, vod.Optional(release, "indexerId")), a.ptPTIndexer())
 		assessed.Series = chosen.item.Series
 		again, err = r.context.verdict(s, assessed, release)
 		return err

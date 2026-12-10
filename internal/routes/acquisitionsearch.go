@@ -115,7 +115,27 @@ func releaseString(value any, fallback string) string {
 	return api.JSString(value)
 }
 
-func assessAcquisitionRelease(title media.Row, original string, policy downloadJobPolicy, release, indexer *jsjson.Object, ptPTIndexer float64) releaseCandidate {
+type ptPTIndexer struct {
+	id   float64
+	name string
+}
+
+func (a *acquisitionRoutes) ptPTIndexer() ptPTIndexer {
+	return ptPTIndexer{jsstring.ToNumber(a.env.PTPTIndexerID), a.env.PTPTIndexerName}
+}
+
+func (p ptPTIndexer) matches(releaseIndexerID float64, indexer *jsjson.Object) bool {
+	if p.id == 0 || releaseIndexerID != p.id || vod.Optional(indexer, "id") != p.id {
+		return false
+	}
+	if jsstring.Trim(p.name) == "" {
+		return true
+	}
+	expected := acquisitionName(p.name)
+	return expected != "" && acquisitionName(releaseString(vod.Optional(indexer, "definitionName"), downloaderValue(indexer, "name"))) == expected
+}
+
+func assessAcquisitionRelease(title media.Row, original string, policy downloadJobPolicy, release, indexer *jsjson.Object, regional ptPTIndexer) releaseCandidate {
 	out := releaseCandidate{Rejected: []string{}, Warnings: []string{}, Evidence: []string{}}
 	out.IndexerID, _ = vod.Optional(release, "indexerId").(float64)
 	out.Name = acquisitionSubstring(downloaderValue(release, "title"), 500)
@@ -185,8 +205,7 @@ func assessAcquisitionRelease(title media.Row, original string, policy downloadJ
 	label := stripReleaseTitle(out.Name, names)
 	switch policy.Audio {
 	case "pt-PT":
-		if ptPTIndexer == 0 || out.IndexerID != ptPTIndexer ||
-			acquisitionName(releaseString(vod.Optional(indexer, "definitionName"), downloaderValue(indexer, "name"))) != "ptptindexer" {
+		if !regional.matches(out.IndexerID, indexer) {
 			out.Rejected = append(out.Rejected, "The configured PT-PT Prowlarr indexer is required.")
 		}
 		if releasePTPT.MatchString(label) {
@@ -290,12 +309,12 @@ func (a *acquisitionRoutes) searchReleases(access acquisitionAccess, id, query s
 		query = jsstring.Trim(releaseString(original, scanText(title, "name")) + " " + releaseString(title["year"].JS(), ""))
 	}
 	params := "query=" + acquisitionForm(query) + "&type=search&limit=100"
-	ptPTIndexer := jsstring.ToNumber(a.env.PTPTIndexerID)
+	regional := a.ptPTIndexer()
 	if policy.Audio == "pt-PT" {
-		if ptPTIndexer == 0 || math.IsNaN(ptPTIndexer) {
+		if regional.id == 0 || math.IsNaN(regional.id) {
 			return nil, nil, api.Fail(409, "Configure the PT-PT Prowlarr indexer ID before searching PT-PT acquisitions.")
 		}
-		indexerID = ptPTIndexer
+		indexerID = regional.id
 	}
 	if indexerID != 0 {
 		params += "&indexerIds=" + acquisitionForm(api.JSString(indexerID))
@@ -337,7 +356,7 @@ func (a *acquisitionRoutes) searchReleases(access acquisitionAccess, id, query s
 			if !ok || math.IsInf(indexer, 0) || math.Trunc(indexer) != indexer {
 				continue
 			}
-			candidate := assessAcquisitionRelease(title, original, policy, release, releaseIndexer(indexers, indexer), ptPTIndexer)
+			candidate := assessAcquisitionRelease(title, original, policy, release, releaseIndexer(indexers, indexer), regional)
 			if scanText(title, "kind") == "series" {
 				match, err := matchSeriesRelease(s, title, original, release, scope.Seasons)
 				if err != nil {

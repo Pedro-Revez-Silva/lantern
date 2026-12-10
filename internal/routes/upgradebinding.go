@@ -198,8 +198,12 @@ func (a *upgradeRoutes) settings() (string, *upgradeDownloader, error) {
 		}
 		return nil
 	}
-	raw, err := jsjson.Marshal([]any{"upgrade-settings-v1", kind, endpoint, option(opts.Media.DownloadRoot, opts.DownloadRootDefined),
-		option(opts.Media.DownloadClientPath, opts.DownloadClientPathDefined), option(opts.ProwlarrURL, opts.ProwlarrURLDefined), indexer})
+	values := []any{"upgrade-settings-v1", kind, endpoint, option(opts.Media.DownloadRoot, opts.DownloadRootDefined),
+		option(opts.Media.DownloadClientPath, opts.DownloadClientPathDefined), option(opts.ProwlarrURL, opts.ProwlarrURLDefined), indexer}
+	if jsstring.Trim(opts.PTPTIndexerName) != "" {
+		values = append(values, acquisitionName(opts.PTPTIndexerName))
+	}
+	raw, err := jsjson.Marshal(values)
 	return digestText(string(raw)), d, err
 }
 

@@ -455,6 +455,7 @@ function settingsSignature(store: Store) {
       o.downloadClientPath ?? null,
       o.prowlarrUrl ?? null,
       o.ptPtIndexerId ?? null,
+      ...(o.ptPtIndexerName?.trim() ? [normalName(o.ptPtIndexerName)] : []),
     ]),
   )
 }
@@ -1913,7 +1914,7 @@ async function dispatchUpgrade(
     acquisition,
     release,
     Array.isArray(indexers) ? indexers.find((i) => i.id === release.indexerId) : undefined,
-    store.options.ptPtIndexerId,
+    store.options,
   )
   const again = verdict(
     store,

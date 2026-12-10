@@ -198,6 +198,7 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 		SecureCookies:           env.SecureCookies,
 		Standalone:              env.Standalone,
 		NativeJellyfinMigration: env.NativeJellyfinMigration,
+		PTPTTitleExceptions:     env.PTPTTitleExceptions,
 		Hashes:                  api.HashLimits{Concurrent: cfg.Hashes, Queue: api.DefaultHashLimits.Queue, Wait: api.DefaultHashLimits.Wait},
 		Shutdown:                shutdown.From(ctx),
 	})

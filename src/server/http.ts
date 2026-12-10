@@ -2476,6 +2476,8 @@ export function getStore() {
         prowlarrUrl: process.env.LANTERN_PROWLARR_URL,
         prowlarrKey: process.env.LANTERN_PROWLARR_KEY,
         ptPtIndexerId: Number(process.env.LANTERN_PT_PT_INDEXER_ID) || undefined,
+        ptPtIndexerName: process.env.LANTERN_PT_PT_INDEXER_NAME,
+        ptPtTitleExceptions: process.env.LANTERN_PT_PT_TITLE_EXCEPTIONS?.split(','),
         qbittorrentUrl: process.env.LANTERN_QBITTORRENT_URL,
         qbittorrentUsername: process.env.LANTERN_QBITTORRENT_USERNAME,
         qbittorrentPassword: process.env.LANTERN_QBITTORRENT_PASSWORD,

@@ -3,9 +3,11 @@ package main
 import (
 	"database/sql"
 	"log/slog"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"lantern/internal/api"
 	"lantern/internal/config"
@@ -185,5 +187,48 @@ func TestNodeSchemaOwnerStartupIgnoresEmptyWALDatabaseBeforeTitlesExist(t *testi
 	}
 	if err != nil {
 		t.Fatalf("node-owned empty WAL database failed startup: %v", err)
+	}
+}
+
+func TestStandaloneStartupAppliesPTPTTitleExceptions(t *testing.T) {
+	cfg := backgroundTVConfig(t)
+	cfg.NativeRoutes = config.NativeRoutes{All: true, Standalone: true}
+	cfg.SchemaOwner = config.SchemaOwnerGo
+	t.Setenv("LANTERN_RECORDINGS_ROOT", t.TempDir())
+	t.Setenv("LANTERN_NATIVE_PLAYBACK_CACHE_ROOT", filepath.Join(t.TempDir(), "native"))
+	t.Setenv("LANTERN_PT_PT_TITLE_EXCEPTIONS", "Harbour Lights")
+	path, releaseSchema, err := store.PrepareSchema(t.Context(), filepath.Join(t.TempDir(), "standalone.sqlite"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(releaseSchema)
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = raw.Close() })
+	owner := strings.Repeat("a", 64)
+	expires := time.Now().Add(time.Hour).UnixMilli()
+	storetest.Exec(t, raw, "INSERT INTO accounts (id,username,name,password,is_admin) VALUES ('home','owner','Home','',1)")
+	storetest.Exec(t, raw, "INSERT INTO profiles (id,account_id,name,avatar,is_manager) VALUES ('owner','home','Owner','amber',1)")
+	storetest.Exec(t, raw, "INSERT INTO devices (token,active_profile_id,expires_at) VALUES (?,'owner',?)", api.Digest(owner), expires)
+	storetest.Exec(t, raw, "INSERT INTO device_accounts (device_token,account_id) VALUES (?,'home')", api.Digest(owner))
+	storetest.Exec(t, raw, "INSERT INTO account_sessions (id,device_token,account_id,label,created_at,last_seen_at,expires_at) VALUES ('session',?,'home','Device',1,1,?)", api.Digest(owner), expires)
+	for id, name := range map[string]string{"listed": "Harbour Lights", "other": "Moon Cafe"} {
+		storetest.Exec(t, raw, "INSERT INTO titles (id,name,kind,year,age_rating,genres) VALUES (?,?,'movie',2024,14,'[]')", id, name)
+	}
+
+	cfg.Database = path
+	native, closeRoutes, err := nativeRoutes(t.Context(), cfg, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeRoutes()
+
+	for id, audio := range map[string]string{"listed": `"audio":"pt-PT"`, "other": `"audio":"blocked"`} {
+		body := callBackgroundTVRoute(t, native, owner, http.MethodGet, "/api/acquisition/"+id).Body.String()
+		if !strings.Contains(body, audio) {
+			t.Errorf("%s: want %s in %s", id, audio, body)
+		}
 	}
 }

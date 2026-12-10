@@ -122,6 +122,8 @@ export type StoreOptions = {
   prowlarrUrl?: string
   prowlarrKey?: string
   ptPtIndexerId?: number
+  ptPtIndexerName?: string
+  ptPtTitleExceptions?: string[]
   qbittorrentUrl?: string
   qbittorrentUsername?: string
   qbittorrentPassword?: string

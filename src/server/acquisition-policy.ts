@@ -1,5 +1,5 @@
 import type { AcquisitionPolicy, ReleaseCandidate } from '../lib/types.ts'
-import { Store, digest, fail, type Row } from './store.ts'
+import { Store, digest, fail, type Row, type StoreOptions } from './store.ts'
 import { matchingSignature, SERIES_WARNING } from './series-matching.ts'
 
 export const normalName = (value: string) =>
@@ -15,18 +15,12 @@ export function acquisitionPolicy(store: Store, title: Row): AcquisitionPolicy {
   const genres: string[] = JSON.parse(title.genres)
   const names = [title.name, details.originalName || ''].map(normalName)
   const reasons: string[] = []
-  const knownChildren = [
-    'samplefamilyfilm',
-    'samplefamilyfilm2',
-    'samplefamilyfilm3',
-    'samplefamilyfilm4',
-    'samplefamilyfilm5',
-    'samplefamilyfilm6',
-    'samplefamilyfilm7',
-  ].some((name) => names.includes(name))
+  const configuredException = (store.options.ptPtTitleExceptions ?? [])
+    .map(normalName)
+    .some((name) => name !== '' && names.includes(name))
   const family =
     title.kind === 'movie' &&
-    (knownChildren ||
+    (configuredException ||
       (title.age_rating != null && title.age_rating < 12) ||
       (title.age_rating == null &&
         genres.some((g) => ['family', 'animation'].includes(g.toLowerCase()))))
@@ -37,8 +31,8 @@ export function acquisitionPolicy(store: Store, title: Row): AcquisitionPolicy {
       : 'original'
   if (family)
     reasons.push(
-      knownChildren
-        ? 'Established children’s-film policy applies.'
+      configuredException
+        ? 'A configured PT-PT title exception applies.'
         : title.age_rating == null
           ? 'Missing certification: family/animation metadata uses the PT-PT fallback.'
           : 'Films below age 12 require Portugal Portuguese audio.',
@@ -57,7 +51,9 @@ export function acquisitionPolicy(store: Store, title: Row): AcquisitionPolicy {
     reasons.push('Record the original audio language before selecting a release.')
   }
   if (audio === 'pt-PT')
-    reasons.push('Only the PT-PT indexer through Prowlarr, with explicit PT-PT release evidence.')
+    reasons.push(
+      'Only the configured PT-PT Prowlarr indexer, with explicit PT-PT release evidence.',
+    )
   if (audio === 'original')
     reasons.push(`Original audio required: ${originalLanguage.toUpperCase()}.`)
   const policy = {
@@ -120,12 +116,24 @@ export function audioLanguageMatches(tags: string[], language: string) {
       (languageWords[language] ?? []).includes(t.toLowerCase()),
   )
 }
+type PtPtIndexerSettings = Pick<StoreOptions, 'ptPtIndexerId' | 'ptPtIndexerName'>
+function matchesPtPtIndexer(
+  { ptPtIndexerId, ptPtIndexerName }: PtPtIndexerSettings,
+  release: Row,
+  indexer: Row | undefined,
+) {
+  if (!ptPtIndexerId || release.indexerId !== ptPtIndexerId || indexer?.id !== ptPtIndexerId)
+    return false
+  if (!ptPtIndexerName?.trim()) return true
+  const expected = normalName(ptPtIndexerName)
+  return expected !== '' && normalName(indexer.definitionName || indexer.name || '') === expected
+}
 export function assessRelease(
   title: Row,
   policy: AcquisitionPolicy,
   release: Row,
   indexer: Row | undefined,
-  ptPtIndexerId?: number,
+  ptPtIndexer: PtPtIndexerSettings,
 ): Omit<ReleaseCandidate, 'id'> {
   const rejected: string[] = [],
     warnings: string[] = [],
@@ -176,11 +184,7 @@ export function assessRelease(
     }
   }
   if (policy.audio === 'pt-PT') {
-    if (
-      !ptPtIndexerId ||
-      release.indexerId !== ptPtIndexerId ||
-      normalName(indexer?.definitionName || indexer?.name || '') !== 'ptptindexer'
-    )
+    if (!matchesPtPtIndexer(ptPtIndexer, release, indexer))
       rejected.push('The configured PT-PT Prowlarr indexer is required.')
     if (!ptPtEvidence(labelText))
       rejected.push(

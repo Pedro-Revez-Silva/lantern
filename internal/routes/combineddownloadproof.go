@@ -86,7 +86,7 @@ func downloadPolicyFor(s *api.Scope, title media.Row) (downloadJobPolicy, string
 		}
 	}
 	policy.MaxHeight = row["max_height"].JS()
-	family, known, err := acquisitionFamily(title, metadata)
+	family, known, err := acquisitionFamily(title, metadata, s.PTPTTitleExceptions())
 	if err != nil {
 		return downloadJobPolicy{}, "", err
 	}
@@ -95,7 +95,7 @@ func downloadPolicyFor(s *api.Scope, title media.Row) (downloadJobPolicy, string
 		policy.Audio = "pt-PT"
 		reason := "Films below age 12 require Portugal Portuguese audio."
 		if known {
-			reason = "Established children’s-film policy applies."
+			reason = "A configured PT-PT title exception applies."
 		} else if title["age_rating"].IsNull() {
 			reason = "Missing certification: family/animation metadata uses the PT-PT fallback."
 		}
@@ -114,7 +114,7 @@ func downloadPolicyFor(s *api.Scope, title media.Row) (downloadJobPolicy, string
 	}
 	switch policy.Audio {
 	case "pt-PT":
-		policy.Reasons = append(policy.Reasons, "Only the PT-PT indexer through Prowlarr, with explicit PT-PT release evidence.")
+		policy.Reasons = append(policy.Reasons, "Only the configured PT-PT Prowlarr indexer, with explicit PT-PT release evidence.")
 	case "original":
 		policy.Reasons = append(policy.Reasons, "Original audio required: "+strings.ToUpper(language)+".")
 	}

@@ -230,6 +230,10 @@ test('stale label, actor, configuration and policy pause new work; returning rig
   f.store.options.downloadClientPath = '/elsewhere'
   await expectPaused(/downloader, download folders or indexer configuration changed/)
   f.store.options.downloadClientPath = '/downloads'
+  f.store.options.ptPtIndexerName = 'RegionalDub'
+  await reviewAndConfirm(f, 'film')
+  f.store.options.ptPtIndexerName = 'Other'
+  await expectPaused(/downloader, download folders or indexer configuration changed/)
   await reviewAndConfirm(f, 'film')
   updateAcquisitionPolicy(f.store, f.store.one("SELECT * FROM titles WHERE id='film'")!, {
     audioMode: 'auto',
@@ -259,6 +263,31 @@ test('stale label, actor, configuration and policy pause new work; returning rig
   assert.match(late.json.error, /label changed/)
   assert.equal(policyRow(f.store)!.revision, revision)
   assert.equal(policyRow(f.store)!.state, 'paused')
+})
+
+test('a PT-PT upgrade is dispatched only from the configured indexer', async (t) => {
+  const f = await upgradeFixture(t)
+  await f.film('film', 'Regional Fixture', 2026, OLD)
+  updateAcquisitionPolicy(f.store, f.store.one("SELECT * FROM titles WHERE id='film'")!, {
+    audioMode: 'pt-PT',
+    originalLanguage: 'en',
+    minHeight: 0,
+    maxHeight: null,
+    note: '',
+  })
+  f.offer('Regional Fixture 2026 PT-PT 1080p')
+  f.enableAutomation()
+  f.store.options.ptPtIndexerId = 7
+  f.store.options.ptPtIndexerName = 'RegionalDub'
+  await reviewAndConfirm(f, 'film')
+  await work(f.store, 2)
+  assert.equal(f.state.searches[0].get('indexerIds'), '7')
+  assert.equal(f.state.adds.length, 0)
+  assert.match(attempt(f.store)!.message, /configured PT-PT Prowlarr indexer is required/)
+  f.store.options.ptPtIndexerName = 'Other'
+  await reviewAndConfirm(f, 'film')
+  await work(f.store, 2)
+  assert.equal(f.state.adds.length, 1)
 })
 
 test('confirmation is exact, expiring, profile-bound and replayed once; the route is strict and private', async (t) => {

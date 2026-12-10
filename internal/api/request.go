@@ -140,6 +140,10 @@ func (s *Scope) ServesJellyfinMigrationAssets() bool {
 	return !s.kernel.standalone || s.kernel.nativeJellyfinMigration
 }
 
+func (s *Scope) PTPTTitleExceptions() []string {
+	return s.kernel.ptPTTitleExceptions
+}
+
 func (s *Scope) Context() context.Context {
 	return s.ctx
 }

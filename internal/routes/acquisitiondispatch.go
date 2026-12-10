@@ -116,7 +116,7 @@ func (a *acquisitionRoutes) dispatchRelease(access acquisitionAccess, id, key, e
 		return nil, err
 	}
 	assessed := assessAcquisitionRelease(plan.title, plan.original, plan.policy, selected.release,
-		releaseIndexer(indexers, vod.Optional(selected.release, "indexerId")), jsstring.ToNumber(a.env.PTPTIndexerID))
+		releaseIndexer(indexers, vod.Optional(selected.release, "indexerId")), a.ptPTIndexer())
 	if len(assessed.Rejected) != 0 {
 		return nil, api.Fail(409, strings.Join(assessed.Rejected, " "))
 	}
@@ -680,7 +680,7 @@ func (a *acquisitionRoutes) reviewDownloadPolicy(access acquisitionAccess, id, e
 	if err != nil {
 		return nil, err
 	}
-	candidate := assessAcquisitionRelease(title, original, policy, release, releaseIndexer(indexers, api.Number(job["indexer_id"].JS())), jsstring.ToNumber(a.env.PTPTIndexerID))
+	candidate := assessAcquisitionRelease(title, original, policy, release, releaseIndexer(indexers, api.Number(job["indexer_id"].JS())), a.ptPTIndexer())
 	if len(candidate.Rejected) != 0 {
 		return nil, api.Fail(409, strings.Join(candidate.Rejected, " "))
 	}

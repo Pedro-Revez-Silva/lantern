@@ -29,7 +29,7 @@ func acquisitionName(value string) string {
 	}, jsunicode.NFKD(value))))
 }
 
-func acquisitionFamily(title, metadata media.Row) (bool, bool, error) {
+func acquisitionFamily(title, metadata media.Row, exceptions []string) (bool, bool, error) {
 	if scanText(title, "kind") != "movie" {
 		return false, false, nil
 	}
@@ -41,8 +41,11 @@ func acquisitionFamily(title, metadata media.Row) (bool, bool, error) {
 		}
 		original, _ = vod.Optional(details, "originalName").(string)
 	}
-	names := []string{"samplefamilyfilm", "samplefamilyfilm2", "samplefamilyfilm3", "samplefamilyfilm4", "samplefamilyfilm5", "samplefamilyfilm6", "samplefamilyfilm7"}
-	if slices.Contains(names, acquisitionName(scanText(title, "name"))) || slices.Contains(names, acquisitionName(original)) {
+	names := []string{acquisitionName(scanText(title, "name")), acquisitionName(original)}
+	if slices.ContainsFunc(exceptions, func(exception string) bool {
+		name := acquisitionName(exception)
+		return name != "" && slices.Contains(names, name)
+	}) {
 		return true, true, nil
 	}
 	if !title["age_rating"].IsNull() {

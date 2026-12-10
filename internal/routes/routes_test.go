@@ -116,6 +116,7 @@ func newFixtureWithClock(t *testing.T, env nodeenv.Options, clock func() time.Ti
 		Origin:                  func(*http.Request) origin.Origin { return origin.Origin{Scheme: "http", Host: "lantern.test"} },
 		Standalone:              env.Standalone,
 		NativeJellyfinMigration: env.NativeJellyfinMigration,
+		PTPTTitleExceptions:     env.PTPTTitleExceptions,
 	})
 	f.kernel = kernel
 	t.Cleanup(kernel.Close)
