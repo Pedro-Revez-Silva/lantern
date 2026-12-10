@@ -49,7 +49,7 @@ export type DownloaderOptions = {
 }
 ```
 
-The four fields are wired through `StoreOptions` and `getStore()` using `LANTERN_DOWNLOADER`, `LANTERN_TRANSMISSION_URL`, `LANTERN_TRANSMISSION_USERNAME` and `LANTERN_TRANSMISSION_PASSWORD`. Commented configuration guidance is in `.env.example`; inject credentials at runtime and keep them out of the URL.
+The four fields are wired through `StoreOptions` and `getStore()` using `LANTERN_DOWNLOADER`, `LANTERN_TRANSMISSION_URL`, `LANTERN_TRANSMISSION_USERNAME` and `LANTERN_TRANSMISSION_PASSWORD`. Commented configuration guidance is in `deploy/runtime.env.example`; inject credentials at runtime and keep them out of the URL.
 
 Startup creates `acquisition_downloader_bindings` after the torrent identity schema. The modules retain lazy creation for direct use. `DownloadJob.downloader` and `AcquisitionContext.downloader` expose safe labels/binding state; the acquisition panel and job cards render the corresponding notices. Existing acquisition routes need no additions: binding conflicts use 409, incomplete configuration uses 503, and background acquisition treats conflicts as review.
 

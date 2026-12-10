@@ -226,7 +226,7 @@ All additions; nothing existing changes meaning.
 
 ## Shared hooks (applied by the root owner)
 
-`acquisition.ts` adds `importHoldExclusion(store)` to `approvedScope`; `domain.ts` adds `importHold` to request items, uses `recentRequestTitles` in its three allowance readers and releases an import hold on approval in `reviewRequest`; `types.ts` declares it; `activity.ts` skips the available notification while held; `http.ts` mounts `routeSeerrMigration` at `manage/seerr-migration` and reads the environment; `store.ts` declares the option; `operations.ts` marks unfinished moves stale on restore; `pages.tsx` mounts the Settings section; `requests.tsx` and `request-management.tsx` show **Moved from Seerr**; `.env.example` documents the variables.
+`acquisition.ts` adds `importHoldExclusion(store)` to `approvedScope`; `domain.ts` adds `importHold` to request items, uses `recentRequestTitles` in its three allowance readers and releases an import hold on approval in `reviewRequest`; `types.ts` declares it; `activity.ts` skips the available notification while held; `http.ts` mounts `routeSeerrMigration` at `manage/seerr-migration` and reads the environment; `store.ts` declares the option; `operations.ts` marks unfinished moves stale on restore; `pages.tsx` mounts the Settings section; `requests.tsx` and `request-management.tsx` show **Moved from Seerr**; `deploy/runtime.env.example` documents the variables.
 
 ## Limits
 

@@ -8,11 +8,11 @@ Node owns the SQLite schema. Both processes use `/data/db/lantern.sqlite` and th
 
 ## Prepare the instance
 
-Choose one profile below and save its environment block to `/srv/lantern/container.env`. Compose supplies the defaults in [the example environment](../deploy/container.env.example) for omitted values. The optional private runtime file supplies application settings such as `LANTERN_MEDIA_ROOT`, credentials and `LANTERN_SECURE_COOKIES`. Keep it outside the build context, or use the ignored `deploy/runtime.env` path. Set the front-door options in the Compose environment file. Compose's explicit service settings take precedence over the private runtime file.
+Choose one profile below and save its environment block to `/srv/lantern/container.env`. Compose supplies the defaults in [the example environment](../deploy/container.env.example) for omitted values. The optional private runtime file supplies application settings such as `LANTERN_MEDIA_ROOT`, credentials and `LANTERN_SECURE_COOKIES`. Keep it outside the build context, or copy [its template](../deploy/runtime.env.example) to the ignored `deploy/runtime.env` path. Set the front-door options in the Compose environment file. Compose's explicit service settings take precedence over the private runtime file.
 
 The `lantern-data` volume holds the database, recordings, caches and disk-backed scratch. The root filesystem is read-only and Linux capabilities are dropped. Run one container per database and archive. One container already includes both processes.
 
-The base configuration has no media mounts. For an existing library, preserve its in-container paths. For a new library, put `LANTERN_MEDIA_ROOT=/media` and, if applicable, `LANTERN_DOWNLOAD_ROOT=/downloads` in the private runtime file. The optional override below maps existing directories read-only. Give the `node` user read access and adjust the mount modes only for workflows that require writes.
+The base configuration has no media mounts. For one folder mounted read-only at `/media`, set `LANTERN_MEDIA_PATH` and add [`compose.media.yaml`](../compose.media.yaml), as [the root `.env.example`](../.env.example) shows. For an existing library, preserve its in-container paths. For a new library, put `LANTERN_MEDIA_ROOT=/media` and, if applicable, `LANTERN_DOWNLOAD_ROOT=/downloads` in the private runtime file. The override below maps existing directories read-only. Give the `node` user read access and adjust the mount modes only for workflows that require writes.
 
 ```yaml
 services:
@@ -34,7 +34,7 @@ services:
 
 When using the override, append `-f compose.yaml -f /srv/lantern/compose.media.yaml` after `docker compose` in the commands below. Preserve any existing additional mounts and project name when upgrading. Opt-in VAAPI remains available in [the hardware encoding override](hardware-encoding.md).
 
-For a new household, use the conservative loopback profile first. Temporarily set `LANTERN_ALLOW_SIGNUP=true`, create the first administrator in the web UI, then set it to `false` and recreate the service before exposing it to other devices. Demo is disabled. The startup commands for each profile are:
+For a new household, use the conservative loopback profile first. Once it is running, create the first administrator with `docker compose exec lantern lanternd create-admin --username <name>`, which prompts for a password. Sign-up can stay disabled. The startup commands for each profile are:
 
 ```sh
 docker compose --env-file /srv/lantern/container.env config --quiet

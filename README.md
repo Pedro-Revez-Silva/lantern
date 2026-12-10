@@ -63,7 +63,7 @@ Choose **Report a problem** on a title for playback, audio, subtitle, video qual
 
 Lantern can search configured Prowlarr indexers, submit a reviewed torrent to qBittorrent or explicitly selected [Transmission](docs/transmission.md) or [Deluge](docs/deluge.md), reconcile real progress and import the completed media. This path uses native requests/catalogue identities and has been verified against isolated local API fixtures, plus an isolated real Deluge 2.2.0 daemon without peers or trackers. Public demo profiles cannot access configured services; use a native administrator household. The fixture-only demo override is not exposed through environment variables or HTTP.
 
-Configure the `LANTERN_PROWLARR_*`, selected downloader (`LANTERN_QBITTORRENT_*`, or `LANTERN_DOWNLOADER=transmission|deluge` with the corresponding `LANTERN_TRANSMISSION_*` or `LANTERN_DELUGE_*`) and download-root options documented in `.env.example`, using runtime-only secret injection. Select one literal downloader value; qBittorrent remains the default. Use a dedicated download root with the same payload files visible to Lantern. When the downloader sees a different container path, set `LANTERN_DOWNLOAD_CLIENT_PATH` to that exact save path. The adapter does not move files or change downloader categories, existing payload paths, ratio limits or seeding times. Downloader roots are excluded from filename scans; review/import establishes availability so partially downloaded files cannot bypass checks.
+Configure the `LANTERN_PROWLARR_*`, selected downloader (`LANTERN_QBITTORRENT_*`, or `LANTERN_DOWNLOADER=transmission|deluge` with the corresponding `LANTERN_TRANSMISSION_*` or `LANTERN_DELUGE_*`) and download-root options documented in `deploy/runtime.env.example`, using runtime-only secret injection. Select one literal downloader value; qBittorrent remains the default. Use a dedicated download root with the same payload files visible to Lantern. When the downloader sees a different container path, set `LANTERN_DOWNLOAD_CLIENT_PATH` to that exact save path. The adapter does not move files or change downloader categories, existing payload paths, ratio limits or seeding times. Downloader roots are excluded from filename scans; review/import establishes availability so partially downloaded files cannot bypass checks.
 
 On a title screen, a native administrator can set original language/resolution policy, search releases and inspect every rejection/evidence result. Dispatch requires active approved interest. Family films below 12 and explicit exceptions use Portugal Portuguese audio: the configured enabled **PT-PT indexer** definition/ID in Prowlarr **and** explicit PT-PT release-label evidence are mandatory. Missing certifications use family/animation metadata or the established named exceptions as a conservative acquisition fallback; other unclassified titles stay blocked. This does not classify the title as safe for child profiles. An explicit PT-PT override handles a title-specific exception without weakening family rules. Older-audience titles require their original language; ambiguous release labels require recorded release-page evidence.
 
@@ -89,7 +89,7 @@ Home and playback follow each profile’s actual episode, including later-season
 
 ## Use a local media folder
 
-Copy `.env.example` to `.env` and set:
+For a source checkout, create `.env` and set:
 
 ```dotenv
 LANTERN_MEDIA_ROOT=/absolute/path/to/a/test/media/folder

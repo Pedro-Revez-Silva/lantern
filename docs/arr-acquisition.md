@@ -130,7 +130,7 @@ All additions; with no route and no binding every response is byte-for-byte unch
 - `http.ts`: mounts `routeArr` and reads `LANTERN_ARR_TARGETS`.
 - `store.ts`: declares the option.
 - `operations.ts`: marks open `planned`, `submitting` and `failed` submissions unknown on restore.
-- `.env.example`: documents the variable.
+- `deploy/runtime.env.example`: documents the variable.
 
 ## Limits
 
