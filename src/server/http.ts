@@ -8,6 +8,7 @@ import {
   upgradesOwnedByGo,
 } from './background-work-owner.ts'
 import { resolve } from 'node:path'
+import { demoEnabled, signupAllowed } from './demo-mode.ts'
 import { serverOverview } from './overview.ts'
 import { ensureDvrRuleSchema, routeDvrRules, wakeDvrRules } from './dvr-rules.ts'
 import { routeDvrEpisodes, wakeDvrEpisodeRules } from './dvr-episode-rules.ts'
@@ -2417,7 +2418,7 @@ export function getStore() {
   if (!globalStore.__lanternStore)
     globalStore.__lanternStore = (async () => {
       const backgroundWorkOwner = requireNodeBackgroundWork(process.env)
-      const demo = process.env.LANTERN_DEMO !== 'false'
+      const demo = demoEnabled(process.env)
       const fileOwner = fileRecordOwner(process.env)
       const tunerOwner = tvOwnership(process.env)
       const subtitleOwner = subtitleRequestOwner(process.env)
@@ -2461,9 +2462,7 @@ export function getStore() {
         vodEncoder: process.env.LANTERN_VOD_ENCODER,
         vaapiDevice: process.env.LANTERN_VAAPI_DEVICE,
         jellyfinUrl: process.env.JELLYFIN_URL,
-        allowSignup:
-          process.env.LANTERN_ALLOW_SIGNUP === 'true' ||
-          (demo && process.env.LANTERN_ALLOW_SIGNUP !== 'false'),
+        allowSignup: signupAllowed(process.env),
         notificationWebhook: notificationWebhookOptionsFromEnv(process.env),
         subtitleEvidence: subtitleEvidenceOptionsFromEnv(process.env),
         subtitleOwner: subtitleOwnerOptionsFromEnv(process.env),

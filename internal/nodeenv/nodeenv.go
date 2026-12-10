@@ -158,7 +158,7 @@ func Load(lookup func(string) (string, bool)) Options {
 		return value
 	}
 	set := func(name string) bool { return text(name) != "" }
-	demo := text("LANTERN_DEMO") != "false"
+	demo := text("LANTERN_DEMO") == "true"
 	signup := text("LANTERN_ALLOW_SIGNUP")
 	_, singleSignOn := lookup("LANTERN_OIDC")
 	enabled, compat := lookup("LANTERN_JELLYFIN_COMPAT")

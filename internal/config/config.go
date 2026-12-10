@@ -186,7 +186,7 @@ func LoadWith(lookup func(string) string, resolve Resolver) (Config, error) {
 	if cfg.Database == "" {
 		cfg.Database = DefaultDatabase
 	}
-	cfg.Demo = lookup("LANTERN_DEMO") != "false"
+	cfg.Demo = lookup("LANTERN_DEMO") == "true"
 	cfg.StaticClient = lookup("LANTERN_STATIC_CLIENT_DIR")
 	cfg.AndroidReleaseDir = lookup("LANTERN_ANDROID_RELEASE_DIR")
 	if cfg.SchemaOwner == SchemaOwnerGo && cfg.Demo && !cfg.NativeRoutes.Standalone {

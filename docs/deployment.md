@@ -206,8 +206,7 @@ as seen by lanternd, with `release.json` and `lantern.apk` readable by its servi
 lanternd after switching that directory. If no valid bundle is configured, the server runs and the
 web app hides the Android download offer.
 
-The standalone binary enables demo mode unless `LANTERN_DEMO=false`. The container
-sets it to false by default. Demo mode adds the sample household and catalogue and
+Demo mode is off unless `LANTERN_DEMO` is exactly `true`. Demo mode adds the sample household and catalogue and
 registers trailers and captions from `.data/demo-media` when present. Turning demo
 mode off disables demo sign-in, channels, and access through the demo media root.
 The stored data stays in place.

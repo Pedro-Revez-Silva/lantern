@@ -2,6 +2,7 @@ import type { AutomationSettings } from '../lib/types.ts'
 import { fail, type Store } from './store.ts'
 import { lockNodeDatabaseOwner } from './file-record-owner.ts'
 import { acquisitionMissing } from './acquisition-config.ts'
+import { demoEnabled } from './demo-mode.ts'
 
 const setting = 'LANTERN_BACKGROUND_WORK_OWNER'
 const group = 'background-work'
@@ -43,7 +44,7 @@ export function requireNodeBackgroundWork(env: NodeJS.ProcessEnv) {
     .some((name) => name.trim() === group)
   if (selected !== (owner === 'lanternd'))
     throw new Error(`${group} and ${setting}=lanternd must be selected together.`)
-  if (owner === 'lanternd' && env.LANTERN_DEMO !== 'false')
+  if (owner === 'lanternd' && demoEnabled(env))
     throw new Error(`${setting}=lanternd requires LANTERN_DEMO=false.`)
   return owner
 }

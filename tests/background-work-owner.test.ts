@@ -42,6 +42,7 @@ test('the production Node worker accepts an explicit follower selection outside 
       requireNodeBackgroundWork({
         LANTERN_BACKGROUND_WORK_OWNER: 'lanternd',
         LANTERN_NATIVE_ROUTES: 'all, background-work',
+        LANTERN_DEMO: 'true',
       }),
     /requires LANTERN_DEMO=false/,
   )

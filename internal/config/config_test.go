@@ -21,7 +21,7 @@ func TestDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cfg.Listen != "127.0.0.1:4317" || cfg.Upstream.String() != "http://127.0.0.1:4318" || !cfg.PublicOrigin.IsZero() || cfg.TrustedProxies != nil || cfg.MaxBodyBytes != 1<<20 ||
-		!cfg.NativeRoutes.All || cfg.Database != ".data/lantern.sqlite" || !cfg.Demo || cfg.WriteWait != 5*time.Second || cfg.WriteQueue != 64 || cfg.Hashes != 4 ||
+		!cfg.NativeRoutes.All || cfg.Database != ".data/lantern.sqlite" || cfg.Demo || cfg.WriteWait != 5*time.Second || cfg.WriteQueue != 64 || cfg.Hashes != 4 ||
 		cfg.WriteWindow != 25*time.Millisecond || cfg.WriteBurst != DefaultWriteBurst || cfg.WriteBurstHeld != DefaultWriteBurstHeldUs*time.Microsecond ||
 		cfg.SchemaOwner != SchemaOwnerNode {
 		t.Fatalf("defaults: %+v", cfg)
@@ -97,7 +97,7 @@ func TestGoSchemaOwnerStartsWithoutAnUpstream(t *testing.T) {
 		t.Fatal("standalone mode accepted a Node upstream")
 	}
 	env["LANTERN_UPSTREAM"] = "none"
-	delete(env, "LANTERN_DEMO")
+	env["LANTERN_DEMO"] = "true"
 	if _, err := Load(lookup(env)); err == nil {
 		t.Fatal("standalone mode accepted demo seeding")
 	}
@@ -287,16 +287,31 @@ func TestEveryInvalidValueIsReportedAtOnce(t *testing.T) {
 	}
 }
 
-func TestNativeRoutesNoneAndDemoFollowNode(t *testing.T) {
-	cfg, err := Load(lookup(map[string]string{"LANTERN_NATIVE_ROUTES": "none", "LANTERN_DEMO": "FALSE"}))
+func TestNativeRoutesNone(t *testing.T) {
+	cfg, err := Load(lookup(map[string]string{"LANTERN_NATIVE_ROUTES": "none"}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cfg.NativeRoutes.All || len(cfg.NativeRoutes.Groups) != 0 || cfg.NativeRoutes.String() != "none" {
 		t.Fatalf("none: %+v", cfg.NativeRoutes)
 	}
-	if !cfg.Demo {
-		t.Fatal("Node turns the demo off only for the exact value false")
+}
+
+func TestDemoRequiresTheExactValueTrue(t *testing.T) {
+	cfg, err := Load(lookup(map[string]string{}))
+	if err != nil || cfg.Demo {
+		t.Fatalf("unset LANTERN_DEMO: demo %v, %v", cfg.Demo, err)
+	}
+	for value, want := range map[string]bool{
+		"true": true, "": false, "false": false, "False": false, "FALSE": false, "0": false, "no": false,
+		"off": false, "1": false, "yes": false, "on": false, "True": false, "TRUE": false, " true": false, "true ": false,
+	} {
+		for _, profile := range []string{"none", "standalone"} {
+			cfg, err := Load(lookup(map[string]string{"LANTERN_NATIVE_ROUTES": profile, "LANTERN_DEMO": value}))
+			if err != nil || cfg.Demo != want {
+				t.Errorf("%s with LANTERN_DEMO=%q: demo %v, %v; want %v", profile, value, cfg.Demo, err, want)
+			}
+		}
 	}
 }
 
@@ -324,10 +339,11 @@ func TestNativeRoutesCanAddNotReadyGroupsToAll(t *testing.T) {
 func TestStandaloneProfileImpliesGoSchemaAndNoUpstream(t *testing.T) {
 	for _, options := range []map[string]string{
 		{"LANTERN_NATIVE_ROUTES": "standalone"},
+		{"LANTERN_NATIVE_ROUTES": "standalone", "LANTERN_DEMO": "true"},
 		{"LANTERN_NATIVE_ROUTES": "standalone", SchemaOwnerVariable: SchemaOwnerGo, "LANTERN_UPSTREAM": "none", "LANTERN_DEMO": "false"},
 	} {
 		cfg, err := Load(func(name string) string { return options[name] })
-		if err != nil || cfg.Upstream != nil || cfg.SchemaOwner != SchemaOwnerGo || cfg.Demo != (options["LANTERN_DEMO"] != "false") ||
+		if err != nil || cfg.Upstream != nil || cfg.SchemaOwner != SchemaOwnerGo || cfg.Demo != (options["LANTERN_DEMO"] == "true") ||
 			!cfg.NativeRoutes.Standalone || cfg.NativeRoutes.All || cfg.NativeRoutes.String() != "standalone" {
 			t.Fatalf("standalone config = %+v, %v", cfg, err)
 		}

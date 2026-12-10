@@ -25,7 +25,7 @@ func TestStandaloneSuppliesEveryProcessOwner(t *testing.T) {
 	env := Load(lookup)
 	if !env.LanterndOwnsFileRecords() || !env.Notification.LanterndOwns() ||
 		env.BackgroundWorkOwner != "lanternd" || env.SubtitleOwner.Owner != "lanternd" ||
-		env.TV.TunerOwner != "lanternd" || !env.Demo || !env.AllowSignup {
+		env.TV.TunerOwner != "lanternd" || env.Demo || !env.AllowSignup {
 		t.Fatal("standalone ownership or signup settings were not loaded")
 	}
 }
@@ -58,9 +58,15 @@ func TestDemoAndSignUpFollowNodeRules(t *testing.T) {
 		env               map[string]string
 		demo, allowSignup bool
 	}{
-		{map[string]string{}, true, true},
+		{map[string]string{}, false, false},
+		{map[string]string{"LANTERN_DEMO": ""}, false, false},
+		{map[string]string{"LANTERN_DEMO": "true"}, true, true},
 		{map[string]string{"LANTERN_DEMO": "false"}, false, false},
-		{map[string]string{"LANTERN_DEMO": "FALSE"}, true, true},
+		{map[string]string{"LANTERN_DEMO": "False"}, false, false},
+		{map[string]string{"LANTERN_DEMO": "0"}, false, false},
+		{map[string]string{"LANTERN_DEMO": "no"}, false, false},
+		{map[string]string{"LANTERN_DEMO": "TRUE"}, false, false},
+		{map[string]string{"LANTERN_DEMO": "1", "LANTERN_ALLOW_SIGNUP": ""}, false, false},
 		{map[string]string{"LANTERN_DEMO": "false", "LANTERN_ALLOW_SIGNUP": "true"}, false, true},
 		{map[string]string{"LANTERN_DEMO": "true", "LANTERN_ALLOW_SIGNUP": "false"}, true, false},
 		{map[string]string{"LANTERN_DEMO": "false", "LANTERN_ALLOW_SIGNUP": "TRUE"}, false, false},
@@ -69,6 +75,9 @@ func TestDemoAndSignUpFollowNodeRules(t *testing.T) {
 			value, ok := c.env[name]
 			return value, ok
 		})
+		if options.Media.Demo != c.demo {
+			t.Errorf("%q: media demo %v, want %v", c.env, options.Media.Demo, c.demo)
+		}
 		if options.Demo != c.demo || options.AllowSignup != c.allowSignup {
 			t.Errorf("%q: demo %v sign-up %v, want %v %v", c.env, options.Demo, options.AllowSignup, c.demo, c.allowSignup)
 		}

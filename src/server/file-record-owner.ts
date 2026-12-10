@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import { canonicalDatabasePath, lockDatabaseDirectory } from './database-owner.ts'
+import { demoEnabled } from './demo-mode.ts'
 import { fail, type Store } from './store.ts'
 
 const setting = 'LANTERN_FILE_RECORD_OWNER'
@@ -18,7 +19,7 @@ export function fileRecordOwner(env: NodeJS.ProcessEnv) {
   const selected = selectedRoutes(env)
   if (selected.has(group) !== (owner === 'lanternd'))
     throw new Error(`${group} and ${setting}=lanternd must be selected together.`)
-  if (owner === 'lanternd' && env.LANTERN_DEMO !== 'false')
+  if (owner === 'lanternd' && demoEnabled(env))
     throw new Error(`${setting}=lanternd requires LANTERN_DEMO=false.`)
   if (
     selected.has(combinedReview) &&

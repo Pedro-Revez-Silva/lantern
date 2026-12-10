@@ -59,7 +59,7 @@ func LoadOptions(lookup func(string) (string, bool)) Options {
 		NativeCacheRoot:    text("LANTERN_NATIVE_PLAYBACK_CACHE_ROOT"),
 		LiveCacheRoot:      text("LANTERN_IPTV_CACHE_ROOT"),
 		RecordingsRoot:     text("LANTERN_RECORDINGS_ROOT"),
-		Demo:               text("LANTERN_DEMO") != "false",
+		Demo:               text("LANTERN_DEMO") == "true",
 	}
 }
 
