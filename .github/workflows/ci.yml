@@ -89,6 +89,15 @@ jobs:
           curl -fsS -o /dev/null http://127.0.0.1:4317/api/auth/login \
             -H 'Content-Type: application/json' -H 'X-Lantern-Request: 1' \
             -d "{\"username\":\"owner\",\"password\":\"$password\"}"
+      - name: Limit failed sign-ins at the front door
+        run: node tests/container-rate-limits.mjs
+      - name: Hand counted requests from lanternd to Node
+        env:
+          LANTERN_NATIVE_ROUTES: sign-in
+          LANTERN_ALLOW_SIGNUP: 'true'
+        run: |
+          docker compose up -d --wait
+          node tests/container-rate-limits.mjs --handoff
       - name: Show the container log
         if: failure()
         run: docker compose logs

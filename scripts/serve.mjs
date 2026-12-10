@@ -1,9 +1,9 @@
 import { serve } from '@hono/node-server'
-import { createHash, timingSafeEqual } from 'node:crypto'
 import { createReadStream, existsSync, statSync } from 'node:fs'
 import { resolve, relative, isAbsolute, extname } from 'node:path'
 import { Readable } from 'node:stream'
 import { pathToFileURL } from 'node:url'
+import { internalProxyCheck } from './internal-proxy.mjs'
 
 if (existsSync('.env')) process.loadEnvFile('.env')
 
@@ -18,17 +18,8 @@ if (!startup.ok) throw new Error('Lantern could not initialize its native servic
 if (nativeRoutes.includes('jellyfin'))
   await handler.fetch(new Request('http://localhost/jellyfin/System/Ping'))
 const publicRoot = resolve('dist/client')
-const digest = (value) => createHash('sha256').update(value).digest()
-const internalProxySecret = process.env.LANTERN_INTERNAL_PROXY_SECRET
-const internalProxyDigest = internalProxySecret ? digest(internalProxySecret) : undefined
+const fromInternalProxy = internalProxyCheck(process.env.LANTERN_INTERNAL_PROXY_SECRET)
 delete process.env.LANTERN_INTERNAL_PROXY_SECRET
-const fromInternalProxy = (request, peer) =>
-  internalProxyDigest !== undefined &&
-  (peer === '::1' || peer?.startsWith('127.') || peer?.startsWith('::ffff:127.')) &&
-  timingSafeEqual(
-    digest(request.headers.get('X-Lantern-Internal-Proxy-Secret') ?? ''),
-    internalProxyDigest,
-  )
 const countedRateFamilies = new Set([
   'account-setup',
   'history-export',

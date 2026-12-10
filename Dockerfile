@@ -64,7 +64,7 @@ COPY --from=media-filesystem --chmod=755 /build/lantern-media-fs /usr/local/libe
 COPY --from=dependencies --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
 COPY --chown=node:node package.json ./
-COPY --chown=node:node scripts/container-entrypoint.mjs scripts/serve.mjs scripts/operations.mts ./scripts/
+COPY --chown=node:node scripts/container-entrypoint.mjs scripts/internal-proxy.mjs scripts/serve.mjs scripts/operations.mts ./scripts/
 COPY --chown=node:node src/server/operations.ts src/server/recording-media.ts src/server/recording-archive-lock.ts src/server/recording-orphan-inventory.ts ./src/server/
 ENV NODE_ENV=production HOST=127.0.0.1 PORT=4318 TMPDIR=/data/tmp \
     LANTERN_LISTEN=0.0.0.0:4317 LANTERN_UPSTREAM=http://127.0.0.1:4318 LANTERN_NATIVE_ROUTES=none \

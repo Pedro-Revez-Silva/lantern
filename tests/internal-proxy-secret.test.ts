@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { startProductionEntry } from './helpers/production-entry.ts'
 
+const { internalProxyCheck } = await import(
+  new URL('../scripts/internal-proxy.mjs', import.meta.url).href
+)
 const secret = '0123456789abcdef0123456789abcdef'
 const attempts = async (
   call: Awaited<ReturnType<typeof startProductionEntry>>,
@@ -22,6 +25,37 @@ const attempts = async (
 }
 const limited = [...Array(10).fill(401), 429, 429]
 const unlimited = Array(12).fill(401)
+
+test('only a loopback peer with the matching secret is the internal proxy', () => {
+  const trusted = (expected: string | undefined, peer: string | undefined, sent?: string) =>
+    internalProxyCheck(expected)(
+      new Request('http://lantern.test', {
+        headers: sent === undefined ? {} : { 'X-Lantern-Internal-Proxy-Secret': sent },
+      }),
+      peer,
+    )
+  for (const peer of ['127.0.0.1', '127.255.0.9', '::1', '::ffff:127.0.0.1']) {
+    assert.equal(trusted(secret, peer, secret), true, peer)
+    for (const wrong of [undefined, '', secret.slice(0, -1), secret.toUpperCase()])
+      assert.equal(trusted(secret, peer, wrong), false, `${peer} ${wrong}`)
+    for (const unset of [undefined, ''])
+      for (const sent of [undefined, '', secret])
+        assert.equal(trusted(unset, peer, sent), false, `${peer} ${unset} ${sent}`)
+  }
+  for (const peer of [
+    undefined,
+    '',
+    '192.0.2.10',
+    '10.127.0.1',
+    '172.17.0.1',
+    '1.127.0.1',
+    '::',
+    '2001:db8::1',
+    '::ffff:192.0.2.10',
+    '::ffff:10.127.0.1',
+  ])
+    assert.equal(trusted(secret, peer, secret), false, String(peer))
+})
 
 test(
   'a direct Node server ignores a client-supplied rate-limit count',
