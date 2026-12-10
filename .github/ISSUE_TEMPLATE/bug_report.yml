@@ -1,0 +1,62 @@
+name: Bug report
+description: Something in Lantern does not work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do not report security problems here. Use **Report a vulnerability** on the Security tab instead.
+        Remove passwords, API keys, playlist addresses and household names from anything you paste.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what Lantern did instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open …
+        2. Choose …
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Lantern commit
+      description: The output of `git rev-parse --short HEAD`.
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How you run it
+      options:
+        - Docker Compose
+        - Standalone image
+        - From source
+    validations:
+      required: true
+  - type: dropdown
+    id: client
+    attributes:
+      label: Where you saw it
+      multiple: true
+      options:
+        - Web
+        - Android or Android TV
+        - Samsung TV
+        - Apple
+        - A Jellyfin app
+        - Server only
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant lines from `docker compose logs lantern`.
+      render: text

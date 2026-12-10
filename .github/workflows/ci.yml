@@ -1,0 +1,123 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  go:
+    name: Go
+    runs-on: ubuntu-24.04
+    container: golang:1.26-trixie
+    timeout-minutes: 60
+    env:
+      GOFLAGS: -buildvcs=false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install FFmpeg
+        run: apt-get update && apt-get install -y --no-install-recommends ffmpeg
+      - name: Check
+        run: |
+          go mod verify
+          test -z "$(gofmt -l cmd internal scripts)"
+          go vet ./...
+      - name: Known vulnerabilities
+        env:
+          CGO_ENABLED: '0'
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./cmd/... ./internal/...
+      - name: Test as a normal user
+        run: |
+          useradd --create-home ci
+          chown -R ci:ci "$GITHUB_WORKSPACE"
+          runuser -u ci -- env HOME=/home/ci PATH="$PATH" GOPATH=/home/ci/go go test -race -timeout 40m ./...
+
+  web:
+    name: Web
+    runs-on: ubuntu-24.04
+    container: node:24-trixie-slim
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install system packages
+        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates ffmpeg gcc git libc6-dev python3 util-linux
+      - name: Install dependencies
+        run: |
+          npm install --global bun@1.4.4
+          bun install --frozen-lockfile
+      - name: Typecheck
+        run: bun run typecheck
+      - name: Build
+        run: bun run build && bun run build:static
+      - name: Install the media helper
+        run: install -m 755 "$(bun run --silent media-fs:build)" /usr/local/bin/lantern-media-fs
+      - name: Test as a normal user
+        run: |
+          chown -R node:node "$GITHUB_WORKSPACE"
+          runuser -u node -- env HOME=/home/node PATH="$PATH" sh -c 'bun run test && bun run test:web'
+
+  docker:
+    name: Docker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Start the documented quick start
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
+          docker compose up -d --build --wait --wait-timeout 180
+      - name: Create an administrator and sign in
+        run: |
+          password="$(openssl rand -hex 16)"
+          printf '%s\n%s\n' "$password" "$password" |
+            docker compose exec -T lantern lanternd create-admin --username owner
+          curl -fsS -o /dev/null http://127.0.0.1:4317/api/auth/login \
+            -H 'Content-Type: application/json' -H 'X-Lantern-Request: 1' \
+            -d "{\"username\":\"owner\",\"password\":\"$password\"}"
+      - name: Show the container log
+        if: failure()
+        run: docker compose logs
+      - name: Stop Lantern
+        if: always()
+        run: docker compose down -v
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - name: Build the standalone image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: .
+          target: standalone
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  hygiene:
+    name: Hygiene
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan for secrets
+        run: >-
+          docker run --rm -v "$PWD:/repo:ro"
+          -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo
+          ghcr.io/gitleaks/gitleaks:v8.28.0
+          git /repo --redact --no-banner --log-opts=HEAD
+      - name: Lint workflows
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
