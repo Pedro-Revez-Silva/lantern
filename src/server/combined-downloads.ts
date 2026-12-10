@@ -2,19 +2,6 @@
  * Reviewed import of one completed combined-episode download file
  * (docs/combined-download-review.md).
  *
- * Product decision (2026-11-10): review EACH completed file's episode
- * boundaries. A native server administrator with acquisition authority opens
- * one exact completed file of one tracked ORDINARY series download, explicitly
- * chooses two to eight native episodes of that download's title and reviewed
- * season scope and enters source-clock cuts for each. Lantern proves the cuts
- * are exact decoded frames (the same bounded probes and media limits as range
- * registration, combined-episodes.ts) and that the file is the one the
- * downloader verified, then a ten-minute review is bound by digest to the
- * actor, the job, the full torrent identity, the downloader endpoint, the
- * local root mapping and root inode, the payload file list, the file's
- * index/name/size/stat identity, the acquisition policy, the episodes, the
- * timeline and every range.
- *
  * Confirmation re-verifies the downloader (outside any transaction) while the
  * source is held, then rechecks everything local under the write lock with a
  * fresh clock and writes, atomically: one `download` catalogue row (series, no
