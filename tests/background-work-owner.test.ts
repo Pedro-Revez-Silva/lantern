@@ -46,14 +46,15 @@ test('the production Node worker accepts an explicit follower selection outside 
       }),
     /requires LANTERN_DEMO=false/,
   )
-  assert.equal(
-    requireNodeBackgroundWork({
-      LANTERN_BACKGROUND_WORK_OWNER: 'lanternd',
-      LANTERN_NATIVE_ROUTES: 'all, background-work',
-      LANTERN_DEMO: 'false',
-    }),
-    'lanternd',
-  )
+  for (const demo of [{ LANTERN_DEMO: 'false' }, { LANTERN_DEMO: '0' }, {}])
+    assert.equal(
+      requireNodeBackgroundWork({
+        LANTERN_BACKGROUND_WORK_OWNER: 'lanternd',
+        LANTERN_NATIVE_ROUTES: 'all, background-work',
+        ...demo,
+      }),
+      'lanternd',
+    )
 })
 
 test('the Node follower checks acquisition configuration and stops before enqueueing or claiming', async (t) => {

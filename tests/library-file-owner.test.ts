@@ -35,7 +35,11 @@ test('Node refuses inconsistent file record ownership at startup', () => {
       fileRecordOwner({ ...selected, LANTERN_FILE_RECORD_OWNER: 'lanternd', LANTERN_DEMO: 'true' }),
     /requires LANTERN_DEMO=false/,
   )
-  assert.equal(fileRecordOwner({ ...selected, LANTERN_FILE_RECORD_OWNER: 'lanternd' }), 'lanternd')
+  for (const demo of ['false', '0', undefined])
+    assert.equal(
+      fileRecordOwner({ ...selected, LANTERN_FILE_RECORD_OWNER: 'lanternd', LANTERN_DEMO: demo }),
+      'lanternd',
+    )
 })
 
 test('cutover fences Node SQL on shared records and keeps other connections writable', async (t) => {

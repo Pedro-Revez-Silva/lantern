@@ -163,6 +163,14 @@ func TestCreateAdminRefusesWithoutChangingAccounts(t *testing.T) {
 	}
 }
 
+func TestCreateAdminIsAnOperatorCommand(t *testing.T) {
+	var out, problems bytes.Buffer
+	code, handled := commandLine([]string{"create-admin"}, &out, &problems)
+	if !handled || code != 1 || out.Len() != 0 || problems.String() != adminUsage+"\n" {
+		t.Fatalf("exit %d, handled %v, stdout %q, stderr %q", code, handled, out.String(), problems.String())
+	}
+}
+
 func TestCreateAdminKeepsMigratedHouseholds(t *testing.T) {
 	database := storetest.NewDatabase(t)
 	raw := storetest.Raw(t, database)
