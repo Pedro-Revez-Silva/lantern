@@ -2,7 +2,7 @@
 
 Thank you for helping. Bug reports, fixes, documentation and device testing are all welcome.
 
-Lantern has no licence yet. Until one is chosen, please open an issue before writing code, so we can agree on the change and its terms. By taking part you agree to the [code of conduct](CODE_OF_CONDUCT.md). Report security problems [privately](SECURITY.md).
+Lantern is released under the [MIT License](LICENSE), and contributions are accepted under the same terms. By taking part you agree to the [code of conduct](CODE_OF_CONDUCT.md). Report security problems [privately](SECURITY.md).
 
 ## Where help is wanted
 

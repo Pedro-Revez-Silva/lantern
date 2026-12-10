@@ -144,4 +144,4 @@ Lantern is an independent project. It is not affiliated with or endorsed by Jell
 
 ## License
 
-The license has not been chosen yet, and will be added before the public release. Until then, all rights are reserved. Third-party code, fonts and artwork keep [their own licenses](THIRD_PARTY_NOTICES.md).
+Lantern is released under the MIT License. See [LICENSE](LICENSE). Third-party code, fonts and artwork keep their own licenses, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

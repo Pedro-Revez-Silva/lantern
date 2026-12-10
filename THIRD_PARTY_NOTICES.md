@@ -1,6 +1,6 @@
 # Third-party notices
 
-Lantern uses the work of many other projects. This page lists its direct dependencies, what it bundles, and the notices they ask for. Each project's own licence applies to its work.
+Lantern uses the work of many other projects. This page lists its direct dependencies, what it bundles, and the notices they ask for. Lantern itself is released under the [MIT License](LICENSE). Each project's own licence applies to its work.
 
 `go.sum` and `bun.lock` list every indirect dependency. Lantern does not publish binaries, images or apps yet. Anyone who distributes a build must include the full licence texts of everything inside it.
 
