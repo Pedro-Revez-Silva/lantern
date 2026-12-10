@@ -248,9 +248,8 @@ test(
       )
       // Every AAC unit is a contiguous run of FFmpeg's demux of the provider stream.
       const audio = await aacUnits(fetched.local)
-      const at = source.indexOf(audio[0])
-      assert.ok(at > 0)
-      assert.deepEqual(audio, source.slice(at, at + audio.length), 'no dropped or repeated AAC')
+      const at = source.findIndex((_, i) => audio.every((unit, k) => unit === source[i + k]))
+      assert.ok(at > 0, 'no dropped or repeated AAC')
       // Audio stays where the generator put it relative to each picture.
       const sync = await syncOffsets(fetched.local, fps)
       assert.ok(sync.length >= fetched.segments.length - 1, 'beeps are decoded')
