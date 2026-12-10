@@ -13,7 +13,8 @@ import (
 
 func CreateFirstAdministrator(ctx context.Context, database *store.Store, username, name, password string) error {
 	key, name := jsunicode.UsernameKey(username), jsstring.Trim(name)
-	if length := jsstring.Length(key); length < 3 || length > 100 {
+	_, canSignIn := api.Text(api.Trim, api.Length(1, 100))(username)
+	if !canSignIn || jsstring.Length(key) < 3 {
 		return api.Fail(400, "Use a username between 3 and 100 characters.")
 	}
 	if jsunicode.Deferred(username) {

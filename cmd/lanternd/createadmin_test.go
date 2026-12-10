@@ -35,10 +35,7 @@ func createAdminWith(t *testing.T, database, input string, args ...string) (stri
 func twice(password string) string { return password + "\n" + password + "\n" }
 
 func TestCreateAdminBootstrapsTheFirstHouseholdWithoutSignup(t *testing.T) {
-	cfg := backgroundTVConfig(t, "sign-in")
-	cfg.NativeRoutes = config.NativeRoutes{Groups: []string{"sign-in"}}
-	t.Setenv("LANTERN_ALLOW_SIGNUP", "false")
-	t.Setenv("LANTERN_JELLYFIN_COMPAT", "false")
+	cfg := signInConfig(t)
 	raw := storetest.Raw(t, cfg.Database)
 	password := rand.Text()
 	out, err := createAdminWith(t, cfg.Database, twice(password), "--username", " ＯＷＮＥＲ ", "--name", "The household")
@@ -54,12 +51,28 @@ func TestCreateAdminBootstrapsTheFirstHouseholdWithoutSignup(t *testing.T) {
 	if err := raw.QueryRow("SELECT password FROM accounts WHERE username='owner'").Scan(&stored); err != nil || stored == "" || strings.Contains(stored, password) {
 		t.Fatalf("the stored password is missing or not hashed: %v", err)
 	}
+	if status := signInStatus(t, cfg, "owner", password); status != http.StatusOK {
+		t.Fatalf("native login returned %d", status)
+	}
+}
+
+func signInConfig(t *testing.T) config.Config {
+	t.Helper()
+	cfg := backgroundTVConfig(t, "sign-in")
+	cfg.NativeRoutes = config.NativeRoutes{Groups: []string{"sign-in"}}
+	t.Setenv("LANTERN_ALLOW_SIGNUP", "false")
+	t.Setenv("LANTERN_JELLYFIN_COMPAT", "false")
+	return cfg
+}
+
+func signInStatus(t *testing.T, cfg config.Config, username, password string) int {
+	t.Helper()
 	native, closeNative, err := nativeRoutes(t.Context(), cfg, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer closeNative()
-	request := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(fmt.Sprintf(`{"username":"owner","password":%q}`, password)))
+	request := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(fmt.Sprintf(`{"username":%q,"password":%q}`, username, password)))
 	request.Header.Set("X-Lantern-Request", "1")
 	request.Header.Set("Content-Type", "application/json")
 	handler, ok := native.Claim(request)
@@ -68,8 +81,38 @@ func TestCreateAdminBootstrapsTheFirstHouseholdWithoutSignup(t *testing.T) {
 	}
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
-	if response.Code != http.StatusOK {
-		t.Fatalf("native login returned %d", response.Code)
+	return response.Code
+}
+
+func TestCreateAdminAcceptsExactlyTheUsernamesThatCanSignIn(t *testing.T) {
+	const decomposed, astral, ligature = "e\u0301", "\U0001F525", "\uFB03"
+	for _, c := range []struct {
+		name, username string
+		signIn         int
+	}{
+		{"100 decomposed characters", strings.Repeat(decomposed, 50), http.StatusOK},
+		{"102 decomposed characters that normalize to 51", strings.Repeat(decomposed, 51), http.StatusBadRequest},
+		{"101 characters", strings.Repeat("a", 101), http.StatusBadRequest},
+		{"100 characters outside the basic plane", strings.Repeat(astral, 100), http.StatusOK},
+		{"101 characters outside the basic plane", strings.Repeat(astral, 101), http.StatusBadRequest},
+		{"100 characters inside spaces", " " + strings.Repeat("a", 100) + " ", http.StatusOK},
+		{"34 ligatures that normalize to 102 characters", strings.Repeat(ligature, 34), http.StatusOK},
+		{"one ligature that normalizes to 3 characters", ligature, http.StatusOK},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			cfg := signInConfig(t)
+			password := rand.Text()
+			_, err := createAdminWith(t, cfg.Database, twice(password), "--username", c.username, "--name", "Owner")
+			if c.signIn == http.StatusOK && err != nil {
+				t.Fatal(err)
+			}
+			if c.signIn != http.StatusOK && (err == nil || !strings.Contains(err.Error(), "between 3 and 100")) {
+				t.Fatalf("create-admin accepted a username that cannot sign in: %v", err)
+			}
+			if status := signInStatus(t, cfg, c.username, password); status != c.signIn {
+				t.Fatalf("sign-in returned %d, want %d", status, c.signIn)
+			}
+		})
 	}
 }
 
