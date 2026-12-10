@@ -461,26 +461,26 @@ test('existing SQLite progress migrates intact and new activity order survives r
 test('approval policy, reasoned decisions and re-requesting are native and admin enforced', async (t) => {
   const { store, pedro, sofia, cookie, device } = await fixture(t)
   setRequestPolicy(store, pedro, 'demo-household', true)
-  assert.ok(requestContext(store, sofia, 'agent-327').requiresApproval)
-  requestTitle(store, sofia, 'agent-327')
-  const request = requestDetails(store, sofia, 'agent-327')
+  assert.ok(requestContext(store, sofia, 'cosmos-laundromat').requiresApproval)
+  requestTitle(store, sofia, 'cosmos-laundromat')
+  const request = requestDetails(store, sofia, 'cosmos-laundromat')
   assert.equal(request.status, 'pending-approval')
   assert.ok(
     managedRequests(store, pedro).some(
-      (r) => r.id === request.id && r.requestedBy.name === 'Sofia',
+      (r) => r.id === request.id && r.requestedBy.name === 'Maya',
     ),
   )
   assert.throws(() => managedRequests(store, sofia), /household owner/)
   assert.throws(() => reviewRequest(store, sofia, request.id, 'approved', ''), /household owner/)
   assert.throws(() => reviewRequest(store, pedro, request.id, 'declined', ''), /reason/)
   reviewRequest(store, pedro, request.id, 'declined', 'Choose a different edition.')
-  assert.equal(requestDetails(store, sofia, 'agent-327').review.note, 'Choose a different edition.')
-  assert.equal(requestDetails(store, sofia, 'agent-327').status, 'declined')
-  requestTitle(store, sofia, 'agent-327')
-  assert.equal(requestDetails(store, sofia, 'agent-327').id, request.id)
-  assert.equal(requestDetails(store, sofia, 'agent-327').status, 'pending-approval')
+  assert.equal(requestDetails(store, sofia, 'cosmos-laundromat').review.note, 'Choose a different edition.')
+  assert.equal(requestDetails(store, sofia, 'cosmos-laundromat').status, 'declined')
+  requestTitle(store, sofia, 'cosmos-laundromat')
+  assert.equal(requestDetails(store, sofia, 'cosmos-laundromat').id, request.id)
+  assert.equal(requestDetails(store, sofia, 'cosmos-laundromat').status, 'pending-approval')
   reviewRequest(store, pedro, request.id, 'approved', 'Looks good.')
-  assert.equal(requestDetails(store, sofia, 'agent-327').status, 'requested')
+  assert.equal(requestDetails(store, sofia, 'cosmos-laundromat').status, 'requested')
   await selectProfile(store, device, 'sofia')
   assert.equal((await handleRequest(store, req('manage/requests', cookie))).status, 403)
   assert.equal(
@@ -492,7 +492,7 @@ test('approval policy, reasoned decisions and re-requesting are native and admin
     ).status,
     403,
   )
-  withdrawRequest(store, sofia, 'agent-327')
+  withdrawRequest(store, sofia, 'cosmos-laundromat')
   assert.throws(() => reviewRequest(store, pedro, request.id, 'approved', ''), /withdrawn/)
 })
 test('legacy progress verifies the active profile after acquiring the write lock', async (t) => {
@@ -521,8 +521,8 @@ test('legacy progress verifies the active profile after acquiring the write lock
 })
 test('review and withdrawal recheck interest state after acquiring the write lock', async (t) => {
   const { store, pedro, sofia } = await fixture(t)
-  requestTitle(store, sofia, 'agent-327')
-  const request = requestDetails(store, sofia, 'agent-327')
+  requestTitle(store, sofia, 'cosmos-laundromat')
+  const request = requestDetails(store, sofia, 'cosmos-laundromat')
   const transaction = store.transaction.bind(store)
   store.transaction = (work) => {
     store.run('UPDATE interests SET withdrawn=1 WHERE id=?', request.id)
@@ -530,7 +530,7 @@ test('review and withdrawal recheck interest state after acquiring the write loc
   }
   assert.throws(() => reviewRequest(store, pedro, request.id, 'declined', 'Later'), /withdrawn/)
   store.run('UPDATE interests SET withdrawn=0 WHERE id=?', request.id)
-  withdrawRequest(store, sofia, 'agent-327')
+  withdrawRequest(store, sofia, 'cosmos-laundromat')
   assert.equal(
     store.one("SELECT COUNT(*) n FROM request_events WHERE kind IN ('withdrawn','declined')")!.n,
     0,

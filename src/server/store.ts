@@ -584,8 +584,8 @@ export async function seedDemo(store: Store) {
       password,
     )
     for (const [profileId, name, avatar, age, manager] of [
-      ['pedro', 'Pedro', 'amber', null, 1],
-      ['sofia', 'Sofia', 'sage', null, 0],
+      ['pedro', 'Alex', 'amber', null, 1],
+      ['sofia', 'Maya', 'sage', null, 0],
       ['kids', 'Kids', 'blue', 8, 0],
     ] as const)
       store.run(

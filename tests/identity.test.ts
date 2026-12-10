@@ -600,12 +600,12 @@ test('the public demo account cannot administer native households or expose thei
   assert.equal((await f.call('household', undefined, demo)).status, 403)
   assert.equal((await f.call('manage/requests', undefined, demo)).status, 403)
   assert.equal(bootstrap(f.store, demo.token).accounts[0].isAdmin, false)
-  requestTitle(f.store, active(f.store, demo.token), 'agent-327')
+  requestTitle(f.store, active(f.store, demo.token), 'cosmos-laundromat')
   assert.equal(
     (
       await handleRequest(
         f.store,
-        f.req('requests/agent-327/demo', demo, 'PATCH', { status: 'searching', progress: null }),
+        f.req('requests/cosmos-laundromat/demo', demo, 'PATCH', { status: 'searching', progress: null }),
       )
     ).status,
     200,

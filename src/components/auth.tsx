@@ -142,7 +142,7 @@ export function AuthScreen() {
                   autoComplete="name"
                   value={fields.name}
                   onChange={(e) => setFields({ ...fields, name: e.target.value })}
-                  placeholder="e.g. Pedro"
+                  placeholder="e.g. Alex"
                 />
               </label>
             )}
@@ -458,7 +458,7 @@ export function CreateProfile({ onClose }: { onClose: () => void }) {
           <input
             required
             maxLength={40}
-            placeholder="e.g. Sofia"
+            placeholder="e.g. Maya"
             value={form.name}
             onChange={(e) => setForm({ ...form, name: e.target.value })}
           />

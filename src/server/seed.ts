@@ -60,18 +60,6 @@ export const demoTitles = [
     art: 'cosmos-laundromat',
   },
   {
-    id: 'agent-327',
-    name: 'Agent 327',
-    year: 2017,
-    duration: 231,
-    age: 12,
-    genres: ['Animation', 'Adventure'],
-    tagline: 'Just a routine haircut. Probably.',
-    overview:
-      'A Dutch secret agent enters a suspicious barbershop and uncovers rather more than he bargained for. Operation Barbershop is an open film adventure.',
-    art: 'agent-327',
-  },
-  {
     id: 'caminandes',
     name: 'Caminandes: Llamigos',
     year: 2016,

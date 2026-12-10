@@ -120,22 +120,24 @@ async function fixtureDevice(store: Store) {
 test('requests retain each person’s interest and share a single acquisition', async (t) => {
   const { store, pedro, sofia } = await fixture()
   t.after(() => store.close())
-  requestTitle(store, pedro, 'agent-327')
-  requestTitle(store, pedro, 'agent-327')
-  requestTitle(store, sofia, 'agent-327')
+  requestTitle(store, pedro, 'cosmos-laundromat')
+  requestTitle(store, pedro, 'cosmos-laundromat')
+  requestTitle(store, sofia, 'cosmos-laundromat')
   assert.equal(
-    store.one("SELECT count(*) count FROM acquisitions WHERE title_id='agent-327'")!.count,
+    store.one("SELECT count(*) count FROM acquisitions WHERE title_id='cosmos-laundromat'")!.count,
     1,
   )
   assert.equal(
-    store.one("SELECT count(*) count FROM interests WHERE title_id='agent-327'")!.count,
+    store.one("SELECT count(*) count FROM interests WHERE title_id='cosmos-laundromat'")!.count,
     2,
   )
-  store.run("UPDATE interests SET withdrawn=1 WHERE title_id='agent-327' AND profile_id='pedro'")
-  assert.ok(!requests(store, pedro).some((r) => r.title.id === 'agent-327'))
-  assert.ok(requests(store, sofia).some((r) => r.title.id === 'agent-327'))
+  store.run(
+    "UPDATE interests SET withdrawn=1 WHERE title_id='cosmos-laundromat' AND profile_id='pedro'",
+  )
+  assert.ok(!requests(store, pedro).some((r) => r.title.id === 'cosmos-laundromat'))
+  assert.ok(requests(store, sofia).some((r) => r.title.id === 'cosmos-laundromat'))
   assert.equal(
-    store.one("SELECT count(*) count FROM interests WHERE title_id='agent-327'")!.count,
+    store.one("SELECT count(*) count FROM interests WHERE title_id='cosmos-laundromat'")!.count,
     2,
   )
 })
@@ -144,10 +146,10 @@ test('extra profiles cannot multiply the household request allowance', async (t)
   t.after(() => store.close())
   store.run('UPDATE accounts SET request_limit=1 WHERE id=?', 'demo-household')
   store.run("UPDATE interests SET requested_at=datetime('now','-2 days')")
-  requestTitle(store, pedro, 'agent-327')
-  requestTitle(store, sofia, 'agent-327')
+  requestTitle(store, pedro, 'cosmos-laundromat')
+  requestTitle(store, sofia, 'cosmos-laundromat')
   assert.throws(() => requestTitle(store, sofia, 'charge'), /allowance/)
-  store.run("UPDATE interests SET withdrawn=1 WHERE title_id='agent-327'")
+  store.run("UPDATE interests SET withdrawn=1 WHERE title_id='cosmos-laundromat'")
   assert.throws(() => requestTitle(store, sofia, 'wing-it'), /allowance/)
 })
 test('request confirmation reports the same rolling household allowance enforced on submission', async (t) => {
@@ -156,13 +158,13 @@ test('request confirmation reports the same rolling household allowance enforced
   store.run("UPDATE interests SET requested_at=datetime('now','-2 days')")
   store.run("UPDATE accounts SET request_limit=1 WHERE id='demo-household'")
   const before = await (
-    await handleRequest(store, req('requests/agent-327/context', 'GET', undefined, cookie))
+    await handleRequest(store, req('requests/cosmos-laundromat/context', 'GET', undefined, cookie))
   ).json()
   assert.equal(before.canRequest, true)
   assert.equal(before.allowance.remaining, 1)
   assert.equal(before.countsAgainstAllowance, true)
-  requestTitle(store, pedro, 'agent-327')
-  const shared = requestContext(store, sofia, 'agent-327')
+  requestTitle(store, pedro, 'cosmos-laundromat')
+  const shared = requestContext(store, sofia, 'cosmos-laundromat')
   assert.equal(shared.allowance.remaining, 0)
   assert.equal(shared.countsAgainstAllowance, false)
   assert.equal(shared.canRequest, true)
@@ -174,38 +176,39 @@ test('request confirmation reports the same rolling household allowance enforced
   )
   assert.equal(requestAllowance(store, pedro).used, 1)
   assert.ok(Date.parse(requestAllowance(store, pedro).resetsAt!) > Date.now())
-  withdrawRequest(store, pedro, 'agent-327')
+  withdrawRequest(store, pedro, 'cosmos-laundromat')
   assert.equal(requestAllowance(store, pedro).remaining, 0)
   assert.equal(
-    requestContext(store, { ...sofia, canRequest: false }, 'agent-327').canRequest,
+    requestContext(store, { ...sofia, canRequest: false }, 'cosmos-laundromat').canRequest,
     false,
   )
 })
 test('withdrawal and re-request keep identity and private history without removing shared interest', async (t) => {
   const { store, pedro, sofia, cookie } = await fixture()
   t.after(() => store.close())
-  requestTitle(store, pedro, 'agent-327')
-  requestTitle(store, sofia, 'agent-327')
-  const original = requestDetails(store, pedro, 'agent-327')
+  requestTitle(store, pedro, 'cosmos-laundromat')
+  requestTitle(store, sofia, 'cosmos-laundromat')
+  const original = requestDetails(store, pedro, 'cosmos-laundromat')
   assert.equal(
-    (await handleRequest(store, req('requests/agent-327', 'DELETE', {}, cookie))).status,
+    (await handleRequest(store, req('requests/cosmos-laundromat', 'DELETE', {}, cookie))).status,
     200,
   )
-  withdrawRequest(store, pedro, 'agent-327')
-  assert.ok(!requests(store, pedro).some((r) => r.title.id === 'agent-327'))
-  assert.equal(requestDetails(store, pedro, 'agent-327').status, 'withdrawn')
-  assert.equal(requestDetails(store, sofia, 'agent-327').status, 'requested')
+  withdrawRequest(store, pedro, 'cosmos-laundromat')
+  assert.ok(!requests(store, pedro).some((r) => r.title.id === 'cosmos-laundromat'))
+  assert.equal(requestDetails(store, pedro, 'cosmos-laundromat').status, 'withdrawn')
+  assert.equal(requestDetails(store, sofia, 'cosmos-laundromat').status, 'requested')
   assert.equal(
-    requestDetails(store, sofia, 'agent-327').events.filter((e) => e.kind === 'withdrawn').length,
+    requestDetails(store, sofia, 'cosmos-laundromat').events.filter((e) => e.kind === 'withdrawn')
+      .length,
     0,
   )
   const history = await (
     await handleRequest(store, req('requests?history=true', 'GET', undefined, cookie))
   ).json()
   assert.equal(history.find((r: { id: string }) => r.id === original.id).status, 'withdrawn')
-  await handleRequest(store, req('requests/agent-327', 'POST', {}, cookie))
-  await handleRequest(store, req('requests/agent-327', 'POST', {}, cookie))
-  const restored = requestDetails(store, pedro, 'agent-327')
+  await handleRequest(store, req('requests/cosmos-laundromat', 'POST', {}, cookie))
+  await handleRequest(store, req('requests/cosmos-laundromat', 'POST', {}, cookie))
+  const restored = requestDetails(store, pedro, 'cosmos-laundromat')
   assert.equal(restored.id, original.id)
   assert.deepEqual(
     restored.events.map((e) => e.kind),
@@ -213,7 +216,7 @@ test('withdrawal and re-request keep identity and private history without removi
   )
   assert.equal(restored.alsoWanted, 1)
   assert.equal(
-    store.one("SELECT COUNT(*) count FROM acquisitions WHERE title_id='agent-327'")!.count,
+    store.one("SELECT COUNT(*) count FROM acquisitions WHERE title_id='cosmos-laundromat'")!.count,
     1,
   )
   assert.equal(
@@ -224,15 +227,20 @@ test('withdrawal and re-request keep identity and private history without removi
 test('demo stages share progress, preserve profile history and require the demo owner', async (t) => {
   const { store, pedro, sofia, cookie, device } = await fixture()
   t.after(() => store.close())
-  requestTitle(store, pedro, 'agent-327')
-  requestTitle(store, sofia, 'agent-327')
+  requestTitle(store, pedro, 'cosmos-laundromat')
+  requestTitle(store, sofia, 'cosmos-laundromat')
   const result = await handleRequest(
     store,
-    req('requests/agent-327/demo', 'PATCH', { status: 'downloading', progress: 61 }, cookie),
+    req(
+      'requests/cosmos-laundromat/demo',
+      'PATCH',
+      { status: 'downloading', progress: 61 },
+      cookie,
+    ),
   )
   assert.equal(result.status, 200)
   assert.equal((await result.json()).progress, 61)
-  const shared = requestDetails(store, sofia, 'agent-327')
+  const shared = requestDetails(store, sofia, 'cosmos-laundromat')
   assert.equal(shared.progress, 61)
   assert.equal(shared.simulated, true)
   assert.equal(shared.title.available, false)
@@ -243,7 +251,7 @@ test('demo stages share progress, preserve profile history and require the demo 
     (
       await handleRequest(
         store,
-        req('requests/agent-327/demo', 'PATCH', { status: 'failed' }, cookie),
+        req('requests/cosmos-laundromat/demo', 'PATCH', { status: 'failed' }, cookie),
       )
     ).status,
     403,
@@ -255,26 +263,32 @@ test('demo stages share progress, preserve profile history and require the demo 
     { status: 'downloading', progress: -1 },
   ])
     assert.equal(
-      (await handleRequest(store, req('requests/agent-327/demo', 'PATCH', input, cookie))).status,
+      (await handleRequest(store, req('requests/cosmos-laundromat/demo', 'PATCH', input, cookie)))
+        .status,
       400,
     )
   assert.equal(
-    (await handleRequest(store, req('requests/agent-327/retry', 'POST', {}, cookie))).status,
+    (await handleRequest(store, req('requests/cosmos-laundromat/retry', 'POST', {}, cookie)))
+      .status,
     409,
   )
-  await handleRequest(store, req('requests/agent-327/demo', 'PATCH', { status: 'failed' }, cookie))
-  assert.equal(requestDetails(store, pedro, 'agent-327').status, 'failed')
+  await handleRequest(
+    store,
+    req('requests/cosmos-laundromat/demo', 'PATCH', { status: 'failed' }, cookie),
+  )
+  assert.equal(requestDetails(store, pedro, 'cosmos-laundromat').status, 'failed')
   assert.equal(
-    (await handleRequest(store, req('requests/agent-327/retry', 'POST', {}, cookie))).status,
+    (await handleRequest(store, req('requests/cosmos-laundromat/retry', 'POST', {}, cookie)))
+      .status,
     200,
   )
-  const retry = requestDetails(store, pedro, 'agent-327')
+  const retry = requestDetails(store, pedro, 'cosmos-laundromat')
   assert.equal(retry.status, 'requested')
   assert.equal(retry.progress, null)
   assert.equal(retry.events.at(-1)!.kind, 'retry')
   store.options.demo = false
   assert.throws(
-    () => previewAcquisition(store, pedro, 'agent-327', 'failed', null),
+    () => previewAcquisition(store, pedro, 'cosmos-laundromat', 'failed', null),
     /demo household/,
   )
 })
@@ -288,22 +302,22 @@ test('demo stages cannot override real file availability or operate on withdrawn
   t.after(() => rm(scratch, { recursive: true, force: true }))
   const file = join(scratch, 'fixture.mp4')
   await writeFile(file, 'file-presence-fixture')
-  requestTitle(store, pedro, 'agent-327')
-  previewAcquisition(store, pedro, 'agent-327', 'validating', null)
-  assert.equal(requestDetails(store, pedro, 'agent-327').title.available, false)
+  requestTitle(store, pedro, 'cosmos-laundromat')
+  previewAcquisition(store, pedro, 'cosmos-laundromat', 'validating', null)
+  assert.equal(requestDetails(store, pedro, 'cosmos-laundromat').title.available, false)
   store.run(
-    "INSERT INTO files (id,title_id,path,mime) VALUES ('arrived','agent-327',?,'video/mp4')",
+    "INSERT INTO files (id,title_id,path,mime) VALUES ('arrived','cosmos-laundromat',?,'video/mp4')",
     file,
   )
-  assert.equal(requestDetails(store, pedro, 'agent-327').status, 'ready')
-  assert.equal(requestDetails(store, pedro, 'agent-327').simulated, false)
+  assert.equal(requestDetails(store, pedro, 'cosmos-laundromat').status, 'ready')
+  assert.equal(requestDetails(store, pedro, 'cosmos-laundromat').simulated, false)
   assert.throws(
-    () => previewAcquisition(store, pedro, 'agent-327', 'failed', null),
+    () => previewAcquisition(store, pedro, 'cosmos-laundromat', 'failed', null),
     /without a playable file/,
   )
-  withdrawRequest(store, pedro, 'agent-327')
-  assert.equal(requestDetails(store, pedro, 'agent-327').status, 'withdrawn')
-  assert.ok(titleDto(store, pedro, titleRow(store, pedro, 'agent-327')).available)
+  withdrawRequest(store, pedro, 'cosmos-laundromat')
+  assert.equal(requestDetails(store, pedro, 'cosmos-laundromat').status, 'withdrawn')
+  assert.ok(titleDto(store, pedro, titleRow(store, pedro, 'cosmos-laundromat')).available)
   store.run("INSERT INTO titles (id,name,age_rating) VALUES ('real','Real title',0)")
   requestTitle(store, pedro, 'real')
   assert.throws(() => previewAcquisition(store, pedro, 'real', 'failed', null), /demo household/)
@@ -670,16 +684,18 @@ test('SQLite state persists across server restarts', async (t) => {
 test('demo request retry checks the current preview after acquiring the writer', async (t) => {
   const { store, pedro } = await fixture()
   t.after(() => store.close())
-  requestTitle(store, pedro, 'agent-327')
-  previewAcquisition(store, pedro, 'agent-327', 'failed', null)
+  requestTitle(store, pedro, 'cosmos-laundromat')
+  previewAcquisition(store, pedro, 'cosmos-laundromat', 'failed', null)
   const transact = store.transaction.bind(store)
   store.transaction = (write) => {
-    store.run("UPDATE acquisition_previews SET status='searching' WHERE title_id='agent-327'")
+    store.run(
+      "UPDATE acquisition_previews SET status='searching' WHERE title_id='cosmos-laundromat'",
+    )
     return transact(write)
   }
   assert.throws(
-    () => previewAcquisition(store, pedro, 'agent-327', 'requested', null, true),
+    () => previewAcquisition(store, pedro, 'cosmos-laundromat', 'requested', null, true),
     /This request does not need a retry/,
   )
-  assert.equal(requestDetails(store, pedro, 'agent-327').status, 'searching')
+  assert.equal(requestDetails(store, pedro, 'cosmos-laundromat').status, 'searching')
 })

@@ -18,7 +18,6 @@ Artwork is cached locally and resized for the interface. The captions written by
 - Cosmos Laundromat, Blender Institute (2015): [Wikimedia file](https://commons.wikimedia.org/wiki/File:CosmosLaundromatPoster.jpg).
 - Tears of Steel, Blender Foundation (2012): [official release](https://video.blender.org/w/8533ea43-4271-4a57-9694-e9d0b35e1aa1), official preview image.
 - Caminandes: Llamigos, Blender Institute (2016): [official release](https://video.blender.org/w/23f3ef79-15dc-44c5-aa45-cf92e78a4509), official preview image.
-- Agent 327: Operation Barbershop, Blender Animation Studio (2017): promotional poster cached from the [film’s IMDb listing](https://www.imdb.com/title/tt6914802/). Agent 327 is based on Martin Lodewijk’s character; check project-specific rights before redistribution.
 - Charge, Blender Studio (2022): [official release](https://video.blender.org/w/04da454b-9893-4184-98f3-248d00625efe), official thumbnail.
 - Wing It!, Blender Studio (2023): [official release](https://video.blender.org/w/bd0084a5-1d26-4816-ab5e-1bad9e2fb990), official thumbnail.
 

@@ -25,7 +25,6 @@ var demoTitles = []demoTitle{
 	{"spring", "Spring", "movie", "A shepherd girl and her spirited dog journey into the mountains to awaken the ancient spirits that keep the seasons turning.", `["Animation","Fantasy"]`, "spring", 2019, 6, 476},
 	{"tears-of-steel", "Tears of Steel", "movie", "In a future Amsterdam, a group of scientists and soldiers revisits a pivotal moment in the past to save the world from destructive robots.", `["Science fiction","Adventure"]`, "tears-of-steel", 2012, 12, 734},
 	{"cosmos-laundromat", "Cosmos Laundromat", "movie", "On a lonely island, a mysterious visitor offers a weary sheep the chance to experience a very different life.", `["Fantasy","Comedy"]`, "cosmos-laundromat", 2015, 12, 730},
-	{"agent-327", "Agent 327", "movie", "A Dutch secret agent enters a suspicious barbershop and uncovers rather more than he bargained for. Operation Barbershop is an open film adventure.", `["Animation","Adventure"]`, "agent-327", 2017, 12, 231},
 	{"caminandes", "Caminandes: Llamigos", "movie", "A determined llama and a cheeky penguin discover that the best way to get what you want might be to work together.", `["Animation","Comedy"]`, "caminandes-llamigos", 2016, 6, 152},
 	{"charge", "Charge", "movie", "In an automated future, a small robot risks everything to help another. An open film about connection, courage and finding your own purpose.", `["Science fiction","Adventure"]`, "charge", 2022, 12, 264},
 	{"wing-it", "Wing It!", "movie", "A meticulous inventor builds a machine that might finally let him fly. His enthusiastic assistant has a few ideas of his own.", `["Animation","Comedy"]`, "wing-it", 2023, 6, 261},
@@ -64,7 +63,7 @@ func seedDemoHousehold(w *api.Background, password string) error {
 		return err
 	}
 	if _, err := w.Exec(`INSERT OR IGNORE INTO profiles (id,account_id,name,avatar,age_limit,is_manager) VALUES
-		('pedro',?,'Pedro','amber',NULL,1),('sofia',?,'Sofia','sage',NULL,0),('kids',?,'Kids','blue',8,0)`,
+		('pedro',?,'Alex','amber',NULL,1),('sofia',?,'Maya','sage',NULL,0),('kids',?,'Kids','blue',8,0)`,
 		api.DemoHousehold, api.DemoHousehold, api.DemoHousehold); err != nil {
 		return err
 	}
