@@ -7,7 +7,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "dev": "LANTERN_DEMO=true vite --host 127.0.0.1 --port 4317 --strictPort",
+    "dev": "vite --host 127.0.0.1 --port 4317 --strictPort",
     "account:reset": "node --experimental-strip-types scripts/reset-password.mts",
     "ops": "node --experimental-strip-types scripts/operations.mts",
     "tv:build": "node --experimental-strip-types scripts/build-tv.mts",
