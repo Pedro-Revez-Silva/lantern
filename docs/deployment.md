@@ -6,11 +6,11 @@ You need Docker with Compose. From a clone of the repository:
 
 ```sh
 cp .env.example .env
-docker compose up -d --build
+docker compose up -d --build --wait
 docker compose exec lantern lanternd create-admin --username your-name
 ```
 
-`create-admin` prompts for a password and creates the first administrator. It refuses to run once a household exists, so sign-up can stay off. Open <http://localhost:4317> and sign in.
+`--wait` returns once Lantern is healthy, which means that its database exists. `create-admin` prompts for a password and creates the first administrator. It refuses to run once a household exists, so sign-up can stay off. Open <http://localhost:4317> and sign in.
 
 Lantern listens on loopback only until you change `LANTERN_HOST_BIND`. Do not publish it directly to the Internet: put it behind [an HTTPS reverse proxy](#https-reverse-proxy) or a VPN. See the [security policy](../SECURITY.md).
 
@@ -104,12 +104,12 @@ services:
 
 When using the override, append `-f compose.yaml -f /srv/lantern/compose.media.yaml` after `docker compose` in the commands below. Preserve any existing additional mounts and project name when upgrading. Opt-in VAAPI remains available in [the hardware encoding override](hardware-encoding.md).
 
-For a new household, use the conservative loopback profile first. Once it is running, create the first administrator with `docker compose exec lantern lanternd create-admin --username <name>`, which prompts for a password. Sign-up can stay disabled. The startup commands for each profile are:
+For a new household, use the conservative loopback profile first. Once it is healthy, create the first administrator with `docker compose exec lantern lanternd create-admin --username <name>`, which prompts for a password. Sign-up can stay disabled. The startup commands for each profile are:
 
 ```sh
 docker compose --env-file /srv/lantern/container.env config --quiet
 docker compose --env-file /srv/lantern/container.env build
-docker compose --env-file /srv/lantern/container.env up -d --no-build
+docker compose --env-file /srv/lantern/container.env up -d --no-build --wait
 ```
 
 On Snap Docker, the AppArmor profile can reject container startup when Compose sets `no-new-privileges`. If you encounter this error, use a Docker installation with a compatible AppArmor profile or omit the option from a local Compose copy for that host.

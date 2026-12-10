@@ -36,11 +36,11 @@ You need Docker with Compose. From a clone of this repository:
 ```sh
 cp .env.example .env
 cp deploy/runtime.env.example deploy/runtime.env
-docker compose up -d --build
+docker compose up -d --build --wait
 docker compose exec lantern lanternd create-admin --username your-name
 ```
 
-The last command asks for a password and creates the first administrator. Open <http://localhost:4317> and sign in.
+`--wait` returns once Lantern is ready. The last command asks for a password and creates the first administrator. Open <http://localhost:4317> and sign in.
 
 To add your media, uncomment these two lines in `.env`, set your folder, and run `docker compose up -d` again. The second file, `compose.media.yaml`, mounts the folder read-only.
 

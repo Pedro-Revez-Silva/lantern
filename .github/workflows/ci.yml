@@ -78,8 +78,9 @@ jobs:
       - name: Start the documented quick start
         run: |
           cp .env.example .env
+          cp deploy/runtime.env.example deploy/runtime.env
           docker compose config --quiet
-          docker compose up -d --build --wait --wait-timeout 180
+          docker compose up -d --build --wait
       - name: Create an administrator and sign in
         run: |
           password="$(openssl rand -hex 16)"
