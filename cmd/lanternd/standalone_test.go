@@ -90,15 +90,15 @@ func TestWithheldReasonNamesOnlyTheRequestedGroup(t *testing.T) {
 
 func TestStandaloneStartupClearsRetiredSampleArtworkWithDemoDisabled(t *testing.T) {
 	for _, profile := range []struct {
-		name       string
-		standalone bool
+		name   string
+		routes config.NativeRoutes
 	}{
-		{"all", false},
-		{"standalone", true},
+		{"all", config.NativeRoutes{All: true}},
+		{"standalone", config.NativeRoutes{All: true, Standalone: true}},
 	} {
 		t.Run(profile.name, func(t *testing.T) {
 			cfg := backgroundTVConfig(t)
-			cfg.NativeRoutes.Standalone = profile.standalone
+			cfg.NativeRoutes = profile.routes
 			cfg.Demo = false
 			cfg.SchemaOwner = config.SchemaOwnerGo
 			t.Setenv("LANTERN_RECORDINGS_ROOT", t.TempDir())
@@ -158,5 +158,32 @@ func TestStandaloneStartupClearsRetiredSampleArtworkWithDemoDisabled(t *testing.
 				t.Fatalf("progress lost: %v, %v", pos, err)
 			}
 		})
+	}
+}
+
+func TestNodeSchemaOwnerStartupIgnoresEmptyWALDatabaseBeforeTitlesExist(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "node-owned.sqlite")
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = raw.Close() })
+	storetest.Exec(t, raw, "PRAGMA journal_mode=WAL")
+	storetest.Exec(t, raw, "CREATE TABLE bootstrap_probe (id INTEGER PRIMARY KEY)")
+
+	cfg := backgroundTVConfig(t)
+	cfg.NativeRoutes = config.NativeRoutes{All: true}
+	cfg.Demo = false
+	cfg.SchemaOwner = config.SchemaOwnerNode
+	cfg.Database = path
+	t.Setenv("LANTERN_RECORDINGS_ROOT", t.TempDir())
+	t.Setenv("LANTERN_NATIVE_PLAYBACK_CACHE_ROOT", filepath.Join(t.TempDir(), "native"))
+
+	_, closeRoutes, err := nativeRoutes(t.Context(), cfg, slog.New(slog.DiscardHandler))
+	if closeRoutes != nil {
+		defer closeRoutes()
+	}
+	if err != nil {
+		t.Fatalf("node-owned empty WAL database failed startup: %v", err)
 	}
 }

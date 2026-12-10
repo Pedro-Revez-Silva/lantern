@@ -263,8 +263,10 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 			return nil, nil, err
 		}
 	}
-	if err := routes.ClearRetiredDemoArtwork(ctx, kernel); err != nil {
-		return nil, nil, fmt.Errorf("demo artwork cleanup: %w", err)
+	if cfg.SchemaOwner == config.SchemaOwnerGo {
+		if err := routes.ClearRetiredDemoArtwork(ctx, kernel); err != nil {
+			return nil, nil, fmt.Errorf("demo artwork cleanup: %w", err)
+		}
 	}
 	if cfg.NativeRoutes.Standalone && cfg.Demo {
 		if err := routes.SeedDemo(ctx, kernel); err != nil {
