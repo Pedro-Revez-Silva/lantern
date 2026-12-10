@@ -1,8 +1,13 @@
 import { spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 const children = new Set()
 const shutdown = new AbortController()
+const env = {
+  ...process.env,
+  LANTERN_INTERNAL_PROXY_SECRET: randomBytes(32).toString('hex'),
+}
 
 function stop(signal) {
   if (shutdown.signal.aborted) return
@@ -20,7 +25,7 @@ function fail(message) {
 }
 
 function start(name, executable, args) {
-  const child = spawn(executable, args, { stdio: 'inherit' })
+  const child = spawn(executable, args, { stdio: 'inherit', env })
   children.add(child)
   child.once('error', (error) => {
     children.delete(child)

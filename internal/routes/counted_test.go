@@ -34,13 +34,16 @@ func TestCountedHistoryRoutesShareTheNativeWindow(t *testing.T) {
 	}
 
 	const marker = "X-Lantern-Counted-Rate-Limit"
+	const secretHeader = "X-Lantern-Internal-Proxy-Secret"
+	const secret = "0123456789abcdef0123456789abcdef"
 	const path = "/api/history-export"
 	node := api.NewRateLimiter(clock)
 	standalone := api.NewRateLimiter(clock)
-	var forwarded []string
+	var forwarded, secrets []string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		forwarded = append(forwarded, r.Header.Get(marker))
+		secrets = append(secrets, r.Header.Get(secretHeader))
 		mu.Unlock()
 		if r.URL.Path != path {
 			w.WriteHeader(http.StatusNoContent)
@@ -54,13 +57,14 @@ func TestCountedHistoryRoutesShareTheNativeWindow(t *testing.T) {
 	}))
 	t.Cleanup(upstream.Close)
 	target, _ := url.Parse(upstream.URL)
-	handler := frontdoor.New(frontdoor.Options{Config: config.Config{Upstream: target, MaxBodyBytes: 1 << 20}, Native: router, Logger: logger})
+	handler := frontdoor.New(frontdoor.Options{Config: config.Config{Upstream: target, InternalProxySecret: secret, MaxBodyBytes: 1 << 20}, Native: router, Logger: logger})
 
 	send := func(method, path, spoof, profile string) int {
 		r := httptest.NewRequest(method, "http://lantern.test"+path, nil)
 		r.Header.Set("Cookie", "lantern_device="+ownerToken)
 		if spoof != "" {
 			r.Header.Set(marker, spoof)
+			r.Header.Set(secretHeader, secret)
 		}
 		if profile != "" {
 			r.Header.Set("X-Lantern-Profile", profile)
@@ -112,6 +116,14 @@ func TestCountedHistoryRoutesShareTheNativeWindow(t *testing.T) {
 	defer mu.Unlock()
 	if len(forwarded) != 10 {
 		t.Fatalf("upstream got %d requests, want 9 counted and 1 ordinary", len(forwarded))
+	}
+	for _, value := range secrets[:9] {
+		if value != secret {
+			t.Errorf("counted request carried secret %q", value)
+		}
+	}
+	if secrets[9] != "" {
+		t.Errorf("upstream received a client-supplied secret %q", secrets[9])
 	}
 	for _, value := range forwarded[:9] {
 		if value != "history-export" {

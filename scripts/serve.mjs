@@ -1,4 +1,5 @@
 import { serve } from '@hono/node-server'
+import { createHash, timingSafeEqual } from 'node:crypto'
 import { createReadStream, existsSync, statSync } from 'node:fs'
 import { resolve, relative, isAbsolute, extname } from 'node:path'
 import { Readable } from 'node:stream'
@@ -17,6 +18,17 @@ if (!startup.ok) throw new Error('Lantern could not initialize its native servic
 if (nativeRoutes.includes('jellyfin'))
   await handler.fetch(new Request('http://localhost/jellyfin/System/Ping'))
 const publicRoot = resolve('dist/client')
+const digest = (value) => createHash('sha256').update(value).digest()
+const internalProxySecret = process.env.LANTERN_INTERNAL_PROXY_SECRET
+const internalProxyDigest = internalProxySecret ? digest(internalProxySecret) : undefined
+delete process.env.LANTERN_INTERNAL_PROXY_SECRET
+const fromInternalProxy = (request, peer) =>
+  internalProxyDigest !== undefined &&
+  (peer === '::1' || peer?.startsWith('127.') || peer?.startsWith('::ffff:127.')) &&
+  timingSafeEqual(
+    digest(request.headers.get('X-Lantern-Internal-Proxy-Secret') ?? ''),
+    internalProxyDigest,
+  )
 const countedRateFamilies = new Set([
   'account-setup',
   'history-export',
@@ -88,9 +100,9 @@ const server = serve(
           },
         )
       }
-      const peer = incoming.socket.remoteAddress
-      const loopback = peer === '::1' || peer?.startsWith('127.') || peer?.startsWith('::ffff:127.')
-      const marker = loopback ? request.headers.get('X-Lantern-Counted-Rate-Limit') : null
+      const marker = fromInternalProxy(request, incoming.socket.remoteAddress)
+        ? request.headers.get('X-Lantern-Counted-Rate-Limit')
+        : null
       const countedRateFamily = countedRateFamilies.has(marker) ? marker : undefined
       return handler.fetch(jellyfinLibraryRequest(request, url), { context: { countedRateFamily } })
     },

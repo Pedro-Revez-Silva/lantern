@@ -6,7 +6,12 @@ import (
 	"strings"
 )
 
-const countedRateLimitHeader = "X-Lantern-Counted-Rate-Limit"
+const (
+	countedRateLimitHeader    = "X-Lantern-Counted-Rate-Limit"
+	internalProxySecretHeader = "X-Lantern-Internal-Proxy-Secret"
+)
+
+var internalHeaders = []string{countedRateLimitHeader, internalProxySecretHeader}
 
 type countedRateLimitKey struct{}
 
@@ -62,8 +67,10 @@ var replayKeys = []string{"Idempotency-Key", "X-Idempotency-Key"}
 
 func cleanRequest(r *http.Request, plan requestPlan) {
 	header := r.Header
-	header.Del(countedRateLimitHeader)
-	r.Trailer.Del(countedRateLimitHeader)
+	for _, name := range internalHeaders {
+		header.Del(name)
+		r.Trailer.Del(name)
+	}
 	if plan.verifiedOrigin(header) {
 		header.Del("Origin")
 	}

@@ -31,6 +31,7 @@ func TestCountedRegistrationAgainstProductionNodeAtWindowBoundary(t *testing.T) 
 	if err != nil || strings.TrimSpace(string(version)) != "v24.22.3" {
 		t.Fatalf("Node 24.22.3 is required, got %q (%v)", version, err)
 	}
+	const secret = "0123456789abcdef0123456789abcdef"
 	scratch := t.TempDir()
 	db := filepath.Join(scratch, "lantern.sqlite")
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
@@ -46,6 +47,7 @@ func TestCountedRegistrationAgainstProductionNodeAtWindowBoundary(t *testing.T) 
 		"LANTERN_DB=" + db,
 		"LANTERN_ALLOW_SIGNUP=true",
 		"LANTERN_DEMO=false",
+		"LANTERN_INTERNAL_PROXY_SECRET=" + secret,
 		"LANTERN_JELLYFIN_COMPAT=off",
 	}
 	output, err := node.StdoutPipe()
@@ -121,7 +123,7 @@ func TestCountedRegistrationAgainstProductionNodeAtWindowBoundary(t *testing.T) 
 		t.Fatalf("enable sign-in: %v, disabled groups: %+v", err, disabled)
 	}
 	front := httptest.NewServer(frontdoor.New(frontdoor.Options{
-		Config: config.Config{Upstream: upstream, MaxBodyBytes: 1 << 20},
+		Config: config.Config{Upstream: upstream, InternalProxySecret: secret, MaxBodyBytes: 1 << 20},
 		Native: router,
 	}))
 	defer front.Close()

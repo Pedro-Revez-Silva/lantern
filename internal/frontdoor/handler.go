@@ -88,7 +88,7 @@ func New(options Options) *Handler {
 	var health, fallback http.Handler = &standaloneHealth{}, http.HandlerFunc(standaloneAPI)
 	if options.Config.Upstream != nil {
 		health = newHealth(options.Config.Upstream, transport)
-		fallback = newProxy(options.Config.Upstream, transport, deadlines.UpstreamStall, logger)
+		fallback = newProxy(options.Config.Upstream, options.Config.InternalProxySecret, transport, deadlines.UpstreamStall, logger)
 	}
 	return &Handler{
 		logger:              logger,

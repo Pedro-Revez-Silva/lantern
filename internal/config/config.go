@@ -17,14 +17,15 @@ import (
 )
 
 const (
-	DefaultListen       = "127.0.0.1:4317"
-	DefaultUpstream     = "http://127.0.0.1:4318"
-	DefaultMaxBodyBytes = 1 << 20
-	DefaultDatabase     = ".data/lantern.sqlite"
-	DefaultMaxConns     = 512
-	SchemaOwnerVariable = "LANTERN_SCHEMA_OWNER"
-	SchemaOwnerNode     = "node"
-	SchemaOwnerGo       = "lanternd"
+	DefaultListen               = "127.0.0.1:4317"
+	DefaultUpstream             = "http://127.0.0.1:4318"
+	DefaultMaxBodyBytes         = 1 << 20
+	DefaultDatabase             = ".data/lantern.sqlite"
+	DefaultMaxConns             = 512
+	SchemaOwnerVariable         = "LANTERN_SCHEMA_OWNER"
+	InternalProxySecretVariable = "LANTERN_INTERNAL_PROXY_SECRET"
+	SchemaOwnerNode             = "node"
+	SchemaOwnerGo               = "lanternd"
 
 	DefaultMaxRequestsPerClient = 96
 	DefaultWriteWaitMs          = 5000
@@ -36,12 +37,13 @@ const (
 )
 
 type Config struct {
-	Listen         string
-	Upstream       *url.URL
-	PublicOrigin   origin.Origin
-	TrustedProxies []netip.Prefix
-	MaxBodyBytes   int64
-	MaxConnections int
+	Listen              string
+	Upstream            *url.URL
+	InternalProxySecret string
+	PublicOrigin        origin.Origin
+	TrustedProxies      []netip.Prefix
+	MaxBodyBytes        int64
+	MaxConnections      int
 
 	MaxRequestsPerClient int
 	SingleSignOnOrigin   origin.Origin
@@ -135,6 +137,10 @@ func LoadWith(lookup func(string) string, resolve Resolver) (Config, error) {
 			return err
 		})
 	}
+	read(InternalProxySecretVariable, "", func(v string) (err error) {
+		cfg.InternalProxySecret, err = internalProxySecret(v)
+		return err
+	})
 	read("LANTERN_PUBLIC_URL", "", func(v string) (err error) {
 		cfg.PublicOrigin, err = publicOrigin(v)
 		return err
@@ -245,6 +251,15 @@ func nativeRoutes(value string) (NativeRoutes, error) {
 		groups = append(groups, entry)
 	}
 	return NativeRoutes{All: all, Groups: groups}, nil
+}
+
+var proxySecret = regexp.MustCompile(`^[A-Za-z0-9_-]{32,256}$`)
+
+func internalProxySecret(value string) (string, error) {
+	if value != "" && !proxySecret.MatchString(value) {
+		return "", errors.New("must be 32 to 256 letters, digits, underscores or hyphens")
+	}
+	return value, nil
 }
 
 func listenAddress(value string) (string, error) {

@@ -111,12 +111,12 @@ type stallWatch struct {
 	logger *slog.Logger
 }
 
-func newProxy(upstream *url.URL, transport http.RoundTripper, stall time.Duration, logger *slog.Logger) *proxy {
+func newProxy(upstream *url.URL, secret string, transport http.RoundTripper, stall time.Duration, logger *slog.Logger) *proxy {
 	return &proxy{
 		stall:  stall,
 		logger: logger,
 		reverse: &httputil.ReverseProxy{
-			Rewrite:        func(pr *httputil.ProxyRequest) { rewrite(pr, upstream) },
+			Rewrite:        func(pr *httputil.ProxyRequest) { rewrite(pr, upstream, secret) },
 			Transport:      transport,
 			FlushInterval:  -1,
 			ModifyResponse: modifyResponse,
@@ -134,14 +134,15 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.reverse.ServeHTTP(w, r.WithContext(ctx))
 }
 
-func rewrite(pr *httputil.ProxyRequest, upstream *url.URL) {
+func rewrite(pr *httputil.ProxyRequest, upstream *url.URL, secret string) {
 	pr.SetURL(upstream)
 	pr.Out.Host = pr.In.Host
 	pr.Out.URL.RawQuery = pr.In.URL.RawQuery
 	pr.Out.Trailer = pr.In.Trailer
 	pr.Out.Header.Del("Expect")
-	if family, ok := pr.In.Context().Value(countedRateLimitKey{}).(string); ok {
+	if family, ok := pr.In.Context().Value(countedRateLimitKey{}).(string); ok && secret != "" {
 		pr.Out.Header.Set(countedRateLimitHeader, family)
+		pr.Out.Header.Set(internalProxySecretHeader, secret)
 	}
 	for _, name := range forwardingHeaders {
 		if values := pr.In.Header.Values(name); len(values) > 0 {
