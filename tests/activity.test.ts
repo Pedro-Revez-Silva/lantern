@@ -127,7 +127,7 @@ test('media issue threads are private to their reporter and administrators, incl
   const report = reportIssue(
     store,
     kids,
-    'wing-it',
+    'caminandes',
     'subtitles',
     'Portugal Portuguese captions are out of sync.',
   )
@@ -174,11 +174,11 @@ test('issue status and replies retain an audit trail, notify the reporter and al
 })
 test('request decision notifications are personal and idempotent, with independent read state', async (t) => {
   const { store, pedro, sofia } = await fixture(t)
-  requestTitle(store, sofia, 'tears-of-steel')
-  const request = requestDetails(store, sofia, 'tears-of-steel')
+  requestTitle(store, sofia, 'cosmos-laundromat')
+  const request = requestDetails(store, sofia, 'cosmos-laundromat')
   reviewRequest(store, pedro, request.id, 'declined', 'Need a suitable release.')
-  assert.equal(inbox(store, sofia).items.filter((n) => n.titleId === 'tears-of-steel').length, 1)
-  assert.equal(inbox(store, pedro).items.filter((n) => n.titleId === 'tears-of-steel').length, 0)
+  assert.equal(inbox(store, sofia).items.filter((n) => n.titleId === 'cosmos-laundromat').length, 1)
+  assert.equal(inbox(store, pedro).items.filter((n) => n.titleId === 'cosmos-laundromat').length, 0)
   reviewRequest(store, pedro, request.id, 'declined', 'Need a suitable release.')
   assert.equal(inbox(store, sofia).unread, 1)
   readNotifications(store, sofia, null)
@@ -304,10 +304,10 @@ test('activity endpoints enforce sessions, input validation, stale profiles and 
     ).status,
     400,
   )
-  const report = reportIssue(store, kids, 'wing-it', 'subtitles', 'The subtitles are late.')
+  const report = reportIssue(store, kids, 'caminandes', 'subtitles', 'The subtitles are late.')
   commentIssue(store, pedro, report.id, 'Working on this.', 'in-progress')
   assert.equal(inbox(store, kids).unread, 1)
-  store.run('UPDATE titles SET age_rating=NULL WHERE id=?', 'wing-it')
+  store.run('UPDATE titles SET age_rating=NULL WHERE id=?', 'caminandes')
   assert.equal(inbox(store, kids).unread, 0)
   assert.equal(mediaIssues(store, kids).length, 0)
   await selectProfile(store, device, 'kids')

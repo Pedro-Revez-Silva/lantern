@@ -53,19 +53,19 @@ test('family acquisition classification preserves missing-rating fallbacks and n
 })
 test('PT-PT search enforces both trusted PT-PT indexer identity and explicit release evidence', async (t) => {
   const { store, pedro, state } = await fixture(t)
-  state.releaseTitle = 'Wing It! 2023 720p PT-BR'
-  let search = await searchReleases(store, pedro, 'wing-it')
+  state.releaseTitle = 'Caminandes: Llamigos 2016 720p PT-BR'
+  let search = await searchReleases(store, pedro, 'caminandes')
   assert.equal(state.searchQueries[0].get('indexerIds'), '7')
   assert.match(search.results[0].rejected.join(' '), /Explicit PT-PT/)
-  state.releaseTitle = 'Wing It! 2023 720p PT-PT'
+  state.releaseTitle = 'Caminandes: Llamigos 2016 720p PT-PT'
   state.indexerId = 8
-  search = await searchReleases(store, pedro, 'wing-it')
+  search = await searchReleases(store, pedro, 'caminandes')
   assert.match(search.results[0].rejected.join(' '), /PT-PT/)
   state.indexerId = 9
-  search = await searchReleases(store, pedro, 'wing-it')
+  search = await searchReleases(store, pedro, 'caminandes')
   assert.match(search.results[0].rejected.join(' '), /PT-PT/)
   state.indexerId = 7
-  search = await searchReleases(store, pedro, 'wing-it')
+  search = await searchReleases(store, pedro, 'caminandes')
   assert.deepEqual(search.results[0].rejected, [])
   const serialized = JSON.stringify(search)
   for (const secret of ['fixture-prowlarr-key', 'private-guid', 'downloadUrl', 'magnetUrl'])
@@ -190,10 +190,10 @@ test('completed media is probed, imported into stable native identity and stream
 })
 test('generic Portuguese audio tags require explicit variant verification even after a PT-PT-labelled release', async (t) => {
   const { store, pedro, state, root } = await fixture(t)
-  requestTitle(store, pedro, 'wing-it')
-  state.releaseTitle = 'Wing It! 2023 PT-PT 720p'
-  const search = await searchReleases(store, pedro, 'wing-it'),
-    job = await dispatchRelease(store, pedro, 'wing-it', search.results[0].id, '', null)
+  requestTitle(store, pedro, 'caminandes')
+  state.releaseTitle = 'Caminandes: Llamigos 2016 PT-PT 720p'
+  const search = await searchReleases(store, pedro, 'caminandes'),
+    job = await dispatchRelease(store, pedro, 'caminandes', search.results[0].id, '', null)
   state.files = [await video(root, 'por')]
   state.torrent = { hash, progress: 1, amount_left: 0, state: 'uploading', save_path: '/downloads' }
   await assert.rejects(
@@ -298,18 +298,18 @@ test('pending and declined interests cannot dispatch; approval enables acquisiti
 })
 test('configured services reject public demo access and source identity changes cannot bypass the policy', async (t) => {
   const { store, pedro, state } = await fixture(t)
-  state.releaseTitle = 'Wing It! 2023 PT-PT 720p'
-  requestTitle(store, pedro, 'wing-it')
-  const search = await searchReleases(store, pedro, 'wing-it')
+  state.releaseTitle = 'Caminandes: Llamigos 2016 PT-PT 720p'
+  requestTitle(store, pedro, 'caminandes')
+  const search = await searchReleases(store, pedro, 'caminandes')
   state.indexers[0].definitionName = 'Other'
   await assert.rejects(
-    dispatchRelease(store, pedro, 'wing-it', search.results[0].id, '', null),
+    dispatchRelease(store, pedro, 'caminandes', search.results[0].id, '', null),
     /PT-PT/,
   )
   assert.equal(state.addCalls, 0)
   store.options.allowDemoAcquisition = false
-  assert.throws(() => acquisitionContext(store, pedro, 'wing-it'), /Demo profiles/)
-  await assert.rejects(searchReleases(store, pedro, 'wing-it'), /Demo profiles/)
+  assert.throws(() => acquisitionContext(store, pedro, 'caminandes'), /Demo profiles/)
+  await assert.rejects(searchReleases(store, pedro, 'caminandes'), /Demo profiles/)
 })
 test('changed policies require explicit release review and imported paths remain inside the mapped root', async (t) => {
   const { store, pedro, state, policy } = await fixture(t)

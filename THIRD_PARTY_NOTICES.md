@@ -58,7 +58,7 @@ Both fonts use the [SIL Open Font License 1.1](https://openfontlicense.org/). Th
 
 ## Artwork
 
-The demo includes resized and cropped posters and stills from Blender's open movies, most of them under Creative Commons Attribution. [Third-party credits](docs/attribution.md) lists the creator, source and licence of each image, and three whose rights are still to be confirmed.
+The demo includes resized and cropped posters and stills from Blender's open movies, under Creative Commons Attribution 3.0 or 4.0. [Third-party credits](docs/attribution.md) lists the creator, source and licence of each image.
 
 ## TMDB
 

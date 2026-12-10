@@ -29,10 +29,10 @@ func TestDemoSeedingPreservesExistingRowsAndRegistersMediaOnLaterBoot(t *testing
 	seed()
 	count("SELECT COUNT(*) FROM accounts", 2)
 	count("SELECT COUNT(*) FROM profiles WHERE account_id='demo-household'", 3)
-	count("SELECT COUNT(*) FROM titles WHERE sample=1", 8)
+	count("SELECT COUNT(*) FROM titles WHERE sample=1", 5)
 	count("SELECT COUNT(*) FROM titles WHERE id='sintel' AND name='A real movie'", 1)
 	count("SELECT COUNT(*) FROM episodes WHERE title_id='film-club'", 2)
-	count("SELECT COUNT(*) FROM request_events WHERE kind='requested' AND id LIKE 'initial-%'", 6)
+	count("SELECT COUNT(*) FROM request_events WHERE kind='requested' AND id LIKE 'initial-%'", 5)
 	count("SELECT COUNT(*) FROM files", 0)
 
 	root := media.DemoRoot

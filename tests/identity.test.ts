@@ -393,8 +393,8 @@ test('profile editing keeps identity/history, enforces household ceilings and in
   const child = (await created.json()).profiles.find((p: { name: string }) => p.name === 'Child')
   await selectProfile(f.store, f.tv.token, child.id)
   const actor = active(f.store, f.tv.token)
-  requestTitle(f.store, actor, 'wing-it')
-  saveProgress(f.store, actor, 'wing-it', 'wing-it', 9, 120, false, 'child-history')
+  requestTitle(f.store, actor, 'caminandes')
+  saveProgress(f.store, actor, 'caminandes', 'caminandes', 9, 120, false, 'child-history')
   const input = {
     accountId: f.alice,
     profileId: child.id,
@@ -415,7 +415,7 @@ test('profile editing keeps identity/history, enforces household ceilings and in
     f.store.one('SELECT position FROM progress WHERE profile_id=?', child.id)!.position,
     9,
   )
-  assert.equal(approvedScope(f.store, 'wing-it').approved, false)
+  assert.equal(approvedScope(f.store, 'caminandes').approved, false)
   assert.equal(
     (await f.call('profiles/edit', { ...input, disabled: false, canRequest: true, pin: '2468' }))
       .status,
@@ -424,7 +424,7 @@ test('profile editing keeps identity/history, enforces household ceilings and in
   await assert.rejects(() => selectProfile(f.store, f.tv.token, child.id), /PIN/)
   await selectProfile(f.store, f.tv.token, child.id, '2468')
   assert.equal(active(f.store, f.tv.token).ageLimit, 8)
-  assert.equal(approvedScope(f.store, 'wing-it').approved, true)
+  assert.equal(approvedScope(f.store, 'caminandes').approved, true)
   assert.equal(
     (await f.call('profiles/edit', { ...input, profileId: f.actor.id, disabled: true })).status,
     409,

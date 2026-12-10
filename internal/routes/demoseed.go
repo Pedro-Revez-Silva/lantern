@@ -23,11 +23,8 @@ var demoTitles = []demoTitle{
 	{"sintel", "Sintel", "movie", "A young woman follows the trail of an injured dragon across a world of ancient cities and frozen mountains. A beautifully crafted open film from the Blender Foundation.", `["Fantasy","Adventure"]`, "sintel", 2010, 12, 888},
 	{"big-buck-bunny", "Big Buck Bunny", "movie", "A gentle giant’s perfect afternoon takes an unexpected turn when three woodland troublemakers decide to test his patience.", `["Animation","Comedy"]`, "big-buck-bunny", 2008, 6, 596},
 	{"spring", "Spring", "movie", "A shepherd girl and her spirited dog journey into the mountains to awaken the ancient spirits that keep the seasons turning.", `["Animation","Fantasy"]`, "spring", 2019, 6, 476},
-	{"tears-of-steel", "Tears of Steel", "movie", "In a future Amsterdam, a group of scientists and soldiers revisits a pivotal moment in the past to save the world from destructive robots.", `["Science fiction","Adventure"]`, "tears-of-steel", 2012, 12, 734},
 	{"cosmos-laundromat", "Cosmos Laundromat", "movie", "On a lonely island, a mysterious visitor offers a weary sheep the chance to experience a very different life.", `["Fantasy","Comedy"]`, "cosmos-laundromat", 2015, 12, 730},
 	{"caminandes", "Caminandes: Llamigos", "movie", "A determined llama and a cheeky penguin discover that the best way to get what you want might be to work together.", `["Animation","Comedy"]`, "caminandes-llamigos", 2016, 6, 152},
-	{"charge", "Charge", "movie", "In an automated future, a small robot risks everything to help another. An open film about connection, courage and finding your own purpose.", `["Science fiction","Adventure"]`, "charge", 2022, 12, 264},
-	{"wing-it", "Wing It!", "movie", "A meticulous inventor builds a machine that might finally let him fly. His enthusiastic assistant has a few ideas of his own.", `["Animation","Comedy"]`, "wing-it", 2023, 6, 261},
 	{"film-club", "Blender Film Club", "series", "A Lantern demo anthology of official Blender open-film trailers. Each episode has independent progress, with automatic next-episode playback.", `["Animation","Adventure"]`, "spring", 2026, 12, 180},
 }
 
@@ -81,7 +78,7 @@ func seedDemoHousehold(w *api.Background, password string) error {
 		return err
 	}
 	for _, interest := range [][2]string{
-		{"pedro", "sintel"}, {"pedro", "film-club"}, {"pedro", "charge"},
+		{"pedro", "sintel"}, {"pedro", "film-club"},
 		{"sofia", "spring"}, {"sofia", "big-buck-bunny"}, {"kids", "big-buck-bunny"},
 	} {
 		if _, err := w.Exec("INSERT OR IGNORE INTO interests (id,profile_id,title_id) VALUES (?,?,?)", newID(), interest[0], interest[1]); err != nil {

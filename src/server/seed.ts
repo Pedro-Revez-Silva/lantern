@@ -36,18 +36,6 @@ export const demoTitles = [
     art: 'spring',
   },
   {
-    id: 'tears-of-steel',
-    name: 'Tears of Steel',
-    year: 2012,
-    duration: 734,
-    age: 12,
-    genres: ['Science fiction', 'Adventure'],
-    tagline: 'The future remembers everything.',
-    overview:
-      'In a future Amsterdam, a group of scientists and soldiers revisits a pivotal moment in the past to save the world from destructive robots.',
-    art: 'tears-of-steel',
-  },
-  {
     id: 'cosmos-laundromat',
     name: 'Cosmos Laundromat',
     year: 2015,
@@ -70,30 +58,6 @@ export const demoTitles = [
     overview:
       'A determined llama and a cheeky penguin discover that the best way to get what you want might be to work together.',
     art: 'caminandes-llamigos',
-  },
-  {
-    id: 'charge',
-    name: 'Charge',
-    year: 2022,
-    duration: 264,
-    age: 12,
-    genres: ['Science fiction', 'Adventure'],
-    tagline: 'One spark is all it takes.',
-    overview:
-      'In an automated future, a small robot risks everything to help another. An open film about connection, courage and finding your own purpose.',
-    art: 'charge',
-  },
-  {
-    id: 'wing-it',
-    name: 'Wing It!',
-    year: 2023,
-    duration: 261,
-    age: 6,
-    genres: ['Animation', 'Comedy'],
-    tagline: 'Great ideas rarely go according to plan.',
-    overview:
-      'A meticulous inventor builds a machine that might finally let him fly. His enthusiastic assistant has a few ideas of his own.',
-    art: 'wing-it',
   },
   {
     id: 'film-club',

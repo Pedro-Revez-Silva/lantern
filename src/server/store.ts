@@ -631,7 +631,6 @@ export async function seedDemo(store: Store) {
     for (const [profileId, titleId] of [
       ['pedro', 'sintel'],
       ['pedro', 'film-club'],
-      ['pedro', 'charge'],
       ['sofia', 'spring'],
       ['sofia', 'big-buck-bunny'],
       ['kids', 'big-buck-bunny'],

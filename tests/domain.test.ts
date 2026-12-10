@@ -148,9 +148,9 @@ test('extra profiles cannot multiply the household request allowance', async (t)
   store.run("UPDATE interests SET requested_at=datetime('now','-2 days')")
   requestTitle(store, pedro, 'cosmos-laundromat')
   requestTitle(store, sofia, 'cosmos-laundromat')
-  assert.throws(() => requestTitle(store, sofia, 'charge'), /allowance/)
+  assert.throws(() => requestTitle(store, sofia, 'caminandes'), /allowance/)
   store.run("UPDATE interests SET withdrawn=1 WHERE title_id='cosmos-laundromat'")
-  assert.throws(() => requestTitle(store, sofia, 'wing-it'), /allowance/)
+  assert.throws(() => requestTitle(store, sofia, 'caminandes'), /allowance/)
 })
 test('request confirmation reports the same rolling household allowance enforced on submission', async (t) => {
   const { store, pedro, sofia, cookie } = await fixture()
@@ -169,9 +169,9 @@ test('request confirmation reports the same rolling household allowance enforced
   assert.equal(shared.countsAgainstAllowance, false)
   assert.equal(shared.canRequest, true)
   assert.equal(shared.alsoWanted, 1)
-  assert.equal(requestContext(store, sofia, 'wing-it').canRequest, false)
+  assert.equal(requestContext(store, sofia, 'caminandes').canRequest, false)
   assert.equal(
-    (await handleRequest(store, req('requests/wing-it', 'POST', {}, cookie))).status,
+    (await handleRequest(store, req('requests/caminandes', 'POST', {}, cookie))).status,
     429,
   )
   assert.equal(requestAllowance(store, pedro).used, 1)
@@ -333,7 +333,7 @@ test('new request endpoints enforce profile visibility and reject stale profile 
     (
       await handleRequest(
         store,
-        req('requests/charge/demo', 'PATCH', { status: 'failed' }, cookie, {
+        req('requests/big-buck-bunny/demo', 'PATCH', { status: 'failed' }, cookie, {
           'X-Lantern-Profile': 'pedro',
         }),
       )
@@ -368,11 +368,11 @@ test('progress is isolated by profile and by episode, and survives file loss', a
 test('recommendation reasons use the active profile’s explicit requests', async (t) => {
   const { store, pedro, sofia } = await fixture()
   t.after(() => store.close())
-  requestTitle(store, pedro, 'tears-of-steel')
+  requestTitle(store, pedro, 'cosmos-laundromat')
   const mine = feed(store, pedro),
     hers = feed(store, sofia)
   assert.ok(mine.recommended.some((t) => t.reason?.includes('requested')))
-  assert.ok(!hers.recommended.some((t) => t.reason?.includes('Tears of Steel')))
+  assert.ok(!hers.recommended.some((t) => t.reason?.includes('Cosmos Laundromat')))
 })
 test('PIN protection is checked server-side and selection cannot cross devices', async (t) => {
   const { store, device } = await fixture()
@@ -668,14 +668,14 @@ test('SQLite state persists across server restarts', async (t) => {
   await seedDemo(store)
   const device = await fixtureDevice(store)
   await selectProfile(store, device, 'pedro')
-  requestTitle(store, active(store, device), 'wing-it')
-  previewAcquisition(store, active(store, device), 'wing-it', 'downloading', 67)
-  const eventsBeforeRestart = requestDetails(store, active(store, device), 'wing-it').events
+  requestTitle(store, active(store, device), 'caminandes')
+  previewAcquisition(store, active(store, device), 'caminandes', 'downloading', 67)
+  const eventsBeforeRestart = requestDetails(store, active(store, device), 'caminandes').events
   store.close()
   const reopened = new Store(path, { demo: true })
   t.after(() => reopened.close())
-  assert.ok(requests(reopened, active(reopened, device)).some((r) => r.title.id === 'wing-it'))
-  const restored = requestDetails(reopened, active(reopened, device), 'wing-it')
+  assert.ok(requests(reopened, active(reopened, device)).some((r) => r.title.id === 'caminandes'))
+  const restored = requestDetails(reopened, active(reopened, device), 'caminandes')
   assert.equal(restored.progress, 67)
   assert.equal(restored.simulated, true)
   assert.deepEqual(restored.events, eventsBeforeRestart)
