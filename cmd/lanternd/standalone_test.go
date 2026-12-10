@@ -89,64 +89,74 @@ func TestWithheldReasonNamesOnlyTheRequestedGroup(t *testing.T) {
 }
 
 func TestStandaloneStartupClearsRetiredSampleArtworkWithDemoDisabled(t *testing.T) {
-	cfg := backgroundTVConfig(t)
-	cfg.NativeRoutes.Standalone = true
-	cfg.Demo = false
-	cfg.SchemaOwner = config.SchemaOwnerGo
-	t.Setenv("LANTERN_RECORDINGS_ROOT", t.TempDir())
-	t.Setenv("LANTERN_NATIVE_PLAYBACK_CACHE_ROOT", filepath.Join(t.TempDir(), "native"))
-	path, releaseSchema, err := store.PrepareSchema(t.Context(), filepath.Join(t.TempDir(), "standalone.sqlite"), true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(releaseSchema)
-	raw, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = raw.Close() })
-	storetest.Exec(t, raw, "INSERT INTO accounts (id,username,name,password,is_admin) VALUES ('demo-household','demo','Demo','',1)")
-	storetest.Exec(t, raw, "INSERT INTO profiles (id,account_id,name,avatar,is_manager) VALUES ('pedro','demo-household','Alex','amber',1)")
-	for _, legacy := range [][2]string{
-		{"agent-327", "/art/agent-327.jpg"},
-		{"tears-of-steel", "/art/tears-of-steel.jpg"},
-		{"charge", "/art/charge.jpg"},
-		{"wing-it", "/art/wing-it.jpg"},
+	for _, profile := range []struct {
+		name       string
+		standalone bool
+	}{
+		{"all", false},
+		{"standalone", true},
 	} {
-		storetest.Exec(t, raw,
-			"INSERT INTO titles (id,name,kind,genres,poster,backdrop,sample) VALUES (?,?,'movie','[]',?,?,1)",
-			legacy[0], legacy[0], legacy[1], legacy[1],
-		)
-	}
-	storetest.Exec(t, raw, "INSERT INTO titles (id,name,kind,genres,poster,backdrop,sample) VALUES ('sintel','Sintel','movie','[]','/art/sintel.jpg','/art/sintel.jpg',1)")
-	storetest.Exec(t, raw, "INSERT INTO titles (id,name,kind,genres,poster,backdrop,sample) VALUES ('custom-title','Custom','movie','[]','/art/charge.jpg','/art/charge.jpg',0)")
-	storetest.Exec(t, raw, "INSERT INTO progress (profile_id,item_id,title_id,position,duration) VALUES ('pedro','tears-of-steel','tears-of-steel',42,100)")
+		t.Run(profile.name, func(t *testing.T) {
+			cfg := backgroundTVConfig(t)
+			cfg.NativeRoutes.Standalone = profile.standalone
+			cfg.Demo = false
+			cfg.SchemaOwner = config.SchemaOwnerGo
+			t.Setenv("LANTERN_RECORDINGS_ROOT", t.TempDir())
+			t.Setenv("LANTERN_NATIVE_PLAYBACK_CACHE_ROOT", filepath.Join(t.TempDir(), "native"))
+			path, releaseSchema, err := store.PrepareSchema(t.Context(), filepath.Join(t.TempDir(), "standalone.sqlite"), true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(releaseSchema)
+			raw, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = raw.Close() })
+			storetest.Exec(t, raw, "INSERT INTO accounts (id,username,name,password,is_admin) VALUES ('demo-household','demo','Demo','',1)")
+			storetest.Exec(t, raw, "INSERT INTO profiles (id,account_id,name,avatar,is_manager) VALUES ('pedro','demo-household','Alex','amber',1)")
+			for _, legacy := range [][2]string{
+				{"agent-327", "/art/agent-327.jpg"},
+				{"tears-of-steel", "/art/tears-of-steel.jpg"},
+				{"charge", "/art/charge.jpg"},
+				{"wing-it", "/art/wing-it.jpg"},
+			} {
+				storetest.Exec(t, raw,
+					"INSERT INTO titles (id,name,kind,genres,poster,backdrop,sample) VALUES (?,?,'movie','[]',?,?,1)",
+					legacy[0], legacy[0], legacy[1], legacy[1],
+				)
+			}
+			storetest.Exec(t, raw, "INSERT INTO titles (id,name,kind,genres,poster,backdrop,sample) VALUES ('sintel','Sintel','movie','[]','/art/sintel.jpg','/art/sintel.jpg',1)")
+			storetest.Exec(t, raw, "INSERT INTO titles (id,name,kind,genres,poster,backdrop,sample) VALUES ('custom-title','Custom','movie','[]','/art/charge.jpg','/art/charge.jpg',0)")
+			storetest.Exec(t, raw, "INSERT INTO progress (profile_id,item_id,title_id,position,duration) VALUES ('pedro','tears-of-steel','tears-of-steel',42,100)")
 
-	cfg.Database = path
-	_, closeRoutes, err := nativeRoutes(t.Context(), cfg, slog.New(slog.DiscardHandler))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer closeRoutes()
+			cfg.Database = path
+			_, closeRoutes, err := nativeRoutes(t.Context(), cfg, slog.New(slog.DiscardHandler))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer closeRoutes()
 
-	for _, id := range []string{"agent-327", "tears-of-steel", "charge", "wing-it"} {
-		var poster, backdrop string
-		if err := raw.QueryRow("SELECT poster,backdrop FROM titles WHERE id=?", id).Scan(&poster, &backdrop); err != nil {
-			t.Fatalf("%s missing after startup: %v", id, err)
-		}
-		if poster != "" || backdrop != "" {
-			t.Fatalf("%s retained retired artwork with demo off: poster=%q backdrop=%q", id, poster, backdrop)
-		}
-	}
-	var sintelPoster, customPoster string
-	var pos float64
-	if err := raw.QueryRow("SELECT poster FROM titles WHERE id='sintel'").Scan(&sintelPoster); err != nil || sintelPoster != "/art/sintel.jpg" {
-		t.Fatalf("sintel poster = %q, %v", sintelPoster, err)
-	}
-	if err := raw.QueryRow("SELECT poster FROM titles WHERE id='custom-title'").Scan(&customPoster); err != nil || customPoster != "/art/charge.jpg" {
-		t.Fatalf("custom poster = %q, %v", customPoster, err)
-	}
-	if err := raw.QueryRow("SELECT position FROM progress WHERE profile_id='pedro' AND title_id='tears-of-steel'").Scan(&pos); err != nil || pos != 42 {
-		t.Fatalf("progress lost: %v, %v", pos, err)
+			for _, id := range []string{"agent-327", "tears-of-steel", "charge", "wing-it"} {
+				var poster, backdrop string
+				if err := raw.QueryRow("SELECT poster,backdrop FROM titles WHERE id=?", id).Scan(&poster, &backdrop); err != nil {
+					t.Fatalf("%s missing after startup: %v", id, err)
+				}
+				if poster != "" || backdrop != "" {
+					t.Fatalf("%s retained retired artwork with demo off: poster=%q backdrop=%q", id, poster, backdrop)
+				}
+			}
+			var sintelPoster, customPoster string
+			var pos float64
+			if err := raw.QueryRow("SELECT poster FROM titles WHERE id='sintel'").Scan(&sintelPoster); err != nil || sintelPoster != "/art/sintel.jpg" {
+				t.Fatalf("sintel poster = %q, %v", sintelPoster, err)
+			}
+			if err := raw.QueryRow("SELECT poster FROM titles WHERE id='custom-title'").Scan(&customPoster); err != nil || customPoster != "/art/charge.jpg" {
+				t.Fatalf("custom poster = %q, %v", customPoster, err)
+			}
+			if err := raw.QueryRow("SELECT position FROM progress WHERE profile_id='pedro' AND title_id='tears-of-steel'").Scan(&pos); err != nil || pos != 42 {
+				t.Fatalf("progress lost: %v, %v", pos, err)
+			}
+		})
 	}
 }
