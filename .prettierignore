@@ -5,7 +5,6 @@ dist
 bun.lock
 src/routeTree.gen.ts
 public
-.opencode/plugins/entire.ts
 clients/android/**/build
 clients/android/.gradle
 clients/apple/.build
