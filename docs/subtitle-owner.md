@@ -183,7 +183,7 @@ replayed. Claims are cleared by the existing restore contract.
 - Samsung and Android players consume the resulting sidecar through the
   unchanged title/caption contracts; no player code changed.
 
-## Independent-review repairs (2026-11-10)
+## Safeguards
 
 - **Policy revocation.** Each request records the policy revision (and owner
   revision) it was reviewed under. Confirmation rechecks it after its waits and

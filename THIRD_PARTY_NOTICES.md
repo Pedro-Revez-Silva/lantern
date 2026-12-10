@@ -6,14 +6,14 @@ Lantern uses the work of many other projects. This page lists its direct depende
 
 ## Go server
 
-| Module                                                                | Version | Licence      | Copyright                     |
-| --------------------------------------------------------------------- | ------- | ------------ | ----------------------------- |
-| [`github.com/go-jose/go-jose/v4`](https://github.com/go-jose/go-jose) | 4.1.9   | Apache-2.0   | Square Inc. and contributors  |
-| [`modernc.org/sqlite`](https://gitlab.com/cznic/sqlite)               | 1.62.0  | BSD-3-Clause | The Sqlite Authors            |
-| [`golang.org/x/crypto`](https://pkg.go.dev/golang.org/x/crypto)       | 0.58.0  | BSD-3-Clause | The Go Authors                |
-| [`golang.org/x/oauth2`](https://pkg.go.dev/golang.org/x/oauth2)       | 0.30.0  | BSD-3-Clause | The Go Authors                |
-| [`golang.org/x/sys`](https://pkg.go.dev/golang.org/x/sys)             | 0.49.0  | BSD-3-Clause | The Go Authors                |
-| [`golang.org/x/text`](https://pkg.go.dev/golang.org/x/text)           | 0.43.0  | BSD-3-Clause | The Go Authors                |
+| Module                                                                | Version | Licence      | Copyright                    |
+| --------------------------------------------------------------------- | ------- | ------------ | ---------------------------- |
+| [`github.com/go-jose/go-jose/v4`](https://github.com/go-jose/go-jose) | 4.1.9   | Apache-2.0   | Square Inc. and contributors |
+| [`modernc.org/sqlite`](https://gitlab.com/cznic/sqlite)               | 1.62.0  | BSD-3-Clause | The Sqlite Authors           |
+| [`golang.org/x/crypto`](https://pkg.go.dev/golang.org/x/crypto)       | 0.58.0  | BSD-3-Clause | The Go Authors               |
+| [`golang.org/x/oauth2`](https://pkg.go.dev/golang.org/x/oauth2)       | 0.30.0  | BSD-3-Clause | The Go Authors               |
+| [`golang.org/x/sys`](https://pkg.go.dev/golang.org/x/sys)             | 0.49.0  | BSD-3-Clause | The Go Authors               |
+| [`golang.org/x/text`](https://pkg.go.dev/golang.org/x/text)           | 0.43.0  | BSD-3-Clause | The Go Authors               |
 
 `modernc.org/sqlite` contains a Go translation of [SQLite](https://www.sqlite.org/copyright.html), which is in the public domain. It and its own dependencies, including [`modernc.org/libc`](https://gitlab.com/cznic/libc), [`modernc.org/memory`](https://gitlab.com/cznic/memory) and [musl libc](https://musl.libc.org/), list further notices in their `LICENSE-3RD-PARTY.md` files. `lanternd` also links `go-humanize` (MIT), `uuid` (BSD-3-Clause), `bigfft` (BSD-3-Clause) and `mathutil` (BSD-3-Clause), and the Go standard library (BSD-3-Clause).
 
