@@ -3,7 +3,7 @@ module lantern
 go 1.26.0
 
 require (
-	github.com/go-jose/go-jose/v4 v4.0.5
+	github.com/go-jose/go-jose/v4 v4.1.9
 	golang.org/x/crypto v0.58.0
 	golang.org/x/oauth2 v0.30.0
 	golang.org/x/sys v0.49.0

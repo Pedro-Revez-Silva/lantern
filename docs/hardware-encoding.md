@@ -41,7 +41,7 @@ The hardware pipeline decodes in software, applies the same scale and `setsar` a
 
 The runtime image uses the FFmpeg 7.1 package from Debian 13 (Trixie). The VAAPI options are described in the [FFmpeg VAAPI guide](https://trac.ffmpeg.org/wiki/Hardware/VAAPI) and [codec documentation](https://ffmpeg.org/ffmpeg-codecs.html#VAAPI-encoders). The earlier Debian 12 opt-in image passed all four real-device tests with FFmpeg 5.1 and its packaged Intel driver, plus a compiled-handler hardware render and startup-environment check.
 
-VAAPI also needs a userspace driver matching the GPU. The standalone image includes `intel-media-va-driver-non-free` for Intel Gen9+ and `mesa-va-drivers` for AMD. The default two-process image installs no VAAPI driver. Debian's free `intel-media-va-driver` omits the non-free media kernels, so standard (non-low-power) H.264 encoding may not be available. Low-power mode on the verified Intel GPU supports only constant-QP rate control, which cannot honour the bitrate ladder, so Lantern does not use it.
+VAAPI also needs a userspace driver matching the GPU. Use `intel-media-va-driver-non-free` for Intel Gen9+ or `mesa-va-drivers` for AMD. Neither the default two-process image nor the standalone image installs a VAAPI driver unless you ask for one. Debian's free `intel-media-va-driver` omits the non-free media kernels, so standard (non-low-power) H.264 encoding may not be available. Low-power mode on the verified Intel GPU supports only constant-QP rate control, which cannot honour the bitrate ladder, so Lantern does not use it.
 
 ### Container
 
@@ -53,6 +53,16 @@ LANTERN_RENDER_GID="$(getent group render | cut -d: -f3)" \
 ```
 
 It builds with `LANTERN_VAAPI_PACKAGES` (default `intel-media-va-driver-non-free`) and `LANTERN_VAAPI_NONFREE=true`, which enables Debian's non-free component for that package. It passes through one render node, adds only the host render group so the unprivileged `node` user can open it, and sets `LANTERN_VOD_ENCODER=vaapi`. No capability, privilege or `card` node is added; the read-only root filesystem and dropped capabilities are kept. `LANTERN_VAAPI_HOST_DEVICE` selects another host node. For AMD, set `LANTERN_VAAPI_PACKAGES=mesa-va-drivers LANTERN_VAAPI_NONFREE=false`. The packaged Intel hardware image is built and exercised on the host GPU in isolated read-only containers. Verify the deployed environment again with **Check hardware encoder**; its device permissions and driver may differ.
+
+The standalone image takes the same build arguments:
+
+```sh
+docker build --build-arg LANTERN_IMAGE_VARIANT=standalone \
+  --build-arg LANTERN_VAAPI_PACKAGES=intel-media-va-driver-non-free \
+  --build-arg LANTERN_VAAPI_NONFREE=true -t lantern:standalone .
+```
+
+The [Android release builder](android.md#build-a-signed-apk-with-the-standalone-image) passes both values through when they are set in its environment.
 
 ## Verification on 2026-11-09
 

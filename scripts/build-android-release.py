@@ -147,7 +147,9 @@ def main():
                 subprocess.run([
                     "docker", "buildx", "build", "--load", "--target", "standalone-android",
                     "--build-context", f"lantern-android-release={bundle}",
-                    "--build-arg", f"LANTERN_RELEASE_REVISION={revision}", "--tag", tag, source,
+                    "--build-arg", f"LANTERN_RELEASE_REVISION={revision}",
+                    "--build-arg", "LANTERN_VAAPI_PACKAGES", "--build-arg", "LANTERN_VAAPI_NONFREE",
+                    "--tag", tag, source,
                 ], check=True)
                 print(f"Image {tag}")
 

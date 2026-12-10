@@ -22,7 +22,7 @@ RUN bun install --frozen-lockfile
 COPY . .
 RUN bun run build:static
 
-FROM golang:1.26.6-trixie AS go-build
+FROM golang:1.26.12-trixie AS go-build
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
 WORKDIR /build
 COPY go.mod go.sum ./
@@ -81,10 +81,7 @@ ENTRYPOINT ["tini", "--"]
 CMD ["node", "scripts/container-entrypoint.mjs"]
 
 FROM runtime-base AS standalone-filesystem
-RUN sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/sources.list.d/debian.sources \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends mesa-va-drivers intel-media-va-driver-non-free \
-    && rm -rf /var/lib/apt/lists/* /usr/local /opt \
+RUN rm -rf /usr/local /opt \
     && ! command -v node && ! command -v nodejs && ! command -v npm && ! command -v bun
 
 FROM scratch AS standalone
