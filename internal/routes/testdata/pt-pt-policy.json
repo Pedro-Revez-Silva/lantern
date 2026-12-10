@@ -79,6 +79,34 @@
       "accepted": false
     },
     {
+      "name": "a release from another indexer cannot borrow the configured entry",
+      "configuredId": 7,
+      "configuredName": null,
+      "releaseIndexerId": 8,
+      "indexer": {
+        "id": 7,
+        "name": "RegionalDub",
+        "definitionName": "RegionalDub",
+        "enable": true,
+        "protocol": "torrent"
+      },
+      "accepted": false
+    },
+    {
+      "name": "an id of zero refuses everything",
+      "configuredId": 0,
+      "configuredName": null,
+      "releaseIndexerId": 0,
+      "indexer": {
+        "id": 0,
+        "name": "RegionalDub",
+        "definitionName": "RegionalDub",
+        "enable": true,
+        "protocol": "torrent"
+      },
+      "accepted": false
+    },
+    {
       "name": "no id refuses everything",
       "configuredId": null,
       "configuredName": null,
@@ -209,7 +237,12 @@
       "configuredId": 7,
       "configuredName": "RegionalDub",
       "releaseIndexerId": 7,
-      "indexer": { "id": 7, "name": "Regional Dub", "enable": true, "protocol": "torrent" },
+      "indexer": {
+        "id": 7,
+        "name": "Regional Dub",
+        "enable": true,
+        "protocol": "torrent"
+      },
       "accepted": true
     },
     {
@@ -231,7 +264,12 @@
       "configuredId": 7,
       "configuredName": "RegionalDub",
       "releaseIndexerId": 7,
-      "indexer": { "id": 7, "name": "Other", "enable": true, "protocol": "torrent" },
+      "indexer": {
+        "id": 7,
+        "name": "Other",
+        "enable": true,
+        "protocol": "torrent"
+      },
       "accepted": false
     },
     {
@@ -267,7 +305,11 @@
       "configuredId": 7,
       "configuredName": "日本",
       "releaseIndexerId": 7,
-      "indexer": { "id": 7, "enable": true, "protocol": "torrent" },
+      "indexer": {
+        "id": 7,
+        "enable": true,
+        "protocol": "torrent"
+      },
       "accepted": false
     }
   ],

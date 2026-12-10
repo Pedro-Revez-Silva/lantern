@@ -203,14 +203,28 @@ func TestPTPTAcquisitionKeepsTheConfiguredIndexer(t *testing.T) {
 		t.Fatal(got)
 	}
 	prowlarr.definition.Store("RegionalDub")
+	if got := ptPTRefusal(t, router, dispatch, body); got != "No active approved request remains for this title." {
+		t.Fatal(got)
+	}
 	metadataCall(t, router, http.MethodPost, review, ownerToken, evidence, 200)
 }
 
 func TestPTPTUpgradeChecksTheIndexerAgainBeforeDispatch(t *testing.T) {
+	const refused = "The chosen release no longer qualifies: " + ptPTIndexerRequired
+	if got := ptPTUpgradeMessage(t, 2); got != refused {
+		t.Fatalf("changed indexer: %q", got)
+	}
+	if got := ptPTUpgradeMessage(t, 0); strings.Contains(got, "qualifies") || strings.Contains(got, ptPTIndexerRequired) {
+		t.Fatalf("unchanged indexer: %q", got)
+	}
+}
+
+func ptPTUpgradeMessage(t *testing.T, changeAt int32) string {
+	t.Helper()
 	f, router, upgrades, _ := upgradeReviewFixture(t)
 	storetest.Exec(t, f.raw, "UPDATE acquisition_policies SET audio_mode='pt-PT'")
 	prowlarr := newPTPTProwlarr(t, "Feature.2024.720p.WEB.PT-PT")
-	prowlarr.changeAt = 2
+	prowlarr.changeAt = changeAt
 	acquisition := upgrades.acquisition
 	acquisition.env.ProwlarrURL, acquisition.env.ProwlarrKey = prowlarr.address, "fixture"
 	acquisition.env.PTPTIndexerID, acquisition.env.PTPTIndexerName = "7", "RegionalDub"
@@ -229,9 +243,10 @@ func TestPTPTUpgradeChecksTheIndexerAgainBeforeDispatch(t *testing.T) {
 	if err := f.raw.QueryRow("SELECT message FROM background_jobs WHERE id='upgrade'").Scan(&message); err != nil {
 		t.Fatal(err)
 	}
-	if message != "The chosen release no longer qualifies: "+ptPTIndexerRequired {
-		t.Fatalf("got %q after %d indexer lookups", message, prowlarr.lookups.Load())
+	if got := prowlarr.lookups.Load(); got != 2 {
+		t.Fatalf("%d indexer lookups, want one for the search and one before dispatch", got)
 	}
+	return message
 }
 
 func TestPTPTIndexerNameIsPartOfTheUpgradeSettings(t *testing.T) {
@@ -248,6 +263,8 @@ func TestPTPTIndexerNameIsPartOfTheUpgradeSettings(t *testing.T) {
 	}
 	for _, c := range []struct{ id, name, settings string }{
 		{"", "", `["upgrade-settings-v1",null,null,null,null,null,null]`},
+		{"0", "", `["upgrade-settings-v1",null,null,null,null,null,null]`},
+		{"seven", "", `["upgrade-settings-v1",null,null,null,null,null,null]`},
 		{"7", "", `["upgrade-settings-v1",null,null,null,null,null,7]`},
 		{"7", " ", `["upgrade-settings-v1",null,null,null,null,null,7]`},
 		{"7", "Regional Dub", `["upgrade-settings-v1",null,null,null,null,null,7,"regionaldub"]`},

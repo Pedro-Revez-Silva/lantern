@@ -309,6 +309,13 @@ test('generic Portuguese audio tags require explicit variant verification even a
     /variant/,
   )
   assert.equal(store.one('SELECT file_id FROM download_files WHERE job_id=?', job.id), undefined)
+  const evidence = 'Reviewed the release page.'
+  state.indexers[0].definitionName = 'Other'
+  await assert.rejects(reviewDownloadPolicy(store, pedro, job.id, evidence), {
+    message: indexerRequired,
+  })
+  state.indexers[0].definitionName = 'RegionalDub'
+  await reviewDownloadPolicy(store, pedro, job.id, evidence)
   assert.equal(
     (
       await importDownload(store, pedro, job.id, [
