@@ -80,6 +80,19 @@ scripts/build-android-release.py --home-server https://lantern.example.net \
   "$HOME/lantern-releases/$(git rev-parse --short=8 HEAD)"
 ```
 
+The image contains no VAAPI driver unless you ask for one. If the server this image replaces uses
+`LANTERN_VOD_ENCODER=vaapi`, **pass the driver flags on every build**, or Auto playback is refused
+after the upgrade:
+
+```sh
+scripts/build-android-release.py --home-server https://lantern.example.net \
+  --vaapi-packages "mesa-va-drivers intel-media-va-driver-non-free" --vaapi-nonfree \
+  "$HOME/lantern-releases/$(git rev-parse --short=8 HEAD)"
+```
+
+`LANTERN_VAAPI_PACKAGES` and `LANTERN_VAAPI_NONFREE=true` in the environment do the same. See
+[hardware encoding](hardware-encoding.md#standalone-image).
+
 The builder archives the current commit, reserves the next integer version code under a lock,
 and names the release `YEAR.MONTH.VERSIONCODE` using UTC. Each reserved code is used once.
 The builder verifies the signed APK and creates `lantern.apk` and `release.json` in the output

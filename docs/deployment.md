@@ -258,17 +258,19 @@ same database path. Go adds missing feature schema and applies supported legacy 
 startup. It keeps existing feature data and identifiers. The schema ownership lock is stored
 beside the SQLite file.
 
-To add a VAAPI driver to the standalone image, pass `LANTERN_VAAPI_PACKAGES`, and
-`LANTERN_VAAPI_NONFREE=true` for a package from Debian's non-free component. The default image
-installs neither:
+**Upgrading a standalone server that uses VAAPI.** The standalone image no longer includes a VAAPI
+driver by default. If the server sets `LANTERN_VOD_ENCODER=vaapi`, add these build arguments to every
+rebuild. Without them, Lantern refuses Auto playback of whole-file SDR films and episodes:
 
 ```sh
 docker build --build-arg LANTERN_IMAGE_VARIANT=standalone \
-  --build-arg LANTERN_VAAPI_PACKAGES=intel-media-va-driver-non-free \
+  --build-arg LANTERN_VAAPI_PACKAGES="mesa-va-drivers intel-media-va-driver-non-free" \
   --build-arg LANTERN_VAAPI_NONFREE=true -t lantern:standalone .
 ```
 
-AMD GPUs use `mesa-va-drivers` without the non-free component. See [hardware encoding](hardware-encoding.md).
+These are the Intel and AMD drivers that earlier standalone images contained. To install only the one
+your GPU needs, see [hardware encoding](hardware-encoding.md#standalone-image). The Android release
+builder takes `--vaapi-packages` and `--vaapi-nonfree`.
 
 Set `LANTERN_NATIVE_ROUTES=standalone` to enable the full standalone profile. It selects
 the Go route groups including API fallback and the native TV guide. It implies
@@ -279,6 +281,7 @@ Keep `LANTERN_NATIVE_ROUTES=all` for the existing ready-groups selection.
 For a standalone server that distributes the Android app, build the image and signed APK together
 using [the Android release builder](android.md#build-a-signed-apk-with-the-standalone-image).
 That image sets `LANTERN_NATIVE_ROUTES=standalone` and `LANTERN_ANDROID_RELEASE_DIR=/app/android-release`.
+If the server uses VAAPI, build with the [driver flags](android.md#build-a-signed-apk-with-the-standalone-image).
 Recreate the service with the new image to make the new release available to household members and
 paired Android devices.
 

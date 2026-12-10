@@ -43,7 +43,7 @@ The runtime image uses the FFmpeg 7.1 package from Debian 13 (Trixie). The VAAPI
 
 VAAPI also needs a userspace driver matching the GPU. Use `intel-media-va-driver-non-free` for Intel Gen9+ or `mesa-va-drivers` for AMD. Neither the default two-process image nor the standalone image installs a VAAPI driver unless you ask for one. Debian's free `intel-media-va-driver` omits the non-free media kernels, so standard (non-low-power) H.264 encoding may not be available. Low-power mode on the verified Intel GPU supports only constant-QP rate control, which cannot honour the bitrate ladder, so Lantern does not use it.
 
-### Container
+### Docker Compose
 
 [`compose.vaapi.yaml`](../compose.vaapi.yaml) is a separate, explicit override. `compose.yaml` and the default image remain software-only.
 
@@ -54,15 +54,27 @@ LANTERN_RENDER_GID="$(getent group render | cut -d: -f3)" \
 
 It builds with `LANTERN_VAAPI_PACKAGES` (default `intel-media-va-driver-non-free`) and `LANTERN_VAAPI_NONFREE=true`, which enables Debian's non-free component for that package. It passes through one render node, adds only the host render group so the unprivileged `node` user can open it, and sets `LANTERN_VOD_ENCODER=vaapi`. No capability, privilege or `card` node is added; the read-only root filesystem and dropped capabilities are kept. `LANTERN_VAAPI_HOST_DEVICE` selects another host node. For AMD, set `LANTERN_VAAPI_PACKAGES=mesa-va-drivers LANTERN_VAAPI_NONFREE=false`. The packaged Intel hardware image is built and exercised on the host GPU in isolated read-only containers. Verify the deployed environment again with **Check hardware encoder**; its device permissions and driver may differ.
 
-The standalone image takes the same build arguments:
+### Standalone image
+
+Earlier standalone images always contained both drivers. Now you must ask for them. **If an existing standalone server uses `LANTERN_VOD_ENCODER=vaapi`, pass these arguments on every rebuild**, or its Auto playback is refused as described above:
 
 ```sh
 docker build --build-arg LANTERN_IMAGE_VARIANT=standalone \
-  --build-arg LANTERN_VAAPI_PACKAGES=intel-media-va-driver-non-free \
+  --build-arg LANTERN_VAAPI_PACKAGES="mesa-va-drivers intel-media-va-driver-non-free" \
   --build-arg LANTERN_VAAPI_NONFREE=true -t lantern:standalone .
 ```
 
-The [Android release builder](android.md#build-a-signed-apk-with-the-standalone-image) passes both values through when they are set in its environment.
+For one GPU vendor, name only its driver. `mesa-va-drivers` alone does not need `LANTERN_VAAPI_NONFREE`.
+
+The [Android release builder](android.md#build-a-signed-apk-with-the-standalone-image) takes the same settings as flags:
+
+```sh
+scripts/build-android-release.py \
+  --vaapi-packages "mesa-va-drivers intel-media-va-driver-non-free" --vaapi-nonfree \
+  "$HOME/lantern-releases/$(git rev-parse --short=8 HEAD)"
+```
+
+It also reads `LANTERN_VAAPI_PACKAGES` and `LANTERN_VAAPI_NONFREE` from its environment.
 
 ## Verification
 

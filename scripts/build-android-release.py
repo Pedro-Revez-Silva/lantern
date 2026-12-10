@@ -89,6 +89,10 @@ def main():
     parser.add_argument("--apk-only", action="store_true", help="build the signed bundle without a container image")
     parser.add_argument("--gradle-offline", action="store_true", help="use only cached Gradle and Android dependencies")
     parser.add_argument("--home-server", type=home_server_origin, help="HTTPS origin to open on first launch")
+    parser.add_argument("--vaapi-packages", metavar="PACKAGES", default=os.environ.get("LANTERN_VAAPI_PACKAGES", ""),
+                        help="space-separated VAAPI driver packages to install in the image")
+    parser.add_argument("--vaapi-nonfree", action="store_true", default=os.environ.get("LANTERN_VAAPI_NONFREE") == "true",
+                        help="enable Debian's non-free component for the VAAPI driver packages")
     args = parser.parse_args()
     home_server = args.home_server or ""
     output = args.output.resolve()
@@ -148,7 +152,8 @@ def main():
                     "docker", "buildx", "build", "--load", "--target", "standalone-android",
                     "--build-context", f"lantern-android-release={bundle}",
                     "--build-arg", f"LANTERN_RELEASE_REVISION={revision}",
-                    "--build-arg", "LANTERN_VAAPI_PACKAGES", "--build-arg", "LANTERN_VAAPI_NONFREE",
+                    "--build-arg", f"LANTERN_VAAPI_PACKAGES={args.vaapi_packages}",
+                    "--build-arg", f"LANTERN_VAAPI_NONFREE={str(args.vaapi_nonfree).lower()}",
                     "--tag", tag, source,
                 ], check=True)
                 print(f"Image {tag}")
