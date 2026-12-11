@@ -290,6 +290,40 @@ test('a PT-PT upgrade is dispatched only from the configured indexer', async (t)
   assert.equal(f.state.adds.length, 1)
 })
 
+test('a PT-PT upgrade checks the indexer again before dispatch', async (t) => {
+  const f = await upgradeFixture(t)
+  await f.film('film', 'Regional Fixture', 2026, OLD)
+  updateAcquisitionPolicy(f.store, f.store.one("SELECT * FROM titles WHERE id='film'")!, {
+    audioMode: 'pt-PT',
+    originalLanguage: 'en',
+    minHeight: 0,
+    maxHeight: null,
+    note: '',
+  })
+  f.offer('Regional Fixture 2026 PT-PT 1080p')
+  f.enableAutomation()
+  f.store.options.ptPtIndexerId = 7
+  f.store.options.ptPtIndexerName = 'RegionalDub'
+  f.state.indexers[0].definitionName = 'RegionalDub'
+  let lookups = 0
+  f.state.beforeIndexerReply = () => {
+    lookups++
+    if (lookups === 2) f.state.indexers[0].definitionName = 'Other'
+  }
+  await reviewAndConfirm(f, 'film')
+  await work(f.store, 1)
+  assert.equal(lookups, 2, 'one lookup for the search and one before dispatch')
+  assert.equal(
+    upgradeJob(f.store)!.message,
+    'The chosen release no longer qualifies: The configured PT-PT Prowlarr indexer is required.',
+  )
+  assert.equal(f.state.adds.length, 0)
+  f.state.indexers[0].definitionName = 'RegionalDub'
+  await work(f.store, 1)
+  assert.equal(lookups, 4)
+  assert.equal(f.state.adds.length, 1)
+})
+
 test('confirmation is exact, expiring, profile-bound and replayed once; the route is strict and private', async (t) => {
   const f = await upgradeFixture(t)
   await f.film('film', 'Exact Fixture', 2026, OLD)

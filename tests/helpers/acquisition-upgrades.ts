@@ -146,6 +146,10 @@ export async function upgradeFixture(t: TestContext, options: { root?: string } 
     ignoreSavePath: false,
     beforeAdd: null as null | (() => Promise<void> | void),
     beforeSearchReply: null as null | (() => Promise<void> | void),
+    beforeIndexerReply: null as null | (() => void),
+    indexers: [
+      { id: 7, name: 'Synthetic', definitionName: 'Other', enable: true, protocol: 'torrent' },
+    ],
   }
   const server = createServer(async (req, res) => {
     const u = new URL(req.url!, 'http://fixture')
@@ -158,12 +162,10 @@ export async function upgradeFixture(t: TestContext, options: { root?: string } 
       res.statusCode = 401
       return res.end('{}')
     }
-    if (u.pathname === '/prowlarr/api/v1/indexer')
-      return res.end(
-        JSON.stringify([
-          { id: 7, name: 'Synthetic', definitionName: 'Other', enable: true, protocol: 'torrent' },
-        ]),
-      )
+    if (u.pathname === '/prowlarr/api/v1/indexer') {
+      state.beforeIndexerReply?.()
+      return res.end(JSON.stringify(state.indexers))
+    }
     if (u.pathname === '/prowlarr/api/v1/search') {
       state.searches.push(u.searchParams)
       await state.beforeSearchReply?.()
