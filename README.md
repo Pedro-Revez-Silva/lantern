@@ -109,7 +109,7 @@ flowchart LR
 
 ## Development
 
-You need Linux, Go 1.26, Bun 1.4.4, Node 24, FFmpeg 7.1 to 9.1 and a C compiler.
+You need Linux, Go 1.26, Bun 1.4.4, Node 24.22.3+, FFmpeg 7.1 to 9.1 and a C compiler.
 
 ```sh
 bun install --frozen-lockfile
