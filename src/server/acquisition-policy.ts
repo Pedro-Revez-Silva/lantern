@@ -66,7 +66,9 @@ export function acquisitionPolicy(store: Store, title: Row): AcquisitionPolicy {
     note: override?.note ?? '',
     ...(title.kind === 'series' ? { matchingSignature: matchingSignature(store, title.id) } : {}),
   }
-  return { ...policy, signature: digest(JSON.stringify(policy)) }
+  const signed =
+    audio === 'pt-PT' ? { ...policy, ptPtIndexer: ptPtIndexerBinding(store.options) } : policy
+  return { ...policy, signature: digest(JSON.stringify(signed)) }
 }
 export function updateAcquisitionPolicy(
   store: Store,
@@ -117,6 +119,10 @@ export function audioLanguageMatches(tags: string[], language: string) {
   )
 }
 type PtPtIndexerSettings = Pick<StoreOptions, 'ptPtIndexerId' | 'ptPtIndexerName'>
+export const ptPtIndexerBinding = ({ ptPtIndexerId, ptPtIndexerName }: PtPtIndexerSettings) => [
+  ptPtIndexerId || null,
+  ...(ptPtIndexerName?.trim() ? [normalName(ptPtIndexerName)] : []),
+]
 function matchesPtPtIndexer(
   { ptPtIndexerId, ptPtIndexerName }: PtPtIndexerSettings,
   release: Row,

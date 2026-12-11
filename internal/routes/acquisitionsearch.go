@@ -124,6 +124,17 @@ func (a *acquisitionRoutes) ptPTIndexer() ptPTIndexer {
 	return ptPTIndexer{jsstring.ToNumber(a.env.PTPTIndexerID), a.env.PTPTIndexerName}
 }
 
+func ptPTIndexerBinding(id, name string) []any {
+	binding := []any{nil}
+	if n := jsstring.ToNumber(id); n != 0 && !math.IsNaN(n) && !math.IsInf(n, 0) {
+		binding[0] = n
+	}
+	if jsstring.Trim(name) != "" {
+		binding = append(binding, acquisitionName(name))
+	}
+	return binding
+}
+
 func (p ptPTIndexer) matches(releaseIndexerID float64, indexer *jsjson.Object) bool {
 	if p.id == 0 || releaseIndexerID != p.id || vod.Optional(indexer, "id") != p.id {
 		return false

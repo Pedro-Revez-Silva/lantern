@@ -374,5 +374,213 @@
   "exceptionReasons": [
     "A configured PT-PT title exception applies.",
     "Only the configured PT-PT Prowlarr indexer, with explicit PT-PT release evidence."
+  ],
+  "signatures": [
+    {
+      "name": "id only",
+      "kind": "movie",
+      "configuredId": 7,
+      "configuredName": null,
+      "signed": {
+        "mode": "pt-PT",
+        "audio": "pt-PT",
+        "originalLanguage": "en",
+        "minHeight": 0,
+        "maxHeight": null,
+        "reasons": [
+          "An explicit PT-PT policy is recorded for this title.",
+          "Only the configured PT-PT Prowlarr indexer, with explicit PT-PT release evidence."
+        ],
+        "note": "",
+        "ptPtIndexer": [7]
+      }
+    },
+    {
+      "name": "another id",
+      "kind": "movie",
+      "configuredId": 8,
+      "configuredName": null,
+      "signed": {
+        "mode": "pt-PT",
+        "audio": "pt-PT",
+        "originalLanguage": "en",
+        "minHeight": 0,
+        "maxHeight": null,
+        "reasons": [
+          "An explicit PT-PT policy is recorded for this title.",
+          "Only the configured PT-PT Prowlarr indexer, with explicit PT-PT release evidence."
+        ],
+        "note": "",
+        "ptPtIndexer": [8]
+      }
+    },
+    {
+      "name": "a blank name counts as unset",
+      "kind": "movie",
+      "configuredId": 7,
+      "configuredName": "  ",
+      "signed": {
+        "mode": "pt-PT",
+        "audio": "pt-PT",
+        "originalLanguage": "en",
+        "minHeight": 0,
+        "maxHeight": null,
+        "reasons": [
+          "An explicit PT-PT policy is recorded for this title.",
+          "Only the configured PT-PT Prowlarr indexer, with explicit PT-PT release evidence."
+        ],
+        "note": "",
+        "ptPtIndexer": [7]
+      }
+    },
+    {
+      "name": "id and normalized name",
+      "kind": "movie",
+      "configuredId": 7,
+      "configuredName": " Régional-DUB ",
+      "signed": {
+        "mode": "pt-PT",
+        "audio": "pt-PT",
+        "originalLanguage": "en",
+        "minHeight": 0,
+        "maxHeight": null,
+        "reasons": [
+          "An explicit PT-PT policy is recorded for this title.",
+          "Only the configured PT-PT Prowlarr indexer, with explicit PT-PT release evidence."
+        ],
+        "note": "",
+        "ptPtIndexer": [7, "regionaldub"]
+      }
+    },
+    {
+      "name": "another name",
+      "kind": "movie",
+      "configuredId": 7,
+      "configuredName": "Other",
+      "signed": {
+        "mode": "pt-PT",
+        "audio": "pt-PT",
+        "originalLanguage": "en",
+        "minHeight": 0,
+        "maxHeight": null,
+        "reasons": [
+          "An explicit PT-PT policy is recorded for this title.",
+          "Only the configured PT-PT Prowlarr indexer, with explicit PT-PT release evidence."
+        ],
+        "note": "",
+        "ptPtIndexer": [7, "other"]
+      }
+    },
+    {
+      "name": "a name with nothing to compare",
+      "kind": "movie",
+      "configuredId": 7,
+      "configuredName": "日本",
+      "signed": {
+        "mode": "pt-PT",
+        "audio": "pt-PT",
+        "originalLanguage": "en",
+        "minHeight": 0,
+        "maxHeight": null,
+        "reasons": [
+          "An explicit PT-PT policy is recorded for this title.",
+          "Only the configured PT-PT Prowlarr indexer, with explicit PT-PT release evidence."
+        ],
+        "note": "",
+        "ptPtIndexer": [7, ""]
+      }
+    },
+    {
+      "name": "name only",
+      "kind": "movie",
+      "configuredId": null,
+      "configuredName": "RegionalDub",
+      "signed": {
+        "mode": "pt-PT",
+        "audio": "pt-PT",
+        "originalLanguage": "en",
+        "minHeight": 0,
+        "maxHeight": null,
+        "reasons": [
+          "An explicit PT-PT policy is recorded for this title.",
+          "Only the configured PT-PT Prowlarr indexer, with explicit PT-PT release evidence."
+        ],
+        "note": "",
+        "ptPtIndexer": [null, "regionaldub"]
+      }
+    },
+    {
+      "name": "an id of zero",
+      "kind": "movie",
+      "configuredId": 0,
+      "configuredName": null,
+      "signed": {
+        "mode": "pt-PT",
+        "audio": "pt-PT",
+        "originalLanguage": "en",
+        "minHeight": 0,
+        "maxHeight": null,
+        "reasons": [
+          "An explicit PT-PT policy is recorded for this title.",
+          "Only the configured PT-PT Prowlarr indexer, with explicit PT-PT release evidence."
+        ],
+        "note": "",
+        "ptPtIndexer": [null]
+      }
+    },
+    {
+      "name": "nothing configured",
+      "kind": "movie",
+      "configuredId": null,
+      "configuredName": null,
+      "signed": {
+        "mode": "pt-PT",
+        "audio": "pt-PT",
+        "originalLanguage": "en",
+        "minHeight": 0,
+        "maxHeight": null,
+        "reasons": [
+          "An explicit PT-PT policy is recorded for this title.",
+          "Only the configured PT-PT Prowlarr indexer, with explicit PT-PT release evidence."
+        ],
+        "note": "",
+        "ptPtIndexer": [null]
+      }
+    },
+    {
+      "name": "a series",
+      "kind": "series",
+      "configuredId": 7,
+      "configuredName": "RegionalDub",
+      "signed": {
+        "mode": "pt-PT",
+        "audio": "pt-PT",
+        "originalLanguage": "en",
+        "minHeight": 0,
+        "maxHeight": null,
+        "reasons": [
+          "An explicit PT-PT policy is recorded for this title.",
+          "Only the configured PT-PT Prowlarr indexer, with explicit PT-PT release evidence."
+        ],
+        "note": "",
+        "matchingSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "ptPtIndexer": [7, "regionaldub"]
+      }
+    },
+    {
+      "name": "original audio ignores the indexer",
+      "kind": "movie",
+      "configuredId": 7,
+      "configuredName": "RegionalDub",
+      "signed": {
+        "mode": "auto",
+        "audio": "original",
+        "originalLanguage": "en",
+        "minHeight": 0,
+        "maxHeight": null,
+        "reasons": ["Original audio required: EN."],
+        "note": ""
+      }
+    }
   ]
 }

@@ -118,7 +118,11 @@ func downloadPolicyFor(s *api.Scope, title media.Row) (downloadJobPolicy, string
 	case "original":
 		policy.Reasons = append(policy.Reasons, "Original audio required: "+strings.ToUpper(language)+".")
 	}
-	raw, err := jsjson.Marshal(acquisitionPolicyObject(policy, ""))
+	signed := acquisitionPolicyObject(policy, "")
+	if policy.Audio == "pt-PT" {
+		signed.Set("ptPtIndexer", ptPTIndexerBinding(s.PTPTIndexer()))
+	}
+	raw, err := jsjson.Marshal(signed)
 	return policy, digestText(string(raw)), err
 }
 

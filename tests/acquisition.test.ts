@@ -92,6 +92,34 @@ test('PT-PT releases need the configured indexer ID, and its name when one is se
     assert.equal(!assessed.rejected.includes(indexerRequired), c.accepted, c.name)
   }
 })
+test('PT-PT policy signatures bind the configured indexer without returning it', async (t) => {
+  const { store } = await fixture(t)
+  for (const [i, c] of ptPt.signatures.entries()) {
+    const id = `signature-${i}`
+    store.options.ptPtIndexerId = c.configuredId ?? undefined
+    store.options.ptPtIndexerName = c.configuredName ?? undefined
+    store.run(
+      'INSERT INTO titles (id,name,year,kind,age_rating) VALUES (?,?,2024,?,14)',
+      id,
+      'Harbour Lights',
+      c.kind,
+    )
+    const policy = updateAcquisitionPolicy(
+      store,
+      store.one('SELECT * FROM titles WHERE id=?', id)!,
+      {
+        audioMode: c.signed.mode,
+        originalLanguage: 'en',
+        minHeight: 0,
+        maxHeight: null,
+        note: '',
+      },
+    )
+    const { ptPtIndexer: _, ...returned } = c.signed
+    const signature = createHash('sha256').update(JSON.stringify(c.signed)).digest('hex')
+    assert.deepEqual(policy, { ...returned, signature }, c.name)
+  }
+})
 test('operator settings name the PT-PT indexer and the title exceptions', async (t) => {
   const { root } = await fixture(t)
   const server = new URL('../src/server/http.ts', import.meta.url).href
@@ -324,6 +352,45 @@ test('generic Portuguese audio tags require explicit variant verification even a
     ).state,
     'imported',
   )
+})
+test('a PT-PT indexer change needs a new policy review before a pending download is imported', async (t) => {
+  const { store, pedro, state, root } = await fixture(t)
+  requestTitle(store, pedro, 'caminandes')
+  state.releaseTitle = 'Caminandes: Llamigos 2016 PT-PT 720p'
+  const search = await searchReleases(store, pedro, 'caminandes'),
+    job = await dispatchRelease(store, pedro, 'caminandes', search.results[0].id, '', null)
+  state.files = [await video(root, 'por')]
+  state.torrent = { hash, progress: 1, amount_left: 0, state: 'uploading', save_path: '/downloads' }
+  const imports = () =>
+    importDownload(store, pedro, job.id, [
+      { index: 0, audioEvidence: 'Manually verified Portugal Portuguese dialogue.' },
+    ])
+  const settings = { ptPtIndexerId: 7, ptPtIndexerName: 'RegionalDub' }
+  for (const change of [
+    { ptPtIndexerName: 'Other' },
+    { ptPtIndexerName: undefined },
+    { ptPtIndexerId: 8 },
+    { ptPtIndexerId: undefined },
+  ]) {
+    Object.assign(store.options, settings, change)
+    await assert.rejects(
+      imports(),
+      {
+        status: 409,
+        message:
+          'The acquisition policy changed. Review this download against the new policy before importing.',
+      },
+      JSON.stringify(change),
+    )
+  }
+  assert.equal(store.one('SELECT COUNT(*) n FROM download_files')!.n, 0)
+  const evidence = 'Reviewed the release page.'
+  Object.assign(store.options, settings, { ptPtIndexerName: 'Other' })
+  await assert.rejects(reviewDownloadPolicy(store, pedro, job.id, evidence), {
+    message: indexerRequired,
+  })
+  Object.assign(store.options, settings, { ptPtIndexerName: 'régional dub' })
+  assert.equal((await imports()).state, 'imported')
 })
 test('episode import requires an explicit native mapping and keeps scene/broadcast numbers independent', async (t) => {
   const { store, pedro, state, root, policy } = await fixture(t)

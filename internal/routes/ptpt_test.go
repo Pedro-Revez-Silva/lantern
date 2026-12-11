@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -8,9 +9,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"lantern/internal/api"
 	"lantern/internal/backgroundjobs"
@@ -39,6 +42,13 @@ type ptPTCases struct {
 		Exception    bool    `json:"exception"`
 	} `json:"titles"`
 	ExceptionReasons []any `json:"exceptionReasons"`
+	Signatures       []struct {
+		Name           string          `json:"name"`
+		Kind           string          `json:"kind"`
+		ConfiguredID   *int            `json:"configuredId"`
+		ConfiguredName string          `json:"configuredName"`
+		Signed         json.RawMessage `json:"signed"`
+	} `json:"signatures"`
 }
 
 func loadPTPTCases(t *testing.T) ptPTCases {
@@ -51,7 +61,7 @@ func loadPTPTCases(t *testing.T) ptPTCases {
 	if err := json.Unmarshal(raw, &cases); err != nil {
 		t.Fatal(err)
 	}
-	if len(cases.Indexers) == 0 || len(cases.Titles) == 0 || len(cases.ExceptionReasons) == 0 {
+	if len(cases.Indexers) == 0 || len(cases.Titles) == 0 || len(cases.ExceptionReasons) == 0 || len(cases.Signatures) == 0 {
 		t.Fatalf("incomplete fixture: %+v", cases)
 	}
 	return cases
@@ -265,6 +275,7 @@ func TestPTPTIndexerNameIsPartOfTheUpgradeSettings(t *testing.T) {
 		{"", "", `["upgrade-settings-v1",null,null,null,null,null,null]`},
 		{"0", "", `["upgrade-settings-v1",null,null,null,null,null,null]`},
 		{"seven", "", `["upgrade-settings-v1",null,null,null,null,null,null]`},
+		{"Infinity", "", `["upgrade-settings-v1",null,null,null,null,null,null]`},
 		{"7", "", `["upgrade-settings-v1",null,null,null,null,null,7]`},
 		{"7", " ", `["upgrade-settings-v1",null,null,null,null,null,7]`},
 		{"7", "Regional Dub", `["upgrade-settings-v1",null,null,null,null,null,7,"regionaldub"]`},
@@ -274,4 +285,136 @@ func TestPTPTIndexerNameIsPartOfTheUpgradeSettings(t *testing.T) {
 			t.Errorf("settings for %q %q are not %s", c.id, c.name, c.settings)
 		}
 	}
+}
+
+func TestPTPTPolicySignaturesMatchNode(t *testing.T) {
+	for _, c := range loadPTPTCases(t).Signatures {
+		t.Run(c.Name, func(t *testing.T) {
+			values := map[string]string{"LANTERN_PT_PT_INDEXER_NAME": c.ConfiguredName}
+			if c.ConfiguredID != nil {
+				values["LANTERN_PT_PT_INDEXER_ID"] = fmt.Sprint(*c.ConfiguredID)
+			}
+			configured := ptPTEnvironment(values)
+			f := newFixtureWith(t, nodeenv.Options{PTPTIndexerID: configured.PTPTIndexerID, PTPTIndexerName: configured.PTPTIndexerName})
+			storetest.Exec(t, f.raw, "INSERT INTO titles (id,name,kind,year,age_rating) VALUES ('story','Harbour Lights',?,2024,14)", c.Kind)
+			router, _, err := api.NewRouter(t.Context(), f.kernel, newAcquisition(f.env).routes(), api.Selection{Groups: []string{AcquisitionGroup}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var signed bytes.Buffer
+			if err := json.Compact(&signed, c.Signed); err != nil {
+				t.Fatal(err)
+			}
+			parsed, err := jsjson.Parse(signed.String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			policy := metadataCall(t, router, http.MethodPost, "/api/acquisition/story/policy", ownerToken,
+				fmt.Sprintf(`{"audioMode":%q,"originalLanguage":"en","minHeight":0,"maxHeight":null,"note":""}`, vod.Optional(parsed, "mode")), 200).(*jsjson.Object)
+			if got := vod.Optional(policy, "signature"); got != digestText(signed.String()) {
+				encoded, _ := jsjson.Marshal(policy)
+				t.Fatalf("%s is not signed as %s", encoded, signed.String())
+			}
+			if binding, ok := policy.Get("ptPtIndexer"); ok {
+				t.Fatalf("the reply names the indexer: %v", binding)
+			}
+		})
+	}
+}
+
+func TestPTPTIndexerChangeRefusesPendingImports(t *testing.T) {
+	f, _ := newCombinedReviewFixture(t)
+	downloads := t.TempDir()
+	film, pack := strings.Repeat("c", 40), strings.Repeat("d", 40)
+	files := map[string]string{film: "film.mp4", pack: "pack.mp4"}
+	sizes := map[string]int64{}
+	for hash, name := range files {
+		path := filepath.Join(downloads, name)
+		realMovie(t, path)
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sizes[hash] = info.Size()
+	}
+	downloader := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v2/auth/login":
+			http.SetCookie(w, &http.Cookie{Name: "SID", Value: randomHex(16)})
+			fmt.Fprint(w, "Ok.")
+		case "/api/v2/torrents/info":
+			hash := r.URL.Query().Get("hashes")
+			fmt.Fprintf(w, `[{"hash":%q,"infohash_v1":%q,"state":"uploading","progress":1,"amount_left":0,"save_path":%q}]`, hash, hash, downloads)
+		case "/api/v2/torrents/files":
+			hash := r.URL.Query().Get("hash")
+			fmt.Fprintf(w, `[{"index":0,"name":%q,"size":%d,"progress":1,"priority":1}]`, files[hash], sizes[hash])
+		default:
+			t.Errorf("unexpected downloader call %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(downloader.Close)
+	seedTVGuide(t, f,
+		"INSERT INTO titles (id,name,kind,year,age_rating) VALUES ('film','Harbour Lights','movie',2024,6),('pack','Pack','series',2024,12)",
+		"INSERT INTO episodes VALUES ('one','pack',1,1,'First'),('two','pack',1,2,'Second')",
+		"INSERT INTO acquisition_policies (title_id,audio_mode) VALUES ('pack','pt-PT')",
+	)
+	var kernel *api.Kernel
+	configure := func(id, name string) *api.Router {
+		t.Helper()
+		if kernel != nil {
+			kernel.Close()
+		}
+		kernel = api.NewKernel(api.Options{Store: f.store, Clock: func() time.Time { return time.UnixMilli(now) }, PTPTIndexerID: id, PTPTIndexerName: name})
+		t.Cleanup(kernel.Close)
+		env, cache := f.env, t.TempDir()
+		env.Media.DownloadRoot = downloads
+		env.Media.PlaybackCacheRoot, env.Media.LiveCacheRoot, env.Media.NativeCacheRoot = cache+"/vod", cache+"/live", cache+"/native"
+		env.CompletedDownloader = nodeenv.CompletedDownloader{QBURL: downloader.URL, QBUser: "fixture", QBPassword: "fixture"}
+		router, disabled, err := api.NewRouter(t.Context(), kernel, All(env), api.Selection{Groups: []string{AcquisitionGroup, CombinedReviewGroup, LibraryScanGroup, "vod"}})
+		if err != nil || len(disabled) != 0 {
+			t.Fatal(err, disabled)
+		}
+		return router
+	}
+	router := configure("7", "RegionalDub")
+	for title, hash := range map[string]string{"film": film, "pack": pack} {
+		context := metadataCall(t, router, http.MethodGet, "/api/acquisition/"+title, ownerToken, "", 200)
+		storetest.Exec(t, f.raw, `INSERT INTO download_jobs (id,title_id,info_hash,release_title,indexer_id,indexer_name,policy,state,selected_by)
+			VALUES (?,?,?,'Release PT-PT',7,'RegionalDub',?,'validating','owner')`, title+"-job", title, hash,
+			fmt.Sprintf(`{"signature":%q,"release":{"indexerId":7}}`, downloaderValue(vod.Optional(context, "policy"), "signature")))
+		storetest.Exec(t, f.raw, "INSERT INTO acquisition_torrent_identities (job_id,title_id,v1,complete,confirmed) VALUES (?,?,?,1,1)", title+"-job", title, hash)
+	}
+	const combined = "/api/manage/combined-downloads"
+	const importPath, importBody = "/api/downloads/film-job/import", `{"files":[{"index":0,"audioEvidence":"Portugal Portuguese dialogue verified."}]}`
+	candidate := metadataCall(t, router, http.MethodGet, combined+"/jobs/pack-job/candidates/0", ownerToken, "", 200)
+	review := metadataCall(t, router, http.MethodPost, combined+"/reviews", ownerToken,
+		fmt.Sprintf(`{"candidateId":%q,"evidence":"Portugal Portuguese dialogue verified.","ranges":[{"episodeId":"one","start":0.5,"end":2},{"episodeId":"two","start":3,"end":5.5}]}`, downloaderValue(candidate, "candidateId")), 201)
+	confirm, confirmBody := combined+"/reviews/"+downloaderValue(review, "id")+"/confirm", fmt.Sprintf(`{"digest":%q,"acknowledge":true}`, downloaderValue(review, "digest"))
+
+	for _, change := range []struct{ id, name string }{{"7", "Other"}, {"7", ""}, {"8", "RegionalDub"}, {"", "RegionalDub"}} {
+		router = configure(change.id, change.name)
+		if got := ptPTRefusal(t, router, importPath, importBody); got != downloadPolicy {
+			t.Fatalf("import under %v: %s", change, got)
+		}
+		if got := ptPTRefusal(t, router, confirm, confirmBody); got != downloadPolicy {
+			t.Fatalf("ranges under %v: %s", change, got)
+		}
+		inspected := metadataCall(t, router, http.MethodGet, combined+"/jobs/pack-job/candidates/0", ownerToken, "", 409)
+		if got := downloaderValue(inspected, "error"); got != downloadPolicy {
+			t.Fatalf("inspection under %v: %s", change, got)
+		}
+	}
+	scanAssertCount(t, f, "SELECT count(*) FROM download_files", 0)
+	scanAssertCount(t, f, "SELECT count(*) FROM combined_download_imports", 0)
+
+	router = configure("7", "régional dub")
+	if got := downloaderValue(metadataCall(t, router, http.MethodPost, importPath, ownerToken, importBody, 200), "state"); got != "imported" {
+		t.Fatal(got)
+	}
+	receipt := metadataCall(t, router, http.MethodPost, confirm, ownerToken, confirmBody, 200)
+	if got := vod.Optional(receipt, "segments").([]any); len(got) != 2 {
+		t.Fatal(got)
+	}
+	scanAssertCount(t, f, "SELECT count(*) FROM combined_download_imports", 1)
 }

@@ -34,7 +34,12 @@ export const PATH = 'manage/combined-downloads'
 
 export async function downloadFixture(
   t: TestContext,
-  options: { version?: 'v1' | 'hybrid' | 'v2'; parts?: readonly Part[]; seasons?: number[] } = {},
+  options: {
+    version?: 'v1' | 'hybrid' | 'v2'
+    parts?: readonly Part[]
+    seasons?: number[]
+    ptPt?: boolean
+  } = {},
 ) {
   const f = await upgradeFixture(t)
   const { store, state, downloads, root } = f
@@ -47,7 +52,7 @@ export async function downloadFixture(
      ('pack-e6','pack',1,6,'Six'),('pack-s2e1','pack',2,1,'Later')`,
   )
   updateAcquisitionPolicy(store, store.one('SELECT * FROM titles WHERE id=?', TITLE)!, {
-    audioMode: 'auto',
+    audioMode: options.ptPt ? 'pt-PT' : 'auto',
     originalLanguage: 'en',
     minHeight: 0,
     maxHeight: null,
@@ -65,7 +70,13 @@ export async function downloadFixture(
   )
   state.known.push(built)
   state.artifacts.set(String(state.releases.length), built.bytes)
-  state.releases.push({ title: 'Pack Show 2026 S01E01-E05 English WEB' })
+  state.releases.push({
+    title: `Pack Show 2026 S01E01-E05 ${options.ptPt ? 'PT-PT' : 'English'} WEB`,
+  })
+  if (options.ptPt) {
+    state.indexers[0].definitionName = 'RegionalDub'
+    Object.assign(store.options, { ptPtIndexerId: 7, ptPtIndexerName: 'RegionalDub' })
+  }
   const candidates = await searchReleases(store, f.owner(), TITLE)
   assert.equal(candidates.results.length, 1)
   assert.deepEqual(candidates.results[0].rejected, [])

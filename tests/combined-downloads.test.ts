@@ -575,6 +575,39 @@ test('strict bodies, cross-flow tokens, digest, acknowledgement and actor bindin
   nothingImported(f)
 })
 
+test('a PT-PT indexer change refuses ranges reviewed under the previous indexer', async (t) => {
+  const f = await downloadFixture(t, { ptPt: true })
+  const review = await f.review([
+    { episodeId: 'pack-e1', ...RANGE_A },
+    { episodeId: 'pack-e2', ...RANGE_B },
+  ])
+  const settings = { ptPtIndexerId: 7, ptPtIndexerName: 'RegionalDub' }
+  const refused =
+    'The acquisition policy changed. Review this download against the new policy before importing.'
+  for (const change of [
+    { ptPtIndexerName: 'Other' },
+    { ptPtIndexerName: undefined },
+    { ptPtIndexerId: 8 },
+    { ptPtIndexerId: undefined },
+  ]) {
+    Object.assign(f.store.options, settings, change)
+    const label = JSON.stringify(change)
+    const inspected = await f.request('GET', `${PATH}/jobs/${f.job.id}/candidates/${f.index}`)
+    assert.deepEqual([inspected.status, inspected.data.error], [409, refused], label)
+    const confirmed = await f.request('POST', `${PATH}/reviews/${review.id}/confirm`, {
+      digest: review.digest,
+      acknowledge: true,
+    })
+    assert.deepEqual([confirmed.status, confirmed.data.error], [409, refused], label)
+  }
+  assert.equal(f.count('combined_download_imports'), 0)
+  assert.equal(f.count('download_files'), 0)
+  Object.assign(f.store.options, settings, { ptPtIndexerName: 'régional dub' })
+  const receipt = await f.confirm(review)
+  assert.equal(receipt.segments.length, 2)
+  assert.equal(f.count('combined_download_imports'), 1)
+})
+
 test('eligibility: history in any profile, playback, completion, identity, endpoint, mapping, links, policy, expiry and a changed file refuse with no writes', async (t) => {
   const f = await downloadFixture(t)
   const inspectWhy = async () =>

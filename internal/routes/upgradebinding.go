@@ -2,14 +2,12 @@ package routes
 
 import (
 	"fmt"
-	"math"
 	"strconv"
 	"syscall"
 
 	"lantern/internal/api"
 	"lantern/internal/catalogue"
 	"lantern/internal/jsjson"
-	"lantern/internal/jsstring"
 	"lantern/internal/media"
 )
 
@@ -186,12 +184,6 @@ func (a *upgradeRoutes) settings() (string, *upgradeDownloader, error) {
 		d = &upgradeDownloader{configured.kind, configured.digest}
 		kind, endpoint = d.Kind, d.Endpoint
 	}
-	var indexer any
-	if opts.PTPTIndexerID != "" {
-		if n := jsstring.ToNumber(opts.PTPTIndexerID); n != 0 && !math.IsNaN(n) && !math.IsInf(n, 0) {
-			indexer = n
-		}
-	}
 	option := func(value string, defined bool) any {
 		if defined || value != "" {
 			return value
@@ -199,11 +191,8 @@ func (a *upgradeRoutes) settings() (string, *upgradeDownloader, error) {
 		return nil
 	}
 	values := []any{"upgrade-settings-v1", kind, endpoint, option(opts.Media.DownloadRoot, opts.DownloadRootDefined),
-		option(opts.Media.DownloadClientPath, opts.DownloadClientPathDefined), option(opts.ProwlarrURL, opts.ProwlarrURLDefined), indexer}
-	if jsstring.Trim(opts.PTPTIndexerName) != "" {
-		values = append(values, acquisitionName(opts.PTPTIndexerName))
-	}
-	raw, err := jsjson.Marshal(values)
+		option(opts.Media.DownloadClientPath, opts.DownloadClientPathDefined), option(opts.ProwlarrURL, opts.ProwlarrURLDefined)}
+	raw, err := jsjson.Marshal(append(values, ptPTIndexerBinding(opts.PTPTIndexerID, opts.PTPTIndexerName)...))
 	return digestText(string(raw)), d, err
 }
 

@@ -50,7 +50,12 @@ import {
   retainReleaseCandidate,
   searchReleases,
 } from './acquisition.ts'
-import { acquisitionPolicy, assessRelease, normalName } from './acquisition-policy.ts'
+import {
+  acquisitionPolicy,
+  assessRelease,
+  normalName,
+  ptPtIndexerBinding,
+} from './acquisition-policy.ts'
 import { downloadArtifact, prowlarr } from './acquisition-connectors.ts'
 import type { AcquisitionOptions } from './acquisition-config.ts'
 import {
@@ -454,8 +459,7 @@ function settingsSignature(store: Store) {
       o.downloadRoot ?? null,
       o.downloadClientPath ?? null,
       o.prowlarrUrl ?? null,
-      o.ptPtIndexerId ?? null,
-      ...(o.ptPtIndexerName?.trim() ? [normalName(o.ptPtIndexerName)] : []),
+      ...ptPtIndexerBinding(o),
     ]),
   )
 }

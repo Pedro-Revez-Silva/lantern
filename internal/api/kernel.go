@@ -33,6 +33,8 @@ type Options struct {
 	Standalone              bool
 	NativeJellyfinMigration bool
 	PTPTTitleExceptions     []string
+	PTPTIndexerID           string
+	PTPTIndexerName         string
 	Shutdown                *shutdown.Grace
 }
 
@@ -50,6 +52,8 @@ type Kernel struct {
 	standalone              bool
 	nativeJellyfinMigration bool
 	ptPTTitleExceptions     []string
+	ptPTIndexerID           string
+	ptPTIndexerName         string
 	life                    context.Context
 	cancel                  context.CancelFunc
 	closing                 sync.Mutex
@@ -152,6 +156,8 @@ func NewKernel(options Options) *Kernel {
 		standalone:              options.Standalone,
 		nativeJellyfinMigration: options.NativeJellyfinMigration,
 		ptPTTitleExceptions:     options.PTPTTitleExceptions,
+		ptPTIndexerID:           options.PTPTIndexerID,
+		ptPTIndexerName:         options.PTPTIndexerName,
 		life:                    life,
 		cancel:                  cancel,
 		closeDone:               make(chan struct{}),

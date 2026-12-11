@@ -128,7 +128,7 @@ A release qualifies only if its name says PT-PT and it comes from the indexer yo
 | `LANTERN_PT_PT_INDEXER_NAME`     | Optional. The indexer's `definitionName` in Prowlarr, or its name if it has none. When set, both the ID and the name must match, so an ID that Prowlarr reuses for another indexer is refused. Without it, only the ID is checked |
 | `LANTERN_PT_PT_TITLE_EXCEPTIONS` | Optional. Film names separated by commas, compared with the name and original name. Empty by default                                                                                                                              |
 
-Names ignore case, accents, spaces and punctuation. When Go and Node run together, give both the same values. Changing the indexer pauses reviewed upgrades until they are reviewed again.
+Names ignore case, accents, spaces and punctuation. When Go and Node run together, give both the same values. Changing the indexer ID or name pauses reviewed upgrades and unfinished PT-PT downloads until they are reviewed again.
 
 ## Durable background work
 

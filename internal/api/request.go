@@ -144,6 +144,10 @@ func (s *Scope) PTPTTitleExceptions() []string {
 	return s.kernel.ptPTTitleExceptions
 }
 
+func (s *Scope) PTPTIndexer() (id, name string) {
+	return s.kernel.ptPTIndexerID, s.kernel.ptPTIndexerName
+}
+
 func (s *Scope) Context() context.Context {
 	return s.ctx
 }

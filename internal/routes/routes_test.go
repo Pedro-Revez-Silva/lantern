@@ -117,6 +117,8 @@ func newFixtureWithClock(t *testing.T, env nodeenv.Options, clock func() time.Ti
 		Standalone:              env.Standalone,
 		NativeJellyfinMigration: env.NativeJellyfinMigration,
 		PTPTTitleExceptions:     env.PTPTTitleExceptions,
+		PTPTIndexerID:           env.PTPTIndexerID,
+		PTPTIndexerName:         env.PTPTIndexerName,
 	})
 	f.kernel = kernel
 	t.Cleanup(kernel.Close)

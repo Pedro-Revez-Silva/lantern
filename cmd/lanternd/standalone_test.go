@@ -190,13 +190,15 @@ func TestNodeSchemaOwnerStartupIgnoresEmptyWALDatabaseBeforeTitlesExist(t *testi
 	}
 }
 
-func TestStandaloneStartupAppliesPTPTTitleExceptions(t *testing.T) {
+func TestStandaloneStartupAppliesPTPTSettings(t *testing.T) {
 	cfg := backgroundTVConfig(t)
 	cfg.NativeRoutes = config.NativeRoutes{All: true, Standalone: true}
 	cfg.SchemaOwner = config.SchemaOwnerGo
 	t.Setenv("LANTERN_RECORDINGS_ROOT", t.TempDir())
 	t.Setenv("LANTERN_NATIVE_PLAYBACK_CACHE_ROOT", filepath.Join(t.TempDir(), "native"))
 	t.Setenv("LANTERN_PT_PT_TITLE_EXCEPTIONS", "Harbour Lights")
+	t.Setenv("LANTERN_PT_PT_INDEXER_ID", "7")
+	t.Setenv("LANTERN_PT_PT_INDEXER_NAME", "Regional Dub")
 	path, releaseSchema, err := store.PrepareSchema(t.Context(), filepath.Join(t.TempDir(), "standalone.sqlite"), true)
 	if err != nil {
 		t.Fatal(err)
@@ -225,10 +227,11 @@ func TestStandaloneStartupAppliesPTPTTitleExceptions(t *testing.T) {
 	}
 	defer closeRoutes()
 
-	for id, audio := range map[string]string{"listed": `"audio":"pt-PT"`, "other": `"audio":"blocked"`} {
+	signed := api.Digest(`{"mode":"auto","audio":"pt-PT","originalLanguage":"","minHeight":0,"maxHeight":null,"reasons":["A configured PT-PT title exception applies.","Only the configured PT-PT Prowlarr indexer, with explicit PT-PT release evidence."],"note":"","ptPtIndexer":[7,"regionaldub"]}`)
+	for id, policy := range map[string]string{"listed": `"signature":"` + signed + `"`, "other": `"audio":"blocked"`} {
 		body := callBackgroundTVRoute(t, native, owner, http.MethodGet, "/api/acquisition/"+id).Body.String()
-		if !strings.Contains(body, audio) {
-			t.Errorf("%s: want %s in %s", id, audio, body)
+		if !strings.Contains(body, policy) {
+			t.Errorf("%s: want %s in %s", id, policy, body)
 		}
 	}
 }
