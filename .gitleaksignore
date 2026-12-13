@@ -33,6 +33,7 @@ internal/delivery/testdata/config-cases.json:generic-api-key:896
 internal/delivery/testdata/config-cases.json:generic-api-key:911
 internal/delivery/testdata/config-cases.json:generic-api-key:956
 internal/frontdoor/internalheaders_test.go:generic-api-key:12
+internal/frontdoor/internalheaders_test.go:generic-api-key:13
 internal/frontdoor/proxy_test.go:generic-api-key:235
 internal/parity/strictness_test.go:generic-api-key:236
 internal/parity/strictness_test.go:generic-api-key:89
