@@ -152,29 +152,6 @@ private fun pickHero(feed: Feed?): Title? {
         ?: feed.recent.firstOrNull { it.available }
 }
 
-internal suspend fun MainActivity.quickPlayTarget(page: MainActivity.Page, title: Title) {
-    val profileId = profile.id
-    val episode = if (title.isSeries) {
-        title.playEpisodeId?.let { id -> title.episodes.firstOrNull { it.id == id } }
-    } else null
-    val playable = if (title.isSeries) episode != null && episode.isPlayable else title.isPlayable
-    if (title.playbackAction == "choose" || !title.available || !playable) {
-        details(title.id)
-        return
-    }
-    val path = "media-versions/${enc(title.id)}" + (episode?.let { "?episode=${enc(it.id)}" } ?: "")
-    val list = call(page, profileId) { api -> MediaVersionList.read(api.obj(path, profile = profileId)) }
-    if (list.selectionUnavailable || list.versions.isEmpty()) {
-        details(title.id)
-        return
-    }
-    val chosen = list.preferred() ?: run {
-        details(title.id)
-        return
-    }
-    PlayerScreen.vod(this, title, episode, chosen, chosen.resumePoint(), list)
-}
-
 @Composable
 fun MainActivity.HomeScreen(page: MainActivity.Page) {
     val profileId = profile.id
@@ -188,6 +165,24 @@ fun MainActivity.HomeScreen(page: MainActivity.Page) {
     val colors = LanternTheme.colors
     val dimens = LanternTheme.dimens
     val tv = LanternTheme.formFactor.tv
+    val play = remember(page.gen) {
+        HomePlay(
+            visit = { playVisit(page) },
+            launch = { block -> page.launch { block() } },
+            versions = { at, path ->
+                call(page, at.place.profileId) { api -> MediaVersionList.read(api.obj(path, profile = at.place.profileId)) }
+            },
+            open = { step ->
+                go {
+                    when (step) {
+                        is PlayStep.Details -> details(step.titleId)
+                        is PlayStep.Play -> PlayerScreen.vod(this, step.title, step.episode, step.version, step.version.resumePoint(), step.list)
+                    }
+                }
+            },
+            fail = { page.say(messageOf(it)) },
+        )
+    }
 
     val loadFeed: () -> Unit = {
         feed = LoadState.Loading
@@ -336,7 +331,7 @@ fun MainActivity.HomeScreen(page: MainActivity.Page) {
                                 title = preview,
                                 height = previewHeight,
                                 saving = savingId == preview.id,
-                                onPlay = { go { quickPlayTarget(page, preview) } },
+                                onPlay = { play.play(preview) },
                                 onDetails = { go { details(preview.id) } },
                                 onWatchLater = { toggleWatchLater(preview) },
                                 preview = true,
@@ -369,6 +364,7 @@ fun MainActivity.HomeScreen(page: MainActivity.Page) {
                             ready = ready,
                             savingId = savingId,
                             focusCard = focusCard,
+                            onPlay = play::play,
                             onRetryFeed = { loadFeed() },
                             onBrowseLibrary = { go { library() } },
                             onLiveTv = { go { channels() } },
@@ -421,7 +417,7 @@ fun MainActivity.HomeScreen(page: MainActivity.Page) {
                                     title = shown,
                                     height = previewHeight,
                                     saving = savingId == shown.id,
-                                    onPlay = { go { quickPlayTarget(page, shown) } },
+                                    onPlay = { play.play(shown) },
                                     onDetails = { go { details(shown.id) } },
                                     onWatchLater = { toggleWatchLater(shown) },
                                     preview = false,
@@ -457,6 +453,7 @@ fun MainActivity.HomeScreen(page: MainActivity.Page) {
                         ready = ready,
                         savingId = savingId,
                         focusCard = focusCard,
+                        onPlay = play::play,
                         onSeeAllSaved = { go { saved() } },
                         onSeeAllNewest = { go { library(openAsNewest = true) } },
                         profileName = profile.name,
@@ -641,6 +638,7 @@ private fun LazyListScope.homeRailItems(
     ready: List<Title>,
     savingId: String?,
     focusCard: (Title) -> Modifier,
+    onPlay: (Title) -> Unit,
     onSeeAllSaved: () -> Unit,
     onSeeAllNewest: () -> Unit,
     profileName: String,
@@ -662,7 +660,7 @@ private fun LazyListScope.homeRailItems(
                         title = title.name,
                         caption = episodeLabel(title) ?: titleYearKind(title),
                         reference = title.backdrop.ifBlank { title.poster },
-                        onClick = { activity.go { activity.quickPlayTarget(page, title) } },
+                        onClick = { onPlay(title) },
                         modifier = focusCard(title),
                         eyebrow = if (title.isSeries) "SERIES" else "FILM",
                         progress = titleProgress(title),
@@ -688,7 +686,7 @@ private fun LazyListScope.homeRailItems(
                         title = title.name,
                         caption = episodeLabel(title) ?: titleYearKind(title),
                         reference = title.backdrop.ifBlank { title.poster },
-                        onClick = { activity.go { activity.quickPlayTarget(page, title) } },
+                        onClick = { onPlay(title) },
                         modifier = focusCard(title),
                         eyebrow = "SERIES",
                         progress = titleProgress(title),
@@ -886,6 +884,7 @@ private fun MainActivity.HomeRails(
     ready: List<Title>,
     savingId: String?,
     focusCard: (Title) -> Modifier,
+    onPlay: (Title) -> Unit,
     onRetryFeed: () -> Unit,
     onBrowseLibrary: () -> Unit,
     onLiveTv: () -> Unit,
@@ -920,6 +919,7 @@ private fun MainActivity.HomeRails(
             ready = ready,
             savingId = savingId,
             focusCard = focusCard,
+            onPlay = onPlay,
             onSeeAllSaved = { go { saved() } },
             onSeeAllNewest = { go { library(openAsNewest = true) } },
             profileName = profileName,

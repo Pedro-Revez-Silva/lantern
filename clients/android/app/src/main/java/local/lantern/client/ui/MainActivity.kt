@@ -555,6 +555,11 @@ class MainActivity : ComponentActivity() {
         return PlaceIdentity(origin, token, profileId)
     }
 
+    internal fun playVisit(page: Page): PlayVisit? {
+        if (!page.live) return null
+        return placeIdentity()?.let { PlayVisit(page.gen, it) }
+    }
+
     fun home() {
         if (app.profile == null) return profiles()
         clearTitleHistory()
