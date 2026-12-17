@@ -104,13 +104,13 @@ struct RootView: View {
             case let .profiles(notice): ProfilesView(notice: notice)
             case let .pin(profile): PinView(profile: profile)
             case .home:
-                ShellView(destination: .home) { HomePlaceholderView() }
+                ShellView(destination: .home) { HomeView() }
             case .library:
                 ShellView(destination: .library) { LibraryView() }
             case .channels:
                 ShellView(destination: .channels) { ChannelsView() }
             case .saved:
-                ShellView(destination: .saved) { SavedPlaceholderView() }
+                ShellView(destination: .saved) { SavedView() }
             case .servers:
                 ShellView(destination: nil) { ServersView() }
             case let .connectLink(origin):

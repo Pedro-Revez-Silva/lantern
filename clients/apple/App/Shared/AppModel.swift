@@ -158,11 +158,15 @@ final class AppModel {
     private(set) var remembered = false
     var unsaved: UnsavedProgress?
     private(set) var player: PlayerController?
-    var libraryCriteria = LibraryCriteria()
+    var catalogueCriteria = CatalogueCriteria()
     var visible = true
     private(set) var visitID = 0
     private(set) var rootResetToken = 0
     private(set) var pendingConnectLink: ServerOrigin?
+    private(set) var contentRevision = 0
+    private(set) var selectedSeasons: [String: Int] = [:]
+    private(set) var scrollAnchors: [String: String] = [:]
+    @ObservationIgnored private var pendingTitleMutations: Set<String> = []
 
     let registry: ServerRegistry
     let originPreference: OriginPreference
@@ -297,6 +301,10 @@ final class AppModel {
         pendingConnectLink = nil
         history.removeAll()
         generation = 0
+        catalogueCriteria = CatalogueCriteria()
+        selectedSeasons = [:]
+        scrollAnchors = [:]
+        pendingTitleMutations = []
         route = .connect(problem: nil)
         #if os(iOS)
         update?.clear()
@@ -546,9 +554,47 @@ final class AppModel {
         profile = nil
         preferences = nil
         unsaved = nil
-        libraryCriteria = LibraryCriteria()
+        catalogueCriteria = CatalogueCriteria()
+        selectedSeasons = [:]
+        scrollAnchors = [:]
+        pendingTitleMutations = []
+        contentRevision += 1
         rotateVisit()
         refreshUpdate()
+    }
+
+    func setSeason(_ season: Int, for titleId: String) {
+        selectedSeasons[titleId] = season
+    }
+
+    func season(for titleId: String) -> Int? {
+        selectedSeasons[titleId]
+    }
+
+    func setScrollAnchor(_ anchor: String?, key: String) {
+        if let anchor, !anchor.isEmpty {
+            scrollAnchors[key] = anchor
+        } else {
+            scrollAnchors.removeValue(forKey: key)
+        }
+    }
+
+    func scrollAnchor(_ key: String) -> String? {
+        scrollAnchors[key]
+    }
+
+    func contentChanged() {
+        contentRevision += 1
+    }
+
+    func beginTitleMutation(_ key: String) -> Bool {
+        guard !pendingTitleMutations.contains(key) else { return false }
+        pendingTitleMutations.insert(key)
+        return true
+    }
+
+    func endTitleMutation(_ key: String) {
+        pendingTitleMutations.remove(key)
     }
 
     func selectProfile(_ chosen: Profile, pin: String?, ticket: Ticket) async throws {
@@ -727,20 +773,5 @@ final class AppModel {
         visible = true
         generation += 1
         refreshUpdate()
-    }
-}
-
-struct LibraryCriteria: Equatable {
-    var query = ""
-    var kind = "all"
-    var availableOnly = false
-
-    var path: String {
-        var params: [String] = []
-        let q = query.trimmingCharacters(in: .whitespaces)
-        if !q.isEmpty { params.append("q=" + URIEncoding.component(q)) }
-        if kind != "all" { params.append("kind=" + kind) }
-        if availableOnly { params.append("available=true") }
-        return params.isEmpty ? "catalogue" : "catalogue?" + params.joined(separator: "&")
     }
 }
