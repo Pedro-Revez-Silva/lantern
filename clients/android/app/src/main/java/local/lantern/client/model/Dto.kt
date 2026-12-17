@@ -152,6 +152,12 @@ data class Title(
     val sample: Boolean,
     val episodes: List<Episode>,
     val seasons: List<Season>,
+    val backdrop: String = "",
+    val inList: Boolean = false,
+    val progress: Double = 0.0,
+    val reason: String? = null,
+    val playSeason: Int? = null,
+    val requested: Boolean = false,
 ) {
     val isSeries get() = kind == "series"
     val isPlayable get() = fileId != null || playable != null
@@ -169,6 +175,8 @@ data class Title(
                 o.boolOr("sample", false),
                 o.optJSONArray("episodes")?.mapObjects(Episode::read) ?: emptyList(),
                 o.optJSONArray("seasons")?.mapObjects(Season::read) ?: emptyList(),
+                o.optString("backdrop"), o.boolOr("inList", false), o.numOrNull("progress") ?: 0.0,
+                o.strOrNull("reason"), o.intOrNull("playSeason"), o.boolOr("requested", false),
             )
         }
 

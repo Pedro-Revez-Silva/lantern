@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import local.lantern.client.model.Bootstrap
+import local.lantern.client.model.PlaceCache
 import local.lantern.client.model.Preferences
 import local.lantern.client.model.Profile
 import local.lantern.client.net.ArtworkImages
@@ -42,9 +43,13 @@ class LanternApp : Application() {
         set(value) {
             val changed = field?.id != value?.id
             field = value
-            if (changed) artwork.clear()
+            if (changed) {
+                artwork.clear()
+                places.clear()
+            }
         }
     var preferences: Preferences? = null
+    val places = PlaceCache()
     val artwork: ArtworkImages by lazy { ArtworkImages(this, ::artworkSession) }
 
     /** Hardware-agnostic TV detection (FEATURE_LEANBACK), never build properties. */
@@ -126,6 +131,7 @@ class LanternApp : Application() {
         bootstrap = null
         profile = null
         preferences = null
+        places.clear()
         artwork.clear()
     }
 
