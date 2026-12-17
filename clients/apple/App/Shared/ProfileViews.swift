@@ -69,8 +69,8 @@ struct ProfileSheet: View {
                 }
                 VStack(alignment: .leading, spacing: 10) {
                     Button("Switch profile") {
-                        onClose()
                         model.switchProfile()
+                        onClose()
                     }
                     .buttonStyle(LanternButtonStyle(kind: .secondary, fullWidth: true))
                     Button("Servers") {
@@ -91,6 +91,11 @@ struct ProfileSheet: View {
         }
         .background(LanternTheme.panel)
         .foregroundStyle(LanternTheme.primary)
+        .onDisappear {
+            #if os(iOS)
+            model.update?.cancelPendingActions()
+            #endif
+        }
     }
 }
 
@@ -328,7 +333,7 @@ private struct UpdateCardIOSContent: View {
                     .foregroundStyle(LanternTheme.danger)
                 if let release = coordinator.lastRelease, release.allowsOTA {
                     Button("Install update") {
-                        Task { await coordinator.installUpdate() }
+                        coordinator.installUpdate()
                     }
                     .buttonStyle(LanternButtonStyle(kind: .primary, showsPlayIcon: true))
                     .disabled(coordinator.isWorking)
@@ -357,7 +362,7 @@ private struct UpdateCardIOSContent: View {
             if release.allowsOTA {
                 HStack(spacing: 10) {
                     Button("Install update") {
-                        Task { await coordinator.installUpdate() }
+                        coordinator.installUpdate()
                     }
                     .buttonStyle(LanternButtonStyle(kind: .primary, showsPlayIcon: true))
                     .disabled(coordinator.isWorking)
@@ -373,12 +378,12 @@ private struct UpdateCardIOSContent: View {
                     .foregroundStyle(LanternTheme.secondary)
                 HStack(spacing: 10) {
                     Button("Add to AltStore") {
-                        Task { await coordinator.enrollStore(.altStoreClassic) }
+                        coordinator.enrollStore(.altStoreClassic)
                     }
                     .buttonStyle(LanternButtonStyle(kind: .primary))
                     .disabled(coordinator.isWorking)
                     Button("Add to SideStore") {
-                        Task { await coordinator.enrollStore(.sideStore) }
+                        coordinator.enrollStore(.sideStore)
                     }
                     .buttonStyle(LanternButtonStyle(kind: .secondary))
                     .disabled(coordinator.isWorking)
@@ -419,7 +424,7 @@ private struct UpdateCardIOSContent: View {
                     }
                     Spacer(minLength: 0)
                     Button("Revoke", role: .destructive) {
-                        Task { await coordinator.revokeGrant(grant) }
+                        coordinator.revokeGrant(grant)
                     }
                     .buttonStyle(LanternButtonStyle(kind: .destructive))
                     .disabled(coordinator.isWorking)

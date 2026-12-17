@@ -150,6 +150,10 @@ final class ArtworkPolicyTests: XCTestCase {
         XCTAssertEqual(components.percentEncodedPath, "/t/p/w342/abc.jpg")
         let query = try XCTUnwrap(ArtworkPolicy.resolve(raw: "https://image.tmdb.org/t/p/w500/abc.jpg?v=1", role: .still, widthPixels: 400, origin: origin))
         XCTAssertEqual(query.url.absoluteString, "https://image.tmdb.org/t/p/w500/abc.jpg?v=1")
+        for known in ["original", "w45", "w92", "w154", "w185", "w300", "w342", "w500", "w780", "w1280", "h632"] {
+            let raw = "https://image.tmdb.org/t/p/\(known)/abc.jpg"
+            XCTAssertNotNil(ArtworkPolicy.resolve(raw: raw, role: .poster, widthPixels: 400, origin: origin), known)
+        }
         let rejected = [
             "http://image.tmdb.org/t/p/w500/abc.jpg",
             "https://image.tmdb.org:8443/t/p/w500/abc.jpg",
@@ -164,6 +168,10 @@ final class ArtworkPolicyTests: XCTestCase {
             "https://image.tmdb.org/t/p/w500/a%2Fb.jpg",
             "https://image.tmdb.org/t/p/w500/abc.jpg/",
             "https://image.tmdb.org/t/p/abc/def.jpg",
+            "https://image.tmdb.org/t/p/w123/abc.jpg",
+            "https://image.tmdb.org/t/p/w999/abc.jpg",
+            "https://image.tmdb.org/t/p/w0500/abc.jpg",
+            "https://image.tmdb.org/t/p/h500/abc.jpg",
         ]
         for raw in rejected {
             XCTAssertNil(ArtworkPolicy.resolve(raw: raw, role: .poster, widthPixels: 400, origin: origin), raw)

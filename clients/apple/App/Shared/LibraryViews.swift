@@ -360,6 +360,18 @@ struct CatalogueFiltersSheet: View {
     }
 }
 
+private struct SearchIdentity: Equatable {
+    let ticket: Ticket
+    let visitID: Int
+    let origin: String?
+    let profileId: String?
+
+    func matches(_ model: AppModel) -> Bool {
+        model.visitID == visitID && model.origin?.value == origin && model.profile?.id == profileId
+            && model.isCurrent(ticket)
+    }
+}
+
 struct LibraryView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var dynamicType
@@ -425,6 +437,14 @@ struct LibraryView: View {
                     }
                 }
             }
+        }
+        .onChange(of: taskKey) { _, _ in
+            searchTask?.cancel()
+            loadTask?.cancel()
+        }
+        .onDisappear {
+            searchTask?.cancel()
+            loadTask?.cancel()
         }
         .task(id: taskKey) {
             criteria = model.catalogueCriteria
@@ -694,38 +714,47 @@ struct LibraryView: View {
         return chips
     }
 
+    private func currentIdentity() -> SearchIdentity {
+        SearchIdentity(ticket: model.ticket, visitID: model.visitID, origin: model.origin?.value, profileId: model.profile?.id)
+    }
+
     private func handleQueryChange(_ value: String) {
         searchTask?.cancel()
         if value == criteria.search { return }
+        let identity = currentIdentity()
         let trimmedNew = value.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmedNew == criteria.trimmedSearch {
+            guard identity.matches(model) else { return }
             var next = criteria
             next.search = value
+            guard model.updateCatalogueCriteria(next, ticket: identity.ticket) else { return }
             criteria = next
-            model.catalogueCriteria = next
             return
         }
         searchTask = Task {
             try? await Task.sleep(for: .milliseconds(300))
-            guard !Task.isCancelled else { return }
-            applySearch(value)
+            guard !Task.isCancelled, identity.matches(model) else { return }
+            applySearch(value, identity: identity)
         }
     }
 
     private func applySearchImmediately() {
         searchTask?.cancel()
-        applySearch(queryText)
+        let identity = currentIdentity()
+        guard identity.matches(model) else { return }
+        applySearch(queryText, identity: identity)
     }
 
-    private func applySearch(_ text: String) {
+    private func applySearch(_ text: String, identity: SearchIdentity) {
+        guard identity.matches(model) else { return }
         var next = criteria
         next.search = text
         if next.trimmedSearch == criteria.trimmedSearch {
+            guard model.updateCatalogueCriteria(next, ticket: identity.ticket) else { return }
             criteria = next
-            model.catalogueCriteria = next
             return
         }
-        applyCriteria(next)
+        applyCriteria(next, identity: identity)
     }
 
     private func setKind(_ kind: CatalogueCriteria.Kind?) {
@@ -768,11 +797,13 @@ struct LibraryView: View {
         applyCriteria(next)
     }
 
-    private func applyCriteria(_ next: CatalogueCriteria) {
+    private func applyCriteria(_ next: CatalogueCriteria, identity: SearchIdentity? = nil) {
+        let identity = identity ?? currentIdentity()
+        guard identity.matches(model) else { return }
         searchTask?.cancel()
         loadTask?.cancel()
+        guard model.updateCatalogueCriteria(next, ticket: identity.ticket) else { return }
         criteria = next
-        model.catalogueCriteria = next
         if queryText != next.search { queryText = next.search }
         failure = nil
         appendFailure = nil

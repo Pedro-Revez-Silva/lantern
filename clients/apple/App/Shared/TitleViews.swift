@@ -874,7 +874,7 @@ struct PersonBadge: View {
     @State private var imageIdentity: String?
 
     private var digest: String {
-        "\(person.image)|\(model.visitID)|\(model.profile?.id ?? "")"
+        "\(person.image)|\(model.visitID)|\(model.profile?.id ?? "")|\(model.artworkRevision)"
     }
 
     private var initials: String {
@@ -924,7 +924,7 @@ struct PersonBadge: View {
             imageIdentity = nil
             guard !person.image.isEmpty, let loader = model.artwork else { return }
             let pixels = max(1, Int((56 * displayScale).rounded(.up)))
-            let loaded = await loader.load(raw: person.image, role: .poster, widthPixels: pixels)
+            let loaded = await loader.load(raw: person.image, role: .cast, widthPixels: pixels)
             guard !Task.isCancelled, digest == self.digest, model.artwork === loader else { return }
             if let loaded {
                 image = loaded
@@ -1099,7 +1099,7 @@ struct EpisodeRow: View {
     var body: some View {
         Button(action: action) {
             HStack(alignment: .top, spacing: 12) {
-                PosterArtView(raw: still?.isEmpty == false ? still : nil, role: .backdrop,
+                PosterArtView(raw: still?.isEmpty == false ? still : nil, role: .still,
                               widthPixels: max(1, Int((128 * displayScale).rounded(.up))),
                               titleId: episode.id, title: displayName, kind: "series", year: nil,
                               cornerRadius: 8, aspectRatio: 16 / 9)

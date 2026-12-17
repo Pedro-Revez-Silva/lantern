@@ -52,6 +52,18 @@ public struct GuideClock: Equatable, Sendable {
         return false
     }
 
+    public func isAccessExpired(accessChangeAt: String?, at elapsed: Double) -> Bool {
+        guard let accessChangeAt, let boundary = Self.parseTimestamp(accessChangeAt),
+              let now = serverNow(at: elapsed) else { return false }
+        return now >= boundary
+    }
+
+    public func remainingAccessDelay(accessChangeAt: String?, at elapsed: Double) -> Double? {
+        guard let accessChangeAt, let boundary = Self.parseTimestamp(accessChangeAt),
+              let now = serverNow(at: elapsed) else { return nil }
+        return boundary - now
+    }
+
     public static func parseTimestamp(_ text: String) -> Double? {
         let bytes = Array(text.utf8)
         guard bytes.count >= 20 else { return nil }

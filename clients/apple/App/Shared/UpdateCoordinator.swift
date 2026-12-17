@@ -5,6 +5,35 @@ import Observation
 import SwiftUI
 import UIKit
 
+private final class OpenContinuationBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Bool, Never>?
+    private var result: Bool?
+
+    func install(_ continuation: CheckedContinuation<Bool, Never>) {
+        lock.lock()
+        if let result {
+            lock.unlock()
+            continuation.resume(returning: result)
+        } else {
+            self.continuation = continuation
+            lock.unlock()
+        }
+    }
+
+    func finish(_ value: Bool) {
+        lock.lock()
+        if let continuation {
+            self.continuation = nil
+            lock.unlock()
+            continuation.resume(returning: value)
+        } else {
+            if result == nil { result = value }
+            lock.unlock()
+        }
+    }
+}
+
 struct UpdateConnection {
     let http: LanternHTTP
     let origin: ServerOrigin
@@ -104,6 +133,7 @@ final class UpdateCoordinator {
         let visitID: Int
         let tokenHash: String
         let profileId: String?
+        let isDemo: Bool
     }
 
     private enum FetchResult: Sendable {
@@ -140,11 +170,12 @@ final class UpdateCoordinator {
     private var sleeper: @Sendable (Double) async -> Void
     private var connectionProvider: () -> UpdateConnection?
     private var eligibilityProvider: () -> Bool
-    private var opener: (URL, @escaping (Bool) -> Void) -> Void
+    private var opener: @MainActor (URL, @escaping @MainActor (Bool) -> Void) -> Void
     private var authFailure: (LanternHTTP, String, Int, Int, String?, String) async -> Void
     private var lastKey: ConnectionKey?
     private var timerTask: Task<Void, Never>?
     private var checkTask: Task<Void, Never>?
+    private var actionTask: Task<Void, Never>?
     private var actionNonce = 0
     private var grantsEpoch = 0
     private var eligible = false
@@ -157,7 +188,7 @@ final class UpdateCoordinator {
          sleeper: @escaping @Sendable (Double) async -> Void = { seconds in
              try? await Task.sleep(for: .seconds(seconds))
          },
-         opener: @escaping (URL, @escaping (Bool) -> Void) -> Void = UpdateCoordinator.systemOpen,
+         opener: @escaping @MainActor (URL, @escaping @MainActor (Bool) -> Void) -> Void = UpdateCoordinator.systemOpen,
          authFailure: @escaping (LanternHTTP, String, Int, Int, String?, String) async -> Void = { _, _, _, _, _, _ in })
     {
         self.context = context
@@ -169,7 +200,8 @@ final class UpdateCoordinator {
         self.authFailure = authFailure
     }
 
-    static func systemOpen(_ url: URL, completion: @escaping (Bool) -> Void) {
+    @MainActor
+    static func systemOpen(_ url: URL, completion: @escaping @MainActor (Bool) -> Void) {
         UIApplication.shared.open(url, options: [:], completionHandler: completion)
     }
 
@@ -199,7 +231,7 @@ final class UpdateCoordinator {
             cancelWork(resetState: true)
             lastKey = key
         }
-        guard context.isConfigured, let connection, !connection.isDemo, connection.origin == context.trustedHome,
+        guard context.isConfigured, let connection, accessPolicy(connection).allows(.check),
               eligibilityProvider()
         else {
             let wasChecking = state == .checking
@@ -212,12 +244,16 @@ final class UpdateCoordinator {
             }
             return
         }
-        guard connection.origin == context.trustedHome else { return }
         eligible = true
         if let action = schedule.setEligible(true, at: clock()) {
             handle(action, connection: connection)
         }
         startTimerIfNeeded()
+    }
+
+    private func accessPolicy(_ connection: UpdateConnection) -> UpdateAccessPolicy {
+        UpdateAccessPolicy(configured: context.isConfigured, isDebug: context.isDebug, isDemo: connection.isDemo,
+                           sameTrustedHome: connection.origin == context.trustedHome)
     }
 
     func clear() {
@@ -234,6 +270,8 @@ final class UpdateCoordinator {
     private func cancelWork(resetState: Bool) {
         checkTask?.cancel()
         checkTask = nil
+        actionTask?.cancel()
+        actionTask = nil
         stopTimer()
         actionNonce += 1
         grantsEpoch += 1
@@ -293,7 +331,7 @@ final class UpdateCoordinator {
     }
 
     private func startCheck(token: Int, timeout: Double, connection: UpdateConnection?) {
-        guard let connection, connection.origin == context.trustedHome, !connection.isDemo else {
+        guard let connection, accessPolicy(connection).allows(.check) else {
             _ = schedule.complete(token: token, outcome: .failure, at: clock())
             return
         }
@@ -308,7 +346,7 @@ final class UpdateCoordinator {
             let result = await Self.fetchWithTimeout(http: capture.http, originValue: capture.origin.value,
                                                      profileId: capture.profileId, timeout: timeout, sleeper: sleeper)
             guard !Task.isCancelled else { return }
-            await self?.finishCheck(token: token, result: result, capture: capture, startedAt: started)
+            self?.finishCheck(token: token, result: result, capture: capture, startedAt: started)
         }
     }
 
@@ -320,7 +358,8 @@ final class UpdateCoordinator {
 
     private func keyFor(_ connection: UpdateConnection) -> ConnectionKey? {
         ConnectionKey(origin: connection.origin.value, visitID: connection.visitID,
-                      tokenHash: SHA256Hex.digest(connection.token), profileId: connection.profileId)
+                      tokenHash: SHA256Hex.digest(connection.token), profileId: connection.profileId,
+                      isDemo: connection.isDemo)
     }
 
     private func matches(_ capture: CheckCapture, requireGeneration: Bool = true) -> Bool {
@@ -385,7 +424,7 @@ final class UpdateCoordinator {
 
     private func currentEligibleConnection() -> UpdateConnection? {
         guard context.isConfigured, !context.isDebug, let connection = connectionProvider(),
-              !connection.isDemo, connection.origin == context.trustedHome, eligibilityProvider() else {
+              accessPolicy(connection).allows(.check), eligibilityProvider() else {
             return nil
         }
         return connection
@@ -422,89 +461,137 @@ final class UpdateCoordinator {
         if case let .compatible(release) = state {
             dismissedBuild = release.buildNumber
         }
+        cancelPendingActions()
+    }
+
+    func cancelPendingActions() {
+        actionTask?.cancel()
+        actionTask = nil
+        actionNonce += 1
+        grantsEpoch += 1
+        isWorking = false
     }
 
     func openWebSettings() {
-        guard let home = context.trustedHome, let url = URL(string: home.value + "/library"), home.owns(url) else { return }
+        guard context.isConfigured, !context.isDebug, let connection = connectionProvider(),
+              accessPolicy(connection).allows(.openURL),
+              let home = context.trustedHome, let url = URL(string: home.value + "/library"), home.owns(url) else { return }
         opener(url) { _ in }
     }
 
-    private func openLink(_ url: URL, nonce: Int, capture: CheckCapture, release: AppleRelease, successMessage: String) {
+    private func openAndWait(_ url: URL) async -> Bool {
         let opener = self.opener
-        opener(url) { [weak self] opened in
-            Task { @MainActor in
-                guard let self, self.actionNonce == nonce, self.matches(capture) else { return }
-                self.isWorking = false
-                if opened {
-                    self.state = .handingOff(release)
-                    self.handoffMessage = successMessage
-                    self.actionMessage = nil
-                } else {
-                    self.state = .compatible(release)
-                    self.actionMessage = "Lantern could not open the installer. Open web settings to continue."
-                }
+        let sleeper = self.sleeper
+        return await withTaskGroup(of: Bool.self) { group in
+            group.addTask { @MainActor in
+                let box = OpenContinuationBox()
+                return await withTaskCancellationHandler(operation: {
+                    await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                        box.install(continuation)
+                        opener(url) { opened in
+                            box.finish(opened)
+                        }
+                    }
+                }, onCancel: {
+                    box.finish(false)
+                })
             }
+            group.addTask {
+                await sleeper(10)
+                return false
+            }
+            let first = await group.next() ?? false
+            group.cancelAll()
+            return first
         }
     }
 
-    func installUpdate() async {
+    private func startAction(_ work: @escaping @MainActor (Int) async -> Void) {
+        actionTask?.cancel()
+        actionTask = nil
+        actionNonce += 1
+        let nonce = actionNonce
+        isWorking = true
+        actionMessage = nil
+        handoffMessage = nil
+        actionTask = Task { [weak self] in
+            guard let self else { return }
+            await work(nonce)
+            guard !Task.isCancelled else { return }
+            self.finishAction(nonce)
+        }
+    }
+
+    private func finishAction(_ nonce: Int) {
+        guard actionNonce == nonce else { return }
+        isWorking = false
+        actionTask = nil
+    }
+
+    private func stillOwns(_ nonce: Int, _ capture: CheckCapture) -> Bool {
+        nonce == actionNonce && matches(capture) && eligibilityProvider()
+    }
+
+    private func reviewedCompatible(_ release: AppleRelease, installed: InstalledAppleBuild, origin: ServerOrigin) -> Bool {
+        guard context.isConfigured, !context.isDebug, release.homeServer == origin.value else { return false }
+        return AppleUpdateDecision.decide(release: release, installed: installed) == .compatible(release)
+    }
+
+    func installUpdate() {
         guard !isWorking, context.isConfigured, !context.isDebug else { return }
         guard let connection = currentEligibleConnection(), let profileId = connection.profileId,
               let installed = context.installed, let capture = makeCapture(connection) else { return }
         guard case let .compatible(release) = state, release.allowsOTA else { return }
-        guard installed.bundleIdentifier == AppleRelease.bundleIdentifier, !installed.isReSigned,
-              let channel = installed.distributionKind, channel == release.distributionKind else {
-            state = .wrongChannel
+        guard reviewedCompatible(release, installed: installed, origin: connection.origin) else {
+            applyDecision(release, at: clock())
             return
         }
-        isWorking = true
-        actionMessage = nil
-        handoffMessage = nil
-        actionNonce += 1
-        let nonce = actionNonce
         let wasDismissed = dismissedBuild
         dismissedBuild = nil
+        startAction { [weak self] nonce in
+            await self?.performInstallUpdate(release: release, capture: capture, profileId: profileId, installed: installed,
+                                             nonce: nonce, wasDismissed: wasDismissed)
+        }
+    }
+
+    private func performInstallUpdate(release: AppleRelease, capture: CheckCapture, profileId: String,
+                                      installed: InstalledAppleBuild, nonce: Int, wasDismissed: Int?) async
+    {
         let now = clock()
         if metadataFetchedAt == nil || now - (metadataFetchedAt ?? 0) > 300 {
             let fresh = await Self.fetchWithTimeout(http: capture.http, originValue: capture.origin.value,
                                                     profileId: profileId, timeout: UpdateSchedule.timeoutInterval,
                                                     sleeper: sleeper)
-            guard nonce == actionNonce, matches(capture), eligibilityProvider() else {
-                isWorking = false
-                return
-            }
+            guard stillOwns(nonce, capture) else { return }
             switch fresh {
             case let .release(updated):
                 metadataFetchedAt = clock()
-                if updated.buildNumber != release.buildNumber || updated.sha256 != release.sha256 {
+                guard updated == release,
+                      reviewedCompatible(updated, installed: installed, origin: capture.origin) else {
                     applyDecision(updated, at: clock())
                     dismissedBuild = wasDismissed == updated.buildNumber ? nil : wasDismissed
                     actionMessage = "The available update changed. Review the new version and try again."
-                    isWorking = false
                     return
                 }
             case .notFound:
                 state = .unavailable
-                isWorking = false
                 return
             case .authFailure:
                 await handleAuthFailure(capture)
-                isWorking = false
                 return
             case .releaseChanged:
                 actionMessage = "The available update changed. Check for updates again."
-                isWorking = false
                 return
             case .timedOut:
                 state = .retryable("Checking for updates timed out. Try again when the connection is available.")
-                isWorking = false
                 return
             case let .failure(message):
                 state = .retryable(message)
-                isWorking = false
                 return
             }
         }
+        guard stillOwns(nonce, capture), reviewedCompatible(release, installed: installed, origin: capture.origin),
+              case let .compatible(current) = state, current == release else { return }
         let body = JSONObject([
             ("buildNumber", .number(Double(release.buildNumber))),
             ("sha256", .string(release.sha256)),
@@ -512,27 +599,28 @@ final class UpdateCoordinator {
         do {
             let value = try await capture.http.distributionJSON(path: "apple-app/install-ticket", method: "POST",
                                                                 body: .object(body), profile: profileId)
-            guard nonce == actionNonce, matches(capture), eligibilityProvider() else {
-                isWorking = false
-                return
-            }
+            guard stillOwns(nonce, capture) else { return }
             let ticket = try InstallTicket.read(value, release: release)
             guard let url = AppleInstallLink.manifest(ticket: ticket, origin: capture.origin) else {
                 throw LanternError.unreadable
             }
-            guard nonce == actionNonce, matches(capture), eligibilityProvider(),
-                  case let .compatible(current) = state, current == release else {
-                isWorking = false
-                return
-            }
+            guard stillOwns(nonce, capture), reviewedCompatible(release, installed: installed, origin: capture.origin),
+                  case let .compatible(current) = state, current == release else { return }
             state = .handingOff(release)
             handoffMessage = "Finish installing in iOS."
-            openLink(url, nonce: nonce, capture: capture, release: release, successMessage: "Finish installing in iOS.")
-        } catch let error as LanternError {
-            guard nonce == actionNonce, matches(capture) else {
-                isWorking = false
-                return
+            actionMessage = nil
+            let opened = await openAndWait(url)
+            guard stillOwns(nonce, capture) else { return }
+            if opened {
+                state = .handingOff(release)
+                handoffMessage = "Finish installing in iOS."
+                actionMessage = nil
+            } else {
+                state = .compatible(release)
+                actionMessage = "Lantern could not open the installer. Open web settings to continue."
             }
+        } catch let error as LanternError {
+            guard stillOwns(nonce, capture) else { return }
             if error.status == 409 && error.code == "apple-release-changed" {
                 actionMessage = "The available update changed. Checking again…"
                 await refreshAfterConflict(capture: capture, nonce: nonce)
@@ -541,14 +629,9 @@ final class UpdateCoordinator {
             } else {
                 state = .retryable(error.message)
             }
-            isWorking = false
         } catch {
-            guard nonce == actionNonce, matches(capture) else {
-                isWorking = false
-                return
-            }
+            guard stillOwns(nonce, capture) else { return }
             state = .retryable("Lantern sent an update reply this app cannot read.")
-            isWorking = false
         }
     }
 
@@ -562,7 +645,7 @@ final class UpdateCoordinator {
         let result = await Self.fetchWithTimeout(http: capture.http, originValue: capture.origin.value,
                                                  profileId: capture.profileId, timeout: UpdateSchedule.timeoutInterval,
                                                  sleeper: sleeper)
-        guard nonce == actionNonce, matches(capture), eligibilityProvider() else { return }
+        guard stillOwns(nonce, capture) else { return }
         switch result {
         case let .release(updated):
             metadataFetchedAt = clock()
@@ -582,17 +665,22 @@ final class UpdateCoordinator {
         }
     }
 
-    func enrollStore(_ store: AppleStoreLink) async {
+    func enrollStore(_ store: AppleStoreLink) {
         guard !isWorking, context.isConfigured, !context.isDebug else { return }
         guard let connection = currentEligibleConnection(), let profileId = connection.profileId,
-              let capture = makeCapture(connection) else { return }
+              let installed = context.installed, let capture = makeCapture(connection) else { return }
         guard case let .compatible(release) = state, release.distributionKind == .sideload,
-              release.altstoreSourcePath == AppleRelease.altstoreTemplate else { return }
-        isWorking = true
-        actionMessage = nil
-        handoffMessage = nil
-        actionNonce += 1
-        let nonce = actionNonce
+              release.altstoreSourcePath == AppleRelease.altstoreTemplate,
+              reviewedCompatible(release, installed: installed, origin: connection.origin) else { return }
+        startAction { [weak self] nonce in
+            await self?.performEnrollStore(store, release: release, capture: capture, profileId: profileId,
+                                           installed: installed, nonce: nonce)
+        }
+    }
+
+    private func performEnrollStore(_ store: AppleStoreLink, release: AppleRelease, capture: CheckCapture,
+                                    profileId: String, installed: InstalledAppleBuild, nonce: Int) async
+    {
         let body = JSONObject([
             ("buildNumber", .number(Double(release.buildNumber))),
             ("sha256", .string(release.sha256)),
@@ -600,42 +688,38 @@ final class UpdateCoordinator {
         do {
             let value = try await capture.http.distributionJSON(path: "apple-app/altstore-grants", method: "POST",
                                                                 body: .object(body), profile: profileId)
-            guard nonce == actionNonce, matches(capture), eligibilityProvider() else {
-                isWorking = false
-                return
-            }
+            guard stillOwns(nonce, capture) else { return }
             let grant = try StoreGrant.read(value, release: release)
             guard let url = AppleInstallLink.source(grant: grant, origin: capture.origin, store: store) else {
                 throw LanternError.unreadable
             }
-            guard nonce == actionNonce, matches(capture), eligibilityProvider(),
-                  case let .compatible(current) = state, current == release else {
-                isWorking = false
-                return
-            }
-            state = .handingOff(release)
+            guard stillOwns(nonce, capture), reviewedCompatible(release, installed: installed, origin: capture.origin),
+                  case let .compatible(current) = state, current == release else { return }
             let message = "Continue adding the source in \(store.displayName)."
+            state = .handingOff(release)
             handoffMessage = message
-            openLink(url, nonce: nonce, capture: capture, release: release, successMessage: message)
+            actionMessage = nil
+            let opened = await openAndWait(url)
+            guard stillOwns(nonce, capture) else { return }
+            if opened {
+                state = .handingOff(release)
+                handoffMessage = message
+                actionMessage = nil
+            } else {
+                state = .compatible(release)
+                actionMessage = "Lantern could not open \(store.displayName). Open web settings to continue."
+            }
             await refreshGrants()
         } catch let error as LanternError {
-            guard nonce == actionNonce, matches(capture) else {
-                isWorking = false
-                return
-            }
+            guard stillOwns(nonce, capture) else { return }
             if let status = error.status, status == 401 || status == 403 {
                 await handleAuthFailure(capture)
             } else {
                 actionMessage = error.message
             }
-            isWorking = false
         } catch {
-            guard nonce == actionNonce, matches(capture) else {
-                isWorking = false
-                return
-            }
+            guard stillOwns(nonce, capture) else { return }
             actionMessage = "Lantern sent a source reply this app cannot read."
-            isWorking = false
         }
     }
 
@@ -664,43 +748,37 @@ final class UpdateCoordinator {
         }
     }
 
-    func revokeGrant(_ summary: StoreGrantSummary) async {
+    func revokeGrant(_ summary: StoreGrantSummary) {
         guard !isWorking, context.isConfigured, !context.isDebug else { return }
         guard let connection = currentEligibleConnection(), let profileId = connection.profileId,
               let capture = makeCapture(connection) else { return }
-        isWorking = true
-        actionMessage = nil
-        actionNonce += 1
-        let nonce = actionNonce
+        startAction { [weak self] nonce in
+            await self?.performRevokeGrant(summary, capture: capture, profileId: profileId, nonce: nonce)
+        }
+    }
+
+    private func performRevokeGrant(_ summary: StoreGrantSummary, capture: CheckCapture, profileId: String,
+                                    nonce: Int) async
+    {
         do {
             let value = try await capture.http.distributionJSON(path: "apple-app/altstore-grants/\(summary.id)",
                                                                 method: "DELETE", body: nil, profile: profileId)
-            guard nonce == actionNonce, matches(capture) else {
-                isWorking = false
-                return
-            }
+            guard stillOwns(nonce, capture) else { return }
             guard value.objectValue?.bool("ok") == true else { throw LanternError.unreadable }
             grants.removeAll { $0.id == summary.id }
             grantsMessage = "Source revoked on this server."
             actionMessage = nil
         } catch let error as LanternError {
-            guard nonce == actionNonce, matches(capture) else {
-                isWorking = false
-                return
-            }
+            guard stillOwns(nonce, capture) else { return }
             if let status = error.status, status == 401 || status == 403 {
                 await handleAuthFailure(capture)
             } else {
                 grantsMessage = error.message
             }
         } catch {
-            guard nonce == actionNonce, matches(capture) else {
-                isWorking = false
-                return
-            }
+            guard stillOwns(nonce, capture) else { return }
             grantsMessage = "Lantern sent a revocation reply this app cannot read."
         }
-        isWorking = false
     }
 
     private nonisolated static func fetchWithTimeout(http: LanternHTTP, originValue: String, profileId: String?,

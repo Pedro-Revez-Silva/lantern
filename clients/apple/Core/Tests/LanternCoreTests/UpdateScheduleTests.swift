@@ -81,6 +81,36 @@ final class UpdateScheduleTests: XCTestCase {
         XCTAssertEqual(schedule.foreground(at: due + 61 + UpdateSchedule.successInterval), .check(token: 3, timeout: 12))
     }
 
+    func testDemoAndUnknownBootstrapDisableAllDistributionOperations() throws {
+        let fixture = Fixture.object("bootstrap")
+        let normal = try Bootstrap.read(.object(fixture))
+        XCTAssertEqual(normal.demo, false)
+        XCTAssertFalse(normal.demoMode)
+        let demo = try Bootstrap.read(.object(fixture.setting("demo", true)))
+        XCTAssertTrue(demo.demoMode)
+        let missing = try Bootstrap.read(.object(fixture.removing("demo")))
+        XCTAssertNil(missing.demo)
+        XCTAssertTrue(missing.demoMode)
+        let malformed = try Bootstrap.read(.object(fixture.setting("demo", "no")))
+        XCTAssertNil(malformed.demo)
+        XCTAssertTrue(malformed.demoMode)
+        for bootstrap in [demo, missing, malformed] {
+            let policy = UpdateAccessPolicy(configured: true, isDebug: false, isDemo: bootstrap.demoMode, sameTrustedHome: true)
+            XCTAssertFalse(policy.allowsAnyWork)
+            for operation in UpdateOperation.allCases {
+                XCTAssertFalse(policy.allows(operation), operation.rawValue)
+            }
+        }
+        let allowed = UpdateAccessPolicy(configured: true, isDebug: false, isDemo: false, sameTrustedHome: true)
+        XCTAssertTrue(allowed.allowsAnyWork)
+        for operation in UpdateOperation.allCases {
+            XCTAssertTrue(allowed.allows(operation), operation.rawValue)
+        }
+        XCTAssertFalse(UpdateAccessPolicy(configured: true, isDebug: true, isDemo: false, sameTrustedHome: true).allowsAnyWork)
+        XCTAssertFalse(UpdateAccessPolicy(configured: true, isDebug: false, isDemo: false, sameTrustedHome: false).allowsAnyWork)
+        XCTAssertFalse(UpdateAccessPolicy(configured: false, isDebug: false, isDemo: false, sameTrustedHome: true).allowsAnyWork)
+    }
+
     func testManualBypassesDeadlineButRespectsOneInFlight() {
         var schedule = UpdateSchedule(eligible: true)
         XCTAssertEqual(schedule.tick(at: 0), .check(token: 1, timeout: 12))

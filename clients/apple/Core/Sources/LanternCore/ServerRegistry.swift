@@ -112,6 +112,7 @@ public enum SHA256Hex {
 public final class ServerRegistry: @unchecked Sendable {
     public static let storageKey = "lantern.servers.v1"
     public static let legacyOriginKey = "lantern.origin.v1"
+    public static let legacyBindingKey = "lantern.legacy-binding.v1"
     public static let legacyAccount = "device-credential-v1"
     public static let maxOrigins = 12
     public static let migrationWarning = "Your saved sign-in could not be updated on this device. Sign in again if your profile is requested."
@@ -199,12 +200,15 @@ public final class ServerRegistry: @unchecked Sendable {
     public func remove(_ origin: ServerOrigin) -> Bool {
         lock.lock()
         defer { lock.unlock() }
+        guard _origins.contains(where: { $0.value == origin.value }) else { return false }
+        guard forgetCredentialLocked(origin) else {
+            if _warning == nil { _warning = Self.migrationWarning }
+            return false
+        }
         guard let index = _origins.firstIndex(where: { $0.value == origin.value }) else { return false }
         let removed = _origins.remove(at: index)
         if _selected?.value == removed.value { _selected = _origins.first }
         persistLocked()
-        let forgotten = forgetCredentialLocked(removed)
-        if !forgotten, _warning == nil { _warning = Self.migrationWarning }
         return true
     }
 
@@ -220,13 +224,15 @@ public final class ServerRegistry: @unchecked Sendable {
         if legacyBound?.value == origin.value {
             migrateLegacyLocked()
             let v2 = vault(Self.credentialAccount(for: origin))
-            let bound = BoundCredentialVault(origin: origin, v2: v2, legacy: legacyVault,
-                                             tombstone: vault(Self.retiredAccount(for: origin)))
+            let bound = OriginCredentialVault(origin: origin, v2: v2, legacy: legacyVault,
+                                              tombstone: vault(Self.retiredAccount(for: origin)))
             lock.unlock()
             return CredentialStore(vault: bound, now: now)
         }
+        let v2 = vault(Self.credentialAccount(for: origin))
+        let tombstone = vault(Self.retiredAccount(for: origin))
         lock.unlock()
-        return CredentialStore(vault: vault(Self.credentialAccount(for: origin)), now: now)
+        return CredentialStore(vault: OriginCredentialVault(origin: origin, v2: v2, legacy: nil, tombstone: tombstone), now: now)
     }
 
     public func vault(for origin: ServerOrigin) -> SecretVault {
@@ -271,7 +277,16 @@ public final class ServerRegistry: @unchecked Sendable {
            let text = value.string("origin") {
             rawLegacyOrigin = ServerOrigin.restore(text)
         }
-        legacyBound = legacyPreference ?? rawLegacyOrigin
+        let persistedBinding = storage.string(forKey: Self.legacyBindingKey).flatMap(ServerOrigin.restore)
+        if let persistedBinding {
+            legacyBound = persistedBinding
+        } else {
+            let resolvedBinding = legacyPreference ?? rawLegacyOrigin
+            legacyBound = resolvedBinding
+            if let resolvedBinding {
+                storage.setString(resolvedBinding.value, forKey: Self.legacyBindingKey)
+            }
+        }
         _origins = loaded
         _selected = selected
         if !parsedState, legacyPreference != nil || storage.string(forKey: Self.storageKey) != nil {
@@ -288,9 +303,10 @@ public final class ServerRegistry: @unchecked Sendable {
     }
 
     private func migrateLegacyLocked() {
-        guard let bound = legacyBound, let raw = legacyVault.read() else { return }
+        guard let bound = legacyBound else { return }
         let tombstone = vault(Self.retiredAccount(for: bound))
         if tombstone.read() != nil { return }
+        guard let raw = legacyVault.read() else { return }
         guard let value = try? JSON.parse(raw).objectValue, let originText = value.string("origin"),
               originText == bound.value else {
             _warning = Self.migrationWarning
@@ -329,8 +345,7 @@ public final class ServerRegistry: @unchecked Sendable {
         let v2 = vault(Self.credentialAccount(for: origin))
         let v2Removed = v2.remove() && v2.read() == nil
         var legacyRemoved = true
-        let touchesLegacy = legacyBound?.value == origin.value
-        if touchesLegacy {
+        if legacyBound?.value == origin.value {
             let legacyOrigin = legacyVault.read().flatMap { raw in
                 (try? JSON.parse(raw).objectValue)?.string("origin")
             }
@@ -338,21 +353,29 @@ public final class ServerRegistry: @unchecked Sendable {
                 let removed = legacyVault.remove()
                 legacyRemoved = removed && legacyVault.read() == nil
             }
-            let tombstone = vault(Self.retiredAccount(for: origin))
-            let marker = Data("retired".utf8)
-            _ = tombstone.write(marker)
         }
+        let tombstone = vault(Self.retiredAccount(for: origin))
+        let marker = Data("retired".utf8)
+        let markerStored = tombstone.write(marker) && tombstone.read() == marker
+        if !markerStored, _warning == nil { _warning = Self.migrationWarning }
         return v2Removed && legacyRemoved
     }
 }
 
-private final class BoundCredentialVault: SecretVault {
+private final class OriginCredentialVault: SecretVault {
+    private struct CredentialFields: Equatable {
+        let version: Int
+        let origin: String
+        let token: String
+        let expiresAt: Double
+    }
+
     private let origin: ServerOrigin
     private let v2: SecretVault
-    private let legacy: SecretVault
+    private let legacy: SecretVault?
     private let tombstone: SecretVault
 
-    init(origin: ServerOrigin, v2: SecretVault, legacy: SecretVault, tombstone: SecretVault) {
+    init(origin: ServerOrigin, v2: SecretVault, legacy: SecretVault?, tombstone: SecretVault) {
         self.origin = origin
         self.v2 = v2
         self.legacy = legacy
@@ -360,48 +383,67 @@ private final class BoundCredentialVault: SecretVault {
     }
 
     func read() -> Data? {
+        if tombstone.read() != nil { return nil }
         if let data = v2.read() {
             if shapeMatches(data) { return data }
             _ = v2.remove()
         }
-        if tombstone.read() != nil { return nil }
-        if let data = legacy.read(), shapeMatches(data), rawOrigin(data) == origin.value { return data }
-        return nil
+        guard let legacy, let data = legacy.read(), shapeMatches(data), rawOrigin(data) == origin.value else { return nil }
+        return data
     }
 
     func write(_ data: Data) -> Bool {
-        guard shapeMatches(data), rawOrigin(data) == origin.value else { return false }
-        if v2.write(data), v2.read() == data {
-            if legacyMatchesOrigin() { _ = legacy.remove() }
+        guard shapeMatches(data), rawOrigin(data) == origin.value, let expected = fields(data) else { return false }
+        if v2.write(data), let readBack = v2.read(), fields(readBack) == expected {
+            if tombstone.read() != nil {
+                guard tombstone.remove(), tombstone.read() == nil else {
+                    _ = v2.remove()
+                    return false
+                }
+            }
+            if let legacy, legacyMatchesOrigin(legacy) { _ = legacy.remove() }
             return true
         }
         _ = v2.remove()
-        if tombstone.read() != nil || !legacyMatchesOrigin() { return false }
-        guard legacy.write(data), legacy.read() == data else { return false }
+        if tombstone.read() != nil { return false }
+        guard let legacy, legacyMatchesOrigin(legacy), legacy.write(data), let readBack = legacy.read(),
+              fields(readBack) == expected else { return false }
         return true
     }
 
     @discardableResult
     func remove() -> Bool {
-        let a = v2.remove()
-        let b = legacyMatchesOrigin() ? legacy.remove() : true
-        return a && b
+        let v2Removed = v2.remove() && v2.read() == nil
+        let legacyRemoved: Bool
+        if let legacy, legacyMatchesOrigin(legacy) {
+            let removed = legacy.remove()
+            legacyRemoved = removed && legacy.read() == nil
+        } else {
+            legacyRemoved = true
+        }
+        let marker = Data("retired".utf8)
+        let markerStored = tombstone.write(marker) && tombstone.read() == marker
+        return v2Removed && legacyRemoved && markerStored
     }
 
-    private func legacyMatchesOrigin() -> Bool {
+    private func legacyMatchesOrigin(_ legacy: SecretVault) -> Bool {
         guard let data = legacy.read() else { return true }
         return rawOrigin(data) == origin.value
     }
 
     private func shapeMatches(_ data: Data) -> Bool {
-        guard data.count <= 4096, let o = try? JSON.parse(data).objectValue,
-              o["version"]?.isExactly(1) == true, o.string("origin") == origin.value,
-              let token = o.string("token"), CredentialStore.validToken(token),
-              let expires = o.number("expiresAt"), expires.isFinite else { return false }
-        return true
+        fields(data) != nil
     }
 
     private func rawOrigin(_ data: Data) -> String? {
         (try? JSON.parse(data).objectValue)?.string("origin")
+    }
+
+    private func fields(_ data: Data) -> CredentialFields? {
+        guard data.count <= 4096, let o = try? JSON.parse(data).objectValue,
+              o["version"]?.isExactly(1) == true, let originText = o.string("origin"), originText == origin.value,
+              let token = o.string("token"), CredentialStore.validToken(token),
+              let expires = o.number("expiresAt"), expires.isFinite else { return nil }
+        return CredentialFields(version: 1, origin: originText, token: token, expiresAt: expires)
     }
 }

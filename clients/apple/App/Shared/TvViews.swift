@@ -643,7 +643,7 @@ struct ChannelView: View {
             }
             VStack(alignment: .leading, spacing: 10) {
                 GuideTimeline(channel: channel, receivedAt: receivedAt, elapsed: elapsed, wide: false)
-                if channel.available, channel.playbackAllowed {
+                if channel.available, channel.playbackAllowed, channel.now?.restricted != true {
                     Button("Watch live") {
                         model.go(.preparing(.live(channel: channel)))
                     }

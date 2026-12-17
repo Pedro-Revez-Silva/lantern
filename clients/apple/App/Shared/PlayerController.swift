@@ -47,6 +47,7 @@ final class PlayerController {
     @ObservationIgnored private var notifications: [NSObjectProtocol] = []
     @ObservationIgnored private var saver: Task<Void, Never>?
     @ObservationIgnored private var boundary: Task<Void, Never>?
+    @ObservationIgnored private let liveReceivedAt: Double?
 
     private let progress: ProgressCoordinator?
 
@@ -55,7 +56,7 @@ final class PlayerController {
     @ObservationIgnored private var completionStarted = false
 
     init(model: AppModel, http: LanternHTTP, relay: LoopbackRelay, target: Target, request: PlayRequest, ticket: Ticket,
-         profileId: String, start: Double)
+         profileId: String, start: Double, liveReceivedAt: Double? = nil)
     {
         self.model = model
         self.http = http
@@ -66,6 +67,7 @@ final class PlayerController {
         self.profileId = profileId
         self.visitID = ticket.visitID
         self.originValue = http.origin.value
+        self.liveReceivedAt = liveReceivedAt
         startPosition = max(0, start)
         lastPosition = max(0, start)
         heading = request.label
@@ -344,9 +346,16 @@ final class PlayerController {
     }
 
     private func watchBoundary(_ channel: TvChannel) {
-        guard let change = channel.accessChangeAt, let at = ISO8601.parse(change), let now = ISO8601.parse(channel.serverTime) else { return }
-
-        let delay = max(0, at.timeIntervalSince(now) - 1)
+        guard let change = channel.accessChangeAt, !change.isEmpty, let receivedAt = liveReceivedAt,
+              let clock = GuideClock(serverTime: channel.serverTime, receivedAt: receivedAt),
+              let remaining = clock.remainingAccessDelay(accessChangeAt: change, at: ProcessInfo.processInfo.systemUptime) else {
+            return
+        }
+        if remaining <= 0 {
+            stop(with: "The programme changed. Open the channel again to check your profile’s access.")
+            return
+        }
+        let delay = max(0, remaining - 1)
         boundary = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
             guard let self, !Task.isCancelled, !self.closed else { return }

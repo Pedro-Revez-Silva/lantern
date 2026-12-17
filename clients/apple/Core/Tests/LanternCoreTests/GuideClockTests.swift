@@ -78,4 +78,16 @@ final class GuideClockTests: XCTestCase {
         XCTAssertEqual(clock.isAtOrPastEnd(p, at: 5, accessChangeAt: nil), false)
         XCTAssertNil(clock.interval(for: programme(end: nil)))
     }
+
+    func testAccessDelayUsesMonotonicReceiptAndElapsedSetup() throws {
+        let clock = try XCTUnwrap(GuideClock(serverTime: "2026-12-17T10:00:00Z", receivedAt: 100))
+        let access = "2026-12-17T10:00:10Z"
+        XCTAssertEqual(clock.remainingAccessDelay(accessChangeAt: access, at: 100), 10)
+        XCTAssertEqual(clock.remainingAccessDelay(accessChangeAt: access, at: 108), 2)
+        XCTAssertFalse(clock.isAccessExpired(accessChangeAt: access, at: 109.9))
+        XCTAssertTrue(clock.isAccessExpired(accessChangeAt: access, at: 110))
+        XCTAssertNil(clock.remainingAccessDelay(accessChangeAt: "bad", at: 100))
+        XCTAssertFalse(clock.isAccessExpired(accessChangeAt: "bad", at: 200))
+        XCTAssertFalse(clock.isAccessExpired(accessChangeAt: nil, at: 200))
+    }
 }

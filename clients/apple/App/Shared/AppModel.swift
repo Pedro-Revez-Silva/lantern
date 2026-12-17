@@ -9,6 +9,7 @@ enum Route: Equatable {
     case connecting
     case pairing(notice: String?)
     case profiles(notice: String?)
+    case profileClearing(notice: String?)
     case pin(Profile)
     case home
     case library
@@ -41,7 +42,7 @@ enum Route: Equatable {
 
     var isRoot: Bool {
         switch self {
-        case .home, .library, .channels, .saved, .profiles, .connect, .launching: return true
+        case .home, .library, .channels, .saved, .profiles, .profileClearing, .connect, .launching: return true
         default: return false
         }
     }
@@ -141,6 +142,7 @@ struct Ticket: Equatable, Sendable {
     let generation: Int
     let profileId: String?
     let visitID: Int
+    let origin: String?
 }
 
 @MainActor
@@ -152,6 +154,7 @@ final class AppModel {
     var origin: ServerOrigin?
     private(set) var http: LanternHTTP?
     @ObservationIgnored private(set) var artwork: ArtworkLoader?
+    private(set) var artworkRevision = 0
     private(set) var bootstrap: Bootstrap?
     private(set) var profile: Profile?
     var preferences: Preferences?
@@ -167,6 +170,12 @@ final class AppModel {
     private(set) var selectedSeasons: [String: Int] = [:]
     private(set) var scrollAnchors: [String: String] = [:]
     @ObservationIgnored private var pendingTitleMutations: Set<String> = []
+    @ObservationIgnored private let artworkGate = ArtworkLiveGate()
+    @ObservationIgnored private var artworkToken = 0
+    @ObservationIgnored private let legacyVault: SecretVault?
+    @ObservationIgnored private var profileClearNonce = 0
+    @ObservationIgnored private var profileClearTask: Task<Void, Never>?
+    @ObservationIgnored private var disconnectNonce = 0
 
     let registry: ServerRegistry
     let originPreference: OriginPreference
@@ -190,10 +199,12 @@ final class AppModel {
 
     init(registry: ServerRegistry = ServerRegistry(storage: UserDefaults.standard, vaults: LanternVaultFactory()),
          originPreference: OriginPreference = OriginPreference(),
+         legacyVault: SecretVault? = nil,
          device: DeviceKind)
     {
         self.registry = registry
         self.originPreference = originPreference
+        self.legacyVault = legacyVault
         self.device = device
         origin = registry.selected
         #if os(iOS)
@@ -217,7 +228,7 @@ final class AppModel {
     private func updateConnection() -> UpdateConnection? {
         guard let http, let origin, let token = http.deviceToken, CredentialStore.validToken(token) else { return nil }
         return UpdateConnection(http: http, origin: origin, token: token, profileId: profile?.id, visitID: visitID,
-                                generation: generation, isDemo: false)
+                                generation: generation, isDemo: bootstrap?.demoMode ?? true)
     }
 
     private func updateEligibility() -> Bool {
@@ -225,8 +236,8 @@ final class AppModel {
         if case .profiles = route { return true }
         guard profile != nil else { return false }
         switch route {
-        case .launching, .connect, .connecting, .pairing, .pin, .preparing, .player, .disconnect, .disconnectFailed,
-             .savedOutage, .connectLink:
+        case .launching, .connect, .connecting, .pairing, .profileClearing, .pin, .preparing, .player, .disconnect,
+             .disconnectFailed, .savedOutage, .connectLink:
             return false
         default:
             return true
@@ -238,7 +249,7 @@ final class AppModel {
     {
         guard self.http === http, http.deviceToken == token, self.visitID == visitID,
               self.generation == generation, origin?.value == originValue, visible else { return }
-        let ticket = Ticket(generation: generation, profileId: profileId, visitID: visitID)
+        let ticket = Ticket(generation: generation, profileId: profileId, visitID: visitID, origin: originValue)
         await recoverAccess(http: http, token: token, ticket: ticket)
     }
     #endif
@@ -258,6 +269,9 @@ final class AppModel {
     }
 
     private func invalidateArtwork() {
+        artworkGate.set(nil)
+        artworkToken += 1
+        artworkRevision += 1
         artwork?.invalidate()
         artwork = nil
     }
@@ -265,8 +279,15 @@ final class AppModel {
     func rebuildArtwork() {
         invalidateArtwork()
         guard let origin else { return }
+        logicalArtworkRebuild(origin: origin)
+    }
+
+    private func logicalArtworkRebuild(origin: ServerOrigin) {
+        let token = artworkToken
+        artworkGate.set(ArtworkLiveIdentity(profileId: profile?.id, origin: origin.value, token: token))
         artwork = ArtworkLoader(origin: origin, profileId: profile?.id, deviceToken: http?.deviceToken,
-                                epoch: visitID, cacheLimitBytes: artworkCacheLimit)
+                                epoch: visitID, cacheLimitBytes: artworkCacheLimit,
+                                liveGate: artworkGate, liveToken: token)
     }
 
     func memoryWarning() {
@@ -289,15 +310,20 @@ final class AppModel {
         return registry.credentials(for: origin)
     }
 
+    #if DEBUG
     func resetForUITest() {
+        profileClearTask?.cancel()
+        profileClearTask = nil
+        profileClearNonce += 1
+        disconnectNonce += 1
         for saved in registry.origins { _ = registry.remove(saved) }
-        _ = CredentialStore(vault: KeychainVault(account: ServerRegistry.legacyAccount)).forget()
+        _ = legacyVault?.forget()
         originPreference.origin = nil
         closePlayer()
         clearConnection()
         origin = nil
         http = nil
-        artwork = nil
+        invalidateArtwork()
         pendingConnectLink = nil
         history.removeAll()
         generation = 0
@@ -310,11 +336,21 @@ final class AppModel {
         update?.clear()
         #endif
     }
+    #endif
 
-    var ticket: Ticket { Ticket(generation: generation, profileId: profile?.id, visitID: visitID) }
+    var ticket: Ticket {
+        Ticket(generation: generation, profileId: profile?.id, visitID: visitID, origin: origin?.value)
+    }
 
     func isCurrent(_ ticket: Ticket) -> Bool {
-        ticket.generation == generation && ticket.profileId == profile?.id && ticket.visitID == visitID && visible
+        ticket.generation == generation && ticket.profileId == profile?.id && ticket.visitID == visitID
+            && ticket.origin == origin?.value && visible
+    }
+
+    func updateCatalogueCriteria(_ next: CatalogueCriteria, ticket: Ticket) -> Bool {
+        guard isCurrent(ticket) else { return false }
+        catalogueCriteria = next
+        return true
     }
 
     private func rotateVisit() {
@@ -323,6 +359,9 @@ final class AppModel {
 
     func go(_ next: Route, remember: Bool = true) {
         if route == .player, next != .player { closePlayer() }
+        if route == .disconnect || route == .disconnectFailed {
+            if next != .disconnect && next != .disconnectFailed { disconnectNonce += 1 }
+        }
         if remember, route != next, !Self.transient(route) { history.append(route) }
         if history.count > 40 { history.removeFirst(history.count - 40) }
         generation += 1
@@ -364,8 +403,11 @@ final class AppModel {
 
     private static func transient(_ route: Route) -> Bool {
         switch route {
-        case .launching, .connecting, .preparing, .player, .stopped, .pin, .disconnectFailed, .connectLink: return true
-        default: return false
+        case .launching, .connecting, .profileClearing, .preparing, .player, .stopped, .pin, .disconnectFailed,
+             .connectLink:
+            return true
+        default:
+            return false
         }
     }
 
@@ -375,7 +417,7 @@ final class AppModel {
     }
 
     func call(_ path: String, method: String = "GET", body: JSONValue? = nil, ticket: Ticket) async throws -> JSONValue {
-        let http = try api()
+        guard isCurrent(ticket), let http = self.http else { throw LanternError.abandoned }
         let token = http.deviceToken
         do {
             return try await http.call(path, method: method, body: body, profile: ticket.profileId)
@@ -417,6 +459,9 @@ final class AppModel {
     }
 
     func useOrigin(_ origin: ServerOrigin) {
+        profileClearTask?.cancel()
+        profileClearTask = nil
+        profileClearNonce += 1
         closePlayer()
         self.origin = origin
         _ = registry.add(origin)
@@ -454,11 +499,14 @@ final class AppModel {
     func removeServer(_ origin: ServerOrigin) {
         if self.origin?.value == origin.value {
             closePlayer()
-            _ = registry.remove(origin)
+            guard registry.remove(origin) else {
+                contentRevision += 1
+                return
+            }
             clearConnection()
             self.origin = nil
             http = nil
-            artwork = nil
+            invalidateArtwork()
             originPreference.origin = nil
             history.removeAll()
             pendingConnectLink = nil
@@ -466,8 +514,8 @@ final class AppModel {
             #if os(iOS)
             update?.clear()
             #endif
-        } else {
-            _ = registry.remove(origin)
+        } else if !registry.remove(origin) {
+            contentRevision += 1
         }
     }
 
@@ -510,7 +558,10 @@ final class AppModel {
     }
 
     func forgetSavedAfterOutage() {
-        if let origin { _ = registry.credentials(for: origin).forget() }
+        if let origin, !registry.credentials(for: origin).forget() {
+            replace(.savedOutage(message: "Lantern could not remove the saved sign-in from secure storage. Retry when storage is available."))
+            return
+        }
         clearConnection()
         replace(.pairing(notice: "The saved sign-in was removed from this device. The server grant was not revoked."))
     }
@@ -536,8 +587,15 @@ final class AppModel {
         if remember {
             remembered = store.remember(origin: origin.value, token: token, expiresAt: grantExpiry)
         } else {
-            store.forget()
+            let forgotten = store.forget()
             remembered = false
+            if !forgotten {
+                rebuildArtwork()
+                history.removeAll()
+                let notice = "Connected for this visit. Secure storage could not remove an earlier saved sign-in."
+                go(.profiles(notice: notice), remember: false)
+                return notice
+            }
         }
         rebuildArtwork()
         history.removeAll()
@@ -547,6 +605,10 @@ final class AppModel {
     }
 
     func clearConnection() {
+        profileClearTask?.cancel()
+        profileClearTask = nil
+        profileClearNonce += 1
+        disconnectNonce += 1
         closePlayer()
         http?.deviceToken = nil
         clearProfile()
@@ -621,49 +683,118 @@ final class AppModel {
     }
 
     func switchProfile() {
-        guard let http = self.http, let token = http.deviceToken else { return }
-        let ticket = self.ticket
-        let visit = visitID
+        guard let http = self.http, let token = http.deviceToken, let originValue = origin?.value else { return }
         closePlayer()
-        Task {
+        clearProfile()
+        bootstrap = nil
+        history.removeAll()
+        profileClearNonce += 1
+        let nonce = profileClearNonce
+        replace(.profileClearing(notice: nil), remember: false)
+        launchProfileClear(http: http, token: token, originValue: originValue, nonce: nonce)
+    }
+
+    func retryProfileClear() {
+        guard case .profileClearing = route, let http = self.http, let token = http.deviceToken,
+              let originValue = origin?.value else { return }
+        closePlayer()
+        profileClearNonce += 1
+        let nonce = profileClearNonce
+        replace(.profileClearing(notice: nil), remember: false)
+        launchProfileClear(http: http, token: token, originValue: originValue, nonce: nonce)
+    }
+
+    private func launchProfileClear(http: LanternHTTP, token: String, originValue: String, nonce: Int) {
+        profileClearTask?.cancel()
+        profileClearTask = Task { [weak self] in
+            let outcome: Result<Bootstrap, Error>
             do {
-                let cleared = try Bootstrap.read(try await http.call("profiles/clear", method: "POST", body: .object(JSONObject()), profile: nil))
-                guard self.http === http, http.deviceToken == token, ticket.generation == generation, visitID == visit else { return }
-                clearProfile()
-                bootstrap = cleared
-                history.removeAll()
-                go(.profiles(notice: nil), remember: false)
+                let cleared = try Bootstrap.read(try await http.call("profiles/clear", method: "POST",
+                                                                     body: .object(JSONObject()), profile: nil))
+                outcome = .success(cleared)
             } catch {
-                guard self.http === http, http.deviceToken == token, ticket.generation == generation, visitID == visit else { return }
-                replace(.profiles(notice: (error as? LanternError)?.message ?? LanternError.connection.message))
+                outcome = .failure(error)
             }
+            guard !Task.isCancelled else { return }
+            self?.finishProfileClear(outcome, http: http, token: token, originValue: originValue, nonce: nonce)
         }
+    }
+
+    private func finishProfileClear(_ outcome: Result<Bootstrap, Error>, http: LanternHTTP, token: String,
+                                    originValue: String, nonce: Int)
+    {
+        guard nonce == profileClearNonce, self.http === http, http.deviceToken == token,
+              origin?.value == originValue, case .profileClearing = route else { return }
+        profileClearTask = nil
+        switch outcome {
+        case let .success(cleared):
+            profile = nil
+            bootstrap = cleared
+            history.removeAll()
+            go(.profiles(notice: nil), remember: false)
+        case let .failure(error):
+            if let lantern = error as? LanternError, lantern.status == 401 {
+                if let origin { _ = registry.credentials(for: origin).forget() }
+                clearConnection()
+                history.removeAll()
+                go(.pairing(notice: "This device’s sign-in ended. Connect it again."), remember: false)
+                return
+            }
+            replace(.profileClearing(notice: (error as? LanternError)?.message ?? LanternError.connection.message))
+        }
+    }
+
+    private func retireCredential(origin: ServerOrigin, token: String?) {
+        guard let token else { return }
+        let store = registry.credentials(for: origin)
+        guard let saved = store.read(origin: origin.value), saved.token == token else { return }
+        _ = store.forget()
+    }
+
+    private func isActiveDisconnect(nonce: Int, http: LanternHTTP, token: String?, originValue: String, visit: Int) -> Bool {
+        let onDisconnectRoute: Bool
+        switch route {
+        case .disconnect, .disconnectFailed: onDisconnectRoute = true
+        default: onDisconnectRoute = false
+        }
+        return nonce == disconnectNonce && self.http === http && self.origin?.value == originValue
+            && self.http?.deviceToken == token && visitID == visit && onDisconnectRoute
     }
 
     func confirmDisconnect() async {
         guard let http, let origin else { return }
-        let store = registry.credentials(for: origin)
         let token = http.deviceToken
+        let originValue = origin.value
+        let visit = visitID
+        disconnectNonce += 1
+        let nonce = disconnectNonce
         closePlayer()
         do {
             _ = try await http.call("tv-devices/disconnect", method: "POST", body: .object(JSONObject()), profile: nil)
-            store.forget()
+            retireCredential(origin: origin, token: token)
+            guard isActiveDisconnect(nonce: nonce, http: http, token: token, originValue: originValue, visit: visit) else { return }
             clearConnection()
             history.removeAll()
             go(.pairing(notice: "This device was disconnected. Its sign-in was revoked and removed."), remember: false)
         } catch let error as LanternError where error.status == 401 {
-            store.forget()
+            retireCredential(origin: origin, token: token)
+            guard isActiveDisconnect(nonce: nonce, http: http, token: token, originValue: originValue, visit: visit) else { return }
             clearConnection()
             history.removeAll()
             go(.pairing(notice: "This device’s sign-in had already ended. Its saved sign-in was removed."), remember: false)
         } catch {
-            guard http.deviceToken == token else { return }
+            guard isActiveDisconnect(nonce: nonce, http: http, token: token, originValue: originValue, visit: visit) else { return }
             replace(.disconnectFailed(message: "\((error as? LanternError)?.message ?? LanternError.connection.message) The server sign-in was not revoked."))
         }
     }
 
     func removeLocalOnly() {
-        if let origin { _ = registry.credentials(for: origin).forget() }
+        if let origin {
+            guard registry.credentials(for: origin).forget() else {
+                replace(.disconnectFailed(message: "Lantern could not remove the saved sign-in from secure storage. Try again."))
+                return
+            }
+        }
         clearConnection()
         history.removeAll()
         go(.pairing(notice: "The saved sign-in was removed from this device. The server grant was not revoked."), remember: false)
@@ -679,8 +810,8 @@ final class AppModel {
     private var isBusyForConnectLink: Bool {
         if player != nil { return true }
         switch route {
-        case .launching, .connect, .connecting, .pairing, .pin, .preparing, .player, .disconnect, .disconnectFailed,
-             .connectLink:
+        case .launching, .connecting, .pairing, .profileClearing, .pin, .preparing, .player, .disconnect,
+             .disconnectFailed, .connectLink:
             return true
         default:
             return false

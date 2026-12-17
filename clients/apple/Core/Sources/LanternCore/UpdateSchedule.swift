@@ -1,5 +1,35 @@
 import Foundation
 
+public enum UpdateOperation: String, CaseIterable, Equatable, Sendable {
+    case check
+    case installTicket
+    case enrollStore
+    case refreshGrants
+    case revokeGrant
+    case openURL
+}
+
+public struct UpdateAccessPolicy: Equatable, Sendable {
+    public let configured: Bool
+    public let isDebug: Bool
+    public let isDemo: Bool
+    public let sameTrustedHome: Bool
+
+    public init(configured: Bool, isDebug: Bool, isDemo: Bool, sameTrustedHome: Bool) {
+        self.configured = configured
+        self.isDebug = isDebug
+        self.isDemo = isDemo
+        self.sameTrustedHome = sameTrustedHome
+    }
+
+    public var allowsAnyWork: Bool { configured && !isDebug && !isDemo && sameTrustedHome }
+
+    public func allows(_ operation: UpdateOperation) -> Bool {
+        _ = operation
+        return allowsAnyWork
+    }
+}
+
 public struct UpdateSchedule: Equatable, Sendable {
     public static let successInterval: Double = 360 * 60
     public static let failureInterval: Double = 30 * 60

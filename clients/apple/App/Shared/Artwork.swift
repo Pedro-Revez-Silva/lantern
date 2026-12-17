@@ -4,6 +4,30 @@ import LanternCore
 import SwiftUI
 import UIKit
 
+struct ArtworkLiveIdentity: Equatable, Sendable {
+    let profileId: String?
+    let origin: String
+    let token: Int
+}
+
+final class ArtworkLiveGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var identity: ArtworkLiveIdentity?
+
+    func set(_ identity: ArtworkLiveIdentity?) {
+        lock.lock()
+        self.identity = identity
+        lock.unlock()
+    }
+
+    func identity(for token: Int) -> ArtworkLiveIdentity? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let identity, identity.token == token else { return nil }
+        return identity
+    }
+}
+
 private final class ArtworkDecodedImage: @unchecked Sendable {
     let image: UIImage
     let cost: Int
@@ -102,6 +126,8 @@ final class ArtworkLoader: @unchecked Sendable {
     let profileId: String?
     let deviceToken: String?
     let epoch: Int
+    private let liveGate: ArtworkLiveGate?
+    private let liveToken: Int
 
     private let publicDelegate = StrictSessionDelegate()
     private let privateDelegate = StrictSessionDelegate()
@@ -115,12 +141,15 @@ final class ArtworkLoader: @unchecked Sendable {
     private var running = 0
 
     init(origin: ServerOrigin, profileId: String? = nil, deviceToken: String? = nil, epoch: Int = 0,
-         cacheLimitBytes: Int = ArtworkLoader.defaultCacheLimitBytes)
+         cacheLimitBytes: Int = ArtworkLoader.defaultCacheLimitBytes,
+         liveGate: ArtworkLiveGate? = nil, liveToken: Int = 0)
     {
         self.origin = origin
         self.profileId = profileId
         self.deviceToken = deviceToken
         self.epoch = epoch
+        self.liveGate = liveGate
+        self.liveToken = liveToken
         let publicConfiguration = StrictSession.configuration(requestTimeout: 20, resourceTimeout: 20)
         let privateConfiguration = StrictSession.configuration(requestTimeout: 20, resourceTimeout: 20)
         publicSession = URLSession(configuration: publicConfiguration, delegate: publicDelegate, delegateQueue: nil)
@@ -136,8 +165,9 @@ final class ArtworkLoader: @unchecked Sendable {
         guard !raw.isEmpty, let request = ArtworkPolicy.resolve(raw: raw, role: role, widthPixels: widthPixels, origin: origin) else {
             return nil
         }
+        guard let live = liveIdentity(), live.origin == origin.value, live.profileId == profileId else { return nil }
         if request.isPrivate {
-            guard ArtworkPolicy.authorize(request, deviceToken: deviceToken, profileId: profileId, selectedProfileId: profileId),
+            guard ArtworkPolicy.authorize(request, deviceToken: deviceToken, profileId: profileId, selectedProfileId: live.profileId),
                   ArtworkPolicy.headers(for: request, profileId: profileId, deviceToken: deviceToken) != nil else {
                 return nil
             }
@@ -147,11 +177,12 @@ final class ArtworkLoader: @unchecked Sendable {
 
     func load(raw: String, role: ArtworkRole = .poster, widthPixels: Int) async -> UIImage? {
         guard let request = resolve(raw, role: role, widthPixels: widthPixels) else { return nil }
-        return await load(request, widthPixels: widthPixels)
+        return await loadResolved(request, widthPixels: widthPixels)
     }
 
-    func load(_ request: ArtworkRequest, widthPixels: Int) async -> UIImage? {
-        guard let headers = ArtworkPolicy.headers(for: request, profileId: profileId, deviceToken: deviceToken) else { return nil }
+    private func loadResolved(_ request: ArtworkRequest, widthPixels: Int) async -> UIImage? {
+        guard isDispatchable(request),
+              let headers = ArtworkPolicy.headers(for: request, profileId: profileId, deviceToken: deviceToken) else { return nil }
         let key = ArtworkKey(url: request.url, isPrivate: request.isPrivate,
                              widthBucket: bucketWidth(widthPixels), epoch: epoch)
         if let cached = cache.object(forKey: key) { return cached }
@@ -303,9 +334,30 @@ final class ArtworkLoader: @unchecked Sendable {
         return invalidated
     }
 
+    private func liveIdentity() -> ArtworkLiveIdentity? {
+        if let liveGate {
+            return liveGate.identity(for: liveToken)
+        }
+        return ArtworkLiveIdentity(profileId: profileId, origin: origin.value, token: liveToken)
+    }
+
+    private func isDispatchable(_ request: ArtworkRequest) -> Bool {
+        guard !isInvalidated(), let live = liveIdentity(), live.origin == origin.value, live.profileId == profileId else {
+            return false
+        }
+        if request.isPrivate {
+            return origin.owns(request.url)
+                && ArtworkPolicy.authorize(request, deviceToken: deviceToken, profileId: profileId, selectedProfileId: live.profileId)
+        }
+        if request.url.host == "image.tmdb.org" {
+            return request.url.scheme == "https"
+        }
+        return origin.owns(request.url)
+    }
+
     private func fetchAndDecode(_ work: ArtworkWork) async -> ArtworkDecodedImage? {
-        if isInvalidated() || Task.isCancelled { return nil }
         let request = work.request
+        if Task.isCancelled || !isDispatchable(request) { return nil }
         var urlRequest = URLRequest(url: request.url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         urlRequest.httpMethod = "GET"
         urlRequest.httpShouldHandleCookies = false
@@ -367,27 +419,32 @@ final class ArtworkLoader: @unchecked Sendable {
         if http.expectedContentLength > 0 {
             data.reserveCapacity(Int(min(http.expectedContentLength, Int64(Self.maxBytes))))
         }
+        var sinceCheck = 0
         do {
             for try await byte in bytes {
-                if Task.isCancelled || isInvalidated() {
+                guard data.count + 1 <= Self.maxBytes else {
                     bytes.task.cancel()
                     return nil
                 }
                 data.append(byte)
-                if data.count > Self.maxBytes {
-                    bytes.task.cancel()
-                    return nil
+                sinceCheck += 1
+                if sinceCheck >= 4096 {
+                    sinceCheck = 0
+                    if Task.isCancelled || isInvalidated() || !isDispatchable(request) {
+                        bytes.task.cancel()
+                        return nil
+                    }
                 }
             }
         } catch {
             bytes.task.cancel()
             return nil
         }
-        guard !Task.isCancelled, !isInvalidated(), data.count <= Self.maxBytes else { return nil }
+        guard !Task.isCancelled, !isInvalidated(), isDispatchable(request), data.count <= Self.maxBytes else { return nil }
         let decoded = await Task.detached(priority: .userInitiated) {
             ArtworkDecoder.decode(data)
         }.value
-        guard !Task.isCancelled, !isInvalidated() else { return nil }
+        guard !Task.isCancelled, !isInvalidated(), isDispatchable(request) else { return nil }
         return decoded
     }
 }
@@ -409,7 +466,7 @@ struct PosterArtView: View {
     @State private var settledIdentity: String?
 
     private var taskID: String {
-        "\(raw ?? "")|\(role.rawValue)|\(widthPixels)|\(model.visitID)|\(model.profile?.id ?? "")"
+        "\(raw ?? "")|\(role.rawValue)|\(widthPixels)|\(model.visitID)|\(model.profile?.id ?? "")|\(model.artworkRevision)"
     }
 
     var body: some View {

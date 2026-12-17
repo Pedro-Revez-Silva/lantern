@@ -4,8 +4,14 @@ import SwiftUI
 import UIKit
 
 final class LanternVaultFactory: CredentialVaultFactory {
+    let service: String
+
+    init(service: String = "local.lantern.apple.device") {
+        self.service = service
+    }
+
     func vault(account: String) -> SecretVault {
-        KeychainVault(account: account)
+        KeychainVault(service: service, account: account)
     }
 }
 
@@ -20,10 +26,26 @@ struct LanternApp: App {
         #else
         let device: AppModel.DeviceKind = UIDevice.current.userInterfaceIdiom == .pad ? .pad : .phone
         #endif
-        let model = AppModel(device: device)
+        #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--lantern-ui-test-reset") {
-            model.resetForUITest()
+            let suite = "local.lantern.apple.uitest"
+            let defaults = UserDefaults(suiteName: suite)!
+            let factory = LanternVaultFactory(service: "local.lantern.apple.device.uitest")
+            let registry = ServerRegistry(storage: defaults, vaults: factory)
+            let preference = OriginPreference(defaults: defaults)
+            let legacy = factory.vault(account: ServerRegistry.legacyAccount)
+            let testModel = AppModel(registry: registry, originPreference: preference, legacyVault: legacy, device: device)
+            testModel.resetForUITest()
+            defaults.removePersistentDomain(forName: suite)
+            _model = State(initialValue: testModel)
+            return
         }
+        #endif
+        let factory = LanternVaultFactory()
+        let registry = ServerRegistry(storage: UserDefaults.standard, vaults: factory)
+        let preference = OriginPreference()
+        let legacy = factory.vault(account: ServerRegistry.legacyAccount)
+        let model = AppModel(registry: registry, originPreference: preference, legacyVault: legacy, device: device)
         _model = State(initialValue: model)
     }
 
@@ -102,6 +124,7 @@ struct RootView: View {
             case let .savedOutage(message): SavedOutageView(message: message)
             case let .pairing(notice): PairingView(notice: notice)
             case let .profiles(notice): ProfilesView(notice: notice)
+            case let .profileClearing(notice): ProfileClearingView(notice: notice)
             case let .pin(profile): PinView(profile: profile)
             case .home:
                 ShellView(destination: .home) { HomeView() }

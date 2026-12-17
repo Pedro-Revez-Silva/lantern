@@ -258,6 +258,101 @@ final class ServerRegistryTests: XCTestCase {
         XCTAssertNotNil(legacy.data)
     }
 
+    func testFailedV2MigrationBindingSurvivesSelectionChangeAndForgetBlocksResurrection() throws {
+        let storage = MemoryKeyValueStorage([ServerRegistry.legacyOriginKey: originA.value])
+        let factory = TestVaultFactory()
+        let legacy = factory[ServerRegistry.legacyAccount]
+        legacy.data = record(origin: originA.value, token: tokenA)
+        let v2A = factory[ServerRegistry.credentialAccount(for: originA)]
+        v2A.failWrite = true
+        let first = ServerRegistry(storage: storage, vaults: factory, now: now)
+        XCTAssertNotNil(first.storageWarning)
+        XCTAssertTrue(first.add(originB))
+        XCTAssertTrue(first.select(originB))
+        storage.setString(originB.value, forKey: ServerRegistry.legacyOriginKey)
+        let restarted = ServerRegistry(storage: storage, vaults: factory, now: now)
+        XCTAssertEqual(restarted.legacyBoundOrigin, originA)
+        XCTAssertTrue(restarted.remove(originA))
+        XCTAssertEqual(restarted.origins, [originB])
+        XCTAssertEqual(restarted.selected, originB)
+        XCTAssertNil(legacy.data)
+        XCTAssertTrue(restarted.add(originA))
+        v2A.failWrite = false
+        let repaired = ServerRegistry(storage: storage, vaults: factory, now: now)
+        XCTAssertNil(repaired.credentials(for: originA).read(origin: originA.value))
+        XCTAssertNil(legacy.data)
+        XCTAssertNil(v2A.data)
+        XCTAssertNotNil(factory[ServerRegistry.retiredAccount(for: originA)].data)
+    }
+
+    func testInactiveRemovalAndBothVaultFailuresNeverCommitOrReportSuccess() throws {
+        let storage = MemoryKeyValueStorage()
+        let factory = TestVaultFactory()
+        let registry = ServerRegistry(storage: storage, vaults: factory, now: now)
+        XCTAssertTrue(registry.add(originA))
+        XCTAssertTrue(registry.select(originA))
+        XCTAssertTrue(registry.add(originB))
+        let storeB = registry.credentials(for: originB)
+        XCTAssertTrue(storeB.remember(origin: originB.value, token: tokenB, expiresAt: expires))
+        let v2B = factory[ServerRegistry.credentialAccount(for: originB)]
+        v2B.failRemove = true
+        XCTAssertFalse(registry.remove(originB))
+        XCTAssertTrue(registry.origins.contains(originB))
+        XCTAssertEqual(registry.selected, originA)
+        XCTAssertNil(storeB.read(origin: originB.value))
+        v2B.failRemove = false
+        XCTAssertTrue(registry.remove(originB))
+        XCTAssertEqual(registry.origins, [originA])
+        XCTAssertNil(v2B.data)
+        XCTAssertNotNil(factory[ServerRegistry.retiredAccount(for: originB)].data)
+        XCTAssertTrue(registry.add(originB))
+        let reloaded = ServerRegistry(storage: storage, vaults: factory, now: now)
+        XCTAssertNil(reloaded.credentials(for: originB).read(origin: originB.value))
+        XCTAssertTrue(reloaded.add(originA))
+        let legacyStorage = MemoryKeyValueStorage([ServerRegistry.legacyOriginKey: originA.value])
+        let legacyFactory = TestVaultFactory()
+        let legacy = legacyFactory[ServerRegistry.legacyAccount]
+        legacy.data = record(origin: originA.value, token: tokenA)
+        let v2A = legacyFactory[ServerRegistry.credentialAccount(for: originA)]
+        v2A.failWrite = true
+        let legacyRegistry = ServerRegistry(storage: legacyStorage, vaults: legacyFactory, now: now)
+        XCTAssertNotNil(legacyRegistry.storageWarning)
+        legacy.failRemove = true
+        v2A.failRemove = true
+        XCTAssertFalse(legacyRegistry.remove(originA))
+        XCTAssertTrue(legacyRegistry.origins.contains(originA))
+        XCTAssertNil(legacyRegistry.credentials(for: originA).read(origin: originA.value))
+        let restart = ServerRegistry(storage: legacyStorage, vaults: legacyFactory, now: now)
+        XCTAssertTrue(restart.origins.contains(originA))
+        XCTAssertNil(restart.credentials(for: originA).read(origin: originA.value))
+        legacy.failRemove = false
+        v2A.failRemove = false
+        XCTAssertTrue(restart.remove(originA))
+        XCTAssertFalse(restart.origins.contains(originA))
+        XCTAssertNil(legacy.data)
+        XCTAssertNil(v2A.data)
+    }
+
+    func testDirectForgetAndLaterDeliberateRepairHandleRetirementMarker() throws {
+        let storage = MemoryKeyValueStorage([ServerRegistry.legacyOriginKey: originA.value])
+        let factory = TestVaultFactory()
+        factory[ServerRegistry.legacyAccount].data = record(origin: originA.value, token: tokenA)
+        let registry = ServerRegistry(storage: storage, vaults: factory, now: now)
+        let store = registry.credentials(for: originA)
+        XCTAssertEqual(store.read(origin: originA.value)?.token, tokenA)
+        XCTAssertTrue(store.forget())
+        XCTAssertNil(store.read(origin: originA.value))
+        XCTAssertNotNil(factory[ServerRegistry.retiredAccount(for: originA)].data)
+        XCTAssertTrue(store.remember(origin: originA.value, token: tokenB, expiresAt: 2_100_000_000_000))
+        XCTAssertEqual(store.read(origin: originA.value)?.token, tokenB)
+        XCTAssertNil(factory[ServerRegistry.retiredAccount(for: originA)].data)
+        let reloaded = ServerRegistry(storage: storage, vaults: factory, now: now)
+        XCTAssertEqual(reloaded.credentials(for: originA).read(origin: originA.value)?.token, tokenB)
+        XCTAssertTrue(reloaded.forgetCredential(originA))
+        XCTAssertNil(reloaded.credentials(for: originA).read(origin: originA.value))
+        XCTAssertNotNil(factory[ServerRegistry.retiredAccount(for: originA)].data)
+    }
+
     func testCredentialStoreStorageFailureNeverContainsSecret() throws {
         let storage = MemoryKeyValueStorage()
         let factory = TestVaultFactory()

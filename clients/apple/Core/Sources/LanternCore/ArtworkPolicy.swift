@@ -178,11 +178,12 @@ public enum ArtworkPolicy {
         return url
     }
 
+    private static let knownTmdbSizes: Set<String> = [
+        "original", "w45", "w92", "w154", "w185", "w300", "w342", "w500", "w780", "w1280", "h632",
+    ]
+
     private static func isKnownTmdbSize(_ size: String) -> Bool {
-        if size == "original" { return true }
-        let bytes = Array(size.utf8)
-        guard bytes.count >= 3, bytes.count <= 5, bytes[0] == 0x77 else { return false }
-        return bytes.dropFirst().allSatisfy { $0 >= 0x30 && $0 <= 0x39 }
+        knownTmdbSizes.contains(size)
     }
 
     private static func isSafeFilename(_ name: String) -> Bool {

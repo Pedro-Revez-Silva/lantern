@@ -130,4 +130,34 @@ final class BrowseModelsTests: XCTestCase {
             ("channels", .array([])), ("total", 0), ("more", false), ("groups", [1]),
         ]))))
     }
+
+    func testRestrictedFlagsFailClosedAndContradictionsRejected() throws {
+        let programme = JSONObject([
+            ("id", "p1"), ("title", "Programme"), ("description", "About"), ("start", "2026-12-17T10:00:00Z"),
+            ("end", "2026-12-17T11:00:00Z"), ("restricted", false),
+        ])
+        let channel = JSONObject([
+            ("id", "ch1"), ("name", "Channel"), ("number", 1), ("group", "News"), ("sample", false),
+            ("available", true), ("playbackAllowed", true), ("accessChangeAt", .null), ("serverTime", "2026-12-17T10:30:00Z"),
+            ("format", "hls"), ("now", .object(programme)), ("next", .null), ("favorite", true), ("guideStatus", "matched"),
+            ("programmes", .array([.object(programme)])),
+        ])
+        XCTAssertNoThrow(try TvChannel.read(.object(channel)))
+        XCTAssertThrowsError(try TvChannel.read(.object(channel.setting("now.restricted", "yes"))))
+        XCTAssertThrowsError(try TvChannel.read(.object(channel.setting("now.restricted", nil))))
+        XCTAssertThrowsError(try TvChannel.read(.object(channel.setting("now.restricted", true))))
+        let restrictedChannel = channel.setting("now.restricted", true).setting("playbackAllowed", false)
+        XCTAssertNoThrow(try TvChannel.read(.object(restrictedChannel)))
+        XCTAssertThrowsError(try TvChannel.read(.object(channel.setting("programmes.0.restricted", 1))))
+        let recording = JSONObject([
+            ("id", "r1"), ("title", "Recording"), ("startsAt", 1), ("endsAt", 2), ("state", "done"),
+            ("restricted", false), ("available", true),
+        ])
+        XCTAssertNoThrow(try Recording.read(.object(recording)))
+        XCTAssertThrowsError(try Recording.read(.object(recording.setting("restricted", "no"))))
+        XCTAssertThrowsError(try Recording.read(.object(recording.removing("restricted"))))
+        XCTAssertThrowsError(try Recording.read(.object(recording.setting("restricted", true).setting("available", true))))
+        let restrictedUnavailable = recording.setting("restricted", true).setting("available", false)
+        XCTAssertNoThrow(try Recording.read(.object(restrictedUnavailable)))
+    }
 }

@@ -521,6 +521,37 @@ struct ProfilesView: View {
     }
 }
 
+struct ProfileClearingView: View {
+    @Environment(AppModel.self) private var model
+    let notice: String?
+
+    var body: some View {
+        ConnectionScreen(title: "Switching profile", notice: notice) {
+            VStack(spacing: 12) {
+                if notice == nil {
+                    ProgressView().tint(LanternTheme.amber)
+                    Text("Closing your profile on this server and on this device…")
+                        .font(LanternType.body)
+                        .foregroundStyle(LanternTheme.secondary)
+                        .multilineTextAlignment(.center)
+                } else {
+                    Text("This device stays locked until the server confirms the profile switch. Your saved sign-in is kept.")
+                        .font(LanternType.body)
+                        .foregroundStyle(LanternTheme.secondary)
+                        .multilineTextAlignment(.center)
+                    Button("Retry profile switch") {
+                        model.retryProfileClear()
+                    }
+                    .buttonStyle(LanternButtonStyle(kind: .primary, fullWidth: true))
+                    .accessibilityIdentifier("retry-profile-clear")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .center)
+        }
+        .accessibilityIdentifier("profile-clearing")
+    }
+}
+
 private struct ProfilesUpdateRefresh: ViewModifier {
     @Environment(AppModel.self) private var model
 
@@ -738,9 +769,10 @@ struct DisconnectView: View {
                 .accessibilityIdentifier("confirm-disconnect")
                 Button("Cancel") { model.back() }
                     .buttonStyle(LanternButtonStyle(kind: .secondary, fullWidth: true))
+                    .disabled(busy)
             }
         }
-        .modifier(BackCommand(enabled: true) { model.back() })
+        .modifier(BackCommand(enabled: !busy) { if !busy { model.back() } })
     }
 }
 

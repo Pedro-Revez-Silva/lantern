@@ -137,13 +137,17 @@ public struct Bootstrap: Equatable {
     public let profiles: [Profile]
     public let activeProfile: Profile?
     public let recordingsConfigured: Bool
+    public let demo: Bool?
+
+    public var demoMode: Bool { demo != false }
 
     public static func read(_ value: JSONValue) throws -> Bootstrap {
         guard let o = value.objectValue else { throw LanternError.unreadable }
         return Bootstrap(
             profiles: try Read.objects(try Read.arr(o, "profiles"), Profile.read),
             activeProfile: try o.object("activeProfile").map(Profile.read),
-            recordingsConfigured: o.bool("recordingsConfigured") ?? false
+            recordingsConfigured: o.bool("recordingsConfigured") ?? false,
+            demo: o["demo"]?.boolValue
         )
     }
 }
@@ -486,10 +490,10 @@ public struct TvProgramme: Equatable {
     public let end: String?
     public let restricted: Bool
 
-    static func read(_ o: JSONObject?) -> TvProgramme? {
+    static func read(_ o: JSONObject?) throws -> TvProgramme? {
         guard let o else { return nil }
         return TvProgramme(id: o.string("id") ?? "", title: o.string("title") ?? "", description: o.string("description") ?? "",
-                           start: o.string("start") ?? "", end: o.string("end"), restricted: o.bool("restricted") ?? false)
+                           start: o.string("start") ?? "", end: o.string("end"), restricted: try Read.bool(o, "restricted"))
     }
 }
 
@@ -516,19 +520,24 @@ public struct TvChannel: Equatable, Identifiable {
     }
 
     static func read(_ o: JSONObject) throws -> TvChannel {
-        TvChannel(
+        let now = try TvProgramme.read(try Read.optionalObject(o, "now"))
+        let next = try TvProgramme.read(try Read.optionalObject(o, "next"))
+        let playbackAllowed = try Read.bool(o, "playbackAllowed")
+        let channel = TvChannel(
             id: try Read.str(o, "id"), name: try Read.str(o, "name"), number: o.exactInt("number") ?? 0,
             group: o.string("group") ?? "", sample: o.bool("sample") ?? false, available: try Read.bool(o, "available"),
-            playbackAllowed: try Read.bool(o, "playbackAllowed"), accessChangeAt: o.string("accessChangeAt"),
+            playbackAllowed: playbackAllowed, accessChangeAt: o.string("accessChangeAt"),
             serverTime: o.string("serverTime") ?? "", format: o.string("format") ?? "",
-            now: TvProgramme.read(o.object("now")), next: TvProgramme.read(o.object("next")),
+            now: now, next: next,
             favorite: try Read.optionalBool(o, "favorite", default: false),
             guideStatus: try Read.optionalString(o, "guideStatus") ?? "",
             programmes: try Read.objectArray(o, "programmes", default: []) { object in
-                guard let programme = TvProgramme.read(object) else { throw LanternError.unreadable }
+                guard let programme = try TvProgramme.read(object) else { throw LanternError.unreadable }
                 return programme
             }
         )
+        if playbackAllowed, now?.restricted == true { throw LanternError.unreadable }
+        return channel
     }
 }
 
@@ -577,12 +586,15 @@ public struct Recording: Equatable, Identifiable {
     }
 
     static func read(_ o: JSONObject) throws -> Recording {
-        Recording(
+        let restricted = try Read.bool(o, "restricted")
+        let available = try Read.bool(o, "available")
+        if restricted, available { throw LanternError.unreadable }
+        return Recording(
             raw: o, id: try Read.str(o, "id"), title: try Read.str(o, "title"), description: o.string("description") ?? "",
             channelName: o.string("channelName") ?? "", ownerName: o.string("ownerName") ?? "", own: o.bool("own") ?? false,
-            restricted: o.bool("restricted") ?? false, startsAt: try Read.num(o, "startsAt"), endsAt: try Read.num(o, "endsAt"),
+            restricted: restricted, startsAt: try Read.num(o, "startsAt"), endsAt: try Read.num(o, "endsAt"),
             state: try Read.str(o, "state"), message: o.string("message") ?? "", duration: o.number("duration") ?? 0,
-            position: o.number("position") ?? 0, completed: o.bool("completed") ?? false, available: try Read.bool(o, "available")
+            position: o.number("position") ?? 0, completed: o.bool("completed") ?? false, available: available
         )
     }
 }

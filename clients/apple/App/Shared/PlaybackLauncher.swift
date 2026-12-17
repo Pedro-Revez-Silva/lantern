@@ -103,8 +103,11 @@ enum PlaybackLauncher {
                                  profile: Profile, ticket: Ticket) async throws -> String?
     {
         let fresh = try TvChannel.read(try await model.call("tv/channel/\(URIEncoding.component(channel.id))", ticket: ticket))
+        let receivedAt = ProcessInfo.processInfo.systemUptime
         guard model.isCurrent(ticket) else { return nil }
+        guard fresh.id == channel.id else { return "Lantern answered for a different channel. Nothing was played." }
         guard fresh.available, fresh.playbackAllowed else { return "This programme is not available for this profile right now." }
+        guard fresh.now?.restricted != true else { return "This programme is not available for this profile right now." }
         var visit: LiveVisit?
         let path: String
         if fresh.sample {
@@ -150,8 +153,22 @@ enum PlaybackLauncher {
             await releaseLease()
             throw error
         }
+        let attachedAt = ProcessInfo.processInfo.systemUptime
+        if let change = fresh.accessChangeAt, !change.isEmpty {
+            guard let clock = GuideClock(serverTime: fresh.serverTime, receivedAt: receivedAt),
+                  GuideClock.parseTimestamp(change) != nil else {
+                relay.stop()
+                await releaseLease()
+                return "Lantern sent a live access deadline this app cannot verify."
+            }
+            if clock.isAccessExpired(accessChangeAt: change, at: attachedAt) {
+                relay.stop()
+                await releaseLease()
+                return "This programme is not available for this profile right now."
+            }
+        }
         let controller = PlayerController(model: model, http: http, relay: relay, target: .live(fresh, liveVisit), request: request,
-                                          ticket: ticket, profileId: profile.id, start: 0)
+                                          ticket: ticket, profileId: profile.id, start: 0, liveReceivedAt: receivedAt)
         guard model.adopt(controller, ticket: ticket) else {
             relay.stop()
             await releaseLease()
@@ -210,6 +227,7 @@ enum PlaybackLauncher {
     {
         let fresh = try Recording.read(try await model.call("recordings/\(URIEncoding.component(recording.id))", ticket: ticket))
         guard model.isCurrent(ticket) else { return nil }
+        guard fresh.id == recording.id else { return "Lantern answered for a different recording. Nothing was played." }
         guard fresh.available, !fresh.restricted else { return "This recording cannot be played right now." }
         var viewer: RecordingViewerLease?
         let path: String
