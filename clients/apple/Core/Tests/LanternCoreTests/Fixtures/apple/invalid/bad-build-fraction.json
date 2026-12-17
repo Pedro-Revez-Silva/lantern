@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "bundleId": "local.lantern.apple",
+  "buildNumber": 9.5,
+  "versionName": "2026.12.9",
+  "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "sizeBytes": 9437184,
+  "minOSVersion": "17.0",
+  "ipaPath": "/api/apple-app/9-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ipa",
+  "manifestPath": "/api/apple-app/manifest/{ticket}.plist",
+  "altstoreSourcePath": null,
+  "homeServer": "https://lantern.example.net",
+  "distributionKind": "adhoc"
+}

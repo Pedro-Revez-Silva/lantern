@@ -1,0 +1,104 @@
+import Foundation
+@testable import LanternCore
+import XCTest
+
+final class UpdateScheduleTests: XCTestCase {
+    func testSuccessAndNotFoundScheduleSixHours() {
+        for outcome in [UpdateSchedule.Outcome.success, .notFound] {
+            var schedule = UpdateSchedule()
+            XCTAssertNil(schedule.tick(at: 0))
+            XCTAssertEqual(schedule.setEligible(true, at: 0), .check(token: 1, timeout: 12))
+            XCTAssertTrue(schedule.complete(token: 1, outcome: outcome, at: 5))
+            let due = 5.0 + UpdateSchedule.successInterval
+            XCTAssertEqual(schedule.nextDue, due)
+            XCTAssertFalse(schedule.isDue(at: due - 0.01))
+            XCTAssertNil(schedule.tick(at: due - 0.01))
+            XCTAssertTrue(schedule.isDue(at: due))
+            XCTAssertEqual(schedule.tick(at: due), .check(token: 2, timeout: 12))
+        }
+    }
+
+    func testTransportFailureSchedulesThirtyMinutes() {
+        var schedule = UpdateSchedule(eligible: true)
+        XCTAssertEqual(schedule.tick(at: 0), .check(token: 1, timeout: 12))
+        XCTAssertTrue(schedule.complete(token: 1, outcome: .failure, at: 5))
+        XCTAssertEqual(schedule.nextDue, 5.0 + UpdateSchedule.failureInterval)
+        XCTAssertNil(schedule.tick(at: 5.0 + UpdateSchedule.failureInterval - 0.01))
+        XCTAssertEqual(schedule.tick(at: 5.0 + UpdateSchedule.failureInterval), .check(token: 2, timeout: 12))
+    }
+
+    func testTwelveSecondTimeoutAndStaleCompletions() {
+        var schedule = UpdateSchedule(eligible: true)
+        XCTAssertEqual(schedule.tick(at: 100), .check(token: 1, timeout: 12))
+        XCTAssertNil(schedule.tick(at: 111.99))
+        XCTAssertFalse(schedule.complete(token: 1, outcome: .success, at: 112))
+        XCTAssertEqual(schedule.tick(at: 112), .timedOut(token: 1))
+        XCTAssertEqual(schedule.nextDue, 112.0 + UpdateSchedule.failureInterval)
+        XCTAssertFalse(schedule.complete(token: 1, outcome: .success, at: 112.5))
+        XCTAssertNil(schedule.tick(at: 112.5))
+        var retry = UpdateSchedule(eligible: true)
+        XCTAssertEqual(retry.tick(at: 0), .check(token: 1, timeout: 12))
+        XCTAssertFalse(retry.complete(token: 99, outcome: .success, at: 1))
+        XCTAssertTrue(retry.inFlight?.token == 1)
+        XCTAssertTrue(retry.complete(token: 1, outcome: .failure, at: 1))
+        XCTAssertFalse(retry.complete(token: 1, outcome: .success, at: 2))
+        XCTAssertEqual(retry.nextDue, 1.0 + UpdateSchedule.failureInterval)
+    }
+
+    func testPauseAndResumeWhenIneligible() {
+        var schedule = UpdateSchedule()
+        XCTAssertNil(schedule.tick(at: 0))
+        XCTAssertEqual(schedule.setEligible(true, at: 0), .check(token: 1, timeout: 12))
+        XCTAssertNil(schedule.setEligible(false, at: 1))
+        XCTAssertNil(schedule.tick(at: 100))
+        XCTAssertEqual(schedule.setEligible(true, at: 100), .check(token: 2, timeout: 12))
+        XCTAssertNil(schedule.setEligible(false, at: 101))
+        XCTAssertFalse(schedule.complete(token: 2, outcome: .success, at: 102))
+        XCTAssertEqual(schedule.nextDue, 0)
+        XCTAssertNil(schedule.tick(at: 150))
+        XCTAssertEqual(schedule.setEligible(true, at: 200), .check(token: 3, timeout: 12))
+        XCTAssertTrue(schedule.complete(token: 3, outcome: .success, at: 201))
+        let due = 201.0 + UpdateSchedule.successInterval
+        XCTAssertNil(schedule.setEligible(false, at: 202))
+        XCTAssertNil(schedule.tick(at: due))
+        XCTAssertNil(schedule.setEligible(true, at: 203))
+        XCTAssertNil(schedule.tick(at: due - 1))
+        XCTAssertNil(schedule.foreground(at: due - 1))
+        XCTAssertEqual(schedule.foreground(at: due), .check(token: 4, timeout: 12))
+    }
+
+    func testOverdueCheckOnlyOnceOnResumeAndForeground() {
+        var schedule = UpdateSchedule(eligible: true)
+        XCTAssertEqual(schedule.tick(at: 0), .check(token: 1, timeout: 12))
+        XCTAssertTrue(schedule.complete(token: 1, outcome: .success, at: 10))
+        let due = 10.0 + UpdateSchedule.successInterval
+        XCTAssertNil(schedule.setEligible(false, at: due - 1))
+        XCTAssertEqual(schedule.setEligible(true, at: due + 50), .check(token: 2, timeout: 12))
+        XCTAssertNil(schedule.foreground(at: due + 60))
+        XCTAssertNil(schedule.tick(at: due + 60))
+        XCTAssertTrue(schedule.complete(token: 2, outcome: .notFound, at: due + 61))
+        XCTAssertNil(schedule.foreground(at: due + 62))
+        XCTAssertEqual(schedule.foreground(at: due + 61 + UpdateSchedule.successInterval), .check(token: 3, timeout: 12))
+    }
+
+    func testManualBypassesDeadlineButRespectsOneInFlight() {
+        var schedule = UpdateSchedule(eligible: true)
+        XCTAssertEqual(schedule.tick(at: 0), .check(token: 1, timeout: 12))
+        XCTAssertTrue(schedule.complete(token: 1, outcome: .success, at: 1))
+        XCTAssertEqual(schedule.manual(at: 100), .check(token: 2, timeout: 12))
+        XCTAssertNil(schedule.manual(at: 101))
+        XCTAssertNil(schedule.foreground(at: 102))
+        XCTAssertTrue(schedule.complete(token: 2, outcome: .failure, at: 103))
+        XCTAssertEqual(schedule.nextDue, 103.0 + UpdateSchedule.failureInterval)
+        XCTAssertEqual(schedule.manual(at: 104), .check(token: 3, timeout: 12))
+        XCTAssertTrue(schedule.complete(token: 3, outcome: .success, at: 105))
+        XCTAssertNil(schedule.setEligible(false, at: 106))
+        XCTAssertNil(schedule.manual(at: 107))
+        XCTAssertNil(schedule.tick(at: 108))
+        XCTAssertNil(schedule.setEligible(true, at: 109))
+        XCTAssertEqual(schedule.manual(at: 110), .check(token: 4, timeout: 12))
+        XCTAssertNil(schedule.foreground(at: 111))
+        XCTAssertTrue(schedule.complete(token: 4, outcome: .success, at: 112))
+        XCTAssertEqual(schedule.nextDue, 112.0 + UpdateSchedule.successInterval)
+    }
+}
