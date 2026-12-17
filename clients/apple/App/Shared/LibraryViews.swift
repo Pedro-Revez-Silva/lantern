@@ -157,6 +157,7 @@ struct CatalogueTile: View {
                 .frame(width: width, alignment: .leading)
             }
             .frame(width: width, alignment: .leading)
+            .lanternFocusRing(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
@@ -388,6 +389,8 @@ struct LibraryView: View {
     @State private var showFilters = false
     @State private var restoreAnchor: String?
     @State private var scrollResetToken = 0
+    @State private var pagesLoaded = 0
+    @FocusState private var filterTriggerFocused: Bool
 
     private var taskKey: String {
         "\(model.generation)-\(model.visitID)-\(model.contentRevision)"
@@ -450,8 +453,17 @@ struct LibraryView: View {
             criteria = model.catalogueCriteria
             queryText = criteria.search
             restoreAnchor = model.scrollAnchor("library")
+            let targetPages = max(1, model.cataloguePagesLoaded)
+            pagesLoaded = 0
+            let ticket = model.ticket
             let request = pager.start(criteria)
-            await fetch(request: request, ticket: model.ticket)
+            await fetch(request: request, ticket: ticket)
+            while let anchor = restoreAnchor, !pager.items.contains(where: { $0.id == anchor }),
+                  !pager.isComplete, pagesLoaded < targetPages, let next = pager.next(),
+                  !Task.isCancelled, model.isCurrent(ticket)
+            {
+                await fetch(request: next, ticket: ticket)
+            }
         }
         .task(id: "facets-\(model.visitID)") {
             await loadFacets()
@@ -461,21 +473,22 @@ struct LibraryView: View {
             if showFilters {
                 ZStack(alignment: .trailing) {
                     LanternTheme.scrim.ignoresSafeArea()
-                        .onTapGesture { showFilters = false }
+                        .onTapGesture { closeFilters() }
                     CatalogueFiltersSheet(criteria: criteria, facets: facets, facetsError: facetsError,
                                           onApply: { next in
-                                              showFilters = false
+                                              closeFilters()
                                               applyCriteria(next)
                                           },
                                           onClear: {
-                                              showFilters = false
+                                              closeFilters()
                                               clearAllFilters()
                                           },
-                                          onCancel: { showFilters = false })
+                                          onCancel: { closeFilters() })
                         .frame(width: 460)
                         .frame(maxHeight: .infinity)
                         .background(LanternTheme.navigation)
                         .focusSection()
+                        .onExitCommand { closeFilters() }
                 }
             }
         }
@@ -497,6 +510,14 @@ struct LibraryView: View {
                 .presentationCornerRadius(20)
         }
         #endif
+    }
+
+    private func closeFilters() {
+        showFilters = false
+        Task { @MainActor in
+            await Task.yield()
+            filterTriggerFocused = true
+        }
     }
 
     private func header(metrics: LanternMetrics) -> some View {
@@ -530,6 +551,7 @@ struct LibraryView: View {
                     }
                 }
                 .buttonStyle(LanternButtonStyle(kind: .secondary))
+                .focused($filterTriggerFocused)
                 .accessibilityLabel("Filters, \(criteria.activeFilterCount) active")
                 .accessibilityIdentifier("filters")
             }
@@ -808,6 +830,8 @@ struct LibraryView: View {
         failure = nil
         appendFailure = nil
         restoreAnchor = nil
+        pagesLoaded = 0
+        model.setCataloguePagesLoaded(0)
         scrollResetToken += 1
         let request = pager.start(next)
         startLoad(request)
@@ -819,6 +843,8 @@ struct LibraryView: View {
         failure = nil
         appendFailure = nil
         restoreAnchor = nil
+        pagesLoaded = 0
+        model.setCataloguePagesLoaded(0)
         let ticket = model.ticket
         let request = pager.start(criteria)
         await fetch(request: request, ticket: ticket)
@@ -842,6 +868,8 @@ struct LibraryView: View {
             case .appended:
                 failure = nil
                 appendFailure = nil
+                pagesLoaded = max(pagesLoaded, (request.offset / max(1, request.limit)) + 1)
+                model.setCataloguePagesLoaded(pagesLoaded)
             case .stale:
                 return
             case .invalid:

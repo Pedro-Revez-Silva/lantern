@@ -40,16 +40,11 @@ private func earliestBoundaryDelay(channels: [TvChannel], receivedAt: Double) ->
 }
 
 struct ChannelsView: View {
-    enum Segment: String, CaseIterable, Identifiable, Equatable {
-        case channels = "Channels"
-        case recordings = "Recordings"
-        var id: String { rawValue }
-    }
+    typealias Segment = LiveSegment
 
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var dynamicType
     @Environment(\.scenePhase) private var scenePhase
-    @State private var segment: Segment = .channels
     @State private var queryText = ""
     @State private var appliedQuery = ""
     @State private var group = ""
@@ -63,6 +58,10 @@ struct ChannelsView: View {
     @State private var searchTask: Task<Void, Never>?
     @State private var boundaryTask: Task<Void, Never>?
     @State private var activeLoadID = UUID()
+
+    private var segment: LiveSegment {
+        model.liveSegment
+    }
 
     private var filterKey: String {
         "\(model.generation)-\(model.visitID)-\(model.contentRevision)-\(appliedQuery)-\(group)-\(favoritesOnly)"
@@ -116,7 +115,7 @@ struct ChannelsView: View {
             ForEach(Segment.allCases) { item in
                 FilterPill(title: item.rawValue, selected: segment == item,
                            identifier: item == .channels ? "live-channels" : "live-recordings") {
-                    segment = item
+                    model.setLiveSegment(item)
                 }
             }
             Spacer(minLength: 0)
@@ -414,6 +413,7 @@ struct ChannelTile: View {
             .background(LanternTheme.panel)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(LanternTheme.hairline, lineWidth: 1))
+            .lanternFocusRing(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -803,6 +803,7 @@ struct ChannelView: View {
                 .background(LanternTheme.panel)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(LanternTheme.hairline, lineWidth: 1))
+                .lanternFocusRing(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -941,63 +942,79 @@ struct RecordingsView: View {
     @State private var failure: String?
     @State private var olderFailure: String?
     @State private var loadingOlder = false
+    @State private var pagesLoaded = 0
+    @State private var restoreAnchor: String?
 
     var body: some View {
         GeometryReader { geometry in
             let metrics = LanternMetrics.resolve(width: geometry.size.width, height: geometry.size.height,
                                                  idiom: LanternMetrics.currentIdiom, dynamicType: dynamicType)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    header(metrics: metrics)
-                    if let failure, !loaded {
-                        FailureView(message: failure) {
-                            Task { await load(nil) }
-                        }
-                    } else if !loaded {
-                        LoadingView(what: "recordings")
-                    } else {
-                        if !configured {
-                            EmptyState(systemImage: "record.circle",
-                                       title: "Recordings are not set up",
-                                       message: "An administrator can enable recordings on your Lantern server.")
-                        } else if items.isEmpty {
-                            EmptyState(systemImage: "record.circle",
-                                       title: "No recordings yet",
-                                       message: "Recordings made by your household will appear here.")
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        header(metrics: metrics)
+                        if let failure, !loaded {
+                            FailureView(message: failure) {
+                                Task { await load(nil) }
+                            }
+                        } else if !loaded {
+                            LoadingView(what: "recordings")
                         } else {
-                            VStack(alignment: .leading, spacing: 10) {
-                                ForEach(items) { recording in
-                                    RecordingCard(recording: recording) {
-                                        model.go(.recording(recordingId: recording.id))
+                            if !configured {
+                                EmptyState(systemImage: "record.circle",
+                                           title: "Recordings are not set up",
+                                           message: "An administrator can enable recordings on your Lantern server.")
+                            } else if items.isEmpty {
+                                EmptyState(systemImage: "record.circle",
+                                           title: "No recordings yet",
+                                           message: "Recordings made by your household will appear here.")
+                            } else {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    ForEach(items) { recording in
+                                        let anchor = "recording-\(recording.id)"
+                                        RecordingCard(recording: recording) {
+                                            model.setScrollAnchor(anchor, key: "recordings")
+                                            model.go(.recording(recordingId: recording.id))
+                                        }
+                                        .id(anchor)
                                     }
                                 }
                             }
-                        }
-                        if let olderFailure {
-                            InlineFailure(message: olderFailure) {
-                                Task { await load(cursor) }
-                            }
-                        }
-                        if cursor != nil {
-                            HStack(spacing: 10) {
-                                Button("Older recordings") {
+                            if let olderFailure {
+                                InlineFailure(message: olderFailure) {
                                     Task { await load(cursor) }
                                 }
-                                .buttonStyle(LanternButtonStyle(kind: .secondary))
-                                .disabled(loadingOlder)
-                                if loadingOlder { ProgressView().tint(LanternTheme.amber) }
+                            }
+                            if cursor != nil {
+                                HStack(spacing: 10) {
+                                    Button("Older recordings") {
+                                        Task { await load(cursor) }
+                                    }
+                                    .buttonStyle(LanternButtonStyle(kind: .secondary))
+                                    .disabled(loadingOlder)
+                                    if loadingOlder { ProgressView().tint(LanternTheme.amber) }
+                                }
                             }
                         }
                     }
+                    .padding(.horizontal, metrics.gutter)
+                    .padding(.top, embedded ? 12 : 14)
+                    .padding(.bottom, metrics.sectionGap)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(.horizontal, metrics.gutter)
-                .padding(.top, embedded ? 12 : 14)
-                .padding(.bottom, metrics.sectionGap)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(LanternTheme.canvas)
+                .onChange(of: items.count) { _, _ in
+                    guard let anchor = restoreAnchor, items.contains(where: { "recording-\($0.id)" == anchor }) else { return }
+                    Task { @MainActor in
+                        await Task.yield()
+                        proxy.scrollTo(anchor, anchor: .center)
+                        restoreAnchor = nil
+                    }
+                }
             }
-            .background(LanternTheme.canvas)
         }
         .task(id: "\(model.generation)-\(model.visitID)-\(model.contentRevision)") {
+            restoreAnchor = model.scrollAnchor("recordings")
             await load(nil)
         }
     }
@@ -1032,20 +1049,39 @@ struct RecordingsView: View {
     private func load(_ from: String?) async {
         let ticket = model.ticket
         if from == nil {
+            let targetPages = max(1, model.recordingsPagesLoaded)
             if !loaded { state = .loading }
             failure = nil
             olderFailure = nil
+            pagesLoaded = 0
+            let first = await fetchPage(nil, ticket: ticket)
+            guard first, model.isCurrent(ticket) else { return }
+            while pagesLoaded < targetPages, let next = cursor, !Task.isCancelled, model.isCurrent(ticket) {
+                let more = await fetchPage(next, ticket: ticket)
+                guard more else { break }
+            }
         } else {
             guard !loadingOlder else { return }
             loadingOlder = true
             olderFailure = nil
+            _ = await fetchPage(from, ticket: ticket)
+            loadingOlder = false
         }
+    }
+
+    private func fetchPage(_ from: String?, ticket: Ticket) async -> Bool {
         var path = "recordings?limit=50"
         if let from { path += "&cursor=\(URIEncoding.component(from))" }
         do {
             let page = try Recordings.read(try await model.call(path, ticket: ticket))
-            guard model.isCurrent(ticket) else { return }
-            items = from == nil ? page.items : items + page.items
+            guard model.isCurrent(ticket) else { return false }
+            if from == nil {
+                items = page.items
+                pagesLoaded = 1
+            } else {
+                items = items + page.items
+                pagesLoaded += 1
+            }
             if page.more, let next = page.nextCursor, !next.isEmpty, next != from {
                 cursor = next
             } else {
@@ -1055,8 +1091,10 @@ struct RecordingsView: View {
             loaded = true
             state = .loaded(page)
             loadingOlder = false
+            model.setRecordingsProgress(pages: pagesLoaded, cursor: cursor)
+            return true
         } catch {
-            guard model.isCurrent(ticket) else { return }
+            guard model.isCurrent(ticket) else { return false }
             loadingOlder = false
             if from == nil {
                 failure = LanternError.text(error)
@@ -1064,6 +1102,7 @@ struct RecordingsView: View {
             } else {
                 olderFailure = LanternError.text(error)
             }
+            return false
         }
     }
 }
@@ -1123,6 +1162,7 @@ struct RecordingCard: View {
             .background(LanternTheme.panel)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(LanternTheme.hairline, lineWidth: 1))
+            .lanternFocusRing(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)

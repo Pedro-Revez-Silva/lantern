@@ -48,6 +48,13 @@ enum Route: Equatable {
     }
 }
 
+enum LiveSegment: String, CaseIterable, Identifiable, Equatable {
+    case channels = "Channels"
+    case recordings = "Recordings"
+
+    var id: String { rawValue }
+}
+
 enum RootDestination: String, CaseIterable, Identifiable, Hashable {
     case home
     case library
@@ -131,6 +138,8 @@ struct UnsavedProgress: Equatable {
     let profileId: String
     let visitID: Int
     let origin: String
+    let target: String
+    let position: Double
     let save: ProgressPlan.Save
 
     func matches(visitID: Int, origin: ServerOrigin?, profileId: String?) -> Bool {
@@ -169,7 +178,12 @@ final class AppModel {
     private(set) var contentRevision = 0
     private(set) var selectedSeasons: [String: Int] = [:]
     private(set) var scrollAnchors: [String: String] = [:]
+    var liveSegment: LiveSegment = .channels
+    private(set) var cataloguePagesLoaded = 0
+    private(set) var recordingsPagesLoaded = 0
+    private(set) var recordingsCursor: String?
     @ObservationIgnored private var pendingTitleMutations: Set<String> = []
+    @ObservationIgnored private var connectingForcePairing: Bool?
     @ObservationIgnored private let artworkGate = ArtworkLiveGate()
     @ObservationIgnored private var artworkToken = 0
     @ObservationIgnored private let legacyVault: SecretVault?
@@ -330,6 +344,11 @@ final class AppModel {
         catalogueCriteria = CatalogueCriteria()
         selectedSeasons = [:]
         scrollAnchors = [:]
+        liveSegment = .channels
+        cataloguePagesLoaded = 0
+        recordingsPagesLoaded = 0
+        recordingsCursor = nil
+        connectingForcePairing = nil
         pendingTitleMutations = []
         route = .connect(problem: nil)
         #if os(iOS)
@@ -359,9 +378,18 @@ final class AppModel {
 
     func go(_ next: Route, remember: Bool = true) {
         if route == .player, next != .player { closePlayer() }
-        if route == .disconnect || route == .disconnectFailed {
-            if next != .disconnect && next != .disconnectFailed { disconnectNonce += 1 }
+        let leavingDisconnect: Bool
+        switch route {
+        case .disconnect, .disconnectFailed: leavingDisconnect = true
+        default: leavingDisconnect = false
         }
+        if leavingDisconnect {
+            switch next {
+            case .disconnect, .disconnectFailed: break
+            default: disconnectNonce += 1
+            }
+        }
+        if next != .connecting { connectingForcePairing = nil }
         if remember, route != next, !Self.transient(route) { history.append(route) }
         if history.count > 40 { history.removeFirst(history.count - 40) }
         generation += 1
@@ -521,6 +549,7 @@ final class AppModel {
 
     func start(forcePairing: Bool) {
         guard let origin, let http else { return replace(.connect(problem: nil)) }
+        connectingForcePairing = forcePairing
         replace(.connecting)
         let ticket = self.ticket
         let visit = visitID
@@ -624,10 +653,27 @@ final class AppModel {
         catalogueCriteria = CatalogueCriteria()
         selectedSeasons = [:]
         scrollAnchors = [:]
+        liveSegment = .channels
+        cataloguePagesLoaded = 0
+        recordingsPagesLoaded = 0
+        recordingsCursor = nil
         pendingTitleMutations = []
         contentRevision += 1
         rotateVisit()
         refreshUpdate()
+    }
+
+    func setLiveSegment(_ segment: LiveSegment) {
+        liveSegment = segment
+    }
+
+    func setCataloguePagesLoaded(_ count: Int) {
+        cataloguePagesLoaded = max(0, count)
+    }
+
+    func setRecordingsProgress(pages: Int, cursor: String?) {
+        recordingsPagesLoaded = max(0, pages)
+        recordingsCursor = cursor
     }
 
     func setSeason(_ season: Int, for titleId: String) {
@@ -690,7 +736,7 @@ final class AppModel {
         history.removeAll()
         profileClearNonce += 1
         let nonce = profileClearNonce
-        replace(.profileClearing(notice: nil), remember: false)
+        replace(.profileClearing(notice: nil))
         launchProfileClear(http: http, token: token, originValue: originValue, nonce: nonce)
     }
 
@@ -700,7 +746,7 @@ final class AppModel {
         closePlayer()
         profileClearNonce += 1
         let nonce = profileClearNonce
-        replace(.profileClearing(notice: nil), remember: false)
+        replace(.profileClearing(notice: nil))
         launchProfileClear(http: http, token: token, originValue: originValue, nonce: nonce)
     }
 
@@ -863,6 +909,9 @@ final class AppModel {
     }
 
     func recordUnsaved(_ value: UnsavedProgress) {
+        guard value.position.isFinite, value.save.path.hasPrefix("media-versions/") || value.save.path.hasPrefix("recordings/") else {
+            return
+        }
         if value.profileId == profile?.id, value.visitID == visitID, value.origin == origin?.value {
             unsaved = value
         }
@@ -908,6 +957,19 @@ final class AppModel {
         guard !visible else { return }
         visible = true
         generation += 1
+        if route == .connecting, let forcePairing = connectingForcePairing {
+            start(forcePairing: forcePairing)
+            return
+        }
+        if case let .profileClearing(notice) = route, notice == nil, profileClearTask == nil,
+           let http = self.http, let token = http.deviceToken, let originValue = origin?.value {
+            closePlayer()
+            profileClearNonce += 1
+            let nonce = profileClearNonce
+            replace(.profileClearing(notice: nil))
+            launchProfileClear(http: http, token: token, originValue: originValue, nonce: nonce)
+            return
+        }
         refreshUpdate()
     }
 }

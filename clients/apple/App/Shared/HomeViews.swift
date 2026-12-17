@@ -28,6 +28,7 @@ struct HomeView: View {
     @State private var pendingSaves: Set<String> = []
     @FocusState private var focusedCard: String?
     @State private var focusTask: Task<Void, Never>?
+    @State private var scrollRestoreToken = 0
 
     private var loadKey: String {
         "\(model.generation)-\(model.visitID)-\(model.contentRevision)"
@@ -100,10 +101,19 @@ struct HomeView: View {
                         proxy.scrollTo("home-top", anchor: .top)
                     }
                 }
+                .onChange(of: scrollRestoreToken) { _, _ in
+                    guard let anchor = model.scrollAnchor("home") else { return }
+                    Task { @MainActor in
+                        await Task.yield()
+                        proxy.scrollTo(anchor, anchor: .center)
+                    }
+                }
             }
         }
         .task(id: loadKey) {
             await reload()
+            guard !Task.isCancelled else { return }
+            scrollRestoreToken += 1
         }
         .onChange(of: focusedCard) { _, newValue in
             handleCardFocus(newValue)
@@ -158,9 +168,12 @@ struct HomeView: View {
             if !recordings.isEmpty {
                 HomeRail(title: "Recordings to finish", onSeeAll: { model.go(.recordings) }) {
                     ForEach(recordings) { recording in
+                        let anchor = "home-recording-\(recording.id)"
                         RecordingContinueCard(recording: recording, width: metrics.continueWidth) {
+                            model.setScrollAnchor(anchor, key: "home")
                             model.go(.recording(recordingId: recording.id))
                         }
+                        .id(anchor)
                     }
                 }
             }
@@ -202,13 +215,15 @@ struct HomeView: View {
         if !feed.continuing.isEmpty {
             HomeRail(title: "Continue watching") {
                 ForEach(feed.continuing) { title in
+                    let anchor = focusKey("continue", title.id)
                     ContinueCard(titleId: title.id, title: title.name, caption: continueCaption(title),
                                  poster: title.backdrop.isEmpty ? nil : title.backdrop,
                                  kind: title.kind, year: title.year, width: metrics.continueWidth,
                                  progress: title.progress > 0 ? title.progress : nil,
-                                 onOpen: { model.go(.title(titleId: title.id)) },
-                                 onPlay: { playTitle(title) })
-                        .homeCardFocus($focusedCard, equals: focusKey("continue", title.id))
+                                 onOpen: { openTitle(title, anchor: anchor) },
+                                 onPlay: { playTitle(title, anchor: anchor) })
+                        .homeCardFocus($focusedCard, equals: anchor)
+                        .id(anchor)
                 }
             }
         }
@@ -216,27 +231,33 @@ struct HomeView: View {
             HomeRail(title: "Next episodes") {
                 ForEach(feed.nextUp) { title in
                     let episode = nextEpisode(for: title)
+                    let anchor = focusKey("next", title.id)
                     PosterCard(titleId: title.id, title: title.name,
                                caption: episode?.label ?? "Next episode",
                                poster: title.poster, kind: title.kind, year: title.year,
                                width: metrics.posterWidth)
                     {
+                        model.setScrollAnchor(anchor, key: "home")
                         if let episode {
                             model.go(.episode(titleId: title.id, episodeId: episode.id))
                         } else {
                             model.go(.title(titleId: title.id))
                         }
                     }
-                    .homeCardFocus($focusedCard, equals: focusKey("next", title.id))
+                    .homeCardFocus($focusedCard, equals: anchor)
+                    .id(anchor)
                 }
             }
         }
         if recordingsLoaded && !recordings.isEmpty {
             HomeRail(title: "Recordings to finish", onSeeAll: { model.go(.recordings) }) {
                 ForEach(recordings) { recording in
+                    let anchor = "home-recording-\(recording.id)"
                     RecordingContinueCard(recording: recording, width: metrics.continueWidth) {
+                        model.setScrollAnchor(anchor, key: "home")
                         model.go(.recording(recordingId: recording.id))
                     }
+                    .id(anchor)
                 }
             }
         } else {
@@ -251,13 +272,15 @@ struct HomeView: View {
         } else if !watchLater.isEmpty {
             HomeRail(title: "Watch later", onSeeAll: { model.selectTab(.saved) }) {
                 ForEach(watchLater) { title in
+                    let anchor = focusKey("saved", title.id)
                     PosterCard(titleId: title.id, title: title.name, caption: cardCaption(title),
                                poster: title.poster, kind: title.kind, year: title.year,
                                width: metrics.posterWidth)
                     {
-                        model.go(.title(titleId: title.id))
+                        openTitle(title, anchor: anchor)
                     }
-                    .homeCardFocus($focusedCard, equals: focusKey("saved", title.id))
+                    .homeCardFocus($focusedCard, equals: anchor)
+                    .id(anchor)
                 }
             }
         }
@@ -265,27 +288,31 @@ struct HomeView: View {
             let name = model.profile?.name ?? "you"
             HomeRail(title: "Picked for \(name)") {
                 ForEach(feed.recommended) { title in
+                    let anchor = focusKey("picked", title.id)
                     PosterCard(titleId: title.id, title: title.name,
                                caption: title.reason ?? cardCaption(title),
                                poster: title.poster, kind: title.kind, year: title.year,
                                width: metrics.posterWidth)
                     {
-                        model.go(.title(titleId: title.id))
+                        openTitle(title, anchor: anchor)
                     }
-                    .homeCardFocus($focusedCard, equals: focusKey("picked", title.id))
+                    .homeCardFocus($focusedCard, equals: anchor)
+                    .id(anchor)
                 }
             }
         }
         if !feed.family.isEmpty {
             HomeRail(title: "For the family") {
                 ForEach(feed.family) { title in
+                    let anchor = focusKey("family", title.id)
                     PosterCard(titleId: title.id, title: title.name, caption: cardCaption(title),
                                poster: title.poster, kind: title.kind, year: title.year,
                                width: metrics.posterWidth)
                     {
-                        model.go(.title(titleId: title.id))
+                        openTitle(title, anchor: anchor)
                     }
-                    .homeCardFocus($focusedCard, equals: focusKey("family", title.id))
+                    .homeCardFocus($focusedCard, equals: anchor)
+                    .id(anchor)
                 }
             }
         }
@@ -297,13 +324,15 @@ struct HomeView: View {
                 model.selectTab(.library)
             }) {
                 ForEach(feed.recent) { title in
+                    let anchor = focusKey("recent", title.id)
                     PosterCard(titleId: title.id, title: title.name, caption: cardCaption(title),
                                poster: title.poster, kind: title.kind, year: title.year,
                                width: metrics.posterWidth)
                     {
-                        model.go(.title(titleId: title.id))
+                        openTitle(title, anchor: anchor)
                     }
-                    .homeCardFocus($focusedCard, equals: focusKey("recent", title.id))
+                    .homeCardFocus($focusedCard, equals: anchor)
+                    .id(anchor)
                 }
             }
         }
@@ -311,13 +340,15 @@ struct HomeView: View {
         if !ready.isEmpty {
             HomeRail(title: "Ready to watch") {
                 ForEach(ready) { title in
+                    let anchor = focusKey("ready", title.id)
                     PosterCard(titleId: title.id, title: title.name, caption: cardCaption(title),
                                poster: title.poster, kind: title.kind, year: title.year,
                                width: metrics.posterWidth)
                     {
-                        model.go(.title(titleId: title.id))
+                        openTitle(title, anchor: anchor)
                     }
-                    .homeCardFocus($focusedCard, equals: focusKey("ready", title.id))
+                    .homeCardFocus($focusedCard, equals: anchor)
+                    .id(anchor)
                 }
             }
         }
@@ -391,7 +422,13 @@ struct HomeView: View {
         }
     }
 
-    private func playTitle(_ title: Title) {
+    private func openTitle(_ title: Title, anchor: String) {
+        model.setScrollAnchor(anchor, key: "home")
+        model.go(.title(titleId: title.id))
+    }
+
+    private func playTitle(_ title: Title, anchor: String = "home-top") {
+        model.setScrollAnchor(anchor, key: "home")
         let ticket = model.ticket
         let titleId = title.id
         mutationMessage = nil
@@ -821,6 +858,7 @@ struct RecordingContinueCard: View {
                 }
                 .frame(width: width, alignment: .leading)
             }
+            .lanternFocusRing(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)

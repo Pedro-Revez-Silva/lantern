@@ -20,6 +20,7 @@ struct ShellView<Content: View>: View {
     @ViewBuilder var content: () -> Content
     @State private var showProfile = false
     @FocusState private var tvTabFocus: RootDestination?
+    @FocusState private var profileMenuFocused: Bool
 
     var body: some View {
         GeometryReader { geometry in
@@ -41,6 +42,16 @@ struct ShellView<Content: View>: View {
             .background(LanternTheme.canvas.ignoresSafeArea())
         }
         .lanternProfileSheet(isPresented: $showProfile, onClose: { showProfile = false })
+        .onChange(of: showProfile) { _, shown in
+            if !shown {
+                #if os(tvOS)
+                Task { @MainActor in
+                    await Task.yield()
+                    profileMenuFocused = true
+                }
+                #endif
+            }
+        }
         .onChange(of: model.generation) { _, _ in showProfile = false }
         .onChange(of: model.visitID) { _, _ in showProfile = false }
     }
@@ -171,6 +182,7 @@ struct ShellView<Content: View>: View {
                         ProfileAvatarView(name: profile.name, avatar: profile.avatar, size: 56, locked: false, showsLock: false)
                     }
                     .buttonStyle(.plain)
+                    .focused($profileMenuFocused)
                     .accessibilityLabel("Profile menu")
                     .accessibilityIdentifier("profile-menu")
                     .padding(.trailing, metrics.gutter)
@@ -180,9 +192,6 @@ struct ShellView<Content: View>: View {
             .background(LanternTheme.canvas)
             .modifier(ShellFocusSection())
             contentWithBanner()
-        }
-        .onAppear {
-            if tvTabFocus == nil { tvTabFocus = destination ?? .home }
         }
     }
 
@@ -286,6 +295,7 @@ extension View {
                         .frame(maxHeight: .infinity)
                         .background(LanternTheme.navigation)
                         .focusSection()
+                        .onExitCommand { isPresented.wrappedValue = false }
                 }
             }
         }

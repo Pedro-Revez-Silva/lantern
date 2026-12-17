@@ -177,63 +177,65 @@ struct PlayerScreen: View {
     }
 
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            VideoSurface(player: controller.player)
-                .ignoresSafeArea()
-                .onTapGesture { reveal() }
-            VStack {
-                Spacer(minLength: 0)
-                if !controller.captionText.isEmpty {
-                    Text(controller.captionText)
-                        .font(Self.captionFont)
-                        .foregroundStyle(.white)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(.black.opacity(0.55))
-                        .accessibilityIdentifier("captions")
-                        .padding(.bottom, captionBottomPadding)
+        GeometryReader { geometry in
+            ZStack {
+                Color.black.ignoresSafeArea()
+                VideoSurface(player: controller.player)
+                    .ignoresSafeArea()
+                    .onTapGesture { reveal() }
+                VStack {
+                    Spacer(minLength: 0)
+                    if !controller.captionText.isEmpty {
+                        Text(controller.captionText)
+                            .font(Self.captionFont)
+                            .foregroundStyle(.white)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(.black.opacity(0.55))
+                            .accessibilityIdentifier("captions")
+                            .padding(.bottom, captionBottomPadding(viewportHeight: geometry.size.height))
+                    }
                 }
-            }
-            .allowsHitTesting(false)
-            if showHUD {
-                PlayerHUD(controller: controller, panel: panel, scrubPreview: scrubPreview, isScrubbing: isScrubbing,
-                          liveProgramme: liveProgramme, focus: $focus,
-                          onReveal: { reveal() },
-                          onScrubPreview: { value in
-                              guard model.player === controller, !controller.isLive, controller.verified, controller.duration > 0 else { return }
-                              scrubPreview = value
-                              isScrubbing = true
-                          },
-                          onScrubCommit: { value in
-                              let target = scrubPreview ?? value
-                              scrubPreview = nil
-                              isScrubbing = false
-                              if model.player === controller, !controller.isLive, controller.verified,
-                                 controller.duration > 0, target.isFinite
-                              {
-                                  controller.seek(toContent: target)
-                              }
-                              reveal()
-                          },
-                          onScrubCancel: {
-                              scrubPreview = nil
-                              isScrubbing = false
-                          },
-                          onOpenPanel: { openPanel($0) },
-                          onNextEpisode: playNextEpisode,
-                          onPlayAgain: playAgain,
-                          onReturnToLive: returnToLive,
-                          onBack: { model.back() })
-                    .transition(.opacity)
-            }
-            if let panel {
-                PlayerOptionsPanel(panel: panel, controller: controller, onClose: { closePanel() })
+                .allowsHitTesting(false)
+                if showHUD {
+                    PlayerHUD(controller: controller, panel: panel, scrubPreview: scrubPreview, isScrubbing: isScrubbing,
+                              liveProgramme: liveProgramme, focus: $focus,
+                              onReveal: { reveal() },
+                              onScrubPreview: { value in
+                                  guard model.player === controller, !controller.isLive, controller.verified, controller.duration > 0 else { return }
+                                  scrubPreview = value
+                                  isScrubbing = true
+                              },
+                              onScrubCommit: { value in
+                                  let target = scrubPreview ?? value
+                                  scrubPreview = nil
+                                  isScrubbing = false
+                                  if model.player === controller, !controller.isLive, controller.verified,
+                                     controller.duration > 0, target.isFinite
+                                  {
+                                      controller.seek(toContent: target)
+                                  }
+                                  reveal()
+                              },
+                              onScrubCancel: {
+                                  scrubPreview = nil
+                                  isScrubbing = false
+                              },
+                              onOpenPanel: { openPanel($0) },
+                              onNextEpisode: playNextEpisode,
+                              onPlayAgain: playAgain,
+                              onReturnToLive: returnToLive,
+                              onBack: { model.back() })
+                        .transition(.opacity)
+                }
+                if let panel {
+                    PlayerOptionsPanel(panel: panel, controller: controller, onClose: { closePanel() })
+                }
             }
         }
         .onAppear {
-            focus = .playPause
+            focus = controller.isLive ? .back : .playPause
             receivedAt = ProcessInfo.processInfo.systemUptime
             elapsed = receivedAt
             scheduleHide()
@@ -258,7 +260,7 @@ struct PlayerScreen: View {
                 #endif
             } else {
                 #if os(tvOS)
-                focus = previousFocus ?? .playPause
+                focus = previousFocus ?? (controller.isLive ? .back : .playPause)
                 #endif
                 scheduleHide()
             }
@@ -278,7 +280,11 @@ struct PlayerScreen: View {
         }
         #if os(tvOS)
         .onPlayPauseCommand {
-            controller.togglePlay()
+            if controller.isLive {
+                controller.say(LiveLease.pauseUnavailable)
+            } else {
+                controller.togglePlay()
+            }
             reveal()
         }
         .onMoveCommand { direction in
@@ -316,10 +322,11 @@ struct PlayerScreen: View {
         controller.controlsVisible || panel != nil || controller.finishedNote != nil || !controller.message.isEmpty
     }
 
-    private var captionBottomPadding: CGFloat {
-        if panel != nil { return Self.panelCaptionLift }
-        if showHUD { return Self.captionLift }
-        return 48
+    private func captionBottomPadding(viewportHeight: CGFloat) -> CGFloat {
+        let height = max(0, viewportHeight)
+        if panel != nil { return min(Self.panelCaptionLift, height * 0.55) }
+        if showHUD { return min(Self.captionLift, height * 0.35) }
+        return min(48, height * 0.12)
     }
 
     private var liveProgramme: LiveProgrammeInfo? {
@@ -338,7 +345,7 @@ struct PlayerScreen: View {
 
     private func reveal() {
         controller.controlsVisible = true
-        if focus == nil { focus = .playPause }
+        if focus == nil { focus = controller.isLive ? .back : .playPause }
         scheduleHide()
     }
 
@@ -385,8 +392,10 @@ struct TransportControls: View {
     let onAction: () -> Void
 
     var body: some View {
-        HStack(spacing: 28) {
-            if !controller.isLive {
+        if controller.isLive {
+            EmptyView()
+        } else {
+            HStack(spacing: 28) {
                 Button {
                     controller.skip(-10)
                     onAction()
@@ -404,22 +413,20 @@ struct TransportControls: View {
                 .focused(focus, equals: .minus)
                 .accessibilityLabel("Back 10 seconds")
                 .accessibilityIdentifier("skip-back")
-            }
-            Button {
-                controller.togglePlay()
-                onAction()
-            } label: {
-                Image(systemName: controller.paused ? "play.fill" : "pause.fill")
-                    .font(.system(size: 30, weight: .semibold))
-                    .foregroundStyle(LanternTheme.onAmber)
-                    .frame(width: 76, height: 76)
-                    .background(Circle().fill(LanternTheme.amber))
-            }
-            .buttonStyle(.plain)
-            .focused(focus, equals: .playPause)
-            .accessibilityLabel(controller.paused ? "Play" : "Pause")
-            .accessibilityIdentifier("play-pause")
-            if !controller.isLive {
+                Button {
+                    controller.togglePlay()
+                    onAction()
+                } label: {
+                    Image(systemName: controller.paused ? "play.fill" : "pause.fill")
+                        .font(.system(size: 30, weight: .semibold))
+                        .foregroundStyle(LanternTheme.onAmber)
+                        .frame(width: 76, height: 76)
+                        .background(Circle().fill(LanternTheme.amber))
+                }
+                .buttonStyle(.plain)
+                .focused(focus, equals: .playPause)
+                .accessibilityLabel(controller.paused ? "Play" : "Pause")
+                .accessibilityIdentifier("play-pause")
                 Button {
                     controller.skip(30)
                     onAction()
@@ -438,8 +445,8 @@ struct TransportControls: View {
                 .accessibilityLabel("Forward 30 seconds")
                 .accessibilityIdentifier("skip-forward")
             }
+            .padding(.vertical, 8)
         }
-        .padding(.vertical, 8)
     }
 }
 

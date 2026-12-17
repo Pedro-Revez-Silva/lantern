@@ -2,7 +2,7 @@
 
 `clients/apple/` holds native SwiftUI clients for iPhone, iPad and Apple TV, plus a shared, testable Swift core (`LanternCore`). They use Lantern's native device contracts — pairing, profiles, catalogue, feed, title presentation, playback, progress, ownership, live leases, catch-up and recording viewers — and play media with AVFoundation's `AVPlayer`. They are not a WebView wrapper.
 
-> **Status.** The redesigned SwiftUI client (Home, Library, Search, Saved, title detail with seasons and versions, Live TV guide and recordings, player HUD, updates and profile/server management) is implemented in source through slice B6. On the Linux host, Swift 6.4.3 ran **124 `LanternCore` tests with 0 failures** (`swift test --package-path clients/apple/Core --scratch-path <disk-backed>`), including all 148 contract vectors and the new Apple release, artwork policy, catalogue, presentation, guide-clock, connect-link, server-registry and update-schedule suites. Every Swift file in `App/Shared`, `Core/Sources/LanternCore` and `UITests` passes `swiftc -frontend -parse` for `arm64-apple-ios17.0` and `arm64-apple-tvos17.0` (UITests for their own platform), and `scripts/generate-xcodeproj.py` regenerates `Lantern.xcodeproj/project.pbxproj` byte-identically on repeat. **This is not an Apple build or device result.** No SwiftUI file, Xcode target, simulator or device has been compiled or run with an Apple SDK here; AVPlayer timing, Keychain, signing, distribution and physical interaction remain unverified. [Required validation](#required-validation) lists what remains.
+> **Status.** The redesigned SwiftUI client (Home, Library, Search, Saved, title detail with seasons and versions, Live TV guide and recordings, player HUD, updates and profile/server management) is implemented in source through slice B6 and round-one review fixes. On the Linux host, Swift 6.4.3 ran **131 `LanternCore` tests with 0 failures** (`swift test -j 4 --package-path clients/apple --scratch-path <disk-backed>`), including all 148 contract vectors and the Apple release, artwork policy, catalogue, presentation, guide-clock, connect-link, server-registry, update-schedule and security regression suites. Every Swift file in `App/Shared`, `Core/Sources/LanternCore` and `UITests` passes `swiftc -frontend -parse` for `arm64-apple-ios17.0` and `arm64-apple-tvos17.0` (UITests for their own platform), and `scripts/generate-xcodeproj.py` regenerates `Lantern.xcodeproj/project.pbxproj` byte-identically on repeat. **This is not an Apple build or device result. Apple SDK compilation, Xcode target linking, simulator/device acceptance and installs remain pending.** No SwiftUI file, Xcode target, simulator or device has been compiled or run with an Apple SDK here; AVPlayer timing, Keychain, signing, distribution and physical interaction remain unverified. [Required validation](#required-validation) lists what remains.
 
 The web application remains the place for household administration, requests, DVR scheduling and advanced settings.
 
@@ -15,7 +15,7 @@ The web application remains the place for household administration, requests, DV
 | `Core/Tests/LanternCoreTests/` | XCTest suites. `Fixtures/contract-vectors.json` holds the 148 reference vectors (SHA-256 `4ad61a95…a1a9`). `Fixtures/contract/` holds recorded production-handler replies. `Fixtures/apple/` holds valid and invalid Apple release fixtures. |
 | `App/Shared/` | Shared SwiftUI app for iOS/iPadOS and tvOS: theme and motion tokens (`LanternTheme`), brand views (`BrandViews`), navigation shell (`ShellViews`), profiles and update card (`ProfileViews`), Home (`HomeViews`), Library/Search/Saved (`LibraryViews`), title/episode/version views and mutations (`TitleViews`), Live TV and recordings (`TvViews`), player and preparation/stopped screens (`PlayerViews`), controller (`PlayerController`), launcher (`PlaybackLauncher`), updates (`UpdateCoordinator`), credential-safe artwork loader (`Artwork.swift`), connection/profiles (`ConnectViews`), model/navigation (`AppModel`) and app entry (`LanternApp`). |
 | `App/iOS/Info.plist`, `App/tvOS/Info.plist` | Per-platform app configuration, version macros, font registration, local-network wording and the iOS `lantern` connect scheme. |
-| `UITests/iOS/`, `UITests/tvOS/` | XCUITest suites. iOS uses touch; tvOS uses `XCUIRemote` only. Fixture journeys skip when `LANTERN_FIXTURE_ORIGIN` is missing. |
+| `UITests/iOS/`, `UITests/tvOS/` | XCUITest suites. iOS uses touch; tvOS uses `XCUIRemote` only. Fixture journeys skip only when `LANTERN_FIXTURE_ORIGIN` or `LANTERN_FIXTURE_PROFILE` is missing; configured fixture failures fail the test. |
 | `Lantern.xcodeproj` | Generated, committed project with shared schemes `Lantern-iOS` and `Lantern-tvOS`. |
 | `scripts/generate-xcodeproj.py` | Regenerates the project deterministically (Python 3 standard library). Normal builds do not need it. |
 | `scripts/check.sh` | Mac build and test runner that writes logs, result bundles, toolchain versions and app hashes. |
@@ -122,11 +122,13 @@ The server-side `/api/apple-app` handlers, signed IPA packaging tools and deploy
 On Linux with Swift 6.4.3 (prepend the toolchain `usr/bin` to `PATH` and use a disk-backed scratch directory outside `/tmp` and `/dev/shm`):
 
 ```sh
-swift test -j 4 --package-path clients/apple/Core --scratch-path /path/to/scratch/spm
+swift test -j 4 --package-path clients/apple --scratch-path /path/to/scratch/spm
 swiftc -frontend -parse -target arm64-apple-ios17.0 clients/apple/App/Shared/*.swift
 swiftc -frontend -parse -target arm64-apple-tvos17.0 clients/apple/App/Shared/*.swift
 python3 clients/apple/scripts/generate-xcodeproj.py
 ```
+
+The SwiftPM manifest is `clients/apple/Package.swift`; `clients/apple/Core` is only the source tree. Apple SDK compilation, simulator UI tests on iPhone/iPad/Apple TV and physical-device acceptance remain pending.
 
 `swiftc -frontend -parse` checks syntax only; it cannot establish Apple SDK type correctness. On a Mac with Xcode and iOS/tvOS simulators:
 
@@ -138,7 +140,7 @@ xcodebuild -project Lantern.xcodeproj -scheme Lantern-iOS  -destination 'platfor
 xcodebuild -project Lantern.xcodeproj -scheme Lantern-tvOS -destination 'platform=tvOS Simulator,name=Apple TV' test
 ```
 
-`scripts/check.sh` creates a unique `run.XXXXXXXX` directory under `LANTERN_APPLE_OUT` for every invocation, preserving logs, `.xcresult` bundles, toolchain/SDK versions and app hashes on failures and retries. `LANTERN_FIXTURE_ORIGIN` must point at an isolated fixture (never a production household); without it fixture UI journeys are skipped, not reported as passed. After adding or removing Swift files, run `python3 scripts/generate-xcodeproj.py` twice and commit only identical generated output.
+`scripts/check.sh` creates a unique `run.XXXXXXXX` directory under `LANTERN_APPLE_OUT` for every invocation, preserving logs, `.xcresult` bundles, toolchain/SDK versions and app hashes on failures and retries. `LANTERN_FIXTURE_ORIGIN` and `LANTERN_FIXTURE_PROFILE` must point at an isolated fixture (never a production household); both are forwarded to the test runner. Without the fixture variables fixture UI journeys are skipped, not reported as passed; once configured, a missing profile, unapproved code or missing PIN/playable fixture fails visibly. After adding or removing Swift files, run `python3 scripts/generate-xcodeproj.py` twice and commit only identical generated output.
 
 ## Required validation
 

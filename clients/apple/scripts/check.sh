@@ -39,6 +39,11 @@ else
   unset TEST_RUNNER_LANTERN_FIXTURE_ORIGIN
   printf '%s\n' 'absent: server-dependent UI journeys are skipped' > "$out/fixture-scope.txt"
 fi
+if [ -n "${LANTERN_FIXTURE_PROFILE:-}" ]; then
+  export TEST_RUNNER_LANTERN_FIXTURE_PROFILE="$LANTERN_FIXTURE_PROFILE"
+else
+  unset TEST_RUNNER_LANTERN_FIXTURE_PROFILE
+fi
 
 run() {
   check_name=$1

@@ -27,6 +27,24 @@ final class UpdateScheduleTests: XCTestCase {
         XCTAssertEqual(schedule.tick(at: 5.0 + UpdateSchedule.failureInterval), .check(token: 2, timeout: 12))
     }
 
+    func testCompletionUsesActualElapsedTimeAndRejectsLateResults() {
+        var schedule = UpdateSchedule(eligible: true)
+        XCTAssertEqual(schedule.tick(at: 0), .check(token: 1, timeout: 12))
+        XCTAssertTrue(schedule.complete(token: 1, outcome: .success, at: 11.75))
+        XCTAssertEqual(schedule.nextDue, 11.75 + UpdateSchedule.successInterval)
+        XCTAssertFalse(schedule.isDue(at: 11.75 + UpdateSchedule.successInterval - 0.01))
+        var late = UpdateSchedule(eligible: true)
+        XCTAssertEqual(late.tick(at: 0), .check(token: 1, timeout: 12))
+        XCTAssertFalse(late.complete(token: 1, outcome: .success, at: 12))
+        XCTAssertEqual(late.tick(at: 12), .timedOut(token: 1))
+        XCTAssertEqual(late.nextDue, 12 + UpdateSchedule.failureInterval)
+        var lateAfterDeadline = UpdateSchedule(eligible: true)
+        XCTAssertEqual(lateAfterDeadline.tick(at: 0), .check(token: 1, timeout: 12))
+        XCTAssertFalse(lateAfterDeadline.complete(token: 1, outcome: .success, at: 12.5))
+        XCTAssertEqual(lateAfterDeadline.tick(at: 12.5), .timedOut(token: 1))
+        XCTAssertEqual(lateAfterDeadline.nextDue, 12.5 + UpdateSchedule.failureInterval)
+    }
+
     func testTwelveSecondTimeoutAndStaleCompletions() {
         var schedule = UpdateSchedule(eligible: true)
         XCTAssertEqual(schedule.tick(at: 100), .check(token: 1, timeout: 12))

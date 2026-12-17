@@ -31,6 +31,31 @@ extension View {
     }
 }
 
+struct LanternFocusRing<Shape: InsettableShape>: ViewModifier {
+    let shape: Shape
+    #if os(tvOS)
+    @Environment(\.isFocused) private var isFocused
+    #endif
+
+    func body(content: Content) -> some View {
+        #if os(tvOS)
+        content.overlay {
+            if isFocused {
+                shape.strokeBorder(LanternTheme.amber, lineWidth: 3)
+            }
+        }
+        #else
+        content
+        #endif
+    }
+}
+
+extension View {
+    func lanternFocusRing<S: InsettableShape>(_ shape: S) -> some View {
+        modifier(LanternFocusRing(shape: shape))
+    }
+}
+
 struct Page<Content: View>: View {
     @Environment(AppModel.self) private var model
     let title: String
@@ -220,6 +245,7 @@ struct RowButton: View {
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .lanternFocusRing(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -285,6 +311,7 @@ struct LanternButtonStyle: ButtonStyle {
             .background(background(shape: shape))
             .clipShape(shape)
             .overlay(overlay(shape: shape))
+            .lanternFocusRing(shape)
             .contentShape(shape)
             .scaleEffect(isPressed && !reduceMotion ? 0.98 : 1)
             .animation(LanternMotion.pressAnimation(reduceMotion: reduceMotion), value: isPressed)
@@ -346,6 +373,7 @@ struct IconAction: View {
                 .background(Circle().fill(active ? LanternTheme.amberTint : LanternTheme.elevated))
                 .overlay(Circle().strokeBorder(active ? LanternTheme.amber.opacity(0.35) : LanternTheme.hairline, lineWidth: 1))
                 .frame(minWidth: 44, minHeight: 44)
+                .lanternFocusRing(Circle())
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -515,6 +543,7 @@ struct PosterCard: View {
                 }
                 .frame(width: cardWidth, alignment: .leading)
             }
+            .lanternFocusRing(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
@@ -561,6 +590,7 @@ struct ContinueCard: View {
                 .frame(width: cardWidth, height: height)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(LanternTheme.hairline, lineWidth: 1))
+                .lanternFocusRing(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
             .buttonStyle(.plain)
             .accessibilityLabel([title, caption, progress.map { "\(Int(($0 * 100).rounded()))% watched" }].compactMap { $0 }.joined(separator: ". "))
@@ -605,6 +635,7 @@ struct FilterPill: View {
                 .frame(minHeight: height)
                 .background(Capsule().fill(selected ? LanternTheme.amberTint : LanternTheme.panel))
                 .overlay(Capsule().strokeBorder(selected ? LanternTheme.amber.opacity(0.35) : LanternTheme.hairline, lineWidth: 1))
+                .lanternFocusRing(Capsule())
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)

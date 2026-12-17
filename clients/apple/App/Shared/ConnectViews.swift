@@ -286,12 +286,10 @@ struct PairingView: View {
                         .tint(LanternTheme.amber)
                         .accessibilityIdentifier("remember")
                 }
-                if !status.isEmpty {
-                    Text(status)
-                        .font(LanternType.body)
-                        .foregroundStyle(LanternTheme.danger)
-                        .accessibilityIdentifier("pair-status")
-                }
+                Text(status.isEmpty ? "Waiting for approval on your server…" : status)
+                    .font(LanternType.body)
+                    .foregroundStyle(status.isEmpty ? LanternTheme.secondary : LanternTheme.danger)
+                    .accessibilityIdentifier("pair-status")
                 Button("Get a new code") {
                     attempt += 1
                 }

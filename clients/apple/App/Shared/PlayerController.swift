@@ -243,6 +243,15 @@ final class PlayerController {
         seek(toContent: contentPosition() + seconds)
     }
 
+    private func targetIdentity() -> String {
+        switch target {
+        case let .vod(t, _, _, _): return "vod:\(t.title.id):\(t.episode?.id ?? "none"):\(t.version.versionKey)"
+        case let .live(channel, _): return "live:\(channel.id)"
+        case let .catchup(channel, programme, _, _): return "catchup:\(channel.id):\(programme.id)"
+        case let .recording(recording, _): return "recording:\(recording.id)"
+        }
+    }
+
     private func progressSave(completed: Bool) -> ProgressPlan.Save? {
         guard verified else { return nil }
         switch target {
@@ -292,14 +301,21 @@ final class PlayerController {
         lifetimesClosed = true
         releasePlayer()
         let progress = self.progress
+        let model = self.model
+        let destination = (visitID: visitID, origin: originValue, profileId: profileId,
+                           target: targetIdentity(), position: lastPosition)
         Task { [weak self] in
             let result = await AttemptTeardown.run(progress: progress, final: completion, close: closer)
+            if let unsaved = result.unsaved {
+                model?.recordUnsaved(UnsavedProgress(profileId: destination.profileId, visitID: destination.visitID,
+                                                     origin: destination.origin, target: destination.target,
+                                                     position: destination.position, save: unsaved))
+            }
             self?.completionFinished(result)
         }
     }
 
     private func completionFinished(_ result: AttemptTeardown.Result) {
-        if let unsaved = result.unsaved { model?.recordUnsaved(UnsavedProgress(profileId: profileId, visitID: visitID, origin: originValue, save: unsaved)) }
         guard !closed else { return }
         let saved: Bool
         if case .saved = result.progress { saved = true } else { saved = false }
@@ -418,10 +434,15 @@ final class PlayerController {
 
         guard !completionStarted else { return }
         let progress = self.progress, profileId = self.profileId, visitID = self.visitID, originValue = self.originValue
+        let target = targetIdentity()
+        let position = lastPosition
         let model = self.model
         Task { @MainActor in
             let result = await AttemptTeardown.run(progress: progress, final: final, close: closer)
-            if let unsaved = result.unsaved { model?.recordUnsaved(UnsavedProgress(profileId: profileId, visitID: visitID, origin: originValue, save: unsaved)) }
+            if let unsaved = result.unsaved {
+                model?.recordUnsaved(UnsavedProgress(profileId: profileId, visitID: visitID, origin: originValue,
+                                                     target: target, position: position, save: unsaved))
+            }
         }
     }
 

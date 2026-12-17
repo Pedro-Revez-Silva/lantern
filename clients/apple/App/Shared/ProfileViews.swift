@@ -271,6 +271,7 @@ private struct UpdateCardIOSContent: View {
                 }
                 .buttonStyle(LanternButtonStyle(kind: .secondary))
                 .disabled(coordinator.state == .checking || coordinator.isWorking || !coordinator.isConfigured)
+                .accessibilityIdentifier("check-updates")
             }
             if coordinator.hasStoreCapability {
                 storeGrants
@@ -302,9 +303,12 @@ private struct UpdateCardIOSContent: View {
         case let .compatible(release):
             compatibleContent(release)
         case let .requiresNewerOS(release):
-            Text("Requires iOS \(release.minOSVersionText).")
-                .font(LanternType.metadata)
-                .foregroundStyle(LanternTheme.secondary)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Requires iOS \(release.minOSVersionText).")
+                    .font(LanternType.metadata)
+                    .foregroundStyle(LanternTheme.secondary)
+                webSettingsLink
+            }
         case .wrongChannel:
             VStack(alignment: .leading, spacing: 8) {
                 Text("This update is for a different installation channel. Use Library and settings on the web to install it.")
@@ -331,14 +335,6 @@ private struct UpdateCardIOSContent: View {
                 Text(message)
                     .font(LanternType.metadata)
                     .foregroundStyle(LanternTheme.danger)
-                if let release = coordinator.lastRelease, release.allowsOTA {
-                    Button("Install update") {
-                        coordinator.installUpdate()
-                    }
-                    .buttonStyle(LanternButtonStyle(kind: .primary, showsPlayIcon: true))
-                    .disabled(coordinator.isWorking)
-                    .accessibilityIdentifier("install-update")
-                }
                 webSettingsLink
             }
         }
@@ -373,20 +369,39 @@ private struct UpdateCardIOSContent: View {
                     .buttonStyle(LanternButtonStyle(kind: .secondary))
                 }
             } else {
-                Text("Anyone with this private link can download future Lantern builds until it expires or you revoke it.")
-                    .font(LanternType.metadata)
-                    .foregroundStyle(LanternTheme.secondary)
-                HStack(spacing: 10) {
-                    Button("Add to AltStore") {
-                        coordinator.enrollStore(.altStoreClassic)
+                let canEnroll = release.altstoreSourcePath == AppleRelease.altstoreTemplate
+                if canEnroll {
+                    Text("Anyone with this private link can download future Lantern builds until it expires or you revoke it.")
+                        .font(LanternType.metadata)
+                        .foregroundStyle(LanternTheme.secondary)
+                    HStack(spacing: 10) {
+                        Button("Add to AltStore") {
+                            coordinator.enrollStore(.altStoreClassic)
+                        }
+                        .buttonStyle(LanternButtonStyle(kind: .primary))
+                        .disabled(coordinator.isWorking)
+                        Button("Add to SideStore") {
+                            coordinator.enrollStore(.sideStore)
+                        }
+                        .buttonStyle(LanternButtonStyle(kind: .secondary))
+                        .disabled(coordinator.isWorking)
                     }
-                    .buttonStyle(LanternButtonStyle(kind: .primary))
-                    .disabled(coordinator.isWorking)
-                    Button("Add to SideStore") {
-                        coordinator.enrollStore(.sideStore)
+                } else {
+                    Text("This release cannot add a private store source directly. Open web settings to download the IPA and install it in your store.")
+                        .font(LanternType.metadata)
+                        .foregroundStyle(LanternTheme.secondary)
+                }
+                if !coordinator.grants.isEmpty {
+                    HStack(spacing: 10) {
+                        Button("Open AltStore") {
+                            coordinator.openStore(.altStoreClassic)
+                        }
+                        .buttonStyle(LanternButtonStyle(kind: .secondary))
+                        Button("Open SideStore") {
+                            coordinator.openStore(.sideStore)
+                        }
+                        .buttonStyle(LanternButtonStyle(kind: .secondary))
                     }
-                    .buttonStyle(LanternButtonStyle(kind: .secondary))
-                    .disabled(coordinator.isWorking)
                 }
                 Text("Already using a store? Open its Updates screen, or download the IPA from web settings.")
                     .font(LanternType.metadata)

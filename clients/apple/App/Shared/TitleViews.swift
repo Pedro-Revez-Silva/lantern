@@ -27,13 +27,13 @@ enum PlaybackSelection {
             if !title.available { return .failed("This title is not available right now.") }
             let episode: Episode?
             if let episodeId {
-                if let found = title.episodes.first(where: { $0.id == episodeId }), found.isPlayable {
-                    episode = found
-                } else if title.isSeries {
-                    return .chooseEpisode
-                } else {
+                guard let found = title.episodes.first(where: { $0.id == episodeId }) else {
                     return .failed("This episode is no longer listed.")
                 }
+                guard found.isPlayable else {
+                    return .failed("This episode has no playable file right now.")
+                }
+                episode = found
             } else if title.isSeries {
                 if title.playbackAction == "choose" { return .chooseEpisode }
                 guard let playId = title.playEpisodeId,
@@ -96,16 +96,18 @@ struct TitleActions: View {
     var showsPrimary = true
     var onPrimary: (() -> Void)? = nil
     var onChanged: () -> Void = {}
+    var onReload: (() async -> Bool)? = nil
     @State private var saved: Bool
     @State private var watched: Bool
     @State private var pendingSave = false
     @State private var pendingWatched = false
+    @State private var conflictLocked = false
     @State private var errorMessage: String?
     @State private var seriesConfirmationTarget: Bool?
 
     init(title: Title, episode: Episode? = nil, primaryLabel: String? = nil, primaryShowsPlay: Bool = true,
          primaryBusy: Bool = false, showsPrimary: Bool = true, onPrimary: (() -> Void)? = nil,
-         onChanged: @escaping () -> Void = {})
+         onChanged: @escaping () -> Void = {}, onReload: (() async -> Bool)? = nil)
     {
         self.title = title
         self.episode = episode
@@ -115,6 +117,7 @@ struct TitleActions: View {
         self.showsPrimary = showsPrimary
         self.onPrimary = onPrimary
         self.onChanged = onChanged
+        self.onReload = onReload
         _saved = State(initialValue: title.inList)
         _watched = State(initialValue: Self.initialWatched(title, episode: episode))
     }
@@ -134,17 +137,20 @@ struct TitleActions: View {
     private var wholeSeriesIds: [String]? {
         guard episode == nil, title.isSeries else { return nil }
         guard !title.seasons.isEmpty else { return nil }
+        let seasonNumbers = Set(title.seasons.map(\.number))
+        guard title.episodes.allSatisfy({ seasonNumbers.contains($0.season) }) else { return nil }
+        let allIds = title.episodes.map(\.id)
+        guard Set(allIds).count == allIds.count else { return nil }
+        guard Set(title.seasons.map(\.number)).count == title.seasons.count else { return nil }
         var ordered: [String] = []
-        var seen = Set<String>()
         for season in title.seasons.sorted(by: { ($0.number == 0 ? Int.max : $0.number) < ($1.number == 0 ? Int.max : $1.number) }) {
             guard season.loaded else { return nil }
             let list = title.episodes.filter { $0.season == season.number }.sorted { $0.number < $1.number }
             guard list.count == season.episodeCount else { return nil }
-            for item in list where seen.insert(item.id).inserted {
-                ordered.append(item.id)
-            }
+            ordered.append(contentsOf: list.map(\.id))
         }
-        guard (1 ... 1000).contains(ordered.count) else { return nil }
+        guard (1 ... 1000).contains(ordered.count), Set(ordered).count == ordered.count,
+              ordered.count == title.episodes.count else { return nil }
         return ordered
     }
 
@@ -153,6 +159,17 @@ struct TitleActions: View {
         if title.seasons.isEmpty || title.episodes.isEmpty {
             return "Episode lists are not loaded yet, so mark episodes individually."
         }
+        if Set(title.seasons.map(\.number)).count != title.seasons.count {
+            return "This series lists duplicate seasons, so mark episodes individually."
+        }
+        let seasonNumbers = Set(title.seasons.map(\.number))
+        if title.episodes.contains(where: { !seasonNumbers.contains($0.season) }) {
+            return "This title lists episodes outside its loaded seasons, so mark episodes individually."
+        }
+        let ids = title.episodes.map(\.id)
+        if Set(ids).count != ids.count {
+            return "This series lists a duplicate episode identifier, so mark episodes individually."
+        }
         for season in title.seasons {
             if !season.loaded { return "Load every season before marking the whole series." }
             let count = title.episodes.filter { $0.season == season.number }.count
@@ -160,7 +177,7 @@ struct TitleActions: View {
                 return "Not every episode in season \(season.number) is listed yet."
             }
         }
-        let distinct = Set(title.episodes.map(\.id)).count
+        let distinct = Set(ids).count
         if distinct == 0 || distinct > 1000 {
             return "This series has too many episodes to review at once. Mark episodes individually."
         }
@@ -168,7 +185,7 @@ struct TitleActions: View {
     }
 
     private var watchedDisabled: Bool {
-        pendingWatched || (title.isSeries && episode == nil && wholeSeriesIds == nil)
+        pendingWatched || conflictLocked || (title.isSeries && episode == nil && wholeSeriesIds == nil)
     }
 
     var body: some View {
@@ -268,6 +285,7 @@ struct TitleActions: View {
     }
 
     private func toggleWatched() {
+        guard !conflictLocked else { return }
         let target = !watched
         if title.isSeries, episode == nil {
             guard wholeSeriesIds != nil else { return }
@@ -279,7 +297,7 @@ struct TitleActions: View {
 
     private func performWatched(_ target: Bool) {
         let key = "watched-\(title.id)"
-        guard !pendingWatched, model.beginTitleMutation(key) else { return }
+        guard !pendingWatched, !conflictLocked, model.beginTitleMutation(key) else { return }
         pendingWatched = true
         errorMessage = nil
         let ticket = model.ticket
@@ -309,8 +327,14 @@ struct TitleActions: View {
                 onChanged()
             } catch let error as LanternError where error.status == 409 {
                 guard model.isCurrent(ticket) else { return }
+                conflictLocked = true
                 errorMessage = "This title changed on the server. Review the episodes again before marking it."
-                onChanged()
+                if let onReload {
+                    let reloaded = await onReload()
+                    if reloaded, model.isCurrent(ticket) { conflictLocked = false }
+                } else {
+                    onChanged()
+                }
             } catch {
                 guard model.isCurrent(ticket) else { return }
                 errorMessage = LanternError.text(error)
@@ -365,6 +389,7 @@ struct TitleView: View {
     @State private var actionMessage: String?
     @State private var scrollToEpisodesToken = 0
     @State private var scrollToDetailsToken = 0
+    @FocusState private var focusedEpisodeId: String?
 
     var body: some View {
         GeometryReader { geometry in
@@ -395,12 +420,13 @@ struct TitleView: View {
                     if let episode = selectedEpisode {
                         ZStack(alignment: .trailing) {
                             LanternTheme.scrim.ignoresSafeArea()
-                                .onTapGesture { selectedEpisode = nil }
-                            EpisodeView(titleId: titleId, episodeId: episode.id, onClose: { selectedEpisode = nil })
+                                .onTapGesture { closeEpisodePanel() }
+                            EpisodeView(titleId: titleId, episodeId: episode.id, onClose: { closeEpisodePanel() })
                                 .frame(width: 480)
                                 .frame(maxHeight: .infinity)
                                 .background(LanternTheme.navigation)
                                 .focusSection()
+                                .onExitCommand { closeEpisodePanel() }
                         }
                     }
                     #endif
@@ -422,11 +448,23 @@ struct TitleView: View {
         }
         #if os(iOS)
         .sheet(item: $selectedEpisode) { episode in
-            EpisodeView(titleId: titleId, episodeId: episode.id, onClose: { selectedEpisode = nil })
+            EpisodeView(titleId: titleId, episodeId: episode.id, onClose: { closeEpisodePanel() })
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
                 .presentationBackground(LanternTheme.panel)
                 .presentationCornerRadius(20)
+        }
+        #endif
+    }
+
+    private func closeEpisodePanel() {
+        let trigger = selectedEpisode?.id ?? focusedEpisodeId
+        selectedEpisode = nil
+        #if os(tvOS)
+        focusedEpisodeId = nil
+        Task { @MainActor in
+            await Task.yield()
+            focusedEpisodeId = trigger
         }
         #endif
     }
@@ -511,6 +549,7 @@ struct TitleView: View {
                 .frame(width: 44, height: 44)
                 .background(Circle().fill(LanternTheme.canvas.opacity(0.65)))
                 .overlay(Circle().strokeBorder(LanternTheme.hairline, lineWidth: 1))
+                .lanternFocusRing(Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Back")
@@ -597,12 +636,11 @@ struct TitleView: View {
             scrollToEpisodesToken += 1
             return
         }
-        let episodeId = title.isSeries ? nextEpisode(for: title)?.id : nil
-        if title.isSeries, episodeId == nil {
+        if title.isSeries, nextEpisode(for: title) == nil {
             scrollToEpisodesToken += 1
             return
         }
-        launch(titleId: title.id, episodeId: episodeId, fromStart: false)
+        launch(titleId: title.id, episodeId: nil, fromStart: false)
     }
 
     private func launch(titleId: String, episodeId: String?, fromStart: Bool) {
@@ -649,12 +687,13 @@ struct TitleView: View {
                          primaryShowsPlay: primaryShowsPlay(for: title),
                          primaryBusy: quickPlayBusy,
                          onPrimary: { primaryAction(title) },
-                         onChanged: { Task { await reloadTitle() } })
+                         onChanged: { Task { _ = await reloadTitle() } },
+                         onReload: { await reloadTitle() })
             if isResumed(title) {
                 let episodeId = title.isSeries ? nextEpisode(for: title)?.id : nil
                 if !title.isSeries || episodeId != nil {
                     Button("Play from the beginning") {
-                        launch(titleId: title.id, episodeId: episodeId, fromStart: true)
+                        launch(titleId: title.id, episodeId: nil, fromStart: true)
                     }
                     .buttonStyle(LanternButtonStyle(kind: .secondary))
                     .disabled(quickPlayBusy)
@@ -692,8 +731,12 @@ struct TitleView: View {
                 }
             }
             if title.isSeries {
-                SeriesBody(title: title, onSelectEpisode: { selectedEpisode = $0 },
-                           onRetry: { Task { await reloadTitle() } })
+                SeriesBody(title: title, episodeFocus: $focusedEpisodeId,
+                           onSelectEpisode: { episode in
+                               focusedEpisodeId = episode.id
+                               selectedEpisode = episode
+                           },
+                           onRetry: { Task { _ = await reloadTitle() } })
                     .id("episodes-section")
             } else if !title.isPlayable || !title.available {
                 Text(title.available ? "No playable file is available for this film right now. It may be missing, unreadable or not acquired yet."
@@ -830,28 +873,30 @@ struct TitleView: View {
 
     private func loadAll() async {
         let ticket = model.ticket
-        async let detail: Void = loadTitle(ticket: ticket)
+        async let detail: Bool = loadTitle(ticket: ticket)
         async let extra: Void = loadPresentation(ticket: ticket)
         _ = await (detail, extra)
     }
 
-    private func reloadTitle() async {
+    private func reloadTitle() async -> Bool {
         let ticket = model.ticket
-        await loadTitle(ticket: ticket)
+        return await loadTitle(ticket: ticket)
     }
 
-    private func loadTitle(ticket: Ticket) async {
+    private func loadTitle(ticket: Ticket) async -> Bool {
         do {
             let value = try await model.call("titles/\(URIEncoding.component(titleId))", ticket: ticket)
-            guard model.isCurrent(ticket) else { return }
+            guard model.isCurrent(ticket) else { return false }
             guard let object = value.objectValue else { throw LanternError.unreadable }
             let loaded = try Title.read(object)
             guard loaded.id == titleId else { throw LanternError.refused("Lantern answered for a different title.") }
             title = loaded
             loadFailure = nil
+            return true
         } catch {
-            guard model.isCurrent(ticket) else { return }
+            guard model.isCurrent(ticket) else { return false }
             if title == nil { loadFailure = LanternError.text(error) }
+            return false
         }
     }
 
@@ -937,6 +982,7 @@ struct PersonBadge: View {
 struct SeriesBody: View {
     @Environment(AppModel.self) private var model
     let title: Title
+    var episodeFocus: FocusState<String?>.Binding? = nil
     let onSelectEpisode: (Episode) -> Void
     var onRetry: (() -> Void)? = nil
     @State private var selectedSeason: Int?
@@ -1039,7 +1085,8 @@ struct SeriesBody: View {
                                displayName: (meta?.name.isEmpty == false ? meta?.name : nil) ?? episode.name,
                                overview: meta?.overview ?? "",
                                still: meta?.still,
-                               runtime: meta?.runtime) {
+                               runtime: meta?.runtime,
+                               focus: episodeFocus) {
                         onSelectEpisode(episode)
                     }
                 }
@@ -1070,6 +1117,17 @@ struct SeriesBody: View {
     }
 }
 
+extension View {
+    @ViewBuilder
+    func optionalEpisodeFocus(_ binding: FocusState<String?>.Binding?, equals id: String) -> some View {
+        if let binding {
+            focused(binding, equals: id)
+        } else {
+            self
+        }
+    }
+}
+
 struct EpisodeRow: View {
     @Environment(\.displayScale) private var displayScale
     let episode: Episode
@@ -1077,6 +1135,7 @@ struct EpisodeRow: View {
     let overview: String
     let still: String?
     let runtime: Int?
+    var focus: FocusState<String?>.Binding? = nil
     let action: () -> Void
 
     private var caption: String {
@@ -1132,9 +1191,11 @@ struct EpisodeRow: View {
             .background(LanternTheme.panel)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(LanternTheme.hairline, lineWidth: 1))
+            .lanternFocusRing(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
+        .optionalEpisodeFocus(focus, equals: episode.id)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([displayName, caption, overview].filter { !$0.isEmpty }.joined(separator: ". "))
         .accessibilityAddTraits(.isButton)
@@ -1170,12 +1231,13 @@ struct EpisodeView: View {
                             .foregroundStyle(LanternTheme.primary)
                             .accessibilityAddTraits(.isHeader)
                         TitleActions(title: title, episode: episode, showsPrimary: false,
-                                     onChanged: { Task { await load() } })
+                                     onChanged: { Task { _ = await load() } },
+                                     onReload: { await load() })
                         if let list {
                             PlayButtons(title: title, episode: episode, list: list)
                         } else if episode.isPlayable, let versionFailure {
                             InlineFailure(message: versionFailure) {
-                                Task { await load() }
+                                Task { _ = await load() }
                             }
                         } else if episode.isPlayable {
                             LoadingView(what: "versions")
@@ -1186,7 +1248,7 @@ struct EpisodeView: View {
                         }
                     } else if let failure {
                         FailureView(message: failure) {
-                            Task { await load() }
+                            Task { _ = await load() }
                         }
                     } else {
                         LoadingView(what: "the episode")
@@ -1198,7 +1260,7 @@ struct EpisodeView: View {
             .background(LanternTheme.canvas)
         }
         .task(id: "\(model.generation)-\(model.visitID)-\(model.contentRevision)") {
-            await load()
+            _ = await load()
         }
     }
 
@@ -1230,12 +1292,12 @@ struct EpisodeView: View {
         }
     }
 
-    private func load() async {
+    private func load() async -> Bool {
         versionFailure = nil
         let ticket = model.ticket
         do {
             let value = try await model.call("titles/\(URIEncoding.component(titleId))", ticket: ticket)
-            guard model.isCurrent(ticket) else { return }
+            guard model.isCurrent(ticket) else { return false }
             guard let object = value.objectValue else { throw LanternError.unreadable }
             let loaded = try Title.read(object)
             guard loaded.id == titleId else { throw LanternError.refused("Lantern answered for a different title.") }
@@ -1246,7 +1308,7 @@ struct EpisodeView: View {
             if found.isPlayable {
                 let path = "media-versions/\(URIEncoding.component(loaded.id))?episode=\(URIEncoding.component(found.id))"
                 let rawList = try await model.call(path, ticket: ticket)
-                guard model.isCurrent(ticket) else { return }
+                guard model.isCurrent(ticket) else { return false }
                 let parsed = try MediaVersionList.read(rawList)
                 guard parsed.titleId == loaded.id, parsed.episodeId == found.id, parsed.itemId == found.id else {
                     throw LanternError.refused("Lantern sent version details for a different episode.")
@@ -1258,14 +1320,16 @@ struct EpisodeView: View {
             list = versions
             failure = nil
             versionFailure = nil
+            return true
         } catch {
-            guard model.isCurrent(ticket) else { return }
+            guard model.isCurrent(ticket) else { return false }
             if title == nil || episode == nil {
                 failure = LanternError.text(error)
             } else {
                 list = nil
                 versionFailure = LanternError.text(error)
             }
+            return false
         }
     }
 }
@@ -1449,6 +1513,7 @@ struct VersionsView: View {
             .background(LanternTheme.panel)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(selected ? LanternTheme.amber.opacity(0.45) : LanternTheme.hairline, lineWidth: 1))
+            .lanternFocusRing(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -1463,7 +1528,15 @@ struct VersionsView: View {
             guard let object = value.objectValue else { throw LanternError.unreadable }
             let title = try Title.read(object)
             guard title.id == titleId else { throw LanternError.refused("Lantern answered for a different title.") }
-            let episode = episodeId.flatMap { id in title.episodes.first { $0.id == id } }
+            let episode: Episode?
+            if let episodeId {
+                guard let found = title.episodes.first(where: { $0.id == episodeId }) else {
+                    throw LanternError.refused("This episode is no longer listed for this series.")
+                }
+                episode = found
+            } else {
+                episode = nil
+            }
             var path = "media-versions/\(URIEncoding.component(title.id))"
             if let episode { path += "?episode=\(URIEncoding.component(episode.id))" }
             let rawList = try await model.call(path, ticket: ticket)

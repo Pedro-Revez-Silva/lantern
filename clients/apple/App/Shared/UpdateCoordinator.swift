@@ -341,12 +341,11 @@ final class UpdateCoordinator {
         handoffMessage = nil
         checkTask?.cancel()
         let sleeper = self.sleeper
-        let started = clock()
         checkTask = Task { [weak self] in
             let result = await Self.fetchWithTimeout(http: capture.http, originValue: capture.origin.value,
                                                      profileId: capture.profileId, timeout: timeout, sleeper: sleeper)
             guard !Task.isCancelled else { return }
-            self?.finishCheck(token: token, result: result, capture: capture, startedAt: started)
+            self?.finishCheck(token: token, result: result, capture: capture)
         }
     }
 
@@ -370,19 +369,25 @@ final class UpdateCoordinator {
             && (!requireGeneration || connection.generation == capture.generation) && !connection.isDemo
     }
 
-    private func finishCheck(token: Int, result: FetchResult, capture: CheckCapture, startedAt: Double) {
+    private func finishCheck(token: Int, result: FetchResult, capture: CheckCapture) {
         checkTask = nil
         guard matches(capture, requireGeneration: false) else { return }
         let now = clock()
-        let completeAt = min(now, startedAt + UpdateSchedule.timeoutInterval - 0.001)
         let scheduleOutcome: UpdateSchedule.Outcome
         switch result {
-        case .release, .releaseChanged, .authFailure, .timedOut, .failure:
-            scheduleOutcome = .failure
+        case .release:
+            scheduleOutcome = .success
         case .notFound:
             scheduleOutcome = .notFound
+        case .releaseChanged, .authFailure, .timedOut, .failure:
+            scheduleOutcome = .failure
         }
-        guard schedule.complete(token: token, outcome: scheduleOutcome, at: completeAt) else { return }
+        guard schedule.complete(token: token, outcome: scheduleOutcome, at: now) else {
+            if schedule.inFlight?.token == token, schedule.tick(at: now) == .timedOut(token: token) {
+                handleTimeout(token)
+            }
+            return
+        }
         switch result {
         case let .release(release):
             applyDecision(release, at: now)
@@ -436,6 +441,10 @@ final class UpdateCoordinator {
             actionMessage = "This build has no trusted update source."
             return
         }
+        if let current = connectionProvider(), current.isDemo {
+            actionMessage = "Updates are not available in demo mode."
+            return
+        }
         guard let connection = currentEligibleConnection() else {
             if connectionProvider()?.origin != context.trustedHome, let home = context.trustedHome {
                 actionMessage = "Updates come from \(home.value). Switch to that server to check."
@@ -476,6 +485,13 @@ final class UpdateCoordinator {
         guard context.isConfigured, !context.isDebug, let connection = connectionProvider(),
               accessPolicy(connection).allows(.openURL),
               let home = context.trustedHome, let url = URL(string: home.value + "/library"), home.owns(url) else { return }
+        opener(url) { _ in }
+    }
+
+    func openStore(_ store: AppleStoreLink) {
+        guard !isWorking, context.isConfigured, !context.isDebug, let connection = currentEligibleConnection(),
+              accessPolicy(connection).allows(.openURL), !grants.isEmpty,
+              let url = URL(string: store.openScheme) else { return }
         opener(url) { _ in }
     }
 
@@ -825,6 +841,13 @@ extension AppleStoreLink {
         case .altStoreClassic: return "AltStore"
         case .altStoreLegacy: return "AltStore"
         case .sideStore: return "SideStore"
+        }
+    }
+
+    var openScheme: String {
+        switch self {
+        case .altStoreClassic, .altStoreLegacy: return "altstore://"
+        case .sideStore: return "sidestore://"
         }
     }
 }
