@@ -39,6 +39,7 @@ var (
 	appleNoSessionToken  = strings.Repeat("5", 64)
 	appleDeviceExpiresAt = now + 86400000
 	appleSessionExpires  = now + 10800000
+	appleExtraDevices    atomic.Int64
 )
 
 type appleClock struct {
@@ -149,6 +150,18 @@ func (f *appleFixture) exec(statement string, args ...any) {
 	if _, err := f.raw.Exec(statement, args...); err != nil {
 		f.t.Fatal(statement, err)
 	}
+}
+
+func (f *appleFixture) addDevice(profile, account string) string {
+	f.t.Helper()
+	sequence := appleExtraDevices.Add(1)
+	rawToken := fmt.Sprintf("%064x", 0x900000+sequence)
+	device := api.Digest(rawToken)
+	f.exec("INSERT INTO devices (token,active_profile_id,expires_at) VALUES (?,?,?)", device, profile, appleDeviceExpiresAt)
+	f.exec("INSERT INTO device_accounts (device_token,account_id) VALUES (?,?)", device, account)
+	f.exec("INSERT INTO account_sessions (id,device_token,account_id,label,created_at,last_seen_at,expires_at) VALUES (?,?,?,?,?,?,?)",
+		fmt.Sprintf("session-extra-%d", sequence), device, account, "Device", now, now, appleSessionExpires)
+	return rawToken
 }
 
 func (f *appleFixture) request(method, path, cookieToken, body string, headers ...[2]string) *httptest.ResponseRecorder {

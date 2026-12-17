@@ -122,6 +122,7 @@ type AppleApp struct {
 	release  appleRelease
 	file     *os.File
 	identity syscall.Stat_t
+	tickets  *ticketStore
 }
 
 func NewAppleApp(options AppleOptions) *AppleApp {
@@ -133,14 +134,20 @@ func NewAppleApp(options AppleOptions) *AppleApp {
 	if reader == nil {
 		reader = rand.Reader
 	}
-	return &AppleApp{options: options, random: &appleRandom{reader: reader}, now: now}
+	random := &appleRandom{reader: reader}
+	return &AppleApp{options: options, random: random, now: now, tickets: newTicketStore(random)}
 }
 
 func (a *AppleApp) Routes() []api.Route {
 	var routes []api.Route
 	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		routes = append(routes, api.Route{Group: AppleAppGroup, Method: method, Path: "apple-app/release", Access: api.DeviceAccess, Handle: a.describe})
+	}
+	routes = append(routes, api.Route{Group: AppleAppGroup, Method: http.MethodPost, Path: "apple-app/install-ticket", Access: api.ProfileAccess, Tables: appleSessionTables, Handle: a.issueTicket})
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
 		routes = append(routes,
-			api.Route{Group: AppleAppGroup, Method: method, Path: "apple-app/release", Access: api.DeviceAccess, Handle: a.describe},
+			api.Route{Group: AppleAppGroup, Method: method, Path: "apple-app/manifest/:manifest", Access: api.OpenAccess, Tables: appleSessionTables, Handle: a.manifest},
+			api.Route{Group: AppleAppGroup, Method: method, Path: "apple-app/download/:ticket/:ipa", Access: api.OpenAccess, Tables: appleSessionTables, Handle: a.ticketDownload},
 			api.Route{Group: AppleAppGroup, Method: method, Path: "apple-app/:ipa", Except: appleReserved, Access: api.DeviceAccess, Handle: a.download},
 		)
 	}
@@ -255,6 +262,9 @@ func (a *AppleApp) Close() {
 	a.release = appleRelease{}
 	a.identity = syscall.Stat_t{}
 	a.mu.Unlock()
+	if a.tickets != nil {
+		a.tickets.clear()
+	}
 	if file != nil {
 		file.Close()
 	}

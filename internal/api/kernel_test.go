@@ -721,3 +721,34 @@ func TestPlaybackCapabilityIsRedactedFromErrorsOnEquivalentPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestAppleCapabilitiesAreRedactedFromErrorsOnEquivalentPaths(t *testing.T) {
+	var logs bytes.Buffer
+	kernel := NewKernel(Options{Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+	sentinel := "S3CR3TSENTINEL0123456789abcdefghijklmnopq"
+	paths := []string{
+		"/api/apple-app/manifest/" + sentinel + ".plist",
+		"/api/apple-app/download/" + sentinel + "/9-0123456789abcdef.ipa",
+		"/api/apple-app/altstore/" + sentinel + ".json",
+		"/api/apple-app/altstore/download/" + sentinel + "/9-0123456789abcdef.ipa",
+		"/api/x/../apple-app/altstore/" + sentinel + ".json",
+		"/api/x/%2e%2e/apple-app/manifest/" + sentinel + ".plist",
+	}
+	for _, path := range paths {
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			logs.Reset()
+			request := httptest.NewRequest(method, path, nil)
+			response := kernel.failure(request, fmt.Errorf("unexpected storage error for %s", sentinel))
+			logged := logs.String()
+			if response.Status != 500 || !strings.Contains(logged, "Lantern Apple app request failed") ||
+				strings.Contains(logged, sentinel) || strings.Contains(logged, "/api/") ||
+				strings.Contains(logged, "manifest") || strings.Contains(logged, "altstore") {
+				t.Fatalf("missing or unredacted Apple failure: %s / %s", logged, path)
+			}
+			body, ok := response.Body.(errorBody)
+			if !ok || body.Error != MessageInternal || strings.Contains(body.Error, sentinel) {
+				t.Fatalf("response leaked capability or lost generic error: %+v", response.Body)
+			}
+		}
+	}
+}

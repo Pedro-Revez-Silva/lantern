@@ -366,8 +366,11 @@ func (k *Kernel) failure(r *http.Request, err error) Response {
 		return Response{Status: known.Status, Body: body, RetryAfter: known.RetryAfter}
 	}
 	path := r.URL.EscapedPath()
-	if strings.HasPrefix(nodepath.Pathname(r), "/api/playback/") {
+	pathname := nodepath.Pathname(r)
+	if strings.HasPrefix(pathname, "/api/playback/") {
 		k.logger.Error("Lantern playback request failed", "method", r.Method, "error_type", fmt.Sprintf("%T", err))
+	} else if strings.HasPrefix(pathname, "/api/apple-app/") || pathname == "/api/apple-app" {
+		k.logger.Error("Lantern Apple app request failed", "method", r.Method, "status", http.StatusInternalServerError, "error_type", fmt.Sprintf("%T", err))
 	} else {
 		k.logger.Error("Lantern request failed", "method", r.Method, "path", path, "error", err)
 	}
