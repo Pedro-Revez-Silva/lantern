@@ -1878,4 +1878,21 @@ test('packager enforces 1 MiB plist bounds and pre-reader ZIP limits before publ
   ])
   assert.notEqual(result.status, 0)
   assert.match(result.stderr, /central directory/)
+
+  const gappedEocd = Buffer.alloc(22)
+  gappedEocd.writeUInt32LE(0x06054b50, 0)
+  gappedEocd.writeUInt16LE(1, 8)
+  gappedEocd.writeUInt16LE(1, 10)
+  gappedEocd.writeUInt32LE(cdHeader.length, 12)
+  gappedEocd.writeUInt32LE(0, 16)
+  const fakeGapped = join(eocdRoot, 'gapped-cd.ipa')
+  await writeFile(fakeGapped, Buffer.concat([cdHeader, cdHeader, gappedEocd]))
+  result = runCli(eocdRoot, overLimit.bin, [
+    'verify',
+    ...commonArgs('sideload', '2026.12.9', 9),
+    '--ipa',
+    fakeGapped,
+  ])
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /central directory/)
 })

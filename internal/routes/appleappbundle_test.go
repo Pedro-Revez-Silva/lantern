@@ -738,4 +738,8 @@ func TestAppleZIPBudgetRejectsOversizedIndexAndDeepPaths(t *testing.T) {
 	if err := inspectAppleZIPBudget(bytes.NewReader(lied), int64(len(lied))); err == nil || !strings.Contains(err.Error(), "central directory") {
 		t.Fatalf("expected lied central-directory count error, got %v", err)
 	}
+	gapped := append(append(append([]byte(nil), cdHeader...), cdHeader...), eocd(1, uint32(len(cdHeader)), 0)...)
+	if err := inspectAppleZIPBudget(bytes.NewReader(gapped), int64(len(gapped))); err == nil || !strings.Contains(err.Error(), "central directory") {
+		t.Fatalf("expected central-directory gap error, got %v", err)
+	}
 }

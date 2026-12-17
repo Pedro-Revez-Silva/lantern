@@ -138,14 +138,14 @@ func inspectAppleZIPBudget(source io.ReaderAt, size int64) error {
 		z64Offset := binary.LittleEndian.Uint64(tail[eocdPos-12 : eocdPos-4])
 		totalDisks := binary.LittleEndian.Uint32(tail[eocdPos-4 : eocdPos])
 		locatorAbs := eocdAbs - 20
-		if locatorDisk != 0 || totalDisks != 1 || z64Offset+56 > locatorAbs {
+		if locatorDisk != 0 || totalDisks != 1 || z64Offset > locatorAbs || locatorAbs-z64Offset != 56 {
 			return appleBundleFailure("is not a valid archive")
 		}
 		var header [56]byte
 		if _, err := source.ReadAt(header[:], int64(z64Offset)); err != nil {
 			return appleBundleFailure("is not a valid archive")
 		}
-		if binary.LittleEndian.Uint32(header[0:4]) != 0x06064b50 {
+		if binary.LittleEndian.Uint32(header[0:4]) != 0x06064b50 || binary.LittleEndian.Uint64(header[4:12]) != 44 {
 			return appleBundleFailure("is not a valid archive")
 		}
 		zDisk := binary.LittleEndian.Uint32(header[16:20])
@@ -171,7 +171,7 @@ func inspectAppleZIPBudget(source io.ReaderAt, size int64) error {
 	if totalEntries == 0 || totalEntries > appleBundleEntries || diskEntries != totalEntries {
 		return appleBundleFailure("has an unsupported number of members")
 	}
-	if cdSize == 0 || cdSize > appleBundleCentralDirMax || cdOffset > endRecordStart || cdSize > endRecordStart-cdOffset {
+	if cdSize == 0 || cdSize > appleBundleCentralDirMax || cdOffset > endRecordStart || endRecordStart-cdOffset != cdSize {
 		return appleBundleFailure("has an unsupported central directory")
 	}
 	directory := make([]byte, cdSize)

@@ -744,11 +744,11 @@ def inspect_zip_budget(ipa_path):
                 raise ValueError("The IPA is not a valid zip archive.")
             locator_disk, z64_offset, total_disks = struct.unpack_from("<IQI", tail, eocd_pos - 16)
             locator_abs = eocd_abs - 20
-            if locator_disk != 0 or total_disks != 1 or z64_offset + 56 > locator_abs:
+            if locator_disk != 0 or total_disks != 1 or z64_offset > locator_abs or locator_abs - z64_offset != 56:
                 raise ValueError("The IPA is not a valid zip archive.")
             handle.seek(z64_offset)
             header = handle.read(56)
-            if len(header) != 56 or header[:4] != b"PK\x06\x06":
+            if len(header) != 56 or header[:4] != b"PK\x06\x06" or struct.unpack_from("<Q", header, 4)[0] != 44:
                 raise ValueError("The IPA is not a valid zip archive.")
             z_disk, z_cd_disk, z_disk_entries, z_total_entries, z_cd_size, z_cd_offset = struct.unpack_from(
                 "<IIQQQQ", header, 16
@@ -768,7 +768,7 @@ def inspect_zip_budget(ipa_path):
             raise ValueError("The IPA is not a valid zip archive.")
         if total_entries == 0 or total_entries > MAX_MEMBERS or disk_entries != total_entries:
             raise ValueError("The IPA contains too many members.")
-        if cd_size == 0 or cd_size > MAX_CENTRAL_DIR_BYTES or cd_offset > end_record_start or cd_size > end_record_start - cd_offset:
+        if cd_size == 0 or cd_size > MAX_CENTRAL_DIR_BYTES or cd_offset > end_record_start or end_record_start - cd_offset != cd_size:
             raise ValueError("The IPA central directory exceeds supported limits.")
         handle.seek(cd_offset)
         directory = handle.read(cd_size)
