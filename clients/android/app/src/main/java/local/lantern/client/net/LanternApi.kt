@@ -211,6 +211,17 @@ class LanternApi(val origin: ServerOrigin, client: OkHttpClient? = null) {
         return true
     }
 
+    suspend fun setTvFavorite(channelId: String, favorite: Boolean, profile: String): Boolean {
+        val reply = obj(
+            "tv/favorite/${encodeQueryComponent(channelId)}",
+            "POST",
+            JSONObject().put("favorite", favorite),
+            profile,
+        )
+        if (!reply.bool("ok")) throw NetworkException("Lantern did not confirm this favorite change. Refresh and try again.")
+        return true
+    }
+
     suspend fun recordingsContinue(profile: String, limit: Int = 12): List<Recording> {
         require(limit in 1..100) { "Choose a recording page size from 1 to 100." }
         val items = LinkedHashMap<String, Recording>()

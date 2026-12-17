@@ -5,20 +5,15 @@ import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
-import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
-import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
-import android.widget.CheckBox
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import local.lantern.client.R
 import local.lantern.client.ui.theme.LanternTokens
 
-/** Brand styling and remote-friendly widgets shared by every screen. */
 class Ui(private val context: Context, val tv: Boolean) {
     val background = LanternTokens.BG
     val surface = LanternTokens.SURFACE3
@@ -29,10 +24,9 @@ class Ui(private val context: Context, val tv: Boolean) {
     val accent = LanternTokens.AMBER
     val danger = LanternTokens.DANGER
 
-    /** Larger type for 10-foot viewing; phones keep ordinary sizes. */
-    val bodySp = if (tv) 20f else 16f
-    val titleSp = if (tv) 34f else 26f
-    val smallSp = if (tv) 16f else 13f
+    private val bodySp = if (tv) 20f else 16f
+    private val titleSp = if (tv) 34f else 26f
+    private val smallSp = if (tv) 16f else 13f
 
     private val font: Typeface? = try {
         context.resources.getFont(R.font.manrope)
@@ -68,7 +62,7 @@ class Ui(private val context: Context, val tv: Boolean) {
         parent.addView(it)
     }
 
-    fun buttonBackground(): StateListDrawable {
+    private fun buttonBackground(): StateListDrawable {
         fun shape(fill: Int, stroke: Int, width: Float) = GradientDrawable().apply {
             cornerRadius = dp(10f).toFloat()
             setColor(fill)
@@ -96,57 +90,6 @@ class Ui(private val context: Context, val tv: Boolean) {
         b.setOnClickListener { if (b.isEnabled) onClick() }
         parent?.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             setMargins(0, dp(5f), 0, dp(5f))
-        })
-    }
-
-    fun field(parent: ViewGroup, hint: String, secret: Boolean = false, numeric: Boolean = false, uri: Boolean = false): EditText =
-        EditText(context).also {
-            it.hint = hint
-            it.setHintTextColor(muted)
-            styleText(it, bodySp, 500)
-            it.background = buttonBackground()
-            it.setPadding(dp(16f), dp(12f), dp(16f), dp(12f))
-            it.isSingleLine = true
-            it.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-            it.inputType = when {
-                numeric && secret -> InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
-                secret -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-                uri -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-                else -> InputType.TYPE_CLASS_TEXT
-            }
-            parent.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                setMargins(0, dp(6f), 0, dp(6f))
-            })
-        }
-
-    fun checkbox(parent: ViewGroup, label: String, checked: Boolean): CheckBox = CheckBox(context).also {
-        it.text = label
-        it.isChecked = checked
-        styleText(it, bodySp, 500)
-        it.buttonTintList = ColorStateList.valueOf(accent)
-        it.background = buttonBackground()
-        it.setPadding(dp(12f), dp(12f), dp(16f), dp(12f))
-        parent.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            setMargins(0, dp(6f), 0, dp(6f))
-        })
-    }
-
-    /** A horizontally scrolling row, so chips never wrap or clip on narrow screens. */
-    fun row(parent: ViewGroup): LinearLayout {
-        val scroll = android.widget.HorizontalScrollView(context).apply { isFocusable = false; isHorizontalScrollBarEnabled = false }
-        val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        scroll.addView(row)
-        parent.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        return row
-    }
-
-    /** A compact inline button (player controls, rows). */
-    fun chip(parent: ViewGroup, label: String, onClick: () -> Unit): Button = button(null, label, onClick).also {
-        it.gravity = Gravity.CENTER
-        it.isSingleLine = true
-        it.minWidth = dp(if (tv) 96f else 64f)
-        parent.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            setMargins(dp(4f), dp(4f), dp(4f), dp(4f))
         })
     }
 }

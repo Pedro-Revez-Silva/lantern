@@ -367,10 +367,14 @@ class Journey(EA.Journey):
 
     def watch(self, channel: str):
         self.wait('^Live TV$|^Profile: Viewer', 60)
-        if self.lab.find('^Search channels$') is None:
+        if self.lab.find_id('tv-search') is None:
             self.activate('^Live TV$')
+            time.sleep(0.8)
+        self.enter_content()
         self.activate('^' + re.escape(channel), desc=True, timeout=60)
+        time.sleep(0.8)
         self.lab.shell('logcat', '-c', check=False)
+        self.enter_content()
         self.activate('^Watch live$', timeout=40)
         return self.wait_tick(lambda r: r['mode'] == 'live' and int(r['rendered']) >= 10, f'{channel} live frames', 150)
 
@@ -467,15 +471,15 @@ class Journey(EA.Journey):
         self.check('emulator API 36 and expected form factor', facts['api'] == 36 and facts['leanback'] == self.tv, facts)
         lab.shell('am', 'start', '-n', f'{PACKAGE}/.ui.MainActivity')
         self.wait('Connect to Lantern', 60)
-        self.type_into('lantern.example.net', f"http://10.0.2.2:{fx.ready['port']}")
+        self.type_rid('server-address', f"http://10.0.2.2:{fx.ready['port']}")
         self.activate('^Allow unencrypted')
         self.activate('^Continue$')
         node = self.wait('^Connection code', 60, desc=True)
         code = node.get('content-desc').replace('Connection code ', '').replace(' ', '')
         self.check('household manager approves the pairing code', fx.send({'cmd': 'approve', 'code': code}).get('ok') is True)
         self.wait('Who’s watching', 60)
-        self.activate('^Viewer$')
-        self.wait('^Profile: Viewer', 60)
+        self.select_profile('Viewer')
+        self.wait('^Profile: Viewer', 60, desc=True)
         return facts
 
     def measure(self, channel: str, label: str, continuation: bool):

@@ -379,20 +379,33 @@ data class TvChannel(
     val format: String,
     val now: TvProgramme?,
     val next: TvProgramme?,
+    val favorite: Boolean = false,
+    val programmes: List<TvProgramme> = emptyList(),
 ) {
     companion object {
         fun read(o: JSONObject) = TvChannel(
             o.str("id"), o.str("name"), o.optInt("number"), o.optString("group"), o.boolOr("sample", false),
             o.bool("available"), o.bool("playbackAllowed"), o.strOrNull("accessChangeAt"), o.optString("serverTime"),
             o.optString("format"), TvProgramme.read(o.objOrNull("now")), TvProgramme.read(o.objOrNull("next")),
+            o.boolOr("favorite", false),
+            o.optJSONArray("programmes")?.mapObjects { TvProgramme.read(it) ?: unreadable() } ?: emptyList(),
         )
     }
 }
 
-data class TvGuide(val channels: List<TvChannel>, val total: Int, val more: Boolean, val source: String, val warning: String?) {
+data class TvGuide(
+    val channels: List<TvChannel>,
+    val groups: List<String>,
+    val total: Int,
+    val more: Boolean,
+    val source: String,
+    val warning: String?,
+) {
     companion object {
         fun read(o: JSONObject) = TvGuide(
-            o.arr("channels").mapObjects(TvChannel::read), o.optInt("total"), o.boolOr("more", false), o.optString("source"),
+            o.arr("channels").mapObjects(TvChannel::read),
+            if (o.has("groups")) o.strictStringList("groups") else emptyList(),
+            o.optInt("total"), o.boolOr("more", false), o.optString("source"),
             o.strOrNull("warning"),
         )
     }

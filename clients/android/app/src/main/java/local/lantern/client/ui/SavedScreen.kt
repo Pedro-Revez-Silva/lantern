@@ -38,6 +38,7 @@ import local.lantern.client.ui.theme.LanternTheme
 
 fun MainActivity.saved() {
     if (app.profile == null) return profiles()
+    clearTitleHistory()
     lastTab = ShellTab.Saved
     placeIdentity()?.let { app.places.activate(it) }
     screen(back = { go { home() } }) { page ->

@@ -95,16 +95,40 @@ private data class SeriesConfirm(val watched: Boolean, val episodeIds: List<Stri
 
 fun MainActivity.details(titleId: String, openEpisodeId: String? = null) {
     if (app.profile == null) return profiles()
+    clearTitleHistory()
+    openTitleScreen(titleId, openEpisodeId)
+}
+
+fun MainActivity.episode(titleId: String, episodeId: String) {
+    if (app.profile == null) return profiles()
+    if (currentTitlePlace?.titleId != titleId) clearTitleHistory()
+    openTitleScreen(titleId, episodeId)
+}
+
+fun MainActivity.relatedTitle(titleId: String) {
+    if (app.profile == null) return profiles()
+    currentTitlePlace?.let { titleBackStack.add(it) }
+    openTitleScreen(titleId, null)
+}
+
+private fun MainActivity.openTitleScreen(titleId: String, openEpisodeId: String?) {
+    currentTitlePlace = MainActivity.TitlePlace(titleId, openEpisodeId)
     placeIdentity()?.let { app.places.activate(it) }
-    screen(back = { go { returnToTab() } }) { page ->
+    screen(back = {
+        go {
+            if (titleBackStack.isNotEmpty()) {
+                val previous = titleBackStack.removeAt(titleBackStack.lastIndex)
+                openTitleScreen(previous.titleId, previous.episodeId)
+            } else {
+                currentTitlePlace = null
+                returnToTab()
+            }
+        }
+    }) { page ->
         Shell(page, lastTab, "", showChrome = false) {
             TitleDetailScreen(page, titleId, openEpisodeId)
         }
     }
-}
-
-fun MainActivity.episode(titleId: String, episodeId: String) {
-    details(titleId, openEpisodeId = episodeId)
 }
 
 private fun MainActivity.returnToTab() {
@@ -813,7 +837,7 @@ fun MainActivity.TitleDetailScreen(page: MainActivity.Page, titleId: String, ope
                                     horizontalArrangement = Arrangement.spacedBy(dimens.railGap),
                                 ) {
                                     items(related, key = { it.titleId }) { item ->
-                                        RelatedCard(item) { activity.go { activity.details(item.titleId) } }
+                                        RelatedCard(item) { activity.go { activity.relatedTitle(item.titleId) } }
                                     }
                                 }
                             }

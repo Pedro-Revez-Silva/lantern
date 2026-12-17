@@ -21,11 +21,26 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.semantics.heading
+import local.lantern.client.BuildConfig
+import local.lantern.client.ui.components.LanternPrimaryButton
+import local.lantern.client.ui.theme.FormFactor
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,9 +49,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -133,6 +148,15 @@ fun MainActivity.Shell(
                             onClick = { navigateTo(tab) },
                         )
                     }
+                    Spacer(Modifier.weight(1f))
+                    RailAction(
+                        icon = LanternIcon.More,
+                        label = "Settings",
+                        contentDescription = "Settings",
+                        expanded = railWidth > 120.dp,
+                        tag = "tab-settings",
+                        onClick = { profileMenu = true },
+                    )
                 }
                 Column(Modifier.weight(1f).fillMaxHeight()) {
                     UnsavedBanner(page, formFactor.tv)
@@ -175,22 +199,136 @@ private fun MainActivity.ProfileMenu(onDismiss: () -> Unit) {
     val profile = app.profile
     val colors = LanternTheme.colors
     val type = LanternTheme.type
-    LanternSheet("Profile", onDismiss = onDismiss) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            ProfileAvatarFace(AvatarTint.of(profile?.avatar), 56.dp, cornerRadius = 12.dp)
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                LanternText(profile?.name.orEmpty(), style = type.title)
-                val detail = listOfNotNull(
-                    profile?.ageLimit?.let { "Up to age $it" },
-                    profile?.accountName?.takeIf { it.isNotBlank() },
-                ).joinToString(" · ")
-                if (detail.isNotEmpty()) LanternText(detail, style = type.meta, color = colors.muted)
+    var confirmDisconnect by remember { mutableStateOf(false) }
+    val tv = LanternTheme.formFactor == FormFactor.Tv
+    val firstAction = remember { FocusRequester() }
+    val closeSheet: () -> Unit = {
+        updates.dismissManual()
+        onDismiss()
+    }
+    LanternSheet("Profile and settings", onDismiss = closeSheet) {
+        if (tv) {
+            LaunchedEffect(Unit) {
+                withFrameNanos { }
+                runCatching { firstAction.requestFocus() }
             }
         }
-        LanternSecondaryButton("Switch profile", { onDismiss(); switchProfile() }, Modifier.fillMaxWidth())
-        LanternSecondaryButton("Servers", { onDismiss(); go { openServers() } }, Modifier.fillMaxWidth())
-        LanternSecondaryButton("Disconnect", { onDismiss(); disconnect() }, Modifier.fillMaxWidth(), danger = true)
-        LanternSecondaryButton("Close", onDismiss, Modifier.fillMaxWidth())
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            ProfileAvatarFace(AvatarTint.of(profile?.avatar), 56.dp, cornerRadius = 12.dp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                LanternText(profile?.name.orEmpty(), style = type.title, maxLines = 1)
+                val detail = listOfNotNull(
+                    profile?.accountName?.takeIf { it.isNotBlank() }?.let { "Household · $it" },
+                    profile?.ageLimit?.let { "Up to age $it" },
+                ).joinToString(" · ")
+                if (detail.isNotEmpty()) LanternText(detail, style = type.meta, color = colors.muted, maxLines = 2)
+                app.origin?.let { LanternText(it.value, style = type.meta, color = colors.muted, maxLines = 2) }
+            }
+        }
+        LanternSecondaryButton("Switch profile", { closeSheet(); switchProfile() }, Modifier.fillMaxWidth().then(if (tv) Modifier.focusRequester(firstAction) else Modifier).testTag("switch-profile"))
+        LanternSecondaryButton("Servers", { closeSheet(); serverList() }, Modifier.fillMaxWidth().testTag("open-servers"))
+        UpdateSection()
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            LanternText("About", Modifier.semantics { heading() }, type.title, colors.text, maxLines = 1)
+            LanternText("Lantern ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", style = type.meta, color = colors.textSecondary, maxLines = 2)
+            app.origin?.let { LanternText("Server: ${it.value}", style = type.meta, color = colors.muted, maxLines = 2) }
+        }
+        LanternSecondaryButton(
+            "Disconnect this device",
+            { confirmDisconnect = true },
+            Modifier.fillMaxWidth().testTag("sheet-disconnect"),
+            danger = true,
+        )
+        LanternSecondaryButton("Close", closeSheet, Modifier.fillMaxWidth().testTag("sheet-close"))
+    }
+    if (confirmDisconnect) {
+        LanternConfirmDisconnect(
+            onConfirm = {
+                confirmDisconnect = false
+                closeSheet()
+                disconnect(confirmFirst = false)
+            },
+            onCancel = { confirmDisconnect = false },
+        )
+    }
+}
+
+@Composable
+private fun LanternConfirmDisconnect(onConfirm: () -> Unit, onCancel: () -> Unit) {
+    val colors = LanternTheme.colors
+    val type = LanternTheme.type
+    val dimens = LanternTheme.dimens
+    Dialog(
+        onDismissRequest = onCancel,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(colors.scrim)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 420.dp)
+                    .clip(RoundedCornerShape(dimens.sheetCorner))
+                    .background(colors.surface1)
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                LanternText("Disconnect this device?", Modifier.semantics { heading() }, type.title, colors.text, maxLines = 2)
+                LanternText(
+                    "This revokes this device’s sign-in on the server and removes it from this device. Connecting again needs a new code approved by a household manager.",
+                    style = type.body,
+                    color = colors.textSecondary,
+                    maxLines = 6,
+                )
+                LanternSecondaryButton(
+                    "Disconnect",
+                    onConfirm,
+                    Modifier.fillMaxWidth().testTag("confirm-disconnect"),
+                    danger = true,
+                )
+                LanternSecondaryButton(
+                    "Cancel",
+                    onCancel,
+                    Modifier.fillMaxWidth().testTag("cancel-confirm-disconnect"),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RailAction(
+    icon: LanternIcon,
+    label: String,
+    contentDescription: String,
+    expanded: Boolean,
+    tag: String,
+    onClick: () -> Unit,
+) {
+    val colors = LanternTheme.colors
+    val source = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(10.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(54.dp)
+            .lanternFocus(source, 10.dp, focusedScale = 1f)
+            .clip(shape)
+            .clickable(source, ripple(color = Color.White), role = Role.Button, onClick = onClick)
+            .semantics { this.contentDescription = contentDescription }
+            .testTag(tag)
+            .padding(horizontal = if (expanded) 14.dp else 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+    ) {
+        LanternIconImage(icon, tint = colors.textSecondary, size = 24.dp)
+        if (expanded) LanternText(label, style = LanternTheme.type.label, color = colors.textSecondary, maxLines = 1)
     }
 }
 

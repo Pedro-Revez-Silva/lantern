@@ -151,6 +151,109 @@ class Journey:
                     break
         raise Failed(f'D-pad could not reach {pattern!r}; screen {self.texts()[:20]}')
 
+    def focused_node(self, root=None):
+        root = root if root is not None else self.lab.dump()
+        return next((n for n in root.iter('node') if n.get('focused') == 'true'), None)
+
+    def focused_rid(self, root=None) -> str:
+        node = self.focused_node(root)
+        return '' if node is None else (node.get('resource-id') or '')
+
+    def focus_rid(self, rid: str, limit=60):
+        if self.focused_rid() == rid:
+            return
+        cycle = ['DPAD_DOWN', 'DPAD_RIGHT', 'DPAD_LEFT', 'DPAD_UP']
+        cycle_at = 0
+        for _ in range(limit):
+            root = self.lab.dump()
+            current = self.focused_rid(root)
+            if current == rid:
+                return
+            target = self.lab.find_id(rid, root)
+            if target is None:
+                raise Failed(f'missing {rid}; screen {self.texts()[:15]}')
+            focused = self.focused_node(root)
+            if focused is None:
+                self.lab.key('KEYCODE_DPAD_DOWN')
+                time.sleep(0.25)
+                continue
+
+            def centre(node):
+                x1, y1, x2, y2 = map(int, re.findall(r'\d+', node.get('bounds')))
+                return (x1 + x2) / 2, (y1 + y2) / 2
+
+            fx, fy = centre(focused)
+            tx, ty = centre(target)
+            if abs(ty - fy) > 12 and abs(ty - fy) >= abs(tx - fx) * 0.6:
+                key = 'DPAD_DOWN' if ty > fy else 'DPAD_UP'
+            elif abs(tx - fx) > 12:
+                key = 'DPAD_RIGHT' if tx > fx else 'DPAD_LEFT'
+            else:
+                key = cycle[cycle_at % len(cycle)]
+                cycle_at += 1
+            self.lab.key(f'KEYCODE_{key}')
+            time.sleep(0.3)
+            after = self.focused_rid()
+            if after == current:
+                for alternative in ['DPAD_DOWN', 'DPAD_RIGHT', 'DPAD_UP', 'DPAD_LEFT']:
+                    if alternative == key:
+                        continue
+                    self.lab.key(f'KEYCODE_{alternative}')
+                    time.sleep(0.25)
+                    if self.focused_rid() != current:
+                        break
+            if self.focused_rid() == rid:
+                return
+        raise Failed(f'D-pad could not focus {rid}; focused={self.focused_rid()}; screen {self.texts()[:15]}')
+
+    def type_rid(self, rid: str, value: str, secret=False):
+        self.lab.wait_id(rid, 30)
+        if self.tv:
+            self.focus_rid(rid)
+        else:
+            self.lab.tap_id(rid)
+        time.sleep(0.4)
+        self.lab.shell('input', 'text', value)
+        time.sleep(0.6)
+        if 'mInputShown=true' in self.lab.shell('dumpsys', 'input_method', check=False):
+            self.lab.shell('input', 'keyevent', 'KEYCODE_BACK')
+            time.sleep(0.6)
+        time.sleep(0.3)
+
+    def select_profile(self, name: str):
+        rid = f'profile-{name}'
+        self.lab.wait_id(rid, 40)
+        if self.tv:
+            self.focus_rid(rid)
+            self.lab.key('KEYCODE_DPAD_CENTER')
+        else:
+            self.lab.tap_id(rid)
+        time.sleep(1.0)
+
+    def enter_pin(self, value: str):
+        self.type_rid('pin', value, secret=True)
+        time.sleep(0.5)
+        if self.tv:
+            for _ in range(18):
+                if self.focused_rid() == 'pin-confirm':
+                    break
+                self.lab.key('KEYCODE_DPAD_DOWN')
+                time.sleep(0.25)
+            else:
+                self.focus_rid('pin-confirm')
+            self.lab.key('KEYCODE_DPAD_CENTER')
+        else:
+            self.lab.tap_id('pin-confirm')
+        time.sleep(1.2)
+
+    def open_profile_menu(self):
+        if self.tv:
+            self.focus_rid('profile-menu')
+            self.lab.key('KEYCODE_DPAD_CENTER')
+        else:
+            self.lab.tap_id('profile-menu')
+        time.sleep(1.0)
+
     def reveal(self, pattern: str, desc=False):
         """Scrolls (swipe on phone, D-pad focus on TV) until a matching node is on screen."""
         if self.lab.find(pattern, desc=desc) is not None:
@@ -400,7 +503,7 @@ class Journey:
         self.shot('01-connect')
         address = f"http://10.0.2.2:{fx.ready['port']}"
         self.credential = f'no_backup/servers/{hashlib.sha256(address.encode()).hexdigest()}.bin'
-        self.type_into('lantern.example.net', address)
+        self.type_rid('server-address', address)
         self.activate('^Continue$')
         self.check('plain HTTP refused without explicit local choice', self.lab.find('only if this server is on your own local network') is not None)
         self.activate('^Allow unencrypted')
@@ -411,22 +514,21 @@ class Journey:
         approved = fx.send({'cmd': 'approve', 'code': code})
         self.check('household manager approves the code over HTTP', approved.get('ok') is True, {'status': approved.get('status')})
         self.wait('Who’s watching', 60)
-        names = self.texts()
-        self.check('only the approving household’s enabled profiles', any(t.startswith('Kids · PIN') for t in names) and 'Partner' in names and not any('Guest' in t for t in names) and not any('Dormant' in t for t in names), names[:10])
+        profile_root = self.lab.dump()
+        names = self.texts() + [n.get('content-desc', '') for n in profile_root.iter('node') if n.get('content-desc')]
+        self.check('only the approving household’s enabled profiles', any(t.startswith('Kids · PIN') for t in names) and any(t == 'Partner' or t.startswith('Partner ·') for t in names) and not any('Guest' in t for t in names) and not any('Dormant' in t for t in names), names[:12])
         self.shot('02-profiles')
         stored = self.sealed()
         self.check('device credential sealed in no-backup storage', stored == [self.credential], [CODE.sub('[code]', f) for f in stored])
         prefs = lab.shell('run-as', PACKAGE, 'cat', 'shared_prefs/lantern.settings.xml', check=False).replace('\\/', '/')
         self.check('settings hold the origin only, no token', address in prefs and not re.search(r'[a-f0-9]{64}', prefs))
         # PIN profile: wrong PIN refused, right PIN accepted.
-        self.activate('^Kids · PIN')
-        self.type_into('Profile PIN', '0000')
-        self.activate('^Unlock profile')
-        self.wait('PIN', 30)
+        self.select_profile('Kids')
+        self.enter_pin('0000')
+        self.wait('(?i)correct profile PIN', 30)
         wrong = self.texts()
         self.check('wrong PIN refused with the server reason', any('PIN' in t and ('incorrect' in t.lower() or 'correct' in t.lower()) for t in wrong), wrong[:4])
-        self.type_into('Profile PIN', self.pin, secret=True)
-        self.activate('^Unlock profile')
+        self.enter_pin(self.pin)
         self.wait('^Profile: Kids$', 60, desc=True)
         time.sleep(1)
         self.open_library()
@@ -648,7 +750,11 @@ class Journey:
         self.wait('^Profile: Kids$', 30, desc=True)
         # Live TV with a shared tuner lease, then release on Back.
         self.activate('^Live TV$')
+        time.sleep(0.8)
+        self.enter_content()
         self.activate('^Fixture One', desc=True, timeout=60)
+        time.sleep(0.8)
+        self.enter_content()
         self.new_playback()
         self.activate('^Watch live$', timeout=30)
         state = self.wait_frames(10, timeout=150, kind='Live')
@@ -663,6 +769,7 @@ class Journey:
         self.wait('stopped when Lantern was hidden', 30)
         self.check('hiding the app released the live lease without re-tuning', hidden == 0 and fx.snapshot()['liveViewers'] == 0, {'viewersWhileHidden': hidden})
         self.new_playback()
+        self.enter_content()
         self.activate('^Watch live$', timeout=30)
         self.wait_frames(5, timeout=150, kind='Live')
         self.back()
@@ -672,8 +779,12 @@ class Journey:
         self.back()
         # Recording playback through the server's viewer lifetime (viewerProtocol 1) and private progress.
         self.wait('^Profile: Kids', 30)
+        self.enter_content()
         self.activate('^Recordings$')
+        time.sleep(0.8)
         self.activate('Fixture One', desc=True, timeout=60)
+        time.sleep(0.8)
+        self.enter_content()
         self.new_playback()
         self.activate('^Play$|^Resume', timeout=30)
         state = self.wait_frames(5, kind='Rec')
@@ -700,8 +811,10 @@ class Journey:
         # Switch profile: Partner sees no Kids position.
         self.back()
         self.wait('^Profile: Kids', 30)
+        self.open_profile_menu()
         self.activate('^Switch profile$')
-        self.activate('^Partner$', timeout=30)
+        self.wait('Who’s watching', 30)
+        self.select_profile('Partner')
         self.wait('^Profile: Partner$', 30, desc=True)
         self.open_library()
         if self.tv:
@@ -718,7 +831,7 @@ class Journey:
         self.check('restart restores the sealed credential and clears the active profile', all(r['profile'] is None for r in snap['activeNativeProfiles']))
         # Revocation: the next private request returns to pairing and removes the credential.
         fx.send({'cmd': 'revoke-native'})
-        self.activate('^Partner$')
+        self.select_profile('Partner')
         self.wait('Connect this device', 60)
         self.check('revoked grant fails closed: credential removed, pairing shown', self.sealed() == [])
         # Server outage keeps a credential: re-pair, stop the server's reachability by using a bad port.

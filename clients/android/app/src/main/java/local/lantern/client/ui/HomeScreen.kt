@@ -301,6 +301,20 @@ fun MainActivity.HomeScreen(page: MainActivity.Page) {
         if (tv) {
             val preview = previewShown ?: hero
             Column(Modifier.fillMaxSize()) {
+                if (configured) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = dimens.gutter, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        LanternChip(
+                            label = "Recordings",
+                            selected = false,
+                            onClick = { go { recordings() } },
+                            modifier = Modifier.testTag("home-recordings"),
+                        )
+                    }
+                }
                 if (feed is LoadState.Failed) {
                     HomeMessage(
                         title = "Home is unavailable",
@@ -360,6 +374,22 @@ fun MainActivity.HomeScreen(page: MainActivity.Page) {
                 Modifier.fillMaxSize().testTag("home-list"),
                 contentPadding = PaddingValues(bottom = 24.dp),
             ) {
+                if (configured) {
+                    item(key = "home-recordings") {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = dimens.gutter, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            LanternChip(
+                                label = "Recordings",
+                                selected = false,
+                                onClick = { go { recordings() } },
+                                modifier = Modifier.testTag("home-recordings"),
+                            )
+                        }
+                    }
+                }
                 item(key = "home-hero") {
                     when (val state = feed) {
                         is LoadState.Loading -> Box(

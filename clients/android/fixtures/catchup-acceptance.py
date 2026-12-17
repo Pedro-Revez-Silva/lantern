@@ -176,14 +176,22 @@ class Journey(TS.Journey):
 
     def open_list(self):
         self.wait('^Live TV$|^Profile: Viewer', 60)
-        if self.lab.find('^Search channels$') is None:
+        if self.lab.find_id('tv-search') is None:
             self.activate('^Live TV$')
+            time.sleep(0.8)
+        self.enter_content()
         self.activate('^Archive Fixture', desc=True, timeout=60)
+        time.sleep(0.8)
+        self.enter_content()
         self.activate('^Earlier programmes$', timeout=40)
         self.wait('^Earlier on Archive Fixture$', 40)
+        if self.tv:
+            self.enter_content()
 
     def play(self, title='Archive family') -> dict:
         self.lab.shell('logcat', '-c', check=False)
+        if self.tv:
+            self.enter_content()
         self.activate(re.escape(title) + '$', timeout=40)
         return self.wait_play(lambda r: r.get('kind') == 'Catchup' and r['playing'] == 'true' and int(r['frames']) >= 10, 'catch-up frames', 150)
 
@@ -255,6 +263,7 @@ class Journey(TS.Journey):
         self.wait('^Watch live$|^Earlier programmes$', 40)
         time.sleep(1)
         # A grant that arrives after Back is closed and never attached.
+        self.enter_content()
         self.activate('^Earlier programmes$', timeout=40)
         self.wait('^Earlier on Archive Fixture$', 40)
         fx.send({'cmd': 'delay', 'match': '^POST /api/tv/catchup/playback$', 'ms': 6000, 'after': True})
@@ -268,6 +277,7 @@ class Journey(TS.Journey):
         # Hiding the app stops catch-up and asks before playing again.
         self.wait('^Earlier on Archive Fixture$|^Archive Fixture$|^Channel$', 40)
         if self.lab.find('^Earlier on Archive Fixture$') is None:
+            self.enter_content()
             self.activate('^Earlier programmes$', timeout=40)
         self.play()
         hidden = self.leases()[-1]

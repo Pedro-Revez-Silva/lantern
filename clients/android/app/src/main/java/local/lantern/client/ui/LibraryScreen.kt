@@ -80,6 +80,7 @@ private const val PREFETCH_DISTANCE = 6
 
 fun MainActivity.library(openAsNewest: Boolean = false, focusSearch: Boolean = false) {
     if (app.profile == null) return profiles()
+    clearTitleHistory()
     lastTab = ShellTab.Library
     placeIdentity()?.let { key ->
         app.places.activate(key)
