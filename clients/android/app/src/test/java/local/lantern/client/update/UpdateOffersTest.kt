@@ -1,11 +1,23 @@
 package local.lantern.client.update
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import local.lantern.client.net.LanternApi
 import local.lantern.client.net.ServerOrigin
 import local.lantern.client.ui.TvSegment
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.CoroutineContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -111,7 +123,7 @@ class UpdateOffersTest {
                 pollServers(
                     owner = owner,
                     sources = order,
-                    check = { name, _ ->
+                    check = { name, _, _ ->
                         if (name == "home") UpdateCheck.Unauthorized else peerGate.await()
                     },
                     onUnauthorized = { name, party ->
@@ -137,7 +149,7 @@ class UpdateOffersTest {
             pollServers(
                 owner = owner,
                 sources = listOf("home" to owner, "friend" to peer),
-                check = { name, _ ->
+                check = { name, _, _ ->
                     if (name == "friend") UpdateCheck.Unauthorized else homeGate.await()
                 },
                 onUnauthorized = { name, party ->
@@ -150,6 +162,130 @@ class UpdateOffersTest {
         assertEquals(listOf("friend" to peer), revoked)
         job.cancelAndJoin()
         assertEquals(listOf("friend" to peer), revoked)
+    }
+
+    @Test fun queued401SurvivesPollCancellationBeforeMainDispatchInBothOrderings() {
+        for (cancelBeforeDispatch in listOf(false, true)) {
+            MockWebServer().use { server ->
+                server.enqueue(MockResponse().setResponseCode(401))
+                val origin = ServerOrigin.parse(server.url("/").toString(), allowLocalCleartext = true).origin!!
+                val owner = OfferParty(origin, tokenA)
+                val peer = OfferParty(friend, tokenB)
+                val queue = ConcurrentLinkedQueue<Runnable>()
+                val callbackDone = java.util.concurrent.atomic.AtomicBoolean(false)
+                val bothQueued = CountDownLatch(1)
+                val dispatcher = object : CoroutineDispatcher() {
+                    override fun dispatch(context: CoroutineContext, block: Runnable) {
+                        queue.add(block)
+                        if (callbackDone.get()) bothQueued.countDown()
+                    }
+                }
+                fun drain() {
+                    while (true) {
+                        val next = queue.poll() ?: break
+                        next.run()
+                    }
+                }
+                val ownerScope = CoroutineScope(SupervisorJob() + dispatcher)
+                val delivered = ArrayList<OfferParty>()
+                val peerGate = CompletableDeferred<UpdateCheck>()
+                try {
+                    val watchJob = ownerScope.launch {
+                        pollServers(
+                            owner = owner,
+                            sources = listOf("home" to owner, "friend" to peer),
+                            check = { name, _, onUnauthorized ->
+                                if (name == "home") {
+                                    withTimeoutOrNull(12_000) {
+                                        AndroidReleaseSource(LanternApi(origin), tokenA, onUnauthorized).check(1, 26)
+                                    } ?: UpdateCheck.Unreachable
+                                } else {
+                                    peerGate.await()
+                                }
+                            },
+                            onUnauthorized = { _, party ->
+                                ownerScope.launch { delivered += party }
+                                callbackDone.set(true)
+                            },
+                        )
+                    }
+                    drain()
+                    assertTrue(bothQueued.await(5, TimeUnit.SECONDS))
+                    if (cancelBeforeDispatch) {
+                        watchJob.cancel()
+                        drain()
+                    } else {
+                        drain()
+                        watchJob.cancel()
+                        drain()
+                    }
+                    assertEquals("cancelBeforeDispatch=$cancelBeforeDispatch", listOf(owner), delivered)
+                } finally {
+                    ownerScope.cancel()
+                }
+            }
+        }
+    }
+
+    @Test fun transient503NeverTriggersUnauthorizedCallback() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(503))
+            val origin = ServerOrigin.parse(server.url("/").toString(), allowLocalCleartext = true).origin!!
+            val owner = OfferParty(origin, tokenA)
+            val delivered = ArrayList<OfferParty>()
+            val outcome = pollServers(
+                owner = owner,
+                sources = listOf("home" to owner),
+                check = { _, _, onUnauthorized ->
+                    AndroidReleaseSource(LanternApi(origin), tokenA, onUnauthorized).check(1, 26)
+                },
+                onUnauthorized = { _, party -> delivered += party },
+            )
+            assertTrue(delivered.isEmpty())
+            assertFalse(outcome.activeUnauthorized)
+            assertEquals(UPDATE_RETRY_MINUTES, outcome.retryMinutes)
+        }
+    }
+
+    @Test fun revocationStateClearsManualDeduplicatesRecoveryAndExcludesStaleAvailableOffers() {
+        val owner = OfferParty(home, tokenA)
+        val peer = OfferParty(friend, tokenB)
+        val replaced = OfferParty(home, tokenB)
+        val state = RevocationState()
+
+        val first = state.record(currentActive = owner, owner = owner, source = owner, manualSource = owner)
+        assertEquals(
+            RevocationDecision(clearPrefetch = true, clearManual = true, dropOffersForSource = true, recoverActiveSession = true),
+            first,
+        )
+        assertTrue(state.isRevoked(owner))
+
+        val duplicate = state.record(currentActive = owner, owner = owner, source = owner, manualSource = null)
+        assertEquals(
+            RevocationDecision(clearPrefetch = true, clearManual = true, dropOffersForSource = true, recoverActiveSession = false),
+            duplicate,
+        )
+
+        val staleOffers = listOf(
+            PollOffer("home", OfferKey(owner, owner, release)),
+            PollOffer("friend", OfferKey(owner, peer, newer)),
+        )
+        assertEquals(listOf("friend"), state.filterOffers(staleOffers).map { it.source })
+
+        state.allowRetryRecovery()
+        assertTrue(state.record(currentActive = owner, owner = owner, source = owner, manualSource = null).recoverActiveSession)
+
+        val peerDecision = state.record(currentActive = owner, owner = owner, source = peer, manualSource = owner)
+        assertEquals(
+            RevocationDecision(clearPrefetch = true, clearManual = false, dropOffersForSource = true, recoverActiveSession = false),
+            peerDecision,
+        )
+
+        val replacedDecision = state.record(currentActive = replaced, owner = owner, source = owner, manualSource = replaced)
+        assertEquals(
+            RevocationDecision(clearPrefetch = false, clearManual = false, dropOffersForSource = true, recoverActiveSession = false),
+            replacedDecision,
+        )
     }
 
     @Test fun revocationDecisionScopesActivePeerAndReplacedCredentials() {

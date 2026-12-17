@@ -4,6 +4,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import local.lantern.client.net.ServerOrigin
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal data class OfferParty(val origin: ServerOrigin, val token: String) {
     override fun toString(): String = origin.value
@@ -57,16 +58,47 @@ internal fun decideRevocation(
     )
 }
 
+internal class RevocationState {
+    private val revoked = HashSet<OfferParty>()
+    private val recoveryNotified = HashSet<OfferParty>()
+
+    fun record(
+        currentActive: OfferParty?,
+        owner: OfferParty,
+        source: OfferParty,
+        manualSource: OfferParty?,
+    ): RevocationDecision {
+        revoked += source
+        val decision = decideRevocation(currentActive, owner, source, manualSource)
+        if (!decision.recoverActiveSession) return decision
+        val first = recoveryNotified.add(source)
+        return decision.copy(recoverActiveSession = first)
+    }
+
+    fun isRevoked(party: OfferParty): Boolean = party in revoked
+
+    fun allowRetryRecovery() {
+        recoveryNotified.clear()
+    }
+
+    fun <S> filterOffers(offers: List<PollOffer<S>>): List<PollOffer<S>> =
+        offers.filterNot { it.key.source in revoked }
+}
+
 internal suspend fun <S> pollServers(
     owner: OfferParty,
     sources: List<Pair<S, OfferParty>>,
-    check: suspend (S, OfferParty) -> UpdateCheck,
+    check: suspend (S, OfferParty, () -> Unit) -> UpdateCheck,
     onUnauthorized: (S, OfferParty) -> Unit,
 ): PollOutcome<S> = coroutineScope {
     val results = sources.map { (source, party) ->
         async {
-            val result = check(source, party)
-            if (result == UpdateCheck.Unauthorized) onUnauthorized(source, party)
+            val reported = AtomicBoolean(false)
+            val notify = {
+                if (reported.compareAndSet(false, true)) onUnauthorized(source, party)
+            }
+            val result = check(source, party, notify)
+            if (result == UpdateCheck.Unauthorized) notify()
             PollResult(source, party, result)
         }
     }.awaitAll()

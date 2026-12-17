@@ -33,6 +33,54 @@ internal data class HeroActionLayout(
     val primaryMaxWidth: Int,
 )
 
+internal data class ActionRect(val x: Int, val y: Int, val width: Int, val height: Int)
+
+internal data class HeroActionPlacement(
+    val width: Int,
+    val height: Int,
+    val primary: ActionRect,
+    val details: ActionRect?,
+    val bookmark: ActionRect,
+)
+
+internal fun placeHeroActions(
+    maxWidth: Int,
+    gap: Int,
+    wrapped: Boolean,
+    primaryWidth: Int,
+    primaryHeight: Int,
+    detailsWidth: Int,
+    detailsHeight: Int,
+    hasDetails: Boolean,
+    bookmarkWidth: Int,
+    bookmarkHeight: Int,
+): HeroActionPlacement {
+    if (!wrapped) {
+        val rowHeight = maxOf(primaryHeight, if (hasDetails) detailsHeight else 0, bookmarkHeight)
+        var x = 0
+        val primary = ActionRect(x, (rowHeight - primaryHeight) / 2, primaryWidth, primaryHeight)
+        x += primaryWidth + gap
+        val details = if (hasDetails) {
+            val rect = ActionRect(x, (rowHeight - detailsHeight) / 2, detailsWidth, detailsHeight)
+            x += detailsWidth + gap
+            rect
+        } else null
+        val bookmark = ActionRect(x, (rowHeight - bookmarkHeight) / 2, bookmarkWidth, bookmarkHeight)
+        return HeroActionPlacement(maxWidth, rowHeight, primary, details, bookmark)
+    }
+    val row2Height = maxOf(if (hasDetails) detailsHeight else 0, bookmarkHeight)
+    val row2Y = primaryHeight + gap
+    val primary = ActionRect(0, 0, primaryWidth, primaryHeight)
+    var x = 0
+    val details = if (hasDetails) {
+        val rect = ActionRect(x, row2Y + (row2Height - detailsHeight) / 2, detailsWidth, detailsHeight)
+        x += detailsWidth + gap
+        rect
+    } else null
+    val bookmark = ActionRect(x, row2Y + (row2Height - bookmarkHeight) / 2, bookmarkWidth, bookmarkHeight)
+    return HeroActionPlacement(maxWidth, row2Y + row2Height, primary, details, bookmark)
+}
+
 internal fun planHeroActions(
     availableWidth: Int,
     primaryWithDetail: Int,

@@ -205,4 +205,53 @@ class HomeLayoutTest {
         assertTrue(plan.height <= 360f)
         assertTrue(plan.height >= plan.padding * 2 + wrappedMetrics.actions)
     }
+
+    @Test
+    fun heroActionPlacementReflowsCleanlyAcross854dpAnd960dpTvRailTransitions() {
+        val tvPlain = 40 + 26 + 70
+        val tvDetails = 40 + 2 + 61
+        val tvBookmark = 56
+        val expanded854 = planHeroActions(284, tvPlain + 8 + 104, tvPlain, tvDetails, tvBookmark, 10)
+        val collapsed854 = planHeroActions(388, tvPlain + 8 + 104, tvPlain, tvDetails, tvBookmark, 10)
+        assertTrue(expanded854.wrapped)
+        assertFalse(collapsed854.wrapped)
+
+        val wrappedPlaced = placeHeroActions(
+            maxWidth = 284,
+            gap = 10,
+            wrapped = expanded854.wrapped,
+            primaryWidth = tvPlain,
+            primaryHeight = 56,
+            detailsWidth = tvDetails,
+            detailsHeight = 56,
+            hasDetails = true,
+            bookmarkWidth = tvBookmark,
+            bookmarkHeight = 56,
+        )
+        assertEquals(0, wrappedPlaced.primary.y)
+        assertEquals(66, wrappedPlaced.details!!.y)
+        assertEquals(66, wrappedPlaced.bookmark.y)
+        assertTrue(wrappedPlaced.bookmark.x + wrappedPlaced.bookmark.width <= 284)
+        assertEquals(56, wrappedPlaced.bookmark.width)
+
+        val singlePlaced = placeHeroActions(
+            maxWidth = 388,
+            gap = 10,
+            wrapped = collapsed854.wrapped,
+            primaryWidth = tvPlain,
+            primaryHeight = 56,
+            detailsWidth = tvDetails,
+            detailsHeight = 56,
+            hasDetails = true,
+            bookmarkWidth = tvBookmark,
+            bookmarkHeight = 56,
+        )
+        assertEquals(0, singlePlaced.primary.y)
+        assertEquals(0, singlePlaced.details!!.y)
+        assertEquals(0, singlePlaced.bookmark.y)
+        assertTrue(singlePlaced.primary.x + singlePlaced.primary.width + 10 == singlePlaced.details.x)
+        assertTrue(singlePlaced.details.x + singlePlaced.details.width + 10 == singlePlaced.bookmark.x)
+        assertTrue(singlePlaced.bookmark.x + singlePlaced.bookmark.width <= 388)
+        assertEquals(56, singlePlaced.bookmark.width)
+    }
 }

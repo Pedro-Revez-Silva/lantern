@@ -41,6 +41,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -48,6 +49,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -563,78 +565,84 @@ private fun HomeHero(
                     LanternText(title.overview, style = LanternTheme.type.body, color = colors.textSecondary, maxLines = plan.overviewLines)
                 }
             }
-            if (!actionLayout.wrapped) {
-                Row(
-                    Modifier.fillMaxWidth().testTag("hero-actions"),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (showPlay) {
-                        LanternPrimaryButton(
-                            label = playLabel,
-                            onClick = onPlay,
-                            detail = remaining.takeIf { actionLayout.includeDetail },
-                            icon = LanternIcon.Play,
-                            modifier = Modifier.weight(1f, fill = false).testTag("hero-play"),
-                        )
-                        LanternSecondaryButton("Details", onDetails, Modifier.testTag("hero-details"))
-                    } else {
-                        LanternPrimaryButton("Details", onDetails, Modifier.weight(1f, fill = false).testTag("hero-details"))
-                    }
-                    LanternCircularButton(
-                        icon = LanternIcon.Bookmark,
-                        description = if (title.inList) "Remove from Watch later" else "Watch later",
-                        onClick = onWatchLater,
-                        enabled = !saving,
-                        active = title.inList,
-                        modifier = Modifier.testTag("hero-watch-later"),
+            HeroActionBar(
+                wrapped = actionLayout.wrapped,
+                hasDetails = showPlay,
+                modifier = Modifier.fillMaxWidth().testTag("hero-actions"),
+            ) {
+                if (showPlay) {
+                    LanternPrimaryButton(
+                        label = playLabel,
+                        onClick = onPlay,
+                        detail = remaining.takeIf { actionLayout.includeDetail },
+                        icon = LanternIcon.Play,
+                        modifier = Modifier.testTag("hero-play"),
                     )
+                    LanternSecondaryButton("Details", onDetails, Modifier.testTag("hero-details"))
+                } else {
+                    LanternPrimaryButton("Details", onDetails, Modifier.testTag("hero-details"))
                 }
-            } else {
-                Column(
-                    Modifier.fillMaxWidth().testTag("hero-actions"),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    if (showPlay) {
-                        LanternPrimaryButton(
-                            label = playLabel,
-                            onClick = onPlay,
-                            detail = remaining.takeIf { actionLayout.includeDetail },
-                            icon = LanternIcon.Play,
-                            modifier = Modifier.testTag("hero-play"),
-                        )
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            LanternSecondaryButton("Details", onDetails, Modifier.weight(1f, fill = false).testTag("hero-details"))
-                            LanternCircularButton(
-                                icon = LanternIcon.Bookmark,
-                                description = if (title.inList) "Remove from Watch later" else "Watch later",
-                                onClick = onWatchLater,
-                                enabled = !saving,
-                                active = title.inList,
-                                modifier = Modifier.testTag("hero-watch-later"),
-                            )
-                        }
-                    } else {
-                        LanternPrimaryButton("Details", onDetails, Modifier.testTag("hero-details"))
-                        LanternCircularButton(
-                            icon = LanternIcon.Bookmark,
-                            description = if (title.inList) "Remove from Watch later" else "Watch later",
-                            onClick = onWatchLater,
-                            enabled = !saving,
-                            active = title.inList,
-                            modifier = Modifier.testTag("hero-watch-later"),
-                        )
-                    }
-                }
+                LanternCircularButton(
+                    icon = LanternIcon.Bookmark,
+                    description = if (title.inList) "Remove from Watch later" else "Watch later",
+                    onClick = onWatchLater,
+                    enabled = !saving,
+                    active = title.inList,
+                    modifier = Modifier.testTag("hero-watch-later"),
+                )
             }
             if (progress != null && plan.progress) {
                 Box(Modifier.width(220.dp)) {
                     LanternProgressBar(progress)
                 }
             }
+        }
+    }
+}
+
+@Composable
+internal fun HeroActionBar(
+    wrapped: Boolean,
+    hasDetails: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val gap = 10.dp
+    Layout(content = content, modifier = modifier) { measurables, constraints ->
+        if (measurables.isEmpty()) return@Layout layout(0, 0) {}
+        val gapPx = gap.roundToPx()
+        val maxW = constraints.maxWidth
+        val loose = Constraints(minWidth = 0, maxWidth = maxW, minHeight = 0, maxHeight = Constraints.Infinity)
+        val bookmark = measurables.last().measure(loose)
+        val detailsMax = (maxW - bookmark.width - gapPx).coerceAtLeast(0)
+        val details = if (hasDetails && measurables.size >= 3) {
+            measurables[1].measure(Constraints(minWidth = 0, maxWidth = detailsMax, minHeight = 0, maxHeight = Constraints.Infinity))
+        } else null
+        val primary = if (!wrapped) {
+            val trailing = (if (details != null) details.width + gapPx else 0) + bookmark.width
+            val primaryMax = (maxW - trailing - gapPx).coerceAtLeast(0)
+            measurables[0].measure(Constraints(minWidth = 0, maxWidth = primaryMax, minHeight = 0, maxHeight = Constraints.Infinity))
+        } else {
+            measurables[0].measure(loose)
+        }
+        val placed = placeHeroActions(
+            maxWidth = maxW,
+            gap = gapPx,
+            wrapped = wrapped,
+            primaryWidth = primary.width,
+            primaryHeight = primary.height,
+            detailsWidth = details?.width ?: 0,
+            detailsHeight = details?.height ?: 0,
+            hasDetails = details != null,
+            bookmarkWidth = bookmark.width,
+            bookmarkHeight = bookmark.height,
+        )
+        layout(placed.width, placed.height) {
+            primary.placeRelative(placed.primary.x, placed.primary.y)
+            if (details != null && placed.details != null) {
+                details.placeRelative(placed.details.x, placed.details.y)
+            }
+            bookmark.placeRelative(placed.bookmark.x, placed.bookmark.y)
         }
     }
 }

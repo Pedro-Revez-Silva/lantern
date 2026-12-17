@@ -49,7 +49,7 @@ import local.lantern.client.update.AndroidDefaultNetwork
 import local.lantern.client.update.MonitoredConnectivity
 import local.lantern.client.update.OfferKey
 import local.lantern.client.update.OfferParty
-import local.lantern.client.update.decideRevocation
+import local.lantern.client.update.RevocationState
 import local.lantern.client.update.pollServers
 import local.lantern.client.update.sameOffer
 import local.lantern.client.update.AndroidReleaseSourceAdapter
@@ -107,6 +107,7 @@ internal class UpdateScreens(private val activity: MainActivity) {
     private var prefetchJob: Job? = null
     private var prefetchSessionId: Int? = null
     private var prefetchConfirming = false
+    private val revocations = RevocationState()
 
     var offers by mutableStateOf<List<UpdateOffer>>(emptyList())
         private set
@@ -131,10 +132,18 @@ internal class UpdateScreens(private val activity: MainActivity) {
         installedCode = { installer.installedCode() },
         sdkInt = { Build.VERSION.SDK_INT },
         connectivity = MonitoredConnectivity(AndroidDefaultNetwork(activity)),
-        sourceFactory = { api, token -> AndroidReleaseSourceAdapter(AndroidReleaseSource(api, token)) },
+        sourceFactory = { api, token ->
+            val conn = Connection(api, token)
+            AndroidReleaseSourceAdapter(
+                AndroidReleaseSource(api, token) { dispatchUnauthorized(conn, conn) },
+            )
+        },
         verifier = { file, release -> installer.verify(file, release) },
         scope = scope,
-        onUnauthorized = { activity.accessEnded(it.api, it.token) },
+        onUnauthorized = {
+            val conn = Connection(it.api, it.token)
+            handleUnauthorized(conn, conn)
+        },
     )
 
     private val prefetchCoordinator = PrefetchInstallCoordinator(
@@ -235,6 +244,7 @@ internal class UpdateScreens(private val activity: MainActivity) {
 
     fun checkNow() {
         if (!enabled) return
+        revocations.allowRetryRecovery()
         discardManual()
         cancelPrefetchInstall()
         offers = emptyList()
@@ -245,12 +255,16 @@ internal class UpdateScreens(private val activity: MainActivity) {
         prefetch.forceCheck()
     }
 
+    private fun dispatchUnauthorized(owner: Connection, source: Connection) {
+        scope.launch { handleUnauthorized(owner, source) }
+    }
+
     private fun handleUnauthorized(owner: Connection, source: Connection) {
         val current = connection()?.let { OfferParty(it.api.origin, it.token) }
         val ownerParty = OfferParty(owner.api.origin, owner.token)
         val sourceParty = OfferParty(source.api.origin, source.token)
         val manualParty = manual?.offer?.source?.let { OfferParty(it.api.origin, it.token) }
-        val decision = decideRevocation(current, ownerParty, sourceParty, manualParty)
+        val decision = revocations.record(current, ownerParty, sourceParty, manualParty)
         if (decision.dropOffersForSource) {
             offers = offers.filterNot { it.source.api.origin == source.api.origin && it.source.token == source.token }
         }
@@ -259,9 +273,9 @@ internal class UpdateScreens(private val activity: MainActivity) {
         }
         if (decision.clearManual) {
             discardManual()
+            if (current == ownerParty && sourceParty == ownerParty) cancelPrefetchInstall()
         }
         if (decision.recoverActiveSession) {
-            cancelPrefetchInstall()
             activity.accessEnded(owner.api, owner.token)
         }
     }
@@ -297,9 +311,10 @@ internal class UpdateScreens(private val activity: MainActivity) {
                     checking = false
                 }
                 if (!resumed || !eligible || connection() != owner) break
-                offers = outcome.offers.map { UpdateOffer(it.source.api.origin, it.key.release, it.source, owner) }
+                val ownerParty = OfferParty(owner.api.origin, owner.token)
+                offers = revocations.filterOffers(outcome.offers).map { UpdateOffer(it.source.api.origin, it.key.release, it.source, owner) }
                 nextCheck = SystemClock.elapsedRealtime() + outcome.retryMinutes * 60_000L
-                if (!outcome.activeUnauthorized && prefetchEnabled && enabled) {
+                if (!outcome.activeUnauthorized && !revocations.isRevoked(ownerParty) && prefetchEnabled && enabled) {
                     prefetch.forceCheck()
                 }
             }
@@ -316,12 +331,12 @@ internal class UpdateScreens(private val activity: MainActivity) {
                 }
                 source to OfferParty(source.api.origin, source.token)
             },
-            check = { source, _ ->
+            check = { source, _, onUnauthorized ->
                 withTimeoutOrNull(12_000) {
-                    AndroidReleaseSource(source.api, source.token).check(installer.installedCode(), Build.VERSION.SDK_INT)
+                    AndroidReleaseSource(source.api, source.token, onUnauthorized).check(installer.installedCode(), Build.VERSION.SDK_INT)
                 } ?: UpdateCheck.Unreachable
             },
-            onUnauthorized = { source, _ -> handleUnauthorized(owner, source) },
+            onUnauthorized = { source, _ -> dispatchUnauthorized(owner, source) },
         )
 
     fun manualFor(offer: UpdateOffer): ManualUpdate? = sameOffer(manual, offer.key) { it.offer.key }
@@ -345,7 +360,9 @@ internal class UpdateScreens(private val activity: MainActivity) {
                 manualDiscard = {
                     download.delete()
                 }
-                AndroidReleaseSource(offer.source.api, offer.source.token).download(offer.release, download)
+                AndroidReleaseSource(offer.source.api, offer.source.token) {
+                    dispatchUnauthorized(offer.owner, offer.source)
+                }.download(offer.release, download)
                 if (!resumed || connection() != offer.owner || manual !== op) {
                     download.delete()
                     if (manual === op) manual = null
