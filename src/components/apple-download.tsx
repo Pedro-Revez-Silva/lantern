@@ -77,6 +77,7 @@ export function AppleDownloadSection() {
   const release =
     enabled && !releaseQuery.isError ? validateAppleRelease(releaseQuery.data, currentOrigin ?? undefined) : null
   const sideload = release?.distributionKind === 'sideload'
+  const otaAvailable = !sideload && !!release?.manifestPath
   const storeSourceAvailable = sideload && !!release?.altstoreSourcePath
   const grantsQuery = useQuery({
     queryKey: ['apple-app-altstore-grants', app.profile?.accountId, app.profile?.id],
@@ -109,7 +110,7 @@ export function AppleDownloadSection() {
   const grantsStaleRef = useRef(false)
   const identityRef = useRef(identity)
   const releaseKey = release
-    ? `${release.buildNumber}:${release.sha256}:${release.distributionKind}:${release.altstoreSourcePath ? '1' : '0'}`
+    ? `${release.buildNumber}:${release.sha256}:${release.distributionKind}:${release.manifestPath ? '1' : '0'}:${release.altstoreSourcePath ? '1' : '0'}`
     : ''
   const releaseKeyRef = useRef(releaseKey)
   const originRef = useRef(currentOrigin)
@@ -272,7 +273,7 @@ export function AppleDownloadSection() {
   }
 
   const install = async () => {
-    if (busyRef.current || pending || !release) return
+    if (busyRef.current || pending || !release || !release.manifestPath) return
     const capturedRelease: AppleRelease = release
     const captured = capture()
     const controller = new AbortController()
@@ -512,8 +513,9 @@ export function AppleDownloadSection() {
 
   const runRetry = () => {
     if (!retry || busyRef.current) return
-    if (retry.kind === 'install') void install()
-    else if (retry.kind === 'altstore' || retry.kind === 'sidestore') void addToStore(retry.kind)
+    if (retry.kind === 'install') {
+      if (release.manifestPath) void install()
+    } else if (retry.kind === 'altstore' || retry.kind === 'sidestore') void addToStore(retry.kind)
     else void revokeGrant(retry.id)
   }
 
@@ -541,7 +543,7 @@ export function AppleDownloadSection() {
             <p>{channelCopy}</p>
           </div>
           <div className="apple-download-actions">
-            {release.distributionKind !== 'sideload' &&
+            {otaAvailable &&
               (appleMobile ? (
                 <button
                   className="button primary compact"
@@ -705,6 +707,15 @@ export function AppleDownloadSection() {
             ) : (
               <p>No active store links.</p>
             )}
+          </div>
+          <div className="apple-download-actions">
+            <button
+              className="button secondary compact"
+              disabled={pending !== null || grantsQuery.isFetching}
+              onClick={() => void grantsQuery.refetch()}
+            >
+              Refresh links
+            </button>
           </div>
         </div>
         {message && (

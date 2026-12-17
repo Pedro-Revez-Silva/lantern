@@ -185,7 +185,11 @@ export function validateAppleRelease(value: unknown, expectedOrigin?: string): A
     )
       return null
   } else {
-    if (value.manifestPath !== '/api/apple-app/manifest/{ticket}.plist') return null
+    if (
+      value.manifestPath !== null &&
+      value.manifestPath !== '/api/apple-app/manifest/{ticket}.plist'
+    )
+      return null
     if (value.altstoreSourcePath !== null) return null
   }
   return value as AppleRelease

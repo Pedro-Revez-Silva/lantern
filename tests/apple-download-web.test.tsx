@@ -1205,6 +1205,67 @@ test('manual copy failure reveals a selectable live source link only while the g
   }
 })
 
+test('signed releases with OTA disabled keep IPA downloads and store grant revocation working', async () => {
+  for (const kind of ['adhoc', 'enterprise'] as const) {
+    const release = { ...baseRelease, distributionKind: kind, manifestPath: null }
+    assert.ok(validateAppleRelease(release, ORIGIN), kind)
+    let grants = [{ id: GRANT_ID, createdAt: Date.now() - 60_000, expiresAt: Date.now() + 86_400_000 }]
+    let revoked = 0
+    const b = await mount({
+      setup: iphoneSetup,
+      release: () => Response.json(release),
+      grantsList: () => Response.json({ items: grants }),
+      deleteGrant: (path) => {
+        assert.equal(path, `/api/apple-app/altstore-grants/${GRANT_ID}`)
+        revoked++
+        grants = []
+        return Response.json({ ok: true })
+      },
+    })
+    try {
+      await b.settle(() => !!b.buttonNamed('Revoke'), `${kind} revoke`)
+      assert.equal(b.buttonNamed('Install on iPhone / iPad'), undefined)
+      assert.doesNotMatch(b.container.textContent ?? '', /Open this page in Safari on the registered device/)
+      const download = b.query<HTMLAnchorElement>('a[download]')!
+      assert.equal(download.getAttribute('href'), release.ipaPath)
+      await b.fire(b.buttonNamed('Revoke')!, 'click')
+      await b.settle(() => revoked === 1 && /No active store links\./.test(b.container.textContent ?? ''), `${kind} revoked`)
+    } finally {
+      await b.cleanup()
+    }
+  }
+})
+
+test('same-build OTA availability loss clears an open handoff and Refresh links reloads grants', async () => {
+  let manifestPath: string | null = '/api/apple-app/manifest/{ticket}.plist'
+  let grants: Array<{ id: string; createdAt: number; expiresAt: number }> = []
+  let grantGets = 0
+  const b = await mount({
+    setup: iphoneSetup,
+    release: () => Response.json({ ...baseRelease, manifestPath }),
+    ticket: () => Response.json(ticketResponse()),
+    grantsList: () => {
+      grantGets++
+      return Response.json({ items: grants })
+    },
+  })
+  try {
+    await b.settle(() => !!b.buttonNamed('Install on iPhone / iPad') && !!b.buttonNamed('Refresh links'), 'initial ota')
+    interceptHandoff(b)
+    await b.fire(b.buttonNamed('Install on iPhone / iPad')!, 'click')
+    await b.settle(() => !!b.query('a[href^="itms-services://"]'), 'handoff visible')
+    manifestPath = null
+    await b.client.refetchQueries({ queryKey: ['apple-app-release'] })
+    await b.settle(() => !b.query('a[href^="itms-services://"]') && !b.buttonNamed('Install on iPhone / iPad'), 'handoff cleared')
+    grants = [{ id: GRANT_ID, createdAt: Date.now() - 10_000, expiresAt: Date.now() + 86_400_000 }]
+    const before = grantGets
+    await b.fire(b.buttonNamed('Refresh links')!, 'click')
+    await b.settle(() => grantGets > before && !!b.buttonNamed('Revoke'), 'refreshed grants')
+  } finally {
+    await b.cleanup()
+  }
+})
+
 test('Android download section continues to render its existing copy', async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const instance = await browser({ raw: '' } as never, () => <AndroidDownloadSection />, {

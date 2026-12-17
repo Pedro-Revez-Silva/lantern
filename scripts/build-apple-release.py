@@ -254,11 +254,41 @@ def resolve_state_dir(explicit):
     base = Path(state_home) if os.path.isabs(state_home) else Path.home() / ".local/state"
     target = base / STATE_NAME
     legacy = Path.home() / ".cache" / STATE_NAME
-    if legacy.resolve() != target.resolve() and has_version_ledger(legacy) and not has_version_ledger(target):
+    if legacy.resolve() != target.resolve() and has_version_ledger(legacy):
+        if not has_version_ledger(target):
+            raise ValueError(
+                f"Move the Apple version state from {legacy} to {target} before releasing; "
+                "the cache location is no longer used.")
+        reconcile_legacy_ledger(legacy, target)
+    return require_external(target, "Apple version state directory")
+
+
+def pair_at_least(current, baseline):
+    if baseline is None:
+        return True
+    if current is None:
+        return False
+    return (current["buildNumber"] >= baseline["buildNumber"] and
+            version_tuple(current["versionName"]) >= version_tuple(baseline["versionName"]))
+
+
+def reconcile_legacy_ledger(legacy, target):
+    safe_bundle = re.sub(r"[^a-zA-Z0-9._-]", "_", BUNDLE_ID)
+    legacy_file = legacy / f"versions-{safe_bundle}.json"
+    if not legacy_file.exists():
+        return
+    target_file = target / f"versions-{safe_bundle}.json"
+    if not target_file.exists():
         raise ValueError(
             f"Move the Apple version state from {legacy} to {target} before releasing; "
             "the cache location is no longer used.")
-    return require_external(target, "Apple version state directory")
+    legacy_state = read_version_state(legacy_file)
+    target_state = read_version_state(target_file)
+    if (not pair_at_least(target_state["lastReserved"], legacy_state["lastReserved"]) or
+            not pair_at_least(target_state["lastPublished"], legacy_state["lastPublished"])):
+        raise ValueError(
+            f"The legacy Apple version state in {legacy} is ahead of or diverges from {target}; "
+            "reconcile and remove the cache ledger before releasing.")
 
 
 def has_version_ledger(directory):

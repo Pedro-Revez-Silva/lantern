@@ -438,36 +438,71 @@ func separateRoots(roots []configuredRoot) []error {
 
 func resolveRoot(root configuredRoot) (resolvedRoot, error) {
 	resolved := resolvedRoot{configuredRoot: root}
-	absolute, err := filepath.Abs(root.path)
-	if err != nil {
-		return resolved, err
+	var current string
+	if filepath.IsAbs(root.path) {
+		current = string(filepath.Separator)
+	} else {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return resolved, err
+		}
+		canonicalCwd, err := filepath.EvalSymlinks(cwd)
+		if err != nil {
+			return resolved, err
+		}
+		current = canonicalCwd
 	}
-	current := filepath.Clean(absolute)
 	var missing []string
-	for {
-		canonical, err := filepath.EvalSymlinks(current)
-		if err == nil {
-			current = canonical
-			break
+	for _, part := range strings.Split(root.path, string(filepath.Separator)) {
+		if part == "" || part == "." {
+			continue
 		}
-		if !errors.Is(err, fs.ErrNotExist) {
+		if len(missing) > 0 {
+			if part == ".." {
+				return resolved, errors.New("it has an ambiguous parent component after a missing directory")
+			}
+			missing = append(missing, part)
+			continue
+		}
+		if part == ".." {
+			current = filepath.Dir(current)
+			continue
+		}
+		next := filepath.Join(current, part)
+		info, err := os.Lstat(next)
+		if errors.Is(err, fs.ErrNotExist) {
+			missing = append(missing, part)
+			continue
+		}
+		if err != nil {
 			return resolved, err
 		}
-		if _, err := os.Lstat(current); err == nil {
-			return resolved, errors.New("it passes through a link whose target is missing")
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return resolved, err
+		if info.Mode()&os.ModeSymlink != 0 {
+			expanded, err := filepath.EvalSymlinks(next)
+			if err != nil {
+				if errors.Is(err, fs.ErrNotExist) {
+					return resolved, errors.New("it passes through a link whose target is missing")
+				}
+				return resolved, err
+			}
+			stat, err := os.Stat(expanded)
+			if err != nil {
+				return resolved, err
+			}
+			if !stat.IsDir() {
+				return resolved, errors.New("it passes through something that is not a directory")
+			}
+			current = expanded
+			continue
 		}
-		parent := filepath.Dir(current)
-		if parent == current {
-			return resolved, err
+		if !info.IsDir() {
+			return resolved, errors.New("it passes through something that is not a directory")
 		}
-		missing = append(missing, filepath.Base(current))
-		current = parent
+		current = next
 	}
 	resolved.canonical = current
-	for i := len(missing) - 1; i >= 0; i-- {
-		resolved.canonical = filepath.Join(resolved.canonical, missing[i])
+	for _, part := range missing {
+		resolved.canonical = filepath.Join(resolved.canonical, part)
 	}
 	for {
 		info, err := os.Stat(current)

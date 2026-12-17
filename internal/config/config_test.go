@@ -456,6 +456,11 @@ func TestAppleRootsAreComparedAfterResolvingLinksAndRelativePaths(t *testing.T) 
 		"release equals linked state":                 {"", at("release"), at("link-release")},
 		"state contains linked release":               {"", at("link-private", "release"), at("private")},
 		"release inside relative static":              {"www", at("www", "state", "ipa"), at("private")},
+		"static symlink-parent contains future state": {at("link-state") + "/..", "", at("www", "grants")},
+		"static symlink-parent contains future rel":   {at("link-state") + "/..", at("www", "ipa"), ""},
+		"release symlink-parent contains state":       {"", at("link-state") + "/..", at("www", "grants")},
+		"relative static symlink-parent contains rel": {"link-state/..", at("www", "ipa"), ""},
+		"relative static symlink-parent contains st":  {"link-state/..", "", at("www", "grants")},
 	} {
 		if err := load(roots[0], roots[1], roots[2]); err == nil || !strings.Contains(err.Error(), "overlaps") {
 			t.Errorf("%s: %v", name, err)
@@ -466,6 +471,7 @@ func TestAppleRootsAreComparedAfterResolvingLinksAndRelativePaths(t *testing.T) 
 		"state through a link loop":           {at("www"), at("release"), at("loop", "state")},
 		"state through a file":                {at("www"), at("release"), at("file", "state")},
 		"static through a missing link":       {at("dangling"), at("release"), at("private")},
+		"ambiguous parent after missing dir":  {at("www"), at("release"), at("missing") + "/../private"},
 	} {
 		if err := load(roots[0], roots[1], roots[2]); err == nil || !strings.Contains(err.Error(), "cannot be resolved to one directory") {
 			t.Errorf("%s: %v", name, err)

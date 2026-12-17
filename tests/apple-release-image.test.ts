@@ -1523,6 +1523,26 @@ test('the default version ledger lives in persistent state and never silently ab
   assert.match(result.stderr, /already been published|not newer/)
   result = publish(legacy, next, join(legacy, 'release-next'))
   assert.equal(result.status, 0, result.stderr)
+
+  const stale = await makeRoot(t)
+  const staleCache = join(stale, '.cache', 'lantern-apple-release-state')
+  const staleState = join(stale, '.local', 'state', 'lantern-apple-release-state')
+  await mkdir(staleCache, { recursive: true })
+  await mkdir(staleState, { recursive: true })
+  await writeFile(join(staleCache, ledger), history)
+  await writeFile(
+    join(staleState, ledger),
+    JSON.stringify({
+      schemaVersion: 1,
+      bundleId: 'local.lantern.apple',
+      lastReserved: { buildNumber: 8, versionName: '2026.12.8' },
+      lastPublished: { buildNumber: 8, versionName: '2026.12.8' },
+    }),
+  )
+  result = publish(stale, f, join(stale, 'release-stale'))
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /ahead of or diverges/)
+  await assert.rejects(access(join(stale, 'release-stale')))
   assert.equal(JSON.parse(await readFile(join(moved, ledger), 'utf8')).lastPublished.buildNumber, 10)
   assert.equal(await readFile(join(cache, ledger), 'utf8'), history)
 })
