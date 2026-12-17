@@ -244,6 +244,20 @@ test('apple release helpers enforce the distribution contract and single encodin
     assert.equal(validateAppleRelease(invalid, ORIGIN), null)
   assert.equal(validateAppleRelease({ ...baseRelease, homeServer: 'https://other.example' }, ORIGIN), null)
   assert.equal(validateAppleRelease({ ...baseRelease, homeServer: 'https://lantern.example.net.' }, 'https://lantern.example.net.'), null)
+  for (const ported of ['https://lantern.example.net:8443', 'https://[2001:db8::1]:8443', 'https://192.0.2.10:8443']) {
+    assert.ok(validateAppleRelease({ ...baseRelease, homeServer: ported }, ported), ported)
+    assert.equal(validateAppleRelease({ ...baseRelease, homeServer: ported }, ORIGIN), null, ported)
+  }
+  for (const rejected of [
+    'https://lantern.example.net.:8443',
+    'https://lantern.example.net:443',
+    'https://lantern.example.net:08443',
+    'https://lantern.example.net:65536',
+    'https://lantern_app.example.net:8443',
+    'https://[2001:0db8::1]:8443',
+  ]) {
+    assert.equal(validateAppleRelease({ ...baseRelease, homeServer: rejected }, rejected), null, rejected)
+  }
   assert.equal(makeOtaInstallUrl('/api/apple-app/manifest/short.plist', 'https://lantern.local.'), null)
   assert.equal(validateAppleRelease({ ...baseRelease, homeServer: 'https://[::1]' }, 'https://[::1]') !== null, true)
   assert.equal(validateAppleRelease({ ...baseRelease, homeServer: 'https://[2001:0db8::1]' }, 'https://[2001:0db8::1]'), null)
@@ -912,6 +926,123 @@ test('hidden and pagehide invalidate in-flight handoffs and overlapping clicks p
     } finally {
       await b.cleanup()
     }
+  }
+})
+
+test('a store grant interrupted by leaving the page is reconciled on return without a handoff or a second POST', async () => {
+  const release = {
+    ...baseRelease,
+    distributionKind: 'sideload',
+    manifestPath: null,
+    altstoreSourcePath: '/api/apple-app/altstore/{ticket}.json',
+  }
+  for (const scenario of ['late success after pageshow', 'committed before pageshow', 'hidden then visible', 'late failure after pageshow', 'interrupted revoke'] as const) {
+    let items: ReturnType<typeof grantItem>[] = scenario === 'interrupted revoke' ? [grantItem()] : []
+    let respond!: (response: Response) => void
+    const pending = new Promise<Response>((done) => {
+      respond = done
+    })
+    const b = await mount({
+      release: () => Response.json(release),
+      grantsList: () => Response.json({ items }),
+      grant: () => pending,
+      deleteGrant: () => pending,
+    })
+    try {
+      const handoff = interceptHandoff(b)
+      const show = async (visible: boolean) => {
+        Object.defineProperty(b.win.document, 'hidden', { configurable: true, get: () => !visible })
+        Object.defineProperty(b.win.document, 'visibilityState', { configurable: true, get: () => (visible ? 'visible' : 'hidden') })
+        await b.fire(b.win.document, 'visibilitychange')
+      }
+      const leave = () => (scenario === 'hidden then visible' ? show(false) : b.fire(b.win, 'pagehide'))
+      const comeBack = () => (scenario === 'hidden then visible' ? show(true) : b.fire(b.win, 'pageshow'))
+      const quiet = () => {
+        const until = Date.now() + 80
+        return b.settle(() => Date.now() >= until, 'quiet period')
+      }
+      if (scenario === 'interrupted revoke') {
+        await b.settle(() => !!b.buttonNamed('Revoke'), 'listed grant')
+        assert.equal(b.counts.list, 1)
+        await b.fire(b.buttonNamed('Revoke')!, 'click')
+        await b.settle(() => b.counts.delete === 1, 'revoke request')
+        await leave()
+        items = []
+        await quiet()
+        assert.equal(b.counts.list, 1, `${scenario}: no refetch while the page is away`)
+        await comeBack()
+        await b.settle(() => b.counts.list === 2 && !b.buttonNamed('Revoke'), 'revoked grant reconciled on return')
+        respond(Response.json({ ok: true }))
+        await b.settle(() => b.counts.list === 3, 'late revoke completion reconciled')
+        await quiet()
+        assert.equal(b.counts.list, 3)
+        assert.equal(b.counts.delete, 1)
+        assert.equal(b.container.textContent?.includes('Private store access revoked.'), false)
+        continue
+      }
+      await b.settle(() => !!b.buttonNamed('Add to AltStore'), 'store actions')
+      await b.settle(() => b.counts.list === 1, 'initial grant list')
+      assert.equal(b.buttonNamed('Revoke'), undefined)
+      await b.fire(b.buttonNamed('Add to AltStore')!, 'click')
+      await b.settle(() => b.counts.grant === 1, 'grant request')
+      await leave()
+      if (scenario === 'committed before pageshow' || scenario === 'hidden then visible') items = [grantItem()]
+      await quiet()
+      assert.equal(b.counts.list, 1, `${scenario}: no refetch while the page is away`)
+      await comeBack()
+      await b.settle(() => b.counts.list >= 2, 'grant list refetched on return')
+      await quiet()
+      const returned = b.counts.list
+      if (scenario !== 'hidden then visible') assert.equal(returned, 2, scenario)
+      if (scenario === 'late success after pageshow') {
+        assert.equal(b.buttonNamed('Revoke'), undefined)
+        items = [grantItem()]
+        respond(Response.json(grantResponse(), { status: 201 }))
+        await b.settle(() => b.counts.list === returned + 1 && !!b.buttonNamed('Revoke'), 'late grant listed')
+      } else if (scenario === 'late failure after pageshow') {
+        items = [grantItem()]
+        respond(Response.json({ error: 'Lantern is busy right now. Try again in a moment.' }, { status: 503 }))
+        await b.settle(() => b.counts.list === returned + 1 && !!b.buttonNamed('Revoke'), 'committed grant listed after a failed response')
+      } else {
+        await b.settle(() => !!b.buttonNamed('Revoke'), 'committed grant listed on return')
+        respond(Response.json(grantResponse(), { status: 201 }))
+        await b.settle(() => b.counts.list === returned + 1, 'late completion reconciled again')
+      }
+      await quiet()
+      assert.equal(b.counts.list, returned + 1, scenario)
+      assert.equal(b.counts.grant, 1, 'the POST is never replayed')
+      assert.equal(handoff.opened.length, 0, 'the suppressed handoff stays suppressed')
+      assert.equal(b.query('a[href^="altstore"]'), null)
+      assert.equal(b.query('a[href^="sidestore"]'), null)
+      assert.equal(b.container.textContent?.includes('Handed to'), false)
+      assert.equal(b.container.textContent?.includes('could not be created'), false)
+      assert.equal(b.buttonNamed('Add to AltStore')!.disabled, false)
+    } finally {
+      await b.cleanup()
+    }
+  }
+})
+
+test('returning to the page refetches the grant list only when a grant write was interrupted', async () => {
+  const release = {
+    ...baseRelease,
+    distributionKind: 'sideload',
+    manifestPath: null,
+    altstoreSourcePath: '/api/apple-app/altstore/{ticket}.json',
+  }
+  const b = await mount({ release: () => Response.json(release) })
+  try {
+    await b.settle(() => !!b.buttonNamed('Add to AltStore') && b.counts.list === 1, 'store actions')
+    await b.fire(b.win, 'pagehide')
+    await b.fire(b.win, 'pageshow')
+    await b.fire(b.win, 'pagehide')
+    await b.fire(b.win, 'pageshow')
+    const until = Date.now() + 80
+    await b.settle(() => Date.now() >= until, 'quiet period')
+    assert.equal(b.counts.list, 1)
+    assert.equal(b.counts.grant, 0)
+  } finally {
+    await b.cleanup()
   }
 })
 

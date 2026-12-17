@@ -104,6 +104,9 @@ export function AppleDownloadSection() {
   const generationRef = useRef(0)
   const busyRef = useRef(false)
   const abortRef = useRef<AbortController | null>(null)
+  const awayRef = useRef(false)
+  const grantWritesRef = useRef(0)
+  const grantsStaleRef = useRef(false)
   const identityRef = useRef(identity)
   const releaseKey = release
     ? `${release.buildNumber}:${release.sha256}:${release.distributionKind}:${release.altstoreSourcePath ? '1' : '0'}`
@@ -121,9 +124,20 @@ export function AppleDownloadSection() {
     if (controller) controller.abort()
   }
 
+  const reconcileGrants = () => {
+    if (!mountedRef.current) return
+    if (awayRef.current || (typeof document !== 'undefined' && document.hidden)) {
+      grantsStaleRef.current = true
+      return
+    }
+    grantsStaleRef.current = false
+    void queryClient.invalidateQueries({ queryKey: ['apple-app-altstore-grants'] })
+  }
+
   const invalidate = (clearMessage: boolean) => {
     generationRef.current += 1
     busyRef.current = false
+    if (grantWritesRef.current > 0) grantsStaleRef.current = true
     abortActive()
     setPending(null)
     setTicket(null)
@@ -195,15 +209,25 @@ export function AppleDownloadSection() {
   }, [storeToken])
 
   useEffect(() => {
+    const onReturn = () => {
+      awayRef.current = false
+      if (grantsStaleRef.current) reconcileGrants()
+    }
     const onVisibility = () => {
       if (typeof document !== 'undefined' && document.hidden) invalidate(true)
+      else onReturn()
     }
-    const onPageHide = () => invalidate(true)
+    const onPageHide = () => {
+      awayRef.current = true
+      invalidate(true)
+    }
     document.addEventListener('visibilitychange', onVisibility)
     window.addEventListener('pagehide', onPageHide)
+    window.addEventListener('pageshow', onReturn)
     return () => {
       document.removeEventListener('visibilitychange', onVisibility)
       window.removeEventListener('pagehide', onPageHide)
+      window.removeEventListener('pageshow', onReturn)
     }
   }, [])
 
@@ -338,6 +362,7 @@ export function AppleDownloadSection() {
     setMessage(null)
     setRetry(null)
     setCopyFallback(false)
+    grantWritesRef.current += 1
     try {
       const result = await app.request<unknown>('apple-app/altstore-grants', {
         method: 'POST',
@@ -349,7 +374,10 @@ export function AppleDownloadSection() {
           sha256: capturedRelease.sha256,
         }),
       })
-      if (!stillCurrent(captured) || abortRef.current !== controller) return
+      if (!stillCurrent(captured) || abortRef.current !== controller) {
+        reconcileGrants()
+        return
+      }
       const grant = validateAppleStoreGrant(
         result,
         { buildNumber: capturedRelease.buildNumber, sha256: capturedRelease.sha256 },
@@ -395,7 +423,10 @@ export function AppleDownloadSection() {
         )
       }
     } catch (error) {
-      if (!stillCurrent(captured) || abortRef.current !== controller) return
+      if (!stillCurrent(captured) || abortRef.current !== controller) {
+        reconcileGrants()
+        return
+      }
       if (error instanceof ApiError && error.status === 409) {
         setMessage('The available release changed. Tap Add to AltStore or Add to SideStore again.')
         setRetry({ kind: store })
@@ -405,6 +436,7 @@ export function AppleDownloadSection() {
         setRetry({ kind: store })
       }
     } finally {
+      grantWritesRef.current -= 1
       if (abortRef.current === controller) abortRef.current = null
       if (stillCurrent(captured)) {
         busyRef.current = false
@@ -423,6 +455,7 @@ export function AppleDownloadSection() {
     setPending(`revoke:${id}`)
     setMessage(null)
     setRetry(null)
+    grantWritesRef.current += 1
     try {
       await app.request<unknown>(`apple-app/altstore-grants/${id}`, {
         method: 'DELETE',
@@ -430,14 +463,20 @@ export function AppleDownloadSection() {
         redirect: 'error',
         signal: controller.signal,
       })
-      if (!stillCurrent(captured) || abortRef.current !== controller) return
+      if (!stillCurrent(captured) || abortRef.current !== controller) {
+        reconcileGrants()
+        return
+      }
       setStoreToken((current) => (current?.grantId === id ? null : current))
       await queryClient.invalidateQueries({
         queryKey: ['apple-app-altstore-grants', app.profile?.accountId, app.profile?.id],
       })
       setMessage('Private store access revoked.')
     } catch (error) {
-      if (!stillCurrent(captured) || abortRef.current !== controller) return
+      if (!stillCurrent(captured) || abortRef.current !== controller) {
+        reconcileGrants()
+        return
+      }
       if (error instanceof ApiError && error.status === 409) {
         setMessage('The available release changed. Refresh and try revoking again.')
       } else {
@@ -445,6 +484,7 @@ export function AppleDownloadSection() {
         setRetry({ kind: 'revoke', id })
       }
     } finally {
+      grantWritesRef.current -= 1
       if (abortRef.current === controller) abortRef.current = null
       if (stillCurrent(captured)) {
         busyRef.current = false
