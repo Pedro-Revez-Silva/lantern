@@ -106,6 +106,76 @@ class HudFlowTest {
     private val paths = BackPath.entries
 
     @Test
+    fun afterBackHidesTheHudAnAutomaticRevealDoesNotCostAnotherBack() {
+        for (path in paths) {
+            val remote = Remote(playing = true, visible = true)
+            remote.back(path)
+            assertFalse(remote.hud.visible)
+            assertEquals(0, remote.leaves)
+
+            remote.playing = false
+            remote.flow.show()
+            remote.playing = true
+            remote.flow.scheduleHide()
+            assertTrue(remote.hud.visible)
+
+            remote.back(path)
+            assertEquals("$path", 1, remote.leaves)
+            assertEquals("$path", 1, remote.leaseCloses)
+        }
+    }
+
+    @Test
+    fun anAutomaticNoticeAfterBackHidTheHudDoesNotCostAnotherBack() {
+        for (path in paths) {
+            val remote = Remote(playing = true, visible = true)
+            remote.back(path)
+            remote.flow.notice("Captions could not be loaded.")
+            assertTrue(remote.hud.visible)
+            remote.back(path)
+            assertEquals("$path", 1, remote.leaves)
+        }
+    }
+
+    @Test
+    fun steeringOrTappingAfterBackHidTheHudRestoresTheHideFirstOrder() {
+        for (path in paths) {
+            val steered = Remote(playing = true, visible = true)
+            steered.back(path)
+            assertFalse(steered.hud.visible)
+            steered.press(KeyEvent.KEYCODE_DPAD_UP)
+            assertTrue(steered.hud.visible)
+            steered.back(path)
+            assertFalse(steered.hud.visible)
+            assertEquals("$path", 0, steered.leaves)
+            steered.back(path)
+            assertEquals("$path", 1, steered.leaves)
+
+            val tapped = Remote(tv = false, playing = true, visible = true)
+            tapped.back(path)
+            tapped.flow.tap()
+            assertTrue(tapped.hud.visible)
+            tapped.back(path)
+            assertFalse(tapped.hud.visible)
+            assertEquals("$path", 0, tapped.leaves)
+            tapped.back(path)
+            assertEquals("$path", 1, tapped.leaves)
+
+            val sheet = Remote(playing = true, visible = true)
+            sheet.back(path)
+            sheet.flow.show()
+            sheet.flow.openSheet(HudSheetState("Captions", emptyList(), emptyList()))
+            sheet.back(path)
+            assertNull(sheet.hud.sheet)
+            sheet.back(path)
+            assertFalse(sheet.hud.visible)
+            assertEquals("$path", 0, sheet.leaves)
+            sheet.back(path)
+            assertEquals("$path", 1, sheet.leaves)
+        }
+    }
+
+    @Test
     fun backFromAnOpenSheetClosesTheSheetThenHidesTheHudThenExitsOnce() {
         for (path in paths) {
             val remote = Remote()

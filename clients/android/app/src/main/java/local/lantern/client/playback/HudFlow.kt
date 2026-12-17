@@ -50,6 +50,7 @@ internal class HudFlow(
 ) {
     private var hide: HudTimer? = null
     private var expiry: HudTimer? = null
+    private var hiddenByBack = false
 
     private val blocking: Boolean
         get() = !hud.recoveryText.isNullOrEmpty() || (hud.messageText.isNotEmpty() && hud.messageActions.isNotEmpty())
@@ -91,6 +92,7 @@ internal class HudFlow(
 
     fun tap() {
         if (!ready()) return
+        hiddenByBack = false
         dismissTransient()
         if (hud.sheet != null || blocking || hud.dragActive) {
             show()
@@ -102,6 +104,7 @@ internal class HudFlow(
     fun key(action: Int, keyCode: Int): KeyRoute {
         if (isBackKey(keyCode)) return KeyRoute.Pass
         if (action != KeyEvent.ACTION_DOWN) return if (keyCode in MEDIA_KEYS) KeyRoute.Consumed else KeyRoute.Pass
+        hiddenByBack = false
         if (keyCode in MEDIA_KEYS) return KeyRoute.Media
         if (keyCode in CONFIRM_KEYS && dismissTransient()) {
             show()
@@ -127,8 +130,10 @@ internal class HudFlow(
             return BackRoute.Handled
         }
         val dismissed = dismissTransient()
+        if (hiddenByBack) return BackRoute.Leave
         if (hud.visible && playing() && !hud.ended && !blocking) {
             hideNow()
+            hiddenByBack = true
             return BackRoute.Handled
         }
         return if (dismissed) BackRoute.Handled else BackRoute.Leave
@@ -172,6 +177,7 @@ internal class HudFlow(
     }
 
     fun openSheet(sheet: HudSheetState) {
+        hiddenByBack = false
         hud.sheet = sheet
         hud.visible = true
         hide?.cancel()
