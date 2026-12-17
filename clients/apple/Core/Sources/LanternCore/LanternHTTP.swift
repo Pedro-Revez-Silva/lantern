@@ -64,6 +64,7 @@ public enum LanternAuthorization: Equatable {
     }
 }
 
+#if canImport(Darwin)
 /// Refuses every redirect (including same-origin ones), keeps system TLS
 /// verification, and never answers an authentication challenge with stored
 /// credentials. Used by every credentialed session in this app.
@@ -106,6 +107,7 @@ public enum StrictSession {
         return configuration
     }
 }
+#endif
 
 /// What one request transports; injected so lifetimes are testable without a network.
 public protocol LanternTransport: AnyObject, Sendable {
@@ -116,6 +118,7 @@ public protocol LanternTransport: AnyObject, Sendable {
     func text(path: String, profile: String?) async throws -> String
 }
 
+#if canImport(Darwin)
 /// Native-contract HTTP client: `LanternDevice`/`LanternPair` authorization,
 /// `X-Lantern-Request: 1` and the captured `X-Lantern-Profile`, exact-origin
 /// `/api/` targets only, no redirects, cookies, cache or logging, bounded bodies.
@@ -271,3 +274,4 @@ public final class LanternHTTP: LanternTransport, @unchecked Sendable {
         return (http.statusCode, data)
     }
 }
+#endif
