@@ -1,18 +1,4 @@
 #!/usr/bin/env python3
-"""Writes clients/apple/Lantern.xcodeproj deterministically from the source tree.
-
-The generated project is committed, so normal `xcodebuild build`/`test` needs
-no generator at all; rerun this (Python 3 standard library only) after adding
-or removing Swift files, then commit the result. Object ids are stable hashes
-of their role, so regeneration produces a minimal diff.
-
-Targets (iOS and tvOS get separate, identically sourced targets so every
-scheme builds for one platform only):
-  LanternCore-iOS / LanternCore-tvOS        framework: Core/Sources/LanternCore
-  Lantern iOS / Lantern tvOS                app: App/Shared + App/<platform>/Info.plist
-  LanternCoreTests-iOS / -tvOS              unit tests (unhosted) + Fixtures folder
-  LanternUITests-iOS / LanternUITests-tvOS  UI tests: UITests/<platform>
-"""
 import hashlib
 import os
 import sys
@@ -37,7 +23,6 @@ def swift_files(rel):
 
 
 def q(value):
-    """pbxproj string quoting."""
     if value and all(c.isalnum() or c in "._/$" for c in value) and not value.startswith("$("):
         return value
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
@@ -56,7 +41,6 @@ core_tests = swift_files("Core/Tests/LanternCoreTests")
 app_sources = swift_files("App/Shared")
 ui_sources = {"iOS": swift_files("UITests/iOS"), "tvOS": swift_files("UITests/tvOS")}
 
-# ---------------------------------------------------------------- file references
 file_refs = {}
 for path in core_sources + core_tests + app_sources + ui_sources["iOS"] + ui_sources["tvOS"]:
     file_refs[path] = obj(uid("file", path), "PBXFileReference", lastKnownFileType="sourcecode.swift",
@@ -69,12 +53,30 @@ fixtures = "Core/Tests/LanternCoreTests/Fixtures"
 file_refs[fixtures] = obj(uid("file", fixtures), "PBXFileReference", lastKnownFileType="folder", path=fixtures,
                           sourceTree="SOURCE_ROOT", name="Fixtures")
 
+shared_resource_paths = [
+    "../android/app/src/main/res/font/manrope.ttf",
+    "../android/app/src/main/res/font/dm_sans.ttf",
+    "../../public/fonts/Manrope-OFL.txt",
+    "../../public/fonts/DM-Sans-OFL.txt",
+]
+for path in shared_resource_paths:
+    kind = "file" if path.endswith(".ttf") else "text"
+    file_refs[path] = obj(uid("file", path), "PBXFileReference", lastKnownFileType=kind,
+                          path=path, sourceTree="SOURCE_ROOT", name=os.path.basename(path))
+
 PLATFORMS = {
     "iOS": dict(sdk="iphoneos", supported="iphoneos iphonesimulator", families="1,2", deploy="IPHONEOS_DEPLOYMENT_TARGET",
-                bundle="local.lantern.apple"),
+                bundle="local.lantern.apple", icon="AppIcon"),
     "tvOS": dict(sdk="appletvos", supported="appletvos appletvsimulator", families="3", deploy="TVOS_DEPLOYMENT_TARGET",
-                 bundle="local.lantern.apple.tv"),
+                 bundle="local.lantern.apple.tv", icon="App Icon & Top Shelf Image"),
 }
+
+asset_catalogs = {}
+for platform in PLATFORMS:
+    path = f"App/{platform}/Assets.xcassets"
+    asset_catalogs[platform] = path
+    file_refs[path] = obj(uid("file", path), "PBXFileReference", lastKnownFileType="folder.assetcatalog",
+                          path=path, sourceTree="SOURCE_ROOT", name="Assets.xcassets")
 
 products = {}
 targets = []
@@ -156,11 +158,14 @@ for platform, p in PLATFORMS.items():
                      settings={"ATTRIBUTES": ["CodeSignOnCopy", "RemoveHeadersOnCopy"]})
     embed = obj(uid("phase", app, "embed"), "PBXCopyFilesBuildPhase", buildActionMask="2147483647", dstPath='""',
                 dstSubfolderSpec="10", files=[embed_file], name="Embed Frameworks", runOnlyForDeploymentPostprocessing="0")
+    resources = shared_resource_paths + [asset_catalogs[platform]]
     native_target(app, ("app", "com.apple.product-type.application"),
-                  [build_phase("sources", app, app_sources), build_phase("frameworks", app, [products[core]]), embed],
+                  [build_phase("sources", app, app_sources), build_phase("frameworks", app, [products[core]]),
+                   build_phase("resources", app, resources), embed],
                   dict(base, PRODUCT_NAME="Lantern", PRODUCT_BUNDLE_IDENTIFIER=p["bundle"], GENERATE_INFOPLIST_FILE="NO",
                        INFOPLIST_FILE=f"App/{platform}/Info.plist", LD_RUNPATH_SEARCH_PATHS="$(inherited) @executable_path/Frameworks",
-                       ASSETCATALOG_COMPILER_APPICON_NAME="", ENABLE_PREVIEWS="NO"),
+                       ASSETCATALOG_COMPILER_APPICON_NAME=p["icon"], ENABLE_PREVIEWS="NO",
+                       LANTERN_HOME_SERVER="", LANTERN_DISTRIBUTION_KIND="development"),
                   deps=[core], product_name="Lantern")
 
     tests = f"LanternCoreTests-{platform}"
@@ -179,8 +184,6 @@ for platform, p in PLATFORMS.items():
                        GENERATE_INFOPLIST_FILE="YES", TEST_TARGET_NAME=app),
                   deps=[app])
 
-# ------------------------------------------------------------------- groups
-
 
 def group(name, children, path=None):
     fields = {"children": children, "name": name, "sourceTree": "<group>"}
@@ -189,7 +192,10 @@ def group(name, children, path=None):
 
 core_group = group("LanternCore", [file_refs[f] for f in core_sources])
 tests_group = group("LanternCoreTests", [file_refs[f] for f in core_tests] + [file_refs[fixtures]])
-app_group = group("App", [file_refs[f] for f in app_sources] + [file_refs["App/iOS/Info.plist"], file_refs["App/tvOS/Info.plist"]])
+resource_refs = [file_refs[f] for f in shared_resource_paths] + [file_refs[asset_catalogs[p]] for p in PLATFORMS]
+resources_group = group("Resources", resource_refs)
+app_group = group("App", [file_refs[f] for f in app_sources] + [file_refs["App/iOS/Info.plist"], file_refs["App/tvOS/Info.plist"],
+                        resources_group])
 ui_group = group("UITests", [file_refs[f] for f in ui_sources["iOS"] + ui_sources["tvOS"]])
 products_group = group("Products", list(products.values()))
 main_group = group("Lantern", [file_refs["Package.swift"], core_group, tests_group, app_group, ui_group, products_group])
@@ -209,8 +215,6 @@ obj(uid("project"), "PBXProject", attributes={"BuildIndependentTargetsInParallel
     knownRegions=["en", "Base"], mainGroup=main_group, productRefGroup=products_group, projectDirPath='""', projectRoot='""',
     targets=targets)
 
-# ------------------------------------------------------------------- writer
-
 
 def render(value, indent):
     pad = "\t" * indent
@@ -226,24 +230,22 @@ def render(value, indent):
     return q(str(value))
 
 
-lines = ["// !$*UTF8*$!", "{", "\tarchiveVersion = 1;", "\tclasses = {", "\t};", "\tobjectVersion = 56;", "\tobjects = {"]
+lines = ["/" + "/ !$*UTF8*$!", "{", "\tarchiveVersion = 1;", "\tclasses = {", "\t};", "\tobjectVersion = 56;", "\tobjects = {"]
 by_isa = {}
 for key, (isa, fields) in objects.items():
     by_isa.setdefault(isa, []).append((key, fields))
 for isa in sorted(by_isa):
     lines.append("")
-    lines.append(f"/* Begin {isa} section */")
+    lines.append(f"/{chr(42)} Begin {isa} section {chr(42)}/")
     for key, fields in sorted(by_isa[isa]):
         entry = dict(fields, isa=isa)
         lines.append("\t\t" + key + " = " + render(entry, 2) + ";")
-    lines.append(f"/* End {isa} section */")
+    lines.append(f"/{chr(42)} End {isa} section {chr(42)}/")
 lines += ["\t};", f"\trootObject = {uid('project')};", "}", ""]
 
 os.makedirs(PROJECT, exist_ok=True)
 with open(os.path.join(PROJECT, "project.pbxproj"), "w") as f:
     f.write("\n".join(lines))
-
-# ------------------------------------------------------------------- schemes
 
 
 def ref(name):
