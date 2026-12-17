@@ -221,14 +221,24 @@ final class PlayerController {
     func play() { if paused { togglePlay() } }
     func pause() { if !paused { togglePlay() } }
 
-    func skip(_ seconds: Double) {
+    func seek(toContent target: Double) {
+        guard target.isFinite else { return }
         guard !closed, verified, !isLive else {
-            if isLive { message = LiveLease.pauseUnavailable }
+            if isLive, !closed { message = LiveLease.pauseUnavailable }
             return
         }
-        let upper = duration > 0 ? duration - 1 : Double.greatestFiniteMagnitude
-        let target = min(max(0, contentPosition() + seconds), max(0, upper))
-        player.seek(to: CMTime(seconds: target + mediaClockOffset, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        let upper = duration > 0 ? max(0, duration - 1) : Double.greatestFiniteMagnitude
+        let clamped = min(max(0, target), upper)
+        player.seek(to: CMTime(seconds: clamped + mediaClockOffset, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
+    func skip(_ seconds: Double) {
+        guard seconds.isFinite else { return }
+        guard !closed, verified, !isLive else {
+            if isLive, !closed { message = LiveLease.pauseUnavailable }
+            return
+        }
+        seek(toContent: contentPosition() + seconds)
     }
 
     private func progressSave(completed: Bool) -> ProgressPlan.Save? {
@@ -515,7 +525,8 @@ final class PlayerController {
     func say(_ text: String) { message = text }
 
     func reopen(_ options: VodOptions) {
-        guard case let .vod(t, _, _, _) = target, let model else { return }
+        guard case let .vod(t, _, _, _) = target, let model, !closed,
+              model.player === self, model.visitID == visitID, model.profile?.id == profileId else { return }
         var next = t
         next.start = verified ? contentPosition() : startPosition
         next.options = options
@@ -523,8 +534,8 @@ final class PlayerController {
     }
 
     func switchVersion(_ version: MediaVersion) {
-        guard case let .vod(t, _, _, _) = target, let model, version.versionKey != t.version.versionKey else { return }
-
+        guard case let .vod(t, _, _, _) = target, let model, version.versionKey != t.version.versionKey, !closed,
+              model.player === self, model.visitID == visitID, model.profile?.id == profileId else { return }
         var next = t
         next.version = version
         next.start = version.resumePoint
