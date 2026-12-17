@@ -52,6 +52,12 @@ enum Read {
         try optionalString(o, key) ?? ""
     }
 
+    static func optionalTimestamp(_ o: JSONObject, _ key: String) throws -> String? {
+        guard let value = o[key], !value.isNull else { return nil }
+        guard case let .string(text) = value, GuideClock.parseTimestamp(text) != nil else { throw LanternError.unreadable }
+        return text
+    }
+
     static func optionalInt(_ o: JSONObject, _ key: String) throws -> Int? {
         guard let value = o[key], !value.isNull else { return nil }
         guard let number = value.exactInt else { throw LanternError.unreadable }
@@ -526,7 +532,7 @@ public struct TvChannel: Equatable, Identifiable {
         let channel = TvChannel(
             id: try Read.str(o, "id"), name: try Read.str(o, "name"), number: o.exactInt("number") ?? 0,
             group: o.string("group") ?? "", sample: o.bool("sample") ?? false, available: try Read.bool(o, "available"),
-            playbackAllowed: playbackAllowed, accessChangeAt: o.string("accessChangeAt"),
+            playbackAllowed: playbackAllowed, accessChangeAt: try Read.optionalTimestamp(o, "accessChangeAt"),
             serverTime: o.string("serverTime") ?? "", format: o.string("format") ?? "",
             now: now, next: next,
             favorite: try Read.optionalBool(o, "favorite", default: false),

@@ -160,4 +160,46 @@ final class BrowseModelsTests: XCTestCase {
         let restrictedUnavailable = recording.setting("restricted", true).setting("available", false)
         XCTAssertNoThrow(try Recording.read(.object(restrictedUnavailable)))
     }
+
+    func testAccessChangeAtDecodesStrictlyAndFailsClosed() throws {
+        let channel = JSONObject([
+            ("id", "ch1"), ("name", "Channel"), ("number", 1), ("group", "News"), ("sample", false),
+            ("available", true), ("playbackAllowed", true), ("accessChangeAt", "2026-12-17T11:00:00.000Z"),
+            ("serverTime", "2026-12-17T10:30:00Z"), ("format", "hls"), ("now", .null), ("next", .null),
+        ])
+        XCTAssertEqual(try TvChannel.read(.object(channel)).accessChangeAt, "2026-12-17T11:00:00.000Z")
+        XCTAssertEqual(try TvChannel.read(.object(channel.setting("accessChangeAt", "2026-12-17T12:00:00+01:00"))).accessChangeAt,
+                       "2026-12-17T12:00:00+01:00")
+        XCTAssertNil(try TvChannel.read(.object(channel.setting("accessChangeAt", .null))).accessChangeAt)
+        XCTAssertNil(try TvChannel.read(.object(channel.removing("accessChangeAt"))).accessChangeAt)
+        let rejected: [JSONValue] = [
+            1_797_505_200_000, 0, "", " ", "tomorrow", "2026-12-17", "2026-12-17T11:00:00", "2026-13-17T11:00:00Z",
+            "1797505200000", true, false, .array([]), .array(["2026-12-17T11:00:00Z"]),
+            .object(JSONObject([("time", "2026-12-17T11:00:00Z")])),
+        ]
+        for value in rejected {
+            XCTAssertThrowsError(try TvChannel.read(.object(channel.setting("accessChangeAt", value))), "\(value)") { error in
+                XCTAssertEqual(error as? LanternError, .unreadable)
+            }
+        }
+        let guide = JSONObject([
+            ("channels", .array([.object(channel), .object(channel.setting("id", "ch2").setting("accessChangeAt", 5))])),
+            ("total", 2), ("more", false), ("warning", .null),
+        ])
+        XCTAssertThrowsError(try TvGuide.read(.object(guide)))
+        XCTAssertEqual(try TvGuide.read(.object(guide.setting("channels.1.accessChangeAt", .null))).channels.map(\.accessChangeAt),
+                       ["2026-12-17T11:00:00.000Z", nil])
+    }
+
+    func testAcceptedAccessDeadlineAlwaysBoundsLiveAccess() throws {
+        let channel = try TvChannel.read(.object(JSONObject([
+            ("id", "ch1"), ("name", "Channel"), ("available", true), ("playbackAllowed", true),
+            ("accessChangeAt", "2026-12-17T10:30:10Z"), ("serverTime", "2026-12-17T10:30:00Z"), ("now", .null), ("next", .null),
+        ])))
+        let clock = try XCTUnwrap(GuideClock(serverTime: channel.serverTime, receivedAt: 100))
+        let deadline = try XCTUnwrap(channel.accessChangeAt)
+        XCTAssertEqual(clock.remainingAccessDelay(accessChangeAt: deadline, at: 104), 6)
+        XCTAssertFalse(clock.isAccessExpired(accessChangeAt: deadline, at: 109))
+        XCTAssertTrue(clock.isAccessExpired(accessChangeAt: deadline, at: 110))
+    }
 }

@@ -362,9 +362,11 @@ final class PlayerController {
     }
 
     private func watchBoundary(_ channel: TvChannel) {
-        guard let change = channel.accessChangeAt, !change.isEmpty, let receivedAt = liveReceivedAt,
+        guard let change = channel.accessChangeAt else { return }
+        guard let receivedAt = liveReceivedAt,
               let clock = GuideClock(serverTime: channel.serverTime, receivedAt: receivedAt),
               let remaining = clock.remainingAccessDelay(accessChangeAt: change, at: ProcessInfo.processInfo.systemUptime) else {
+            stop(with: "Lantern sent a live access deadline this app cannot verify.")
             return
         }
         if remaining <= 0 {

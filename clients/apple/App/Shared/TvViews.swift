@@ -839,6 +839,9 @@ struct ChannelView: View {
         do {
             let loaded = try TvChannel.read(try await model.call("tv/channel/\(URIEncoding.component(channelId))", ticket: ticket))
             guard activeLoadID == token, model.isCurrent(ticket) else { return }
+            guard loaded.id == channelId else {
+                throw LanternError.refused("Lantern answered for a different channel. Nothing was shown.")
+            }
             channel = loaded
             state = .loaded(loaded)
             failure = nil
@@ -1271,6 +1274,9 @@ struct RecordingView: View {
         do {
             let loaded = try Recording.read(try await model.call("recordings/\(URIEncoding.component(recordingId))", ticket: ticket))
             guard model.isCurrent(ticket) else { return }
+            guard loaded.id == recordingId else {
+                throw LanternError.refused("Lantern answered for a different recording. Nothing was shown.")
+            }
             recording = loaded
             state = .loaded(loaded)
             failure = nil

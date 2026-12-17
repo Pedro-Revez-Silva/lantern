@@ -154,7 +154,7 @@ enum PlaybackLauncher {
             throw error
         }
         let attachedAt = ProcessInfo.processInfo.systemUptime
-        if let change = fresh.accessChangeAt, !change.isEmpty {
+        if let change = fresh.accessChangeAt {
             guard let clock = GuideClock(serverTime: fresh.serverTime, receivedAt: receivedAt),
                   GuideClock.parseTimestamp(change) != nil else {
                 relay.stop()
