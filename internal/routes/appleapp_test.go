@@ -489,6 +489,22 @@ func TestAppleRejectsUnverifiedArtifacts(t *testing.T) {
 	}
 }
 
+func TestAppleRejectsNonCanonicalPublicOrigin(t *testing.T) {
+	dir := writeAppleRelease(t, appleReleaseFields(appleTestData), appleTestData)
+	for _, originValue := range []origin.Origin{
+		{Scheme: "https", Host: "lantern.example.net."},
+		{Scheme: "https", Host: "lantern_app.example.net"},
+		{Scheme: "http", Host: "lantern.example.net"},
+	} {
+		app := NewAppleApp(AppleOptions{PublicOrigin: originValue})
+		if err := app.Load(dir); err == nil || app.file != nil {
+			app.Close()
+			t.Fatalf("accepted noncanonical Apple origin %q", originValue.String())
+		}
+		app.Close()
+	}
+}
+
 func TestAppleRejectsMalformedReleaseDescriptions(t *testing.T) {
 	valid := appleJSON(t, appleReleaseFields(appleTestData))
 	mutate := func(edit func(map[string]any)) string {
@@ -531,6 +547,10 @@ func TestAppleRejectsMalformedReleaseDescriptions(t *testing.T) {
 		"leading zero min OS":      {mutate(func(fields map[string]any) { fields["minOSVersion"] = "17.010" }), appleTestData},
 		"single min OS component":  {mutate(func(fields map[string]any) { fields["minOSVersion"] = "17" }), appleTestData},
 		"wrong home":               {mutate(func(fields map[string]any) { fields["homeServer"] = "https://other.example.net" }), appleTestData},
+		"trailing dot home":        {mutate(func(fields map[string]any) { fields["homeServer"] = "https://lantern.example.net." }), appleTestData},
+		"underscore home":          {mutate(func(fields map[string]any) { fields["homeServer"] = "https://lantern_app.example.net" }), appleTestData},
+		"bad label home":           {mutate(func(fields map[string]any) { fields["homeServer"] = "https://-lantern.example.net" }), appleTestData},
+		"noncanonical ip home":     {mutate(func(fields map[string]any) { fields["homeServer"] = "https://127.1" }), appleTestData},
 		"bad distribution kind":    {mutate(func(fields map[string]any) { fields["distributionKind"] = "personal" }), appleTestData},
 		"null provisioning":        {mutate(func(fields map[string]any) { fields["provisioningExpiresAt"] = nil }), appleTestData},
 		"bad publication date":     {mutate(func(fields map[string]any) { fields["publishedAt"] = "2026-12-17T00:00:00.5Z" }), appleTestData},
@@ -541,6 +561,7 @@ func TestAppleRejectsMalformedReleaseDescriptions(t *testing.T) {
 		"wrong size field":         {mutate(func(fields map[string]any) { fields["sizeBytes"] = 1 }), appleTestData},
 		"zero size":                {strings.Replace(valid, `"sizeBytes":15`, `"sizeBytes":0`, 1), appleTestData},
 		"enterprise disabled":      {mutate(func(fields map[string]any) { fields["distributionKind"] = "enterprise" }), appleTestData},
+		"trailing dot disk home":   {mutate(func(fields map[string]any) { fields["homeServer"] = "https://lantern.example.net." }), appleTestData},
 		"adhoc with permissions": {mutate(func(fields map[string]any) {
 			fields["appPermissions"] = appleSideloadFields(appleTestData)["appPermissions"]
 		}), appleTestData},
@@ -568,6 +589,18 @@ func TestAppleRejectsMalformedReleaseDescriptions(t *testing.T) {
 		"sideload entitlement type": {mutateSideload(func(fields map[string]any) {
 			permissions := fields["appPermissions"].(map[string]any)
 			permissions["entitlements"] = []any{1}
+		}), appleTestData},
+		"sideload disallowed entitlement": {mutateSideload(func(fields map[string]any) {
+			permissions := fields["appPermissions"].(map[string]any)
+			permissions["entitlements"] = []any{"com.apple.developer.arbitrary"}
+		}), appleTestData},
+		"sideload duplicate entitlement": {mutateSideload(func(fields map[string]any) {
+			permissions := fields["appPermissions"].(map[string]any)
+			permissions["entitlements"] = []any{"com.apple.developer.arbitrary", "com.apple.developer.arbitrary"}
+		}), appleTestData},
+		"sideload arbitrary usage key": {mutateSideload(func(fields map[string]any) {
+			permissions := fields["appPermissions"].(map[string]any)
+			permissions["privacy"] = map[string]any{"NSCameraUsageDescription": "Camera"}
 		}), appleTestData},
 		"unknown permissions field": {mutateSideload(func(fields map[string]any) {
 			permissions := fields["appPermissions"].(map[string]any)

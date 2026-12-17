@@ -336,6 +336,41 @@ func TestAppleDistributionSettings(t *testing.T) {
 	}), loopbackResolver); err != nil || cfg.AppleReleaseDir != "" || cfg.AppleSourceStateDir != "/srv/lantern/apple-source" {
 		t.Fatalf("source state without release: %+v %v", cfg, err)
 	}
+	for _, originValue := range []string{
+		"https://lantern.example.net.",
+		"https://media_box.example.net",
+		"https://-lantern.example.net",
+		"https://lantern-.example.net",
+		"https://lantern.127.1",
+	} {
+		if _, err := LoadWith(lookup(map[string]string{
+			"LANTERN_PUBLIC_URL":        originValue,
+			"LANTERN_APPLE_RELEASE_DIR": "/srv/lantern/apple-release",
+		}), loopbackResolver); err == nil || !strings.Contains(err.Error(), "LANTERN_APPLE_RELEASE_DIR") {
+			t.Errorf("apple origin %q: %v", originValue, err)
+		}
+	}
+	for name, values := range map[string]map[string]string{
+		"source and release overlap": {
+			"LANTERN_PUBLIC_URL":             "https://lantern.example.net",
+			"LANTERN_APPLE_RELEASE_DIR":      "/srv/lantern/apple",
+			"LANTERN_APPLE_SOURCE_STATE_DIR": "/srv/lantern/apple/state",
+		},
+		"source overlaps static": {
+			"LANTERN_PUBLIC_URL":             "https://lantern.example.net",
+			"LANTERN_STATIC_CLIENT_DIR":      "/srv/lantern/www",
+			"LANTERN_APPLE_SOURCE_STATE_DIR": "/srv/lantern/www",
+		},
+		"release overlaps static": {
+			"LANTERN_PUBLIC_URL":        "https://lantern.example.net",
+			"LANTERN_STATIC_CLIENT_DIR": "/srv/lantern/www/client",
+			"LANTERN_APPLE_RELEASE_DIR": "/srv/lantern/www",
+		},
+	} {
+		if _, err := LoadWith(lookup(values), loopbackResolver); err == nil || !strings.Contains(err.Error(), "overlaps") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
 }
 
 func TestNativeRoutesNone(t *testing.T) {

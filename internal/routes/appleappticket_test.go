@@ -36,7 +36,7 @@ func appleTicketRequestBody(build int, digest string) string {
 
 func replyAppleTicket(t *testing.T, f *appleFixture, cookieToken, profile, body string, headers ...[2]string) *httptest.ResponseRecorder {
 	t.Helper()
-	all := [][2]string{{"X-Lantern-Request", "1"}, {"X-Lantern-Profile", profile}}
+	all := [][2]string{{"Content-Type", "application/json"}, {"X-Lantern-Request", "1"}, {"X-Lantern-Profile", profile}}
 	all = append(all, headers...)
 	return f.request(http.MethodPost, appleAppPath+"install-ticket", cookieToken, body, all...)
 }
@@ -428,6 +428,26 @@ func TestAppleInstallRejectsMalformedRequests(t *testing.T) {
 		[2]string{"X-Lantern-Request", "1"}, [2]string{"X-Lantern-Profile", "owner"}, [2]string{"Host", "evil.example"}); w.Code != http.StatusNotFound {
 		t.Fatalf("wrong origin issuance: %d %s", w.Code, w.Body)
 	}
+	for name, contentType := range map[string]string{
+		"missing content type": "",
+		"wrong content type":   "text/plain",
+		"malformed parameter":  "application/json; charset",
+	} {
+		t.Run(name, func(t *testing.T) {
+			headers := [][2]string{{"X-Lantern-Request", "1"}, {"X-Lantern-Profile", "owner"}}
+			if contentType != "" {
+				headers = append(headers, [2]string{"Content-Type", contentType})
+			}
+			w := f.request(http.MethodPost, appleAppPath+"install-ticket", fresh(), validBody, headers...)
+			if w.Code != http.StatusBadRequest || w.Body.String() != `{"error":"Check the fields and try again."}` {
+				t.Fatalf("%s: %d %s", name, w.Code, w.Body)
+			}
+		})
+	}
+	if w := f.request(http.MethodPost, appleAppPath+"install-ticket", fresh(), validBody,
+		[2]string{"Content-Type", "application/json; charset=utf-8"}, [2]string{"X-Lantern-Request", "1"}, [2]string{"X-Lantern-Profile", "owner"}); w.Code != http.StatusOK {
+		t.Fatalf("json charset issuance: %d %s", w.Code, w.Body)
+	}
 	for _, target := range []string{appleAppPath + "install-ticket?x=1", appleAppPath + "install-ticket/"} {
 		if w := f.request(http.MethodPost, target, fresh(), validBody, [2]string{"X-Lantern-Request", "1"}, [2]string{"X-Lantern-Profile", "owner"}); w.Code != http.StatusNotFound {
 			t.Fatalf("noncanonical issuance path %q: %d %s", target, w.Code, w.Body)
@@ -526,15 +546,16 @@ func (failingAppleReader) Read([]byte) (int, error) {
 }
 
 func TestAppleTicketStoreCapsAndConcurrency(t *testing.T) {
-	store := newTicketStore(&appleRandom{reader: cryptorand.Reader})
 	clockNow := time.UnixMilli(now)
+	clock := func() time.Time { return clockNow }
+	store := newTicketStore(&appleRandom{reader: cryptorand.Reader}, clock)
 	for i := range appleTicketMaxTotal {
 		binding := installBinding{Device: fmt.Sprintf("%064x", i), GrantExpiresAtMs: clockNow.Add(time.Hour).UnixMilli()}
-		if _, _, err := store.issue(binding, clockNow); err != nil {
+		if _, _, err := store.issue(binding); err != nil {
 			t.Fatalf("ticket %d: %v", i, err)
 		}
 	}
-	if _, _, err := store.issue(installBinding{Device: "device-over", GrantExpiresAtMs: clockNow.Add(time.Hour).UnixMilli()}, clockNow); err == nil {
+	if _, _, err := store.issue(installBinding{Device: "device-over", GrantExpiresAtMs: clockNow.Add(time.Hour).UnixMilli()}); err == nil {
 		t.Fatal("total ticket cap accepted another ticket")
 	} else {
 		var known *api.Error
@@ -542,13 +563,13 @@ func TestAppleTicketStoreCapsAndConcurrency(t *testing.T) {
 			t.Fatalf("total cap error: %v", err)
 		}
 	}
-	concurrent := newTicketStore(&appleRandom{reader: cryptorand.Reader})
+	concurrent := newTicketStore(&appleRandom{reader: cryptorand.Reader}, clock)
 	var wait sync.WaitGroup
 	for range 32 {
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
-			_, _, _ = concurrent.issue(installBinding{Device: "same-device", GrantExpiresAtMs: clockNow.Add(time.Hour).UnixMilli()}, clockNow)
+			_, _, _ = concurrent.issue(installBinding{Device: "same-device", GrantExpiresAtMs: clockNow.Add(time.Hour).UnixMilli()})
 		}()
 	}
 	wait.Wait()
@@ -557,6 +578,97 @@ func TestAppleTicketStoreCapsAndConcurrency(t *testing.T) {
 	concurrent.mu.Unlock()
 	if live != appleTicketMaxPerDevice {
 		t.Fatalf("concurrent per-device cap left %d tickets", live)
+	}
+}
+
+func TestAppleTicketStoreClockOrderingDoesNotEvictLiveTicket(t *testing.T) {
+	clockNow := time.UnixMilli(now)
+	current := clockNow
+	store := newTicketStore(&appleRandom{reader: cryptorand.Reader}, func() time.Time { return current })
+	grant := clockNow.Add(time.Hour).UnixMilli()
+	current = clockNow.Add(time.Millisecond)
+	first, _, err := store.issue(installBinding{Device: "device-one", GrantExpiresAtMs: grant})
+	if err != nil {
+		t.Fatal(err)
+	}
+	current = clockNow
+	if _, _, err := store.issue(installBinding{Device: "device-two", GrantExpiresAtMs: grant}); err != nil {
+		t.Fatal(err)
+	}
+	current = clockNow.Add(2 * time.Millisecond)
+	if _, ok := store.lookup(first); !ok {
+		t.Fatal("a reordered earlier clock sample evicted a live ticket")
+	}
+}
+
+func appleSessionRouter(t *testing.T, f *appleFixture) *api.Router {
+	t.Helper()
+	h := sessions{}
+	sessionRoutes := []api.Route{
+		{Group: "profile-selection", Method: http.MethodPost, Path: "profiles/select", Access: api.DeviceAccess, Tables: identityTables, Handle: h.selectProfile},
+		{Group: "profile-selection", Method: http.MethodPost, Path: "profiles/clear", Access: api.DeviceAccess, Tables: identityTables, Handle: h.clearProfile},
+	}
+	router, disabled, err := api.NewRouter(t.Context(), f.kernel, append(f.app.Routes(), sessionRoutes...), api.Selection{Groups: []string{AppleAppGroup, "profile-selection"}})
+	if err != nil || len(disabled) != 0 {
+		t.Fatal(err, disabled)
+	}
+	return router
+}
+
+func TestAppleTicketPermanentlyInvalidatedByProfileSwitchAndClear(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		actions func(t *testing.T, f *appleFixture, router *api.Router)
+	}{
+		{
+			name: "switch away and back",
+			actions: func(t *testing.T, f *appleFixture, router *api.Router) {
+				for _, profile := range []string{"member", "owner"} {
+					w := f.requestWithRouter(router, http.MethodPost, "/api/profiles/select", ownerToken, fmt.Sprintf(`{"profileId":"%s"}`, profile),
+						[2]string{"Content-Type", "application/json"}, [2]string{"X-Lantern-Request", "1"})
+					if w.Code != http.StatusOK {
+						t.Fatalf("select %s: %d %s", profile, w.Code, w.Body)
+					}
+				}
+			},
+		},
+		{
+			name: "clear and reselect",
+			actions: func(t *testing.T, f *appleFixture, router *api.Router) {
+				w := f.requestWithRouter(router, http.MethodPost, "/api/profiles/clear", ownerToken, `{}`,
+					[2]string{"Content-Type", "application/json"}, [2]string{"X-Lantern-Request", "1"})
+				if w.Code != http.StatusOK {
+					t.Fatalf("clear: %d %s", w.Code, w.Body)
+				}
+				w = f.requestWithRouter(router, http.MethodPost, "/api/profiles/select", ownerToken, `{"profileId":"owner"}`,
+					[2]string{"Content-Type", "application/json"}, [2]string{"X-Lantern-Request", "1"})
+				if w.Code != http.StatusOK {
+					t.Fatalf("reselect: %d %s", w.Code, w.Body)
+				}
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			digest := api.Digest(appleTestData)
+			f := newAppleFixture(t, AppleOptions{})
+			if err := f.app.Load(writeAppleRelease(t, appleReleaseFields(appleTestData), appleTestData)); err != nil {
+				t.Fatal(err)
+			}
+			ticket := decodeAppleTicket(t, replyAppleTicket(t, f, ownerToken, "owner", appleTicketRequestBody(9, digest)))
+			router := appleSessionRouter(t, f)
+			test.actions(t, f, router)
+			token := strings.TrimSuffix(strings.TrimPrefix(ticket.ManifestPath, appleAppPath+"manifest/"), ".plist")
+			for _, target := range []string{ticket.ManifestPath, appleAppPath + "download/" + token + "/9-" + digest + ".ipa"} {
+				w := cookieFreeAppleRequest(t, router, http.MethodGet, target, appleTestOrigin.Host)
+				if w.Code != http.StatusNotFound || w.Body.String() != `{"error":"Not found."}` {
+					t.Fatalf("ticket survived profile change %q: %d %s", target, w.Code, w.Body)
+				}
+			}
+			fresh := decodeAppleTicket(t, replyAppleTicket(t, f, ownerToken, "owner", appleTicketRequestBody(9, digest)))
+			if w := cookieFreeAppleRequest(t, router, http.MethodGet, fresh.ManifestPath, appleTestOrigin.Host); w.Code != http.StatusOK {
+				t.Fatalf("fresh ticket after reselection: %d %s", w.Code, w.Body)
+			}
+		})
 	}
 }
 

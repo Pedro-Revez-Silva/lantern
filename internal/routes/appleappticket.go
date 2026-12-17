@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"os"
 	"strconv"
@@ -35,16 +36,70 @@ var appleSessionTables = []store.Table{
 }
 
 type installBinding struct {
-	Device           string
-	AccountID        string
-	ProfileID        string
-	Native           bool
-	SessionID        string
-	Origin           string
-	Mode             string
-	BuildNumber      int
-	SHA256           string
-	GrantExpiresAtMs int64
+	Device              string
+	AccountID           string
+	ProfileID           string
+	Native              bool
+	SessionID           string
+	Origin              string
+	Mode                string
+	BuildNumber         int
+	SHA256              string
+	GrantExpiresAtMs    int64
+	SelectionGeneration uint64
+	CheckSelection      bool
+}
+
+type appleSelectionTracker struct {
+	mu          sync.Mutex
+	generations map[string]uint64
+}
+
+func newAppleSelectionTracker() *appleSelectionTracker {
+	return &appleSelectionTracker{generations: map[string]uint64{}}
+}
+
+func (t *appleSelectionTracker) advance(device string) {
+	if device == "" {
+		return
+	}
+	t.mu.Lock()
+	t.generations[device]++
+	t.mu.Unlock()
+}
+
+func (t *appleSelectionTracker) current(device string) uint64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.generations[device]
+}
+
+var appleSelections = newAppleSelectionTracker()
+
+func appleSelectionDevices(s *api.Session, query string, args ...any) ([]string, error) {
+	rows, err := s.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	var devices []string
+	for rows.Next() {
+		var device string
+		if err := rows.Scan(&device); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		devices = append(devices, device)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, err
+	}
+	return devices, nil
+}
+
+func appleAdvanceSelections(devices ...string) {
+	for _, device := range devices {
+		appleSelections.advance(device)
+	}
 }
 
 type appleInstallTicketResponse struct {
@@ -64,18 +119,21 @@ func (e ticketEntry) expired(now time.Time) bool {
 	if e.grantExpiresAtMs <= 0 || now.UnixMilli() >= e.grantExpiresAtMs {
 		return true
 	}
-	elapsed := now.Sub(e.issued)
-	return elapsed < 0 || elapsed >= appleTicketTTL
+	return now.Sub(e.issued) >= appleTicketTTL
 }
 
 type ticketStore struct {
 	mu      sync.Mutex
 	entries map[[32]byte]ticketEntry
 	random  *appleRandom
+	now     func() time.Time
 }
 
-func newTicketStore(random *appleRandom) *ticketStore {
-	return &ticketStore{entries: map[[32]byte]ticketEntry{}, random: random}
+func newTicketStore(random *appleRandom, now func() time.Time) *ticketStore {
+	if now == nil {
+		now = time.Now
+	}
+	return &ticketStore{entries: map[[32]byte]ticketEntry{}, random: random, now: now}
 }
 
 func (s *ticketStore) clear() {
@@ -92,9 +150,10 @@ func (s *ticketStore) pruneLocked(now time.Time) {
 	}
 }
 
-func (s *ticketStore) issue(binding installBinding, now time.Time) (string, int64, error) {
+func (s *ticketStore) issue(binding installBinding) (string, int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	now := s.now()
 	if s.entries == nil {
 		s.entries = map[[32]byte]ticketEntry{}
 	}
@@ -129,12 +188,13 @@ func (s *ticketStore) issue(binding installBinding, now time.Time) (string, int6
 	return token, deadlineMs, nil
 }
 
-func (s *ticketStore) lookup(token string, now time.Time) (ticketEntry, bool) {
+func (s *ticketStore) lookup(token string) (ticketEntry, bool) {
 	if _, ok := decodeAppleCapability(token); !ok {
 		return ticketEntry{}, false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	now := s.now()
 	s.pruneLocked(now)
 	digest := sha256.Sum256([]byte(token))
 	entry, ok := s.entries[digest]
@@ -149,6 +209,15 @@ type appleDistributionRequest struct {
 	SHA256      string
 }
 
+func appleJSONContentType(r *api.Request) bool {
+	values := r.HTTP.Header.Values("Content-Type")
+	if len(values) != 1 {
+		return false
+	}
+	mediaType, _, err := mime.ParseMediaType(values[0])
+	return err == nil && strings.EqualFold(mediaType, "application/json")
+}
+
 func readAppleDistributionBody(r *api.Request) (appleDistributionRequest, error) {
 	var request appleDistributionRequest
 	if r.HTTP.ContentLength > appleInstallBodyLimit {
@@ -160,6 +229,9 @@ func readAppleDistributionBody(r *api.Request) (appleDistributionRequest, error)
 	}
 	if len(raw) > appleInstallBodyLimit {
 		return request, api.Fail(http.StatusRequestEntityTooLarge, api.MessageTooLarge)
+	}
+	if !appleJSONContentType(r) {
+		return request, api.Fail(http.StatusBadRequest, api.MessageInvalidFields)
 	}
 	if !utf8.Valid(raw) {
 		return request, api.Fail(http.StatusBadRequest, api.MessageInvalidFields)
@@ -289,18 +361,20 @@ func (a *AppleApp) issueTicket(r *api.Request) (api.Response, error) {
 		return api.Response{}, appleReleaseChanged()
 	}
 	binding := installBinding{
-		Device:           issuer.Device,
-		AccountID:        issuer.AccountID,
-		ProfileID:        issuer.ProfileID,
-		Native:           issuer.Native,
-		SessionID:        issuer.SessionID,
-		Origin:           a.options.PublicOrigin.String(),
-		Mode:             release.DistributionKind,
-		BuildNumber:      release.BuildNumber,
-		SHA256:           release.SHA256,
-		GrantExpiresAtMs: grantExpires,
+		Device:              issuer.Device,
+		AccountID:           issuer.AccountID,
+		ProfileID:           issuer.ProfileID,
+		Native:              issuer.Native,
+		SessionID:           issuer.SessionID,
+		Origin:              a.options.PublicOrigin.String(),
+		Mode:                release.DistributionKind,
+		BuildNumber:         release.BuildNumber,
+		SHA256:              release.SHA256,
+		GrantExpiresAtMs:    grantExpires,
+		SelectionGeneration: appleSelections.current(issuer.Device),
+		CheckSelection:      true,
 	}
-	token, expiresAt, err := a.tickets.issue(binding, now)
+	token, expiresAt, err := a.tickets.issue(binding)
 	if err != nil {
 		var known *api.Error
 		if errors.As(err, &known) {
@@ -319,7 +393,10 @@ func (a *AppleApp) issueTicket(r *api.Request) (api.Response, error) {
 var errAppleBindingInvalid = errors.New("apple binding invalid")
 
 func (a *AppleApp) checkAppleBinding(s *api.Session, binding installBinding, requireActive bool) error {
-	if a.options.PublicOrigin.IsZero() || !a.options.PublicOrigin.Secure() || binding.Origin != a.options.PublicOrigin.String() {
+	if !appleOriginValid(a.options.PublicOrigin) || binding.Origin != a.options.PublicOrigin.String() {
+		return errAppleBindingInvalid
+	}
+	if binding.CheckSelection && appleSelections.current(binding.Device) != binding.SelectionGeneration {
 		return errAppleBindingInvalid
 	}
 	var sessionExpires, deviceExpires int64
@@ -370,7 +447,7 @@ func (a *AppleApp) checkAppleBinding(s *api.Session, binding installBinding, req
 }
 
 func (a *AppleApp) validateAppleTicket(r *api.Request, token string) (installBinding, error) {
-	entry, ok := a.tickets.lookup(token, a.now())
+	entry, ok := a.tickets.lookup(token)
 	if !ok {
 		return installBinding{}, appleNotFound()
 	}
@@ -382,7 +459,7 @@ func (a *AppleApp) validateAppleTicket(r *api.Request, token string) (installBin
 		}
 		return installBinding{}, err
 	}
-	if _, ok := a.tickets.lookup(token, a.now()); !ok {
+	if _, ok := a.tickets.lookup(token); !ok {
 		return installBinding{}, appleNotFound()
 	}
 	return entry.binding, nil

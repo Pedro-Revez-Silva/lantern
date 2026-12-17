@@ -1,13 +1,35 @@
 package api
 
 import (
+	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"lantern/internal/frontdoor"
 )
 
 const unknownEndpoint = "Unknown endpoint."
+
+func writeGenericNotFound(w http.ResponseWriter, r *http.Request) {
+	const payload = `{"error":"Not found."}`
+	h := w.Header()
+	h.Set("Cache-Control", "no-store")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Content-Type", "application/json")
+	h.Set("X-Content-Type-Options", "nosniff")
+	if r.Method != http.MethodHead {
+		h.Set("Content-Length", strconv.Itoa(len(payload)))
+	}
+	w.WriteHeader(http.StatusNotFound)
+	if r.Method != http.MethodHead {
+		_, _ = io.WriteString(w, payload)
+	}
+}
+
+func ReservedNotFound(w http.ResponseWriter, r *http.Request) {
+	writeGenericNotFound(w, r)
+}
 
 func (k *Kernel) fallback(r *http.Request, pathname, path string, handle Handler) http.Handler {
 	switch r.Method {

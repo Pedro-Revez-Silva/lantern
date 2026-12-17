@@ -86,8 +86,14 @@ func attachAccount(x executor, lister profileLister, device, accountID string) e
 	if len(available) == 1 && !available[0].Locked {
 		selected = available[0].ID
 	}
-	_, err = x.Exec("UPDATE devices SET active_profile_id=? WHERE token=?", selected, device)
-	return err
+	result, err := x.Exec("UPDATE devices SET active_profile_id=? WHERE token=?", selected, device)
+	if err != nil {
+		return err
+	}
+	if affected, err := result.RowsAffected(); err == nil && affected > 0 {
+		appleSelections.advance(device)
+	}
+	return nil
 }
 
 func rotateDevice(x executor, previous, next string) error {

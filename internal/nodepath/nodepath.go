@@ -67,6 +67,19 @@ func InAPI(pathname string) bool {
 	return err == nil && strings.EqualFold(decoded, "api")
 }
 
+func AppleApp(pathname string) bool {
+	parts := strings.Split(strings.TrimPrefix(pathname, "/"), "/")
+	if len(parts) < 2 {
+		return false
+	}
+	first, err := url.PathUnescape(parts[0])
+	if err != nil || !strings.EqualFold(first, "api") {
+		return false
+	}
+	second, err := url.PathUnescape(parts[1])
+	return err == nil && strings.EqualFold(second, "apple-app")
+}
+
 func Decodable(pathname string) bool {
 	for i := 0; i < len(pathname); i++ {
 		if pathname[i] != '%' {

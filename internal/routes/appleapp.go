@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -41,12 +42,13 @@ const (
 )
 
 var (
-	appleVersionName = regexp.MustCompile(`^(?:0|[1-9][0-9]{0,3})\.(?:0|[1-9][0-9]{0,3})\.(?:0|[1-9][0-9]{0,3})$`)
-	appleMinOS       = regexp.MustCompile(`^(?:1[7-9]|[2-9][0-9])\.(?:0|[1-9][0-9]?)(?:\.(?:0|[1-9][0-9]?))?$`)
-	appleSHA256      = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	applePrivacyKey  = regexp.MustCompile(`^NS[A-Za-z0-9]+UsageDescription$`)
-	appleGrantID     = regexp.MustCompile(`^[a-f0-9]{32}$`)
-	appleReserved    = []string{
+	appleVersionName     = regexp.MustCompile(`^(?:0|[1-9][0-9]{0,3})\.(?:0|[1-9][0-9]{0,3})\.(?:0|[1-9][0-9]{0,3})$`)
+	appleMinOS           = regexp.MustCompile(`^(?:1[7-9]|[2-9][0-9])\.(?:0|[1-9][0-9]?)(?:\.(?:0|[1-9][0-9]?))?$`)
+	appleSHA256          = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	appleGrantID         = regexp.MustCompile(`^[a-f0-9]{32}$`)
+	appleAllowedEntitlem = map[string]struct{}{}
+	appleAllowedPrivacy  = map[string]struct{}{"NSLocalNetworkUsageDescription": {}}
+	appleReserved        = []string{
 		"apple-app/release",
 		"apple-app/install-ticket",
 		"apple-app/manifest",
@@ -140,7 +142,7 @@ func NewAppleApp(options AppleOptions) *AppleApp {
 		options: options,
 		random:  random,
 		now:     now,
-		tickets: newTicketStore(random),
+		tickets: newTicketStore(random, now),
 		sources: newSourceRegistry(options.SourceStateDir, random, now),
 	}
 }
@@ -228,8 +230,8 @@ func (a *AppleApp) Load(directory string) error {
 	if err != nil {
 		return err
 	}
-	if a.options.PublicOrigin.IsZero() || !a.options.PublicOrigin.Secure() {
-		return errors.New("Apple distribution requires an HTTPS public origin")
+	if !appleOriginValid(a.options.PublicOrigin) {
+		return errors.New("Apple distribution requires a canonical HTTPS public origin")
 	}
 	if file.HomeServer != a.options.PublicOrigin.String() {
 		return errors.New("Apple release home server does not match the configured public origin")
@@ -310,8 +312,29 @@ func (a *AppleApp) altstoreAvailable() bool {
 	return a.sources != nil && a.sources.healthy()
 }
 
+func appleOriginValid(originValue origin.Origin) bool {
+	return !originValue.IsZero() && originValue.Secure() && origin.StrictHost(originValue.Host) &&
+		originValue.String() == "https://"+originValue.Host
+}
+
+func appleHomeServerValid(value string) bool {
+	if !strings.HasPrefix(value, "https://") || strings.ContainsAny(value, " \t\r\n\\") {
+		return false
+	}
+	parsed, err := url.Parse(value)
+	if err != nil || parsed.Scheme != "https" || parsed.User != nil || parsed.Path != "" ||
+		parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" || parsed.Host == "" {
+		return false
+	}
+	canonical, err := origin.Canonical("https", parsed.Host)
+	if err != nil || !origin.StrictHost(canonical.Host) {
+		return false
+	}
+	return canonical.String() == value
+}
+
 func (a *AppleApp) validOrigin(r *api.Request) bool {
-	if a.options.PublicOrigin.IsZero() || !a.options.PublicOrigin.Secure() {
+	if !appleOriginValid(a.options.PublicOrigin) {
 		return false
 	}
 	return r.ExternalOrigin() == a.options.PublicOrigin
@@ -484,11 +507,16 @@ func parseApplePermissions(object map[string]any) (*appleAppPermissions, error) 
 		return nil, errors.New("Apple entitlements must be an array")
 	}
 	entitlements := make([]string, 0, len(rawEntitlements))
+	seenEntitlements := map[string]bool{}
 	for _, raw := range rawEntitlements {
 		item, ok := raw.(string)
 		if !ok || item == "" || strings.ContainsRune(item, 0) {
 			return nil, errors.New("invalid Apple entitlement")
 		}
+		if _, allowed := appleAllowedEntitlem[item]; !allowed || seenEntitlements[item] {
+			return nil, errors.New("unapproved Apple entitlement")
+		}
+		seenEntitlements[item] = true
 		entitlements = append(entitlements, item)
 	}
 	rawPrivacy, ok := privacyValue.(map[string]any)
@@ -497,11 +525,11 @@ func parseApplePermissions(object map[string]any) (*appleAppPermissions, error) 
 	}
 	privacy := make(map[string]string, len(rawPrivacy))
 	for key, raw := range rawPrivacy {
-		if !applePrivacyKey.MatchString(key) {
+		if _, allowed := appleAllowedPrivacy[key]; !allowed {
 			return nil, errors.New("invalid Apple privacy permission key")
 		}
 		text, ok := raw.(string)
-		if !ok || text == "" || strings.ContainsRune(text, 0) {
+		if !ok || strings.TrimSpace(text) == "" || strings.ContainsRune(text, 0) {
 			return nil, errors.New("invalid Apple privacy permission description")
 		}
 		privacy[key] = text
@@ -566,7 +594,7 @@ func parseAppleReleaseFile(raw []byte) (appleReleaseFile, error) {
 	}
 	file.MinOSVersion = minOS
 	homeServer, ok := appleStringField(object, "homeServer")
-	if !ok || homeServer == "" {
+	if !ok || !appleHomeServerValid(homeServer) {
 		return file, errors.New("invalid Apple home server")
 	}
 	file.HomeServer = homeServer
@@ -615,6 +643,12 @@ func parseAppleReleaseFile(raw []byte) (appleReleaseFile, error) {
 
 func buildAppleRelease(file appleReleaseFile, options AppleOptions) (appleRelease, error) {
 	var release appleRelease
+	if !appleOriginValid(options.PublicOrigin) {
+		return release, errors.New("Apple distribution requires a canonical HTTPS public origin")
+	}
+	if !appleHomeServerValid(file.HomeServer) || file.HomeServer != options.PublicOrigin.String() {
+		return release, errors.New("Apple release home server does not match the configured public origin")
+	}
 	if file.DistributionKind == "enterprise" && !options.EnterpriseEnabled {
 		return release, errors.New("enterprise Apple distribution is not enabled")
 	}

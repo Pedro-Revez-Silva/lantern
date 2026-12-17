@@ -164,7 +164,12 @@ func (r *sourceRegistry) healthy() bool {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.ensureLocked() == nil
+	dirfd, err := r.openVerifiedLocked()
+	if err != nil {
+		return false
+	}
+	_ = unix.Close(dirfd)
+	return true
 }
 
 func openSourceDirectory(dir string) (int, error) {
@@ -174,6 +179,7 @@ func openSourceDirectory(dir string) (int, error) {
 	if !filepath.IsAbs(dir) {
 		return -1, errors.New("apple source state directory must be absolute")
 	}
+	created := false
 	if info, err := os.Lstat(dir); err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			return -1, err
@@ -181,6 +187,7 @@ func openSourceDirectory(dir string) (int, error) {
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			return -1, err
 		}
+		created = true
 	} else if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 		return -1, errors.New("apple source state path must be a directory")
 	}
@@ -188,9 +195,23 @@ func openSourceDirectory(dir string) (int, error) {
 	if err != nil {
 		return -1, err
 	}
-	if err := unix.Fchmod(fd, 0700); err != nil {
+	var info syscall.Stat_t
+	if err := syscall.Fstat(fd, &info); err != nil {
 		unix.Close(fd)
 		return -1, err
+	}
+	if info.Mode&syscall.S_IFMT != syscall.S_IFDIR || int(info.Uid) != os.Geteuid() {
+		unix.Close(fd)
+		return -1, errors.New("apple source state directory must be owned by the service user")
+	}
+	if created {
+		if err := unix.Fchmod(fd, 0700); err != nil {
+			unix.Close(fd)
+			return -1, err
+		}
+	} else if info.Mode&0o077 != 0 {
+		unix.Close(fd)
+		return -1, errors.New("apple source state directory must be private")
 	}
 	return fd, nil
 }
@@ -211,6 +232,10 @@ func readSourceFileAt(dirfd int, name string, maximum int64) ([]byte, bool, erro
 	if info.Mode&syscall.S_IFMT != syscall.S_IFREG {
 		unix.Close(fd)
 		return nil, false, fmt.Errorf("%s must be a regular file", name)
+	}
+	if int(info.Uid) != os.Geteuid() || info.Mode&0o077 != 0 {
+		unix.Close(fd)
+		return nil, false, fmt.Errorf("%s must be owned by the service user with private permissions", name)
 	}
 	if info.Size < 0 || info.Size > maximum {
 		unix.Close(fd)
@@ -420,18 +445,13 @@ func readSourceRegistryAt(dirfd int) (map[string]sourceGrant, error) {
 	return grants, nil
 }
 
-func (r *sourceRegistry) ensureLocked() error {
+func (r *sourceRegistry) ensureAtLocked(dirfd int) error {
 	if r == nil || r.dir == "" {
 		return errAppleSourceDisabled
 	}
 	if r.broken {
 		return errors.New("apple source state is unavailable")
 	}
-	dirfd, err := openSourceDirectory(r.dir)
-	if err != nil {
-		return err
-	}
-	defer unix.Close(dirfd)
 	grants, err := readSourceRegistryAt(dirfd)
 	if err != nil {
 		return err
@@ -454,12 +474,25 @@ func (r *sourceRegistry) ensureLocked() error {
 	return nil
 }
 
-func (r *sourceRegistry) persistLocked(grants map[string]sourceGrant) error {
+func (r *sourceRegistry) openVerifiedLocked() (int, error) {
+	if r == nil || r.dir == "" {
+		return -1, errAppleSourceDisabled
+	}
+	if r.broken {
+		return -1, errors.New("apple source state is unavailable")
+	}
 	dirfd, err := openSourceDirectory(r.dir)
 	if err != nil {
-		return err
+		return -1, err
 	}
-	defer unix.Close(dirfd)
+	if err := r.ensureAtLocked(dirfd); err != nil {
+		unix.Close(dirfd)
+		return -1, err
+	}
+	return dirfd, nil
+}
+
+func (r *sourceRegistry) persistAtLocked(dirfd int, grants map[string]sourceGrant) error {
 	records := make([]sourceGrantRecord, 0, len(grants))
 	for _, grant := range grants {
 		records = append(records, sourceGrantRecord{
@@ -506,9 +539,11 @@ func (r *sourceRegistry) liveLocked(nowMs int64) map[string]sourceGrant {
 func (r *sourceRegistry) create(issuer appleIssuer, origin string, expiresAt int64) (sourceGrant, string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if err := r.ensureLocked(); err != nil {
+	dirfd, err := r.openVerifiedLocked()
+	if err != nil {
 		return sourceGrant{}, "", err
 	}
+	defer unix.Close(dirfd)
 	nowMs := r.now().UnixMilli()
 	if expiresAt <= nowMs {
 		return sourceGrant{}, "", appleReleaseChanged()
@@ -543,7 +578,7 @@ func (r *sourceRegistry) create(issuer appleIssuer, origin string, expiresAt int
 		BundleID: appleBundleID, Scope: sourceScope, CreatedAt: nowMs, ExpiresAt: expiresAt,
 	}
 	live[id] = grant
-	if err := r.persistLocked(live); err != nil {
+	if err := r.persistAtLocked(dirfd, live); err != nil {
 		return sourceGrant{}, "", err
 	}
 	r.grants = live
@@ -553,9 +588,11 @@ func (r *sourceRegistry) create(issuer appleIssuer, origin string, expiresAt int
 func (r *sourceRegistry) list(profileID string) ([]sourceGrantView, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if err := r.ensureLocked(); err != nil {
+	dirfd, err := r.openVerifiedLocked()
+	if err != nil {
 		return nil, err
 	}
+	_ = unix.Close(dirfd)
 	nowMs := r.now().UnixMilli()
 	items := make([]sourceGrantView, 0)
 	for _, grant := range r.grants {
@@ -575,9 +612,11 @@ func (r *sourceRegistry) list(profileID string) ([]sourceGrantView, error) {
 func (r *sourceRegistry) revoke(profileID, id string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if err := r.ensureLocked(); err != nil {
+	dirfd, err := r.openVerifiedLocked()
+	if err != nil {
 		return err
 	}
+	defer unix.Close(dirfd)
 	if !appleGrantID.MatchString(id) {
 		return errAppleSourceNotFound
 	}
@@ -592,7 +631,7 @@ func (r *sourceRegistry) revoke(profileID, id string) error {
 			next[grantID] = current
 		}
 	}
-	if err := r.persistLocked(next); err != nil {
+	if err := r.persistAtLocked(dirfd, next); err != nil {
 		return err
 	}
 	r.grants = next
@@ -602,9 +641,11 @@ func (r *sourceRegistry) revoke(profileID, id string) error {
 func (r *sourceRegistry) lookupSecret(secret string, nowMs int64) (sourceGrant, bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if err := r.ensureLocked(); err != nil {
+	dirfd, err := r.openVerifiedLocked()
+	if err != nil {
 		return sourceGrant{}, false, err
 	}
+	_ = unix.Close(dirfd)
 	digest := sha256.Sum256([]byte(secret))
 	hash := hex.EncodeToString(digest[:])
 	var found sourceGrant
@@ -624,9 +665,11 @@ func (r *sourceRegistry) lookupSecret(secret string, nowMs int64) (sourceGrant, 
 func (r *sourceRegistry) lookupID(id string, nowMs int64) (sourceGrant, bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if err := r.ensureLocked(); err != nil {
+	dirfd, err := r.openVerifiedLocked()
+	if err != nil {
 		return sourceGrant{}, false, err
 	}
+	_ = unix.Close(dirfd)
 	if !appleGrantID.MatchString(id) {
 		return sourceGrant{}, false, nil
 	}
@@ -640,9 +683,11 @@ func (r *sourceRegistry) lookupID(id string, nowMs int64) (sourceGrant, bool, er
 func (r *sourceRegistry) keyCopy() ([sourceKeyBytes]byte, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if err := r.ensureLocked(); err != nil {
+	dirfd, err := r.openVerifiedLocked()
+	if err != nil {
 		return [sourceKeyBytes]byte{}, err
 	}
+	_ = unix.Close(dirfd)
 	return r.key, nil
 }
 
@@ -671,7 +716,7 @@ func appleSourceManagementError(err error) error {
 }
 
 func (a *AppleApp) checkSourceGrant(r *api.Request, grant sourceGrant) error {
-	if a.options.PublicOrigin.IsZero() || !a.options.PublicOrigin.Secure() ||
+	if !appleOriginValid(a.options.PublicOrigin) ||
 		grant.Origin != a.options.PublicOrigin.String() || grant.BundleID != appleBundleID ||
 		grant.Scope != sourceScope || grant.ExpiresAt <= a.now().UnixMilli() {
 		return appleNotFound()
@@ -740,6 +785,12 @@ func (a *AppleApp) listSources(r *api.Request) (api.Response, error) {
 	if !a.validOrigin(r) || !appleExactPath(r, "/api/apple-app/altstore-grants") {
 		return api.Response{}, appleNotFound()
 	}
+	if _, err := appleRequiredProfileHeader(r); err != nil {
+		return api.Response{}, err
+	}
+	if r.Profile.AccountID == api.DemoHousehold {
+		return api.Response{}, api.Fail(http.StatusForbidden, "Demo profiles cannot install Lantern apps.")
+	}
 	items, err := a.sources.list(r.Profile.ID)
 	if err != nil {
 		return api.Response{}, appleSourceManagementError(err)
@@ -754,6 +805,12 @@ func (a *AppleApp) revokeSource(r *api.Request) (api.Response, error) {
 	id := r.Param("id")
 	if !appleGrantID.MatchString(id) || !appleExactPath(r, appleAppPath+"altstore-grants/"+id) {
 		return api.Response{}, appleNotFound()
+	}
+	if _, err := appleRequiredProfileHeader(r); err != nil {
+		return api.Response{}, err
+	}
+	if r.Profile.AccountID == api.DemoHousehold {
+		return api.Response{}, api.Fail(http.StatusForbidden, "Demo profiles cannot install Lantern apps.")
 	}
 	if err := a.sources.revoke(r.Profile.ID, id); err != nil {
 		return api.Response{}, appleSourceManagementError(err)

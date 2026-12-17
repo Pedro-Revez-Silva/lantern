@@ -5,10 +5,12 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"lantern/internal/config"
+	"lantern/internal/nodepath"
 )
 
 type Native interface {
@@ -199,7 +201,32 @@ func (h *Handler) reportStall(w *progressWriter, r *http.Request) {
 	}
 }
 
+func reservedNotFound(w http.ResponseWriter, r *http.Request) {
+	const payload = `{"error":"Not found."}`
+	h := w.Header()
+	h.Set("Cache-Control", "no-store")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Content-Type", "application/json")
+	h.Set("X-Content-Type-Options", "nosniff")
+	if r.Method != http.MethodHead {
+		h.Set("Content-Length", strconv.Itoa(len(payload)))
+	}
+	w.WriteHeader(http.StatusNotFound)
+	if r.Method != http.MethodHead {
+		_, _ = io.WriteString(w, payload)
+	}
+}
+
 func (h *Handler) route(r *http.Request, plan requestPlan) http.Handler {
+	pathname := nodePathname(r)
+	if nodepath.AppleApp(pathname) {
+		if h.native != nil && !plan.node.IsZero() {
+			if handler, claimed := h.native.Claim(r); claimed {
+				return handler
+			}
+		}
+		return http.HandlerFunc(reservedNotFound)
+	}
 	if r.URL.EscapedPath() == HealthPath {
 		if healthOnly(r.Context()) {
 			return closing{h.health}

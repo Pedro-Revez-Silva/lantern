@@ -406,6 +406,36 @@ func TestNativeRoutesAreServedAheadOfTheProxy(t *testing.T) {
 	}
 }
 
+func TestAppleNamespaceWithoutNativeNeverReachesTheUpstream(t *testing.T) {
+	upstream := &recordingUpstream{respond: func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}}
+	front, _ := frontFor(t, upstream)
+	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodOptions} {
+		for _, path := range []string{
+			"/api/apple-app",
+			"/api/apple-app/release",
+			"/api/apple-app/manifest/S3CR3TSENTINEL0123456789abcdefghijklmnopq.plist",
+			"/api/x/../apple-app/altstore/S3CR3TSENTINEL0123456789abcdefghijklmnopq.json",
+		} {
+			response, body := send(t, mustRequest(t, method, front.URL+path, nil))
+			if response.StatusCode != http.StatusNotFound || response.Header.Get("Cache-Control") != "no-store" ||
+				response.Header.Get("Referrer-Policy") != "no-referrer" || response.Header.Get("Location") != "" {
+				t.Fatalf("%s %s: %d %v", method, path, response.StatusCode, response.Header)
+			}
+			if method == http.MethodHead && len(body) != 0 {
+				t.Fatalf("HEAD %s returned a body", path)
+			}
+			if strings.Contains(string(body), "S3CR3TSENTINEL") {
+				t.Fatalf("%s %s leaked a marker: %s", method, path, body)
+			}
+		}
+	}
+	if upstream.count() != 0 {
+		t.Fatalf("the upstream received %d Apple requests", upstream.count())
+	}
+}
+
 func TestNativeRoutesAreNotClaimedForAnInvalidHost(t *testing.T) {
 	upstream := &recordingUpstream{}
 	back := httptest.NewServer(upstream)

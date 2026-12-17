@@ -65,7 +65,7 @@ type appleFeedTest struct {
 
 func replyAppleGrant(t *testing.T, f *appleFixture, router *api.Router, cookieToken, profile, body string, headers ...[2]string) *httptest.ResponseRecorder {
 	t.Helper()
-	all := [][2]string{{"X-Lantern-Request", "1"}, {"X-Lantern-Profile", profile}}
+	all := [][2]string{{"Content-Type", "application/json"}, {"X-Lantern-Request", "1"}, {"X-Lantern-Profile", profile}}
 	all = append(all, headers...)
 	if router == nil {
 		router = f.router
@@ -671,6 +671,164 @@ func readSourceRegistryFileForTest(dir string) ([]byte, bool, error) {
 		return nil, false, nil
 	}
 	return raw, err == nil, err
+}
+
+func TestAppleAltStoreStatePermissionsAndParentModes(t *testing.T) {
+	digest := api.Digest(appleTestData)
+	parent := filepath.Join(t.TempDir(), "parent")
+	if err := os.Mkdir(parent, 0750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(parent, 0750); err != nil {
+		t.Fatal(err)
+	}
+	stateDir := filepath.Join(parent, "state")
+	f := newAppleFixture(t, AppleOptions{SourceStateDir: stateDir})
+	if err := f.app.Load(writeAppleRelease(t, appleSideloadFields(appleTestData), appleTestData)); err != nil {
+		t.Fatal(err)
+	}
+	meta := f.request(http.MethodGet, appleAppPath+"release", ownerToken, "")
+	var release appleRelease
+	if meta.Code != http.StatusOK || json.Unmarshal(meta.Body.Bytes(), &release) != nil || release.AltstoreSourcePath == nil {
+		t.Fatalf("healthy source state: %d %s", meta.Code, meta.Body)
+	}
+	grant := decodeAppleGrant(t, replyAppleGrant(t, f, nil, ownerToken, "owner", appleTicketRequestBody(9, digest)))
+	source := cookieFreeAppleRequest(t, f.router, http.MethodGet, grant.SourcePath, appleTestOrigin.Host)
+	_, _, downloadPath := parseAppleFeed(t, source)
+	appleSelections.advance(api.Digest(ownerToken))
+	if w := cookieFreeAppleRequest(t, f.router, http.MethodGet, grant.SourcePath, appleTestOrigin.Host); w.Code != http.StatusOK {
+		t.Fatalf("source after selection generation: %d %s", w.Code, w.Body)
+	}
+	if w := cookieFreeAppleRequest(t, f.router, http.MethodGet, downloadPath, appleTestOrigin.Host); w.Code != http.StatusOK {
+		t.Fatalf("source download after selection generation: %d %s", w.Code, w.Body)
+	}
+	if info, err := os.Stat(parent); err != nil || info.Mode().Perm() != 0750 {
+		t.Fatalf("parent mode changed: %v %v", info, err)
+	}
+	if info, err := os.Stat(stateDir); err != nil || info.Mode().Perm() != 0700 {
+		t.Fatalf("created state mode: %v %v", info, err)
+	}
+	unhealthy := func() {
+		t.Helper()
+		meta := f.request(http.MethodGet, appleAppPath+"release", ownerToken, "")
+		if meta.Code != http.StatusOK || json.Unmarshal(meta.Body.Bytes(), &release) != nil || release.AltstoreSourcePath != nil {
+			t.Fatalf("unhealthy source metadata: %d %s", meta.Code, meta.Body)
+		}
+		if w := replyAppleGrant(t, f, nil, f.addDevice("owner", "home"), "owner", appleTicketRequestBody(9, digest)); w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("unhealthy source grant: %d %s", w.Code, w.Body)
+		}
+	}
+	if err := os.Chmod(stateDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	unhealthy()
+	if info, err := os.Stat(stateDir); err != nil || info.Mode().Perm() != 0755 {
+		t.Fatalf("existing state directory was chmodded: %v %v", info, err)
+	}
+	if err := os.Chmod(stateDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{sourceKeyFile, sourceRegistryFile} {
+		path := filepath.Join(stateDir, name)
+		if err := os.Chmod(path, 0640); err != nil {
+			t.Fatal(err)
+		}
+		unhealthy()
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0640 {
+			t.Fatalf("existing %s was chmodded: %v %v", name, info, err)
+		}
+		if err := os.Chmod(path, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if meta := f.request(http.MethodGet, appleAppPath+"release", ownerToken, ""); meta.Code != http.StatusOK || json.Unmarshal(meta.Body.Bytes(), &release) != nil || release.AltstoreSourcePath == nil {
+		t.Fatalf("restored source state: %d %s", meta.Code, meta.Body)
+	}
+}
+
+func TestAppleSourceFailureLeavesAuthenticatedIPAAvailable(t *testing.T) {
+	stateDir := filepath.Join(t.TempDir(), "state")
+	f := newAppleFixture(t, AppleOptions{SourceStateDir: stateDir})
+	releaseDir := writeAppleRelease(t, appleSideloadFields(appleTestData), appleTestData)
+	if err := f.app.Load(releaseDir); err != nil {
+		t.Fatal(err)
+	}
+	digest := api.Digest(appleTestData)
+	if err := os.MkdirAll(stateDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(stateDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	meta := f.request(http.MethodGet, appleAppPath+"release", ownerToken, "")
+	var release appleRelease
+	if meta.Code != http.StatusOK || json.Unmarshal(meta.Body.Bytes(), &release) != nil || release.AltstoreSourcePath != nil {
+		t.Fatalf("failed source state metadata: %d %s", meta.Code, meta.Body)
+	}
+	download := f.request(http.MethodGet, appleAppPath+"9-"+digest+".ipa", ownerToken, "")
+	if download.Code != http.StatusOK || download.Body.String() != appleTestData {
+		t.Fatalf("authenticated IPA after source failure: %d %q", download.Code, download.Body)
+	}
+}
+
+func TestAppleAltStoreManagementAdmission(t *testing.T) {
+	stateDir := filepath.Join(t.TempDir(), "state")
+	f := newAppleFixture(t, AppleOptions{SourceStateDir: stateDir})
+	if err := f.app.Load(writeAppleRelease(t, appleSideloadFields(appleTestData), appleTestData)); err != nil {
+		t.Fatal(err)
+	}
+	digest := api.Digest(appleTestData)
+	grant := decodeAppleGrant(t, replyAppleGrant(t, f, nil, ownerToken, "owner", appleTicketRequestBody(9, digest)))
+	for name, tc := range map[string]struct {
+		method, path, token string
+		headers             [][2]string
+		status              int
+	}{
+		"list missing profile":   {http.MethodGet, appleAppPath + "altstore-grants", ownerToken, nil, http.StatusBadRequest},
+		"list wrong profile":     {http.MethodGet, appleAppPath + "altstore-grants", ownerToken, [][2]string{{"X-Lantern-Profile", "member"}}, http.StatusConflict},
+		"list demo":              {http.MethodGet, appleAppPath + "altstore-grants", appleDemoToken, [][2]string{{"X-Lantern-Profile", "demo"}}, http.StatusForbidden},
+		"delete missing profile": {http.MethodDelete, appleAppPath + "altstore-grants/" + grant.ID, ownerToken, [][2]string{{"X-Lantern-Request", "1"}}, http.StatusBadRequest},
+		"delete wrong profile":   {http.MethodDelete, appleAppPath + "altstore-grants/" + grant.ID, ownerToken, [][2]string{{"X-Lantern-Request", "1"}, {"X-Lantern-Profile", "member"}}, http.StatusConflict},
+		"delete demo":            {http.MethodDelete, appleAppPath + "altstore-grants/" + grant.ID, appleDemoToken, [][2]string{{"X-Lantern-Request", "1"}, {"X-Lantern-Profile", "demo"}}, http.StatusForbidden},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := f.request(tc.method, tc.path, tc.token, "", tc.headers...)
+			if w.Code != tc.status {
+				t.Fatalf("%s: %d %s", name, w.Code, w.Body)
+			}
+		})
+	}
+	release := f.request(http.MethodGet, appleAppPath+"release", ownerToken, "")
+	if release.Code != http.StatusOK || !strings.Contains(release.Body.String(), `"altstoreSourcePath":"/api/apple-app/altstore/{ticket}.json"`) {
+		t.Fatalf("source availability after rejected management: %d %s", release.Code, release.Body)
+	}
+}
+
+func TestAppleSourceGrantJSONContentType(t *testing.T) {
+	stateDir := filepath.Join(t.TempDir(), "state")
+	f := newAppleFixture(t, AppleOptions{SourceStateDir: stateDir})
+	if err := f.app.Load(writeAppleRelease(t, appleSideloadFields(appleTestData), appleTestData)); err != nil {
+		t.Fatal(err)
+	}
+	digest := api.Digest(appleTestData)
+	for name, contentType := range map[string]string{
+		"missing": "",
+		"wrong":   "text/plain",
+	} {
+		headers := [][2]string{{"X-Lantern-Request", "1"}, {"X-Lantern-Profile", "owner"}}
+		if contentType != "" {
+			headers = append(headers, [2]string{"Content-Type", contentType})
+		}
+		w := f.request(http.MethodPost, appleAppPath+"altstore-grants", f.addDevice("owner", "home"), appleTicketRequestBody(9, digest), headers...)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("%s content type: %d %s", name, w.Code, w.Body)
+		}
+	}
+	ok := f.request(http.MethodPost, appleAppPath+"altstore-grants", f.addDevice("owner", "home"), appleTicketRequestBody(9, digest),
+		[2]string{"Content-Type", "application/json; charset=utf-8"}, [2]string{"X-Lantern-Request", "1"}, [2]string{"X-Lantern-Profile", "owner"})
+	if ok.Code != http.StatusCreated {
+		t.Fatalf("json charset grant: %d %s", ok.Code, ok.Body)
+	}
 }
 
 func TestAppleIconAsset(t *testing.T) {

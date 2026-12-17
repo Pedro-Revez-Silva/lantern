@@ -208,10 +208,23 @@ func LoadWith(lookup func(string) string, resolve Resolver) (Config, error) {
 		}
 		if cfg.PublicOrigin.IsZero() || !cfg.PublicOrigin.Secure() {
 			problems = append(problems, errors.New("LANTERN_APPLE_RELEASE_DIR requires an https LANTERN_PUBLIC_URL"))
+		} else if !origin.StrictHost(cfg.PublicOrigin.Host) {
+			problems = append(problems, errors.New("LANTERN_APPLE_RELEASE_DIR requires a canonical HTTPS LANTERN_PUBLIC_URL"))
 		}
 	}
 	if cfg.AppleSourceStateDir != "" && !filepath.IsAbs(cfg.AppleSourceStateDir) {
 		problems = append(problems, fmt.Errorf("LANTERN_APPLE_SOURCE_STATE_DIR: %q must be an absolute path", cfg.AppleSourceStateDir))
+	}
+	for _, pair := range []struct {
+		first, second, label string
+	}{
+		{cfg.AppleSourceStateDir, cfg.AppleReleaseDir, "LANTERN_APPLE_SOURCE_STATE_DIR overlaps LANTERN_APPLE_RELEASE_DIR"},
+		{cfg.AppleSourceStateDir, cfg.StaticClient, "LANTERN_APPLE_SOURCE_STATE_DIR overlaps LANTERN_STATIC_CLIENT_DIR"},
+		{cfg.AppleReleaseDir, cfg.StaticClient, "LANTERN_APPLE_RELEASE_DIR overlaps LANTERN_STATIC_CLIENT_DIR"},
+	} {
+		if pair.first != "" && pair.second != "" && pathsOverlap(pair.first, pair.second) {
+			problems = append(problems, errors.New(pair.label))
+		}
 	}
 	if cfg.SchemaOwner == SchemaOwnerGo && cfg.Demo && !cfg.NativeRoutes.Standalone {
 		problems = append(problems, errors.New("LANTERN_SCHEMA_OWNER=lanternd requires LANTERN_DEMO=false"))
@@ -383,6 +396,20 @@ var userinfo = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9+.-]*:/*)[^/?#]*@`)
 
 func redacted(value string) string {
 	return userinfo.ReplaceAllString(value, "${1}***@")
+}
+
+func pathsOverlap(first, second string) bool {
+	first, second = filepath.Clean(first), filepath.Clean(second)
+	if first == second {
+		return true
+	}
+	for _, pair := range [][2]string{{first, second}, {second, first}} {
+		relative, err := filepath.Rel(pair[0], pair[1])
+		if err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }
 
 func originOnly(parsed *url.URL) error {
