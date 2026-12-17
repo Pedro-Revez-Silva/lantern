@@ -868,6 +868,7 @@ struct SavedView: View {
     @State private var failure: String?
     @State private var mutationError: String?
     @State private var pending: Set<String> = []
+    @State private var restoreAnchor: String?
 
     private var taskKey: String {
         "\(model.generation)-\(model.visitID)-\(model.contentRevision)"
@@ -880,6 +881,7 @@ struct SavedView: View {
             let contentWidth = max(120, geometry.size.width - metrics.gutter * 2)
             let columnCount = max(1, metrics.gridColumns)
             let tileWidth = max(60, (contentWidth - CGFloat(columnCount - 1) * metrics.cardGap) / CGFloat(columnCount))
+            ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -932,8 +934,18 @@ struct SavedView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .background(LanternTheme.canvas)
+            .onChange(of: titles?.count) { _, _ in
+                guard let anchor = restoreAnchor, let items = titles, items.contains(where: { $0.id == anchor }) else { return }
+                Task { @MainActor in
+                    await Task.yield()
+                    proxy.scrollTo(anchor, anchor: .center)
+                    restoreAnchor = nil
+                }
+            }
+            }
         }
         .task(id: taskKey) {
+            if restoreAnchor == nil { restoreAnchor = model.scrollAnchor("saved") }
             await load(initial: titles == nil)
         }
     }

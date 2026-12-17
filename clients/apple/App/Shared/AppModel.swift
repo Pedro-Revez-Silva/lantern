@@ -352,6 +352,11 @@ final class AppModel {
         guard profile != nil else { return }
         if route.rootDestination == destination {
             rootResetToken += 1
+            switch destination {
+            case .library: scrollAnchors.removeValue(forKey: "library")
+            case .saved: scrollAnchors.removeValue(forKey: "saved")
+            default: break
+            }
         }
         history.removeAll()
         replace(destination.route)

@@ -41,6 +41,19 @@ struct HomeView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: metrics.railGap) {
                         Color.clear.frame(height: 0).id("home-top")
+                        #if os(tvOS)
+                        HStack {
+                            Spacer(minLength: 0)
+                            Button {
+                                Task { await reload() }
+                            } label: {
+                                Label("Refresh", systemImage: "arrow.clockwise")
+                            }
+                            .buttonStyle(LanternButtonStyle(kind: .secondary))
+                            .accessibilityIdentifier("home-refresh")
+                        }
+                        .padding(.horizontal, metrics.gutter)
+                        #endif
                         if let feed = loadedFeed {
                             if let hero = heroTitle(feed) {
                                 SpotlightHero(title: hero,
@@ -143,7 +156,7 @@ struct HomeView: View {
             }
             recordingsFailureView
             if !recordings.isEmpty {
-                HomeRail(title: "Recordings to finish") {
+                HomeRail(title: "Recordings to finish", onSeeAll: { model.go(.recordings) }) {
                     ForEach(recordings) { recording in
                         RecordingContinueCard(recording: recording, width: metrics.continueWidth) {
                             model.go(.recording(recordingId: recording.id))
@@ -219,7 +232,7 @@ struct HomeView: View {
             }
         }
         if recordingsLoaded && !recordings.isEmpty {
-            HomeRail(title: "Recordings to finish") {
+            HomeRail(title: "Recordings to finish", onSeeAll: { model.go(.recordings) }) {
                 ForEach(recordings) { recording in
                     RecordingContinueCard(recording: recording, width: metrics.continueWidth) {
                         model.go(.recording(recordingId: recording.id))
@@ -379,7 +392,23 @@ struct HomeView: View {
     }
 
     private func playTitle(_ title: Title) {
-        model.go(.title(titleId: title.id))
+        let ticket = model.ticket
+        let titleId = title.id
+        mutationMessage = nil
+        Task {
+            let outcome = await PlaybackSelection.launch(titleId: titleId, episodeId: nil, model: model, ticket: ticket)
+            guard model.isCurrent(ticket) else { return }
+            switch outcome {
+            case .started, .cancelled:
+                break
+            case .chooseEpisode:
+                model.go(.title(titleId: titleId))
+            case let .needsVersionChoice(id, episodeId):
+                model.go(.versions(titleId: id, episodeId: episodeId))
+            case let .failed(message):
+                mutationMessage = message
+            }
+        }
     }
 
     private func isSaved(_ title: Title) -> Bool {
@@ -409,7 +438,9 @@ struct HomeView: View {
                 model.contentChanged()
             } catch {
                 guard model.isCurrent(ticket) else { return }
+                savedOverrides.removeValue(forKey: title.id)
                 mutationMessage = LanternError.text(error)
+                await reload()
             }
         }
     }
