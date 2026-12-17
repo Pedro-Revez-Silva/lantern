@@ -221,6 +221,9 @@ func (k *Kernel) reply(w http.ResponseWriter, r *http.Request, response Response
 	authorization, _ := header(r, "Authorization")
 	pathname := nodepath.Pathname(r)
 	pairing := pathname == "/api/tv-pairing" || pathname == "/api/tv-pairing/status"
+	if strings.HasPrefix(pathname, "/api/apple-app/") {
+		w.Header().Set("Referrer-Policy", "no-referrer")
+	}
 	k.write(w, response, pairing || lanternAuthorization.MatchString(authorization), r.Method == http.MethodHead)
 }
 

@@ -290,6 +290,54 @@ func TestEveryInvalidValueIsReportedAtOnce(t *testing.T) {
 	}
 }
 
+func TestAppleDistributionSettings(t *testing.T) {
+	defaults, err := Load(lookup(nil))
+	if err != nil || defaults.AppleReleaseDir != "" || defaults.AppleSourceStateDir != "" || defaults.AppleEnterpriseEnabled {
+		t.Fatalf("apple defaults: %+v %v", defaults, err)
+	}
+	cfg, err := LoadWith(lookup(map[string]string{
+		"LANTERN_PUBLIC_URL":               "https://lantern.example.net",
+		"LANTERN_APPLE_RELEASE_DIR":        "/srv/lantern/apple-release",
+		"LANTERN_APPLE_SOURCE_STATE_DIR":   "/srv/lantern/apple-source",
+		"LANTERN_APPLE_ENTERPRISE_ENABLED": "true",
+		"LANTERN_ANDROID_RELEASE_DIR":      "/srv/lantern/android-release",
+	}), loopbackResolver)
+	if err != nil || cfg.AppleReleaseDir != "/srv/lantern/apple-release" || cfg.AppleSourceStateDir != "/srv/lantern/apple-source" ||
+		!cfg.AppleEnterpriseEnabled || cfg.AndroidReleaseDir != "/srv/lantern/android-release" {
+		t.Fatalf("apple settings: %+v %v", cfg, err)
+	}
+	for value, want := range map[string]bool{
+		"true": true, "": false, "false": false, "True": false, "TRUE": false, "1": false, "yes": false, " true": false, "true ": false,
+	} {
+		parsed, err := Load(lookup(map[string]string{"LANTERN_APPLE_ENTERPRISE_ENABLED": value}))
+		if err != nil || parsed.AppleEnterpriseEnabled != want {
+			t.Errorf("LANTERN_APPLE_ENTERPRISE_ENABLED=%q: %v %v, want %v", value, parsed.AppleEnterpriseEnabled, err, want)
+		}
+	}
+	for name, values := range map[string]map[string]string{
+		"relative release directory": {"LANTERN_PUBLIC_URL": "https://lantern.example.net", "LANTERN_APPLE_RELEASE_DIR": "relative/release"},
+		"missing public origin":      {"LANTERN_APPLE_RELEASE_DIR": "/srv/lantern/apple-release"},
+		"http public origin":         {"LANTERN_PUBLIC_URL": "http://lantern.example.net", "LANTERN_APPLE_RELEASE_DIR": "/srv/lantern/apple-release"},
+		"relative source directory":  {"LANTERN_APPLE_SOURCE_STATE_DIR": "relative/source"},
+	} {
+		_, err := LoadWith(lookup(values), loopbackResolver)
+		if err == nil {
+			t.Fatalf("%s: accepted %v", name, values)
+		}
+	}
+	if _, err := LoadWith(lookup(map[string]string{
+		"LANTERN_APPLE_RELEASE_DIR": "/srv/lantern/apple-release",
+		"LANTERN_PUBLIC_URL":        "http://alice:hunter2@lantern.example.net",
+	}), loopbackResolver); err == nil || strings.Contains(err.Error(), "hunter2") || strings.Contains(err.Error(), "alice") {
+		t.Fatalf("apple origin error leaked credentials: %v", err)
+	}
+	if cfg, err := LoadWith(lookup(map[string]string{
+		"LANTERN_APPLE_SOURCE_STATE_DIR": "/srv/lantern/apple-source",
+	}), loopbackResolver); err != nil || cfg.AppleReleaseDir != "" || cfg.AppleSourceStateDir != "/srv/lantern/apple-source" {
+		t.Fatalf("source state without release: %+v %v", cfg, err)
+	}
+}
+
 func TestNativeRoutesNone(t *testing.T) {
 	cfg, err := Load(lookup(map[string]string{"LANTERN_NATIVE_ROUTES": "none"}))
 	if err != nil {

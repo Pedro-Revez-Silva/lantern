@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -55,12 +56,15 @@ type Config struct {
 	WriteBurstHeld time.Duration
 	Hashes         int
 
-	NativeRoutes      NativeRoutes
-	Database          string
-	Demo              bool
-	SchemaOwner       string
-	StaticClient      string
-	AndroidReleaseDir string
+	NativeRoutes           NativeRoutes
+	Database               string
+	Demo                   bool
+	SchemaOwner            string
+	StaticClient           string
+	AndroidReleaseDir      string
+	AppleReleaseDir        string
+	AppleSourceStateDir    string
+	AppleEnterpriseEnabled bool
 }
 
 type NativeRoutes struct {
@@ -195,6 +199,20 @@ func LoadWith(lookup func(string) string, resolve Resolver) (Config, error) {
 	cfg.Demo = lookup("LANTERN_DEMO") == "true"
 	cfg.StaticClient = lookup("LANTERN_STATIC_CLIENT_DIR")
 	cfg.AndroidReleaseDir = lookup("LANTERN_ANDROID_RELEASE_DIR")
+	cfg.AppleReleaseDir = lookup("LANTERN_APPLE_RELEASE_DIR")
+	cfg.AppleSourceStateDir = lookup("LANTERN_APPLE_SOURCE_STATE_DIR")
+	cfg.AppleEnterpriseEnabled = lookup("LANTERN_APPLE_ENTERPRISE_ENABLED") == "true"
+	if cfg.AppleReleaseDir != "" {
+		if !filepath.IsAbs(cfg.AppleReleaseDir) {
+			problems = append(problems, fmt.Errorf("LANTERN_APPLE_RELEASE_DIR: %q must be an absolute path", cfg.AppleReleaseDir))
+		}
+		if cfg.PublicOrigin.IsZero() || !cfg.PublicOrigin.Secure() {
+			problems = append(problems, errors.New("LANTERN_APPLE_RELEASE_DIR requires an https LANTERN_PUBLIC_URL"))
+		}
+	}
+	if cfg.AppleSourceStateDir != "" && !filepath.IsAbs(cfg.AppleSourceStateDir) {
+		problems = append(problems, fmt.Errorf("LANTERN_APPLE_SOURCE_STATE_DIR: %q must be an absolute path", cfg.AppleSourceStateDir))
+	}
 	if cfg.SchemaOwner == SchemaOwnerGo && cfg.Demo && !cfg.NativeRoutes.Standalone {
 		problems = append(problems, errors.New("LANTERN_SCHEMA_OWNER=lanternd requires LANTERN_DEMO=false"))
 	}
