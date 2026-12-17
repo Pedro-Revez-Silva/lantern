@@ -184,33 +184,53 @@ class Lab:
     def texts(self) -> list[str]:
         return [n.get('text', '') for n in self.nodes(self.dump()) if n.get('text')]
 
-    def find(self, pattern: str, root: ET.Element | None = None, desc=False):
+    @staticmethod
+    def attribute(desc=False, rid=False) -> str:
+        return 'resource-id' if rid else 'content-desc' if desc else 'text'
+
+    def find(self, pattern: str, root: ET.Element | None = None, desc=False, rid=False):
         rx = re.compile(pattern)
+        name = self.attribute(desc, rid)
         for n in self.nodes(root if root is not None else self.dump()):
-            value = n.get('content-desc' if desc else 'text', '')
+            value = n.get(name, '')
             if value and rx.search(value):
                 return n
         return None
 
-    def wait(self, pattern: str, timeout=60, desc=False):
+    def find_id(self, resource_id: str, root: ET.Element | None = None):
+        return self.find(rf'(^|:id/){re.escape(resource_id)}$', root, rid=True)
+
+    def wait(self, pattern: str, timeout=60, desc=False, rid=False):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            n = self.find(pattern, desc=desc)
+            n = self.find(pattern, desc=desc, rid=rid)
             if n is not None:
                 return n
             time.sleep(1)
         raise RuntimeError(f'timed out waiting for {pattern!r}; screen: {self.texts()[:25]}')
+
+    def wait_id(self, resource_id: str, timeout=60):
+        return self.wait(rf'(^|:id/){re.escape(resource_id)}$', timeout, rid=True)
 
     @staticmethod
     def center(n: ET.Element):
         x1, y1, x2, y2 = map(int, re.findall(r'\d+', n.get('bounds')))
         return (x1 + x2) // 2, (y1 + y2) // 2
 
-    def tap(self, pattern: str, timeout=60):
-        n = self.wait(pattern, timeout)
+    def tap(self, pattern: str, timeout=60, desc=False, rid=False):
+        n = self.wait(pattern, timeout, desc=desc, rid=rid)
         x, y = self.center(n)
         self.shell('input', 'tap', str(x), str(y))
         return n
+
+    def tap_id(self, resource_id: str, timeout=60):
+        return self.tap(rf'(^|:id/){re.escape(resource_id)}$', timeout, rid=True)
+
+    def focused_id(self) -> str | None:
+        for n in self.nodes(self.dump()):
+            if n.get('focused') == 'true':
+                return n.get('resource-id') or ''
+        return None
 
     def key(self, *names: str):
         for name in names:
