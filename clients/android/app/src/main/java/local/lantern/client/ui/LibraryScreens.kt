@@ -16,10 +16,6 @@ import local.lantern.client.net.Artwork
 import local.lantern.client.playback.PlayerScreen
 import java.net.URLEncoder
 
-/** Library criteria survive Back to Library within the same profile visit only. */
-data class LibraryCriteria(val profileId: String, val q: String = "", val kind: String = "all", val available: Boolean = false)
-
-private var criteria: LibraryCriteria? = null
 private var artwork: Pair<String, Artwork>? = null
 
 fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
@@ -79,54 +75,6 @@ fun MainActivity.card(page: MainActivity.Page, parent: ViewGroup, title: String,
         }
     }
     return card
-}
-
-fun MainActivity.library() {
-    val p = app.profile ?: return profiles()
-    val c = criteria?.takeIf { it.profileId == p.id } ?: LibraryCriteria(p.id)
-    criteria = c
-    val page = page("Library", back = { finish() }, menu = true)
-    watchForUpdates(page) { library() }
-    val search = ui.field(page.content, "Search titles and descriptions")
-    search.setText(c.q)
-    search.contentDescription = "Search the library"
-    val filters = ui.row(page.content)
-    val kinds = listOf("all" to "All", "movie" to "Films", "series" to "Series")
-    for ((id, label) in kinds) ui.chip(filters, if (c.kind == id) "✓ $label" else label) {
-        criteria = c.copy(q = search.text.toString(), kind = id); library()
-    }
-    ui.chip(filters, if (c.available) "✓ Available only" else "Available only") {
-        criteria = c.copy(q = search.text.toString(), available = !c.available); library()
-    }
-    ui.button(page.content, "Search") { criteria = c.copy(q = search.text.toString()); library() }
-    val results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-    page.content.addView(results)
-    val params = buildList {
-        if (c.q.isNotBlank()) add("q=" + enc(c.q.trim()))
-        if (c.kind != "all") add("kind=" + c.kind)
-        if (c.available) add("available=true")
-    }
-    val path = if (params.isEmpty()) "catalogue" else "catalogue?" + params.joinToString("&")
-    load(page, "the library", retry = { library() }) {
-        val titles = call(page, p.id) { api -> Title.readList(api.array(path, p.id)) }
-        if (!page.live) return@load
-        if (titles.isEmpty()) ui.text(results, if (params.isEmpty()) "This library has no titles yet." else "No titles match.")
-        else ui.text(results, "${titles.size} ${if (titles.size == 1) "title" else "titles"}", small = true, color = ui.muted)
-        showTitles(page, results, titles, 0)
-        focusFirst(page)
-    }
-}
-
-private fun MainActivity.showTitles(page: MainActivity.Page, parent: LinearLayout, titles: List<Title>, from: Int) {
-    val end = minOf(titles.size, from + 60)
-    for (t in titles.subList(from, end)) card(page, parent, t.name, titleCaption(t), t.poster) { go { details(t.id) } }
-    if (end < titles.size) {
-        lateinit var more: View
-        more = ui.button(parent, "Show more titles (${titles.size - end} left)") {
-            parent.removeView(more)
-            showTitles(page, parent, titles, end)
-        }
-    }
 }
 
 fun MainActivity.details(titleId: String) {

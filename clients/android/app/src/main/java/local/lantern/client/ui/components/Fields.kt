@@ -56,6 +56,7 @@ fun LanternTextField(
     modifier: Modifier = Modifier,
     description: String = placeholder,
     leadingIcon: LanternIcon? = null,
+    trailing: (@Composable () -> Unit)? = null,
     enabled: Boolean = true,
     secure: Boolean = false,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
@@ -120,6 +121,7 @@ fun LanternTextField(
                 if (state.text.isEmpty()) LanternText(placeholder, style = style, color = colors.muted, maxLines = 1)
                 inner()
             }
+            if (trailing != null) trailing()
         }
     }
     if (secure) {

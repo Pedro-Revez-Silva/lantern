@@ -22,7 +22,7 @@ private fun programmeLine(prefix: String, p: TvProgramme?): String? = p?.let {
 
 fun MainActivity.channels(query: String = "") {
     val p = app.profile ?: return profiles()
-    val page = page("Live TV", back = { go { library() } }, menu = true)
+    val page = page("Live TV", back = { go { home() } }, menu = true)
     val search = ui.field(page.content, "Search channels")
     search.setText(query)
     ui.button(page.content, "Search channels") { go { channels(search.text.toString().trim()) } }
@@ -156,7 +156,7 @@ fun recordingCaption(r: Recording): String = listOfNotNull(
 
 fun MainActivity.recordings(cursor: String? = null) {
     val p = app.profile ?: return profiles()
-    val page = page("Recordings", back = { go { if (cursor != null) recordings() else library() } }, menu = true)
+    val page = page("Recordings", back = { go { if (cursor != null) recordings() else home() } }, menu = true)
     val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
     page.content.addView(list)
     val path = "recordings?limit=50" + (cursor?.let { "&cursor=" + enc(it) } ?: "")

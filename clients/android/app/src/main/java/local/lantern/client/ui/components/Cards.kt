@@ -72,11 +72,11 @@ fun LanternBadge(label: String, modifier: Modifier = Modifier, color: Color = La
 }
 
 @Composable
-private fun CardCaption(title: String, caption: String?, focused: Boolean) {
+private fun CardCaption(title: String, caption: String?, focused: Boolean, titleMaxLines: Int = 1) {
     val colors = LanternTheme.colors
     val tint = ColorProducer { if (focused) colors.amber else colors.text }
     Column(Modifier.padding(top = 8.dp)) {
-        BasicText(title, style = LanternTheme.type.cardTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, color = tint)
+        BasicText(title, style = LanternTheme.type.cardTitle, maxLines = titleMaxLines, overflow = TextOverflow.Ellipsis, color = tint)
         if (!caption.isNullOrBlank()) LanternText(caption, style = LanternTheme.type.meta, color = colors.muted, maxLines = 1)
     }
 }
@@ -89,11 +89,12 @@ fun PosterCard(
     reference: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    width: Dp = LanternTheme.dimens.posterWidth,
+    width: Dp? = LanternTheme.dimens.posterWidth,
     eyebrow: String? = null,
     badge: String? = null,
     progress: Float? = null,
     watched: Boolean = false,
+    titleMaxLines: Int = 1,
 ) {
     val colors = LanternTheme.colors
     val source = remember { MutableInteractionSource() }
@@ -101,12 +102,12 @@ fun PosterCard(
     val description = cardDescription(title, listOfNotNull(caption, badge).joinToString(" · ").ifBlank { null })
     Column(
         modifier
-            .width(width)
+            .then(if (width != null) Modifier.width(width) else Modifier.fillMaxWidth())
             .clickable(source, null, role = Role.Button, onClick = onClick)
             .clearAndSetSemantics { contentDescription = description },
     ) {
         Box(Modifier.lanternFocus(source).fillMaxWidth().aspectRatio(POSTER_RATIO)) {
-            PosterArt(titleId, title, reference, Modifier.matchParentSize(), eyebrow, width)
+            PosterArt(titleId, title, reference, Modifier.matchParentSize(), eyebrow, width ?: LanternTheme.dimens.posterWidth)
             Box(Modifier.matchParentSize().clip(RoundedCornerShape(LanternTheme.dimens.cardRadius))) {
                 if (badge != null) LanternBadge(badge, Modifier.align(Alignment.TopStart).padding(6.dp))
                 if (watched) {
@@ -115,7 +116,7 @@ fun PosterCard(
                 if (progress != null) LanternProgressBar(progress, Modifier.align(Alignment.BottomStart))
             }
         }
-        CardCaption(title, caption, focused)
+        CardCaption(title, caption, focused, titleMaxLines)
     }
 }
 

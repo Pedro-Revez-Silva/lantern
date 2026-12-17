@@ -44,6 +44,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import local.lantern.client.BuildConfig
 import local.lantern.client.LanternApp
 import local.lantern.client.model.Bootstrap
+import local.lantern.client.model.PlaceIdentity
 import local.lantern.client.model.Preferences
 import local.lantern.client.model.Profile
 import local.lantern.client.net.ApiException
@@ -80,6 +81,7 @@ class MainActivity : ComponentActivity() {
     private var current: Page? = null
     var player: PlayerScreen? = null
     private var started = false
+    internal var lastTab: ShellTab = ShellTab.Home
     private lateinit var updates: UpdateScreens
 
     inner class Page(val gen: Int, val content: LinearLayout, val message: TextView, val back: () -> Unit) {
@@ -812,9 +814,24 @@ class MainActivity : ComponentActivity() {
 
     fun watchForUpdates(page: Page, back: () -> Unit) = updates.watch(page, back)
 
+    fun openServers() = serverList()
+
+    fun placeIdentity(): PlaceIdentity? {
+        val origin = app.origin?.value ?: return null
+        val token = app.api?.deviceToken ?: return null
+        val profileId = app.profile?.id ?: return null
+        return PlaceIdentity(origin, token, profileId)
+    }
+
     fun home() {
         if (app.profile == null) return profiles()
-        library()
+        lastTab = ShellTab.Home
+        placeIdentity()?.let { app.places.activate(it) }
+        screen(back = { finish() }) { page ->
+            Shell(page, ShellTab.Home, "Home", onSearch = { go { library(focusSearch = true) } }) {
+                HomeScreen(page)
+            }
+        }
     }
 
     companion object {
