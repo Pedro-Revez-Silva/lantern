@@ -222,7 +222,8 @@ fun MainActivity.LibraryScreen(page: MainActivity.Page, focusSearch: Boolean = f
         updateCriteria(CatalogueCriteria())
     }
 
-    LaunchedEffect(page.gen) {
+    val revision = dataRevision
+    LaunchedEffect(page.gen, revision) {
         loadFirst(criteria)
         loadFacets()
     }

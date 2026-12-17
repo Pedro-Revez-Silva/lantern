@@ -75,7 +75,8 @@ fun MainActivity.SavedScreen(page: MainActivity.Page) {
         }
     }
 
-    LaunchedEffect(page.gen) { load() }
+    val revision = dataRevision
+    LaunchedEffect(page.gen, revision) { load() }
     LaunchedEffect(page.gen, gridState) {
         snapshotFlow { gridState.firstVisibleItemIndex }.collect { index ->
             identity?.let { app.places.saveAnchor(it, "saved:grid", index) }

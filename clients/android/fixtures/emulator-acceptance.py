@@ -196,6 +196,30 @@ class Journey:
             time.sleep(0.8)
         time.sleep(0.5)
 
+    def on_rail(self) -> bool:
+        if not self.tv:
+            return False
+        fid = self.lab.focused_id() or ''
+        label = self.focused_label(True)
+        rail = bool(re.search(r'(^|:id/)tab-', fid)) or bool(re.search(r'(^|:id/)profile-menu$', fid))
+        return rail or label in ('Home', 'Library', 'Live TV', 'Saved')
+
+    def enter_content(self):
+        if not self.tv:
+            return
+        if self.on_rail():
+            self.lab.key('KEYCODE_DPAD_RIGHT')
+            time.sleep(0.5)
+
+    def open_library(self):
+        if self.tv:
+            self.activate('^Library$')
+            time.sleep(1.5)
+            self.enter_content()
+        else:
+            self.lab.tap_id('tab-library')
+            time.sleep(1.5)
+
     def search(self, term: str):
         """Library search through the app (server-side `catalogue?q=`)."""
         node = self.wait('^Search the library$', 30, desc=True)
@@ -211,7 +235,6 @@ class Journey:
         if 'mInputShown=true' in self.lab.shell('dumpsys', 'input_method', check=False):
             self.lab.shell('input', 'keyevent', 'KEYCODE_BACK')
             time.sleep(0.8)
-        self.activate('^Search$')
         time.sleep(1.5)
 
     def vertical_to(self, pattern: str, desc=True, limit=40):
@@ -233,25 +256,65 @@ class Journey:
         raise Failed(f'D-pad could not reach {pattern!r}; screen {self.texts()[:20]}')
 
     def tv_cards(self) -> list[str]:
-        """Every library card reached by pressing Down from the top (TV: no search field typing)."""
-        seen: list[str] = []
-        stuck = 0
+        def card_label(value: str) -> bool:
+            return bool(value) and '. ' in value and (' · Film' in value or ' · Series' in value or 'Unavailable' in value)
+
+        self.enter_content()
         label = self.focused_label(True)
-        for _ in range(40):
-            if label and label not in seen:
-                seen.append(label)
-            self.lab.shell('input', 'keyevent', 'KEYCODE_DPAD_DOWN')
+        for _ in range(30):
+            if card_label(label):
+                break
+            self.lab.key('KEYCODE_DPAD_DOWN')
             time.sleep(0.3)
             after = self.focused_label(True)
-            stuck = stuck + 1 if after == label else 0
+            if after == label:
+                self.lab.key('KEYCODE_DPAD_RIGHT')
+                time.sleep(0.3)
+                after = self.focused_label(True)
+                if after == label:
+                    break
             label = after
-            if stuck >= 2:
+        if not card_label(label):
+            return []
+        for _ in range(12):
+            self.lab.key('KEYCODE_DPAD_LEFT')
+            time.sleep(0.3)
+            after = self.focused_label(True)
+            if after == label or not card_label(after):
                 break
+            label = after
+        seen: list[str] = []
+        for _ in range(8):
+            if not card_label(label):
+                break
+            row = [label]
+            current = label
+            for _ in range(12):
+                self.lab.key('KEYCODE_DPAD_RIGHT')
+                time.sleep(0.3)
+                after = self.focused_label(True)
+                if after == current or not card_label(after):
+                    break
+                row.append(after)
+                current = after
+            for item in row:
+                if item not in seen:
+                    seen.append(item)
+            for _ in range(len(row) - 1):
+                self.lab.key('KEYCODE_DPAD_LEFT')
+                time.sleep(0.2)
+            self.lab.key('KEYCODE_DPAD_DOWN')
+            time.sleep(0.3)
+            after = self.focused_label(True)
+            if after == label or not card_label(after):
+                break
+            label = after
         return seen
 
     def open_title(self, name: str):
         if self.tv:
-            self.vertical_to('^' + re.escape(name), desc=True)
+            self.enter_content()
+            self.focus_to('^' + re.escape(name), desc=True)
             self.lab.key('KEYCODE_DPAD_CENTER')
             time.sleep(0.8)
             return
@@ -360,8 +423,9 @@ class Journey:
         self.check('wrong PIN refused with the server reason', any('PIN' in t and ('incorrect' in t.lower() or 'correct' in t.lower()) for t in wrong), wrong[:4])
         self.type_into('Profile PIN', self.pin, secret=True)
         self.activate('^Unlock profile')
-        self.wait('^Profile: Kids', 60)
-        time.sleep(2)
+        self.wait('^Profile: Kids$', 60, desc=True)
+        time.sleep(1)
+        self.open_library()
         if self.tv:
             cards = self.tv_cards()
             missing = next((d for d in cards if d.startswith('Missing Reel')), '')
@@ -389,7 +453,7 @@ class Journey:
         sessions = fx.send({'cmd': 'sessions'})
         late = self.playback()
         self.check('Back during preparation stops the late session and opens no player', sessions['vodOpen'] == 0 and late['frames'] == 0, {'sessions': sessions, 'player': late})
-        self.wait('Choose version|^Profile: Kids', 30)
+        self.wait('Choose version', 30)
         if self.lab.find('Choose version') is None:
             self.open_title('Lantern Test Film')
             self.wait('Choose version', 30)
@@ -507,7 +571,7 @@ class Journey:
         self.wait('Resume at', 30)
         self.back()
         # Series: reviewed ranges, whole-file and fileless episodes.
-        self.wait('^Profile: Kids', 30)
+        self.wait('^Profile: Kids$', 30, desc=True)
         self.open_title('Harbour Show')
         self.wait('^S1 E1', 30)
         e4 = self.reveal('^S1 E4').get('text')
@@ -551,7 +615,7 @@ class Journey:
         self.back()
         self.wait('^S1 E', 30)
         self.back()
-        self.wait('^Profile: Kids', 30)
+        self.wait('^Profile: Kids$', 30, desc=True)
         # PGS: forced-only burn-in is echoed exactly; a track with no forced captions is refused visibly.
         self.open_title('Signal Fires')
         self.new_playback()
@@ -577,7 +641,7 @@ class Journey:
         self.back()
         self.wait('Resume at|Play', 30)
         self.back()
-        self.wait('^Profile: Kids', 30)
+        self.wait('^Profile: Kids$', 30, desc=True)
         # Live TV with a shared tuner lease, then release on Back.
         self.activate('^Live TV$')
         self.activate('^Fixture One', desc=True, timeout=60)
@@ -634,7 +698,8 @@ class Journey:
         self.wait('^Profile: Kids', 30)
         self.activate('^Switch profile$')
         self.activate('^Partner$', timeout=30)
-        self.wait('^Profile: Partner', 30)
+        self.wait('^Profile: Partner$', 30, desc=True)
+        self.open_library()
         if self.tv:
             film = next((d for d in self.tv_cards() if d.startswith('Lantern Test Film')), '')
         else:

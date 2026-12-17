@@ -250,7 +250,8 @@ fun MainActivity.HomeScreen(page: MainActivity.Page) {
         }
     }
 
-    LaunchedEffect(page.gen) {
+    val revision = dataRevision
+    LaunchedEffect(page.gen, revision) {
         loadFeed()
         loadRecordings()
     }

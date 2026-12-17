@@ -296,7 +296,8 @@ def smoke(kind: str, lab: L.Lab, fx, report: Path, pin: str) -> list[dict]:
     journey.activate('^Kids · PIN')
     journey.type_into('Profile PIN', pin, secret=True)
     journey.activate('^Unlock profile')
-    journey.wait('^Profile: Kids', 60)
+    journey.wait('^Profile: Kids$', 60, desc=True)
+    journey.open_library()
     journey.shot('smoke-01-library')
     time.sleep(2)
     journey.open_title('Lantern Test Film')
@@ -317,7 +318,7 @@ def smoke(kind: str, lab: L.Lab, fx, report: Path, pin: str) -> list[dict]:
     sessions = fx.send({'cmd': 'sessions'})
     journey.check('Back saves and closes the session in the minified build', sessions['vodOpen'] == 0 and journey.film_row() is not None, sessions)
     journey.back()
-    journey.wait('^Profile: Kids', 30)
+    journey.wait('^Profile: Kids$', 30, desc=True)
     return journey.checks
 
 

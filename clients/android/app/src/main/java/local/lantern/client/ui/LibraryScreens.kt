@@ -9,35 +9,25 @@ import android.widget.LinearLayout
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import local.lantern.client.model.Episode
-import local.lantern.client.model.MediaVersionList
 import local.lantern.client.model.Title
-import local.lantern.client.model.clock
 import local.lantern.client.net.Artwork
-import local.lantern.client.playback.PlayerScreen
 import java.net.URLEncoder
 
 private var artwork: Pair<String, Artwork>? = null
 
 fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
 
+fun nextEpisode(t: Title, current: Episode): Episode? {
+    val ordered = t.episodes.sortedWith(compareBy({ it.season == 0 }, { it.season }, { it.number }))
+    val i = ordered.indexOfFirst { it.id == current.id }
+    return if (i < 0) null else ordered.getOrNull(i + 1)
+}
+
 private fun MainActivity.artworkLoader(): Artwork? {
     val origin = app.origin ?: return null
     artwork?.let { (key, loader) -> if (key == origin.value) return loader }
     return Artwork(origin).also { artwork = origin.value to it }
 }
-
-fun titleCaption(t: Title): String = listOfNotNull(
-    t.year.takeIf { it > 0 }?.toString(),
-    if (t.isSeries) "Series" else "Film",
-    t.ageRating?.let { "$it+" },
-    when {
-        !t.isSeries && !t.isPlayable -> "Unavailable"
-        t.isSeries && !t.available -> "No episodes available"
-        !t.isSeries && t.completed -> "Watched"
-        !t.isSeries && t.position > 0 -> "Resume at ${clock(t.position)}"
-        else -> null
-    },
-).joinToString(" · ")
 
 fun MainActivity.card(page: MainActivity.Page, parent: ViewGroup, title: String, caption: String, poster: String?, onClick: () -> Unit): View {
     val card = LinearLayout(this).apply {
@@ -75,133 +65,4 @@ fun MainActivity.card(page: MainActivity.Page, parent: ViewGroup, title: String,
         }
     }
     return card
-}
-
-fun MainActivity.details(titleId: String) {
-    val p = app.profile ?: return profiles()
-    val page = page("Title", back = { go { library() } }, menu = true)
-    load(page, "title details", retry = { go { details(titleId) } }) {
-        val t = call(page, p.id) { api -> Title.read(api.obj("titles/" + enc(titleId), profile = p.id)) }
-        if (!page.live) return@load
-        ui.heading(page.content, t.name)
-        ui.text(page.content, listOfNotNull(
-            t.year.takeIf { it > 0 }?.toString(), if (t.isSeries) "Series" else "Film", t.ageRating?.let { "Age $it+" },
-            t.genres.takeIf { it.isNotEmpty() }?.joinToString(", "), t.resolution,
-        ).joinToString(" · "), small = true, color = ui.muted)
-        if (t.overview.isNotBlank()) ui.text(page.content, t.overview)
-        if (t.isSeries) seriesBody(page, t) else filmBody(page, t)
-    }
-}
-
-private suspend fun MainActivity.versionsFor(page: MainActivity.Page, profileId: String, t: Title, episode: Episode?): MediaVersionList =
-    call(page, profileId) { api ->
-        MediaVersionList.read(
-            api.obj("media-versions/" + enc(t.id) + (episode?.let { "?episode=" + enc(it.id) } ?: ""), profile = profileId),
-        )
-    }
-
-private suspend fun MainActivity.filmBody(page: MainActivity.Page, t: Title) {
-    if (!t.isPlayable) {
-        ui.text(page.content, "No playable file is available for this film right now. It may be missing, unreadable or not acquired yet.")
-        focusFirst(page)
-        return
-    }
-    val p = profile
-    val list = versionsFor(page, p.id, t, null)
-    if (!page.live) return
-    playButtons(page, t, null, list)
-}
-
-private fun MainActivity.playButtons(page: MainActivity.Page, t: Title, episode: Episode?, list: MediaVersionList) {
-    val chosen = list.preferred()
-    if (chosen == null || list.versions.isEmpty()) {
-        ui.text(page.content, if (episode == null) "No playable version is available for this film right now." else "This episode has no playable file right now.")
-        focusFirst(page)
-        return
-    }
-    if (list.selectionUnavailable) ui.text(page.content, "The version you last watched is no longer available. Lantern will play the default version.", small = true, color = ui.muted)
-    val resume = chosen.resumePoint()
-    if (resume > 0) {
-        ui.button(page.content, "Resume at ${clock(resume)}") { go { PlayerScreen.vod(this, t, episode, chosen, resume, list) } }
-        ui.button(page.content, "Play from the beginning") { go { PlayerScreen.vod(this, t, episode, chosen, 0.0, list) } }
-    } else ui.button(page.content, "Play") { go { PlayerScreen.vod(this, t, episode, chosen, 0.0, list) } }
-    ui.text(page.content, chosen.summary(), small = true, color = ui.muted)
-    if (chosen.isRange) ui.text(page.content, "This episode plays from a reviewed range of a combined file, in Auto only.", small = true, color = ui.muted)
-    if (chosen.isParts) ui.text(page.content, local.lantern.client.playback.SessionCheck.PARTS_MODE_REASON, small = true, color = ui.muted)
-    if (list.versions.size > 1) ui.button(page.content, "Choose version (${list.versions.size})") { go { versions(t, episode) } }
-    focusFirst(page)
-}
-
-fun MainActivity.versions(t: Title, episode: Episode?) {
-    val p = app.profile ?: return profiles()
-    val page = page(if (episode != null) "${t.name} · ${episode.name}" else t.name, back = { go { if (episode != null) episode(t.id, episode.id) else details(t.id) } }, menu = true)
-    ui.text(page.content, "Different editions can have different running times and timing. Each version keeps its own position.")
-    load(page, "versions", retry = { go { versions(t, episode) } }) {
-        val list = versionsFor(page, p.id, t, episode)
-        if (!page.live) return@load
-        for (v in list.versions) {
-            val start = v.resumePoint()
-            ui.button(page.content, "${v.summary()} · ${if (start > 0) "Resume at ${clock(start)}" else "Start"}" + if (v.selected) " · Last watched" else "") {
-                go { PlayerScreen.vod(this, t, episode, v, start, list) }
-            }
-            v.note?.let { ui.text(page.content, it, small = true, color = ui.muted) }
-        }
-        focusFirst(page)
-    }
-}
-
-private fun episodeCaption(e: Episode) = listOfNotNull(
-    "S${e.season} E${e.number}", e.name,
-    when {
-        !e.isPlayable -> "Unavailable"
-        e.completed -> "Watched"
-        e.position > 0 -> "Resume at ${clock(e.position)}"
-        e.duration > 0 -> clock(e.duration)
-        else -> null
-    },
-).joinToString(" · ")
-
-private fun MainActivity.seriesBody(page: MainActivity.Page, t: Title) {
-    val next = t.playEpisodeId?.let { id -> t.episodes.firstOrNull { it.id == id } }
-    if (next != null && next.isPlayable) ui.button(page.content, (if (next.position > 0 && !next.completed) "Continue · " else "Next · ") + episodeCaption(next)) {
-        go { episode(t.id, next.id) }
-    }
-    if (t.seasons.isEmpty() && t.episodes.isEmpty()) ui.text(page.content, "No seasons are known for this series yet.")
-    val seasons = (t.seasons.map { it.number } + t.episodes.map { it.season }).distinct().sortedWith(compareBy({ it == 0 }, { it }))
-    for (number in seasons) {
-        val season = t.seasons.firstOrNull { it.number == number }
-        ui.text(page.content, season?.name?.takeIf { it.isNotBlank() } ?: if (number == 0) "Specials" else "Season $number").apply { setTextColor(ui.accent) }
-        val episodes = t.episodes.filter { it.season == number }.sortedBy { it.number }
-        if (season != null && !season.loaded && episodes.isEmpty())
-            ui.text(page.content, "The episode list for this season is not loaded on the server yet.", small = true, color = ui.muted)
-        for (e in episodes) ui.button(page.content, episodeCaption(e)) { go { episode(t.id, e.id) } }
-    }
-    focusFirst(page)
-}
-
-fun MainActivity.episode(titleId: String, episodeId: String) {
-    val p = app.profile ?: return profiles()
-    val page = page("Episode", back = { go { details(titleId) } }, menu = true)
-    load(page, "the episode", retry = { go { episode(titleId, episodeId) } }) {
-        val t = call(page, p.id) { api -> Title.read(api.obj("titles/" + enc(titleId), profile = p.id)) }
-        if (!page.live) return@load
-        val e = t.episodes.firstOrNull { it.id == episodeId } ?: throw IllegalStateException("This episode is no longer listed for this series.")
-        ui.heading(page.content, "${t.name} · S${e.season} E${e.number}")
-        ui.text(page.content, e.name)
-        if (!e.isPlayable) {
-            ui.text(page.content, "This episode has no playable file right now. Lantern does not skip to another episode automatically.")
-            focusFirst(page)
-            return@load
-        }
-        val list = versionsFor(page, p.id, t, e)
-        if (!page.live) return@load
-        playButtons(page, t, e, list)
-    }
-}
-
-/** The following known episode in season/number order (Specials last), or null. */
-fun nextEpisode(t: Title, current: Episode): Episode? {
-    val ordered = t.episodes.sortedWith(compareBy({ it.season == 0 }, { it.season }, { it.number }))
-    val i = ordered.indexOfFirst { it.id == current.id }
-    return if (i < 0) null else ordered.getOrNull(i + 1)
 }

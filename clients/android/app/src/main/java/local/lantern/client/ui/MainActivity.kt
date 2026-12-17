@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -82,6 +83,8 @@ class MainActivity : ComponentActivity() {
     var player: PlayerScreen? = null
     private var started = false
     internal var lastTab: ShellTab = ShellTab.Home
+    internal var dataRevision by mutableIntStateOf(0)
+        private set
     private lateinit var updates: UpdateScreens
 
     inner class Page(val gen: Int, val content: LinearLayout, val message: TextView, val back: () -> Unit) {
@@ -815,6 +818,10 @@ class MainActivity : ComponentActivity() {
     fun watchForUpdates(page: Page, back: () -> Unit) = updates.watch(page, back)
 
     fun openServers() = serverList()
+
+    fun invalidateData() {
+        dataRevision += 1
+    }
 
     fun placeIdentity(): PlaceIdentity? {
         val origin = app.origin?.value ?: return null

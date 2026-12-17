@@ -90,7 +90,7 @@ fun MainActivity.Shell(
                 .semantics { testTagsAsResourceId = true },
         ) {
             content()
-            NoticeStack(page, Modifier.align(Alignment.TopCenter))
+            NoticeStack(page, Modifier.align(Alignment.TopCenter).statusBarsPadding())
         }
         if (profileMenu) {
             ProfileMenu(onDismiss = { profileMenu = false })
@@ -161,6 +161,7 @@ fun MainActivity.Shell(
 }
 
 private fun MainActivity.navigateTo(tab: ShellTab) {
+    lastTab = tab
     when (tab) {
         ShellTab.Home -> go { home() }
         ShellTab.Library -> go { library() }
