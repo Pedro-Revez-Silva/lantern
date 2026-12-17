@@ -236,6 +236,7 @@ final class AppModel {
         UpdateCoordinator(context: UpdateBuildContext.live(),
                           connection: { [weak self] in self?.updateConnection() },
                           eligibility: { [weak self] in self?.updateEligibility() ?? false },
+                          opener: UpdateCoordinator.systemOpen,
                           authFailure: { [weak self] http, token, visitID, generation, profileId, originValue in
                               await self?.recoverDistributionAccess(http: http, token: token, visitID: visitID,
                                                                     generation: generation, profileId: profileId,
@@ -246,7 +247,7 @@ final class AppModel {
     private func updateConnection() -> UpdateConnection? {
         guard let http, let origin, let token = http.deviceToken, CredentialStore.validToken(token) else { return nil }
         return UpdateConnection(http: http, origin: origin, token: token, profileId: profile?.id, visitID: visitID,
-                                generation: generation, isDemo: bootstrap?.demoMode ?? true)
+                                generation: generation, isDemo: Bootstrap.restrictsUpdates(bootstrap))
     }
 
     private func updateEligibility() -> Bool {
@@ -262,13 +263,13 @@ final class AppModel {
         }
     }
 
-    private func recoverDistributionAccess(http: LanternHTTP, token: String, visitID: Int, generation: Int,
+    private func recoverDistributionAccess(http: DistributionTransport, token: String, visitID: Int, generation: Int,
                                            profileId: String?, originValue: String) async
     {
-        guard self.http === http, http.deviceToken == token, self.visitID == visitID,
+        guard let current = self.http, current === http, current.deviceToken == token, self.visitID == visitID,
               self.generation == generation, origin?.value == originValue, visible else { return }
         let ticket = Ticket(generation: generation, profileId: profileId, visitID: visitID, origin: originValue)
-        await recoverAccess(http: http, token: token, ticket: ticket)
+        await recoverAccess(http: current, token: token, ticket: ticket)
     }
     #endif
 
@@ -276,6 +277,14 @@ final class AppModel {
         #if os(iOS)
         update?.refresh()
         #endif
+    }
+
+    private func adoptRefreshedBootstrap(_ next: Bootstrap, updatePolicyChanged: Bool) {
+        bootstrap = next
+        #if os(iOS)
+        if updatePolicyChanged { update?.clear() }
+        #endif
+        refreshUpdate()
     }
 
     private var artworkCacheLimit: Int {
@@ -474,15 +483,19 @@ final class AppModel {
         do { next = try Bootstrap.read(try await http.call("bootstrap", method: "GET", body: nil, profile: nil)) } catch { return }
         guard self.http === http, http.deviceToken == token, ticket.visitID == visitID,
               ticket.generation == generation, visible else { return }
-        if !next.profiles.isEmpty, next.activeProfile?.id == ticket.profileId { return }
-        closePlayer()
-        let origin = self.origin
-        clearProfile()
-        if !next.profiles.isEmpty {
-            bootstrap = next
+        switch AccessRecovery.resolve(current: bootstrap, refreshed: next, activeProfileId: ticket.profileId) {
+        case let .keepProfile(adopt, updatePolicyChanged):
+            adoptRefreshedBootstrap(adopt, updatePolicyChanged: updatePolicyChanged)
+        case let .chooseProfile(adopt):
+            closePlayer()
+            clearProfile()
+            bootstrap = adopt
             history.removeAll()
             go(.profiles(notice: "Your profile changed on the server. Choose your profile again."), remember: false)
-        } else {
+        case .signedOut:
+            closePlayer()
+            let origin = self.origin
+            clearProfile()
             if let origin { _ = registry.credentials(for: origin).forget() }
             clearConnection()
             history.removeAll()

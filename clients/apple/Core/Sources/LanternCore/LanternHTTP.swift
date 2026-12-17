@@ -335,4 +335,6 @@ public final class LanternHTTP: LanternTransport, @unchecked Sendable {
         return (http.statusCode, data, http.value(forHTTPHeaderField: "Content-Type"))
     }
 }
+
+extension LanternHTTP: DistributionTransport {}
 #endif

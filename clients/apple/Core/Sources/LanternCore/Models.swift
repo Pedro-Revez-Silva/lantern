@@ -156,6 +156,23 @@ public struct Bootstrap: Equatable {
             demo: o["demo"]?.boolValue
         )
     }
+
+    public static func restrictsUpdates(_ bootstrap: Bootstrap?) -> Bool {
+        bootstrap?.demoMode ?? true
+    }
+}
+
+public enum AccessRecovery: Equatable {
+    case keepProfile(adopt: Bootstrap, updatePolicyChanged: Bool)
+    case chooseProfile(adopt: Bootstrap)
+    case signedOut
+
+    public static func resolve(current: Bootstrap?, refreshed: Bootstrap, activeProfileId: String?) -> AccessRecovery {
+        if refreshed.profiles.isEmpty { return .signedOut }
+        guard refreshed.activeProfile?.id == activeProfileId else { return .chooseProfile(adopt: refreshed) }
+        let changed = Bootstrap.restrictsUpdates(current) != Bootstrap.restrictsUpdates(refreshed)
+        return .keepProfile(adopt: refreshed, updatePolicyChanged: changed)
+    }
 }
 
 public struct Preferences: Equatable {
