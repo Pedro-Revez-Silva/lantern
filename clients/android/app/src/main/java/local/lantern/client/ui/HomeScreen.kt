@@ -133,17 +133,6 @@ internal fun recordingProgress(r: Recording): Float? {
     return if (fraction > 0.0) fraction.coerceIn(0.0, 1.0).toFloat() else null
 }
 
-private fun Feed.mapTitles(transform: (Title) -> Title): Feed = copy(
-    featured = featured?.let(transform),
-    continuing = continuing.map(transform),
-    nextUp = nextUp.map(transform),
-    ready = ready.map(transform),
-    recommended = recommended.map(transform),
-    family = family.map(transform),
-    recent = recent.map(transform),
-    watchLater = watchLater?.map(transform),
-)
-
 private fun pickHero(feed: Feed?): Title? {
     if (feed == null) return null
     return feed.featured
@@ -156,12 +145,20 @@ private fun pickHero(feed: Feed?): Title? {
 fun MainActivity.HomeScreen(page: MainActivity.Page) {
     val profileId = profile.id
     val configured = app.bootstrap?.recordingsConfigured == true
-    var feed by remember(page.gen) { mutableStateOf(LoadState.Loading as LoadState<Feed>) }
     var recordings by remember(page.gen) { mutableStateOf<List<Recording>>(emptyList()) }
-    var watchLaterFallback by remember(page.gen) { mutableStateOf<List<Title>?>(null) }
-    var savingId by remember(page.gen) { mutableStateOf<String?>(null) }
-    var focusedTitle by remember(page.gen) { mutableStateOf<Title?>(null) }
-    var previewShown by remember(page.gen) { mutableStateOf<Title?>(null) }
+    var focusedId by remember(page.gen) { mutableStateOf<String?>(null) }
+    var previewId by remember(page.gen) { mutableStateOf<String?>(null) }
+    val model = remember(page.gen) {
+        HomeModel(
+            launch = { block -> page.launch { block() } },
+            live = { page.live },
+            feed = { call(page, profileId) { api -> api.feed(profileId) } },
+            savedList = { call(page, profileId) { api -> api.savedList(profileId) } },
+            setWatchLater = { id, saved -> call(page, profileId) { api -> api.setWatchLater(id, saved, profileId) } },
+            say = { page.say(it) },
+            describe = { messageOf(it) },
+        )
+    }
     val colors = LanternTheme.colors
     val dimens = LanternTheme.dimens
     val tv = LanternTheme.formFactor.tv
@@ -184,31 +181,7 @@ fun MainActivity.HomeScreen(page: MainActivity.Page) {
         )
     }
 
-    val loadFeed: () -> Unit = {
-        feed = LoadState.Loading
-        watchLaterFallback = null
-        page.launch {
-            try {
-                val loaded = call(page, profileId) { api -> api.feed(profileId) }
-                if (!page.live) return@launch
-                feed = LoadState.Ready(loaded)
-                if (loaded.watchLater == null) {
-                    try {
-                        val saved = call(page, profileId) { api -> api.savedList(profileId) }
-                        if (page.live) watchLaterFallback = saved
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        if (page.live) watchLaterFallback = emptyList()
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (page.live) feed = LoadState.Failed(messageOf(e))
-            }
-        }
-    }
+    val loadFeed: () -> Unit = { model.load() }
     val loadRecordings: () -> Unit = {
         if (!configured) {
             recordings = emptyList()
@@ -225,29 +198,9 @@ fun MainActivity.HomeScreen(page: MainActivity.Page) {
             }
         }
     }
-    fun toggleWatchLater(title: Title) {
-        if (savingId != null) return
-        val target = !title.inList
-        savingId = title.id
-        page.launch {
-            try {
-                call(page, profileId) { api -> api.setWatchLater(title.id, target, profileId) }
-                if (!page.live) return@launch
-                feed = when (val current = feed) {
-                    is LoadState.Ready -> LoadState.Ready(current.value.mapTitles { if (it.id == title.id) it.copy(inList = target) else it })
-                    else -> current
-                }
-                watchLaterFallback = watchLaterFallback?.map { if (it.id == title.id) it.copy(inList = target) else it }
-                page.say(if (target) "Saved to Watch later." else "Removed from Watch later.")
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (page.live) page.say(messageOf(e))
-            } finally {
-                if (page.live) savingId = null
-            }
-        }
-    }
+    val feed = model.state
+    val savingId = model.savingId
+    val toggleWatchLater: (Title) -> Unit = { model.toggleWatchLater(it.id) }
 
     val revision = dataRevision
     LaunchedEffect(page.gen, revision) {
@@ -255,13 +208,10 @@ fun MainActivity.HomeScreen(page: MainActivity.Page) {
         loadRecordings()
     }
 
-    val readyFeed = (feed as? LoadState.Ready<Feed>)?.value
+    val shelves = model.shelves
+    val readyFeed = shelves?.feed
     val hero = pickHero(readyFeed)
-    val watchLater = when {
-        readyFeed == null -> emptyList()
-        readyFeed.watchLater != null -> readyFeed.watchLater
-        else -> watchLaterFallback.orEmpty()
-    }
+    val watchLater = shelves?.watchLater.orEmpty()
     val continuing = readyFeed?.continuing.orEmpty()
     val nextUp = readyFeed?.nextUp.orEmpty()
     val recommended = readyFeed?.recommended.orEmpty()
@@ -278,11 +228,10 @@ fun MainActivity.HomeScreen(page: MainActivity.Page) {
     }
     val ready = readyFeed?.ready.orEmpty().filter { it.id !in shownBeforeReady }
 
-    LaunchedEffect(focusedTitle?.id, hero?.id) {
-        val target = focusedTitle ?: hero ?: return@LaunchedEffect
-        if (focusedTitle != null) delay(PREVIEW_DEBOUNCE_MILLIS)
-        val still = focusedTitle ?: hero
-        if (still?.id == target.id) previewShown = target
+    LaunchedEffect(focusedId, hero?.id) {
+        val target = focusedId ?: hero?.id ?: return@LaunchedEffect
+        if (focusedId != null) delay(PREVIEW_DEBOUNCE_MILLIS)
+        if ((focusedId ?: hero?.id) == target) previewId = target
     }
 
     val hasRails = continuing.isNotEmpty() || nextUp.isNotEmpty() || recordings.isNotEmpty() ||
@@ -294,11 +243,11 @@ fun MainActivity.HomeScreen(page: MainActivity.Page) {
             if (!tv) {
                 { _ -> Modifier }
             } else {
-                { title -> Modifier.onFocusChanged { if (it.isFocused) focusedTitle = title } }
+                { title -> Modifier.onFocusChanged { if (it.isFocused) focusedId = title.id } }
             }
         }
         if (tv) {
-            val preview = previewShown ?: hero
+            val preview = model.find(previewId) ?: hero
             val failed = feed is LoadState.Failed
             val recordingsChip: @Composable () -> Unit = {
                     Row(
@@ -319,7 +268,7 @@ fun MainActivity.HomeScreen(page: MainActivity.Page) {
                 if (feed is LoadState.Failed) {
                     HomeMessage(
                         title = "Home is unavailable",
-                        detail = (feed as LoadState.Failed).message,
+                        detail = feed.message,
                         primary = "Retry" to { loadFeed() },
                         secondary = "Browse Library" to { go { library() } },
                     )
@@ -458,7 +407,7 @@ fun MainActivity.HomeScreen(page: MainActivity.Page) {
                         onSeeAllNewest = { go { library(openAsNewest = true) } },
                         profileName = profile.name,
                     )
-                    if (recordings.isEmpty() && feed is LoadState.Ready && configured) {
+                    if (recordings.isEmpty() && configured) {
                         item(key = "home-recordings-space") { Spacer(Modifier.height(8.dp)) }
                     }
                 }
@@ -872,7 +821,7 @@ private fun MainActivity.HomeRails(
     modifier: Modifier,
     tv: Boolean,
     gutter: Dp,
-    feed: LoadState<Feed>,
+    feed: LoadState<HomeShelves>,
     hero: Title?,
     continuing: List<Title>,
     nextUp: List<Title>,
