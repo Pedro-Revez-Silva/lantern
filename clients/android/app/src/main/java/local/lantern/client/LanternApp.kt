@@ -9,6 +9,8 @@ import kotlinx.coroutines.withContext
 import local.lantern.client.model.Bootstrap
 import local.lantern.client.model.Preferences
 import local.lantern.client.model.Profile
+import local.lantern.client.net.ArtworkImages
+import local.lantern.client.net.ArtworkSession
 import local.lantern.client.net.LanternApi
 import local.lantern.client.net.ServerOrigin
 import local.lantern.client.store.CredentialStore
@@ -30,11 +32,20 @@ class LanternApp : Application() {
     private val visitGrants = mutableMapOf<ServerOrigin, CredentialStore.Saved>()
     var origin: ServerOrigin? = null
         private set
+    @Volatile
     var api: LanternApi? = null
         private set
     var bootstrap: Bootstrap? = null
+
+    @Volatile
     var profile: Profile? = null
+        set(value) {
+            val changed = field?.id != value?.id
+            field = value
+            if (changed) artwork.clear()
+        }
     var preferences: Preferences? = null
+    val artwork: ArtworkImages by lazy { ArtworkImages(this, ::artworkSession) }
 
     /** Hardware-agnostic TV detection (FEATURE_LEANBACK), never build properties. */
     val leanback: Boolean by lazy { packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) }
@@ -75,7 +86,13 @@ class LanternApp : Application() {
     private fun installSelection() {
         origin = servers.selected
         api = origin?.let { LanternApi(it) }
+        artwork.use(origin)
         clearSession()
+    }
+
+    private fun artworkSession(origin: ServerOrigin): ArtworkSession? {
+        val current = api?.takeIf { it.origin == origin } ?: return null
+        return profile?.let { ArtworkSession(current, it.id) }
     }
 
     internal fun credentialStore(origin: ServerOrigin): CredentialStore = credentialStores.getOrPut(origin) {
@@ -109,6 +126,7 @@ class LanternApp : Application() {
         bootstrap = null
         profile = null
         preferences = null
+        artwork.clear()
     }
 
     companion object {
