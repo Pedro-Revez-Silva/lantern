@@ -245,6 +245,30 @@ final class AppModel {
         #endif
     }
 
+    private var artworkCacheLimit: Int {
+        switch device {
+        case .phone: return 24 * 1024 * 1024
+        case .pad: return 48 * 1024 * 1024
+        case .tv: return 64 * 1024 * 1024
+        }
+    }
+
+    private func invalidateArtwork() {
+        artwork?.invalidate()
+        artwork = nil
+    }
+
+    func rebuildArtwork() {
+        invalidateArtwork()
+        guard let origin else { return }
+        artwork = ArtworkLoader(origin: origin, profileId: profile?.id, deviceToken: http?.deviceToken,
+                                epoch: visitID, cacheLimitBytes: artworkCacheLimit)
+    }
+
+    func memoryWarning() {
+        rebuildArtwork()
+    }
+
     static func configuredHomeServer() -> ServerOrigin? {
         guard let raw = Bundle.main.object(forInfoDictionaryKey: "LanternHomeServer") as? String else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -387,7 +411,7 @@ final class AppModel {
         originPreference.origin = origin
         http = LanternHTTP(origin: origin)
         clearProfile()
-        artwork = ArtworkLoader(origin: origin)
+        rebuildArtwork()
         bootstrap = nil
         remembered = false
         history.removeAll()
@@ -444,6 +468,7 @@ final class AppModel {
         Task {
             if !forcePairing, let saved = store.read(origin: originValue) {
                 http.deviceToken = saved.token
+                rebuildArtwork()
                 do {
                     let next = Bootstrap.read(try await http.call("bootstrap", method: "GET", body: nil, profile: nil))
                     guard self.http === http, http.deviceToken == saved.token, isCurrent(ticket), visitID == visit else { return }
@@ -458,6 +483,7 @@ final class AppModel {
                     }
                     store.forget()
                     http.deviceToken = nil
+                    rebuildArtwork()
                 } catch {
                     guard self.http === http, http.deviceToken == saved.token, isCurrent(ticket), visitID == visit else { return }
                     replace(.savedOutage(message: "Cannot reach Lantern. Your saved sign-in is kept on this device. Retry when the server is available."))
@@ -484,10 +510,12 @@ final class AppModel {
             next = try Bootstrap.read(try await http.call("bootstrap", method: "GET", body: nil, profile: nil))
         } catch {
             if self.http === http, http.deviceToken == token { http.deviceToken = nil }
+            rebuildArtwork()
             throw error
         }
         guard self.http === http, isCurrent(ticket) else {
             if self.http === http, http.deviceToken == token { http.deviceToken = nil }
+            rebuildArtwork()
             return nil
         }
         bootstrap = next
@@ -498,6 +526,7 @@ final class AppModel {
             store.forget()
             remembered = false
         }
+        rebuildArtwork()
         history.removeAll()
         let notice = remember && !remembered ? "Connected for this visit. Secure storage could not remember this device." : nil
         go(.profiles(notice: notice), remember: false)
@@ -513,6 +542,7 @@ final class AppModel {
     }
 
     func clearProfile() {
+        invalidateArtwork()
         profile = nil
         preferences = nil
         unsaved = nil
@@ -534,6 +564,7 @@ final class AppModel {
         bootstrap = next
         profile = active
         preferences = prefs
+        rebuildArtwork()
         history.removeAll()
         go(.home, remember: false)
     }

@@ -448,6 +448,7 @@ struct Rail<Content: View>: View {
 }
 
 struct PosterCard: View {
+    @Environment(\.displayScale) private var displayScale
     let titleId: String
     let title: String
     var caption: String? = nil
@@ -465,10 +466,12 @@ struct PosterCard: View {
         let cardWidth = width ?? LanternMetrics.defaultPosterWidth
         let height = cardWidth * 1.5
         let radius: CGFloat = 10
+        let pixels = max(1, Int((cardWidth * displayScale).rounded(.up)))
         Button(action: action) {
             VStack(alignment: .leading, spacing: 8) {
                 ZStack(alignment: .topLeading) {
-                    PosterFallbackView(titleId: titleId, title: title, kind: kind, year: year, cornerRadius: radius)
+                    PosterArtView(raw: poster, role: .poster, widthPixels: pixels, titleId: titleId, title: title,
+                                  kind: kind, year: year, cornerRadius: radius, aspectRatio: 2 / 3)
                         .frame(width: cardWidth, height: height)
                     if let badge {
                         Text(badge)
@@ -525,6 +528,7 @@ struct PosterCard: View {
 }
 
 struct ContinueCard: View {
+    @Environment(\.displayScale) private var displayScale
     let titleId: String
     let title: String
     var caption: String? = nil
@@ -539,10 +543,12 @@ struct ContinueCard: View {
     var body: some View {
         let cardWidth = width ?? LanternMetrics.defaultContinueWidth
         let height = cardWidth * 9 / 16
+        let pixels = max(1, Int((cardWidth * displayScale).rounded(.up)))
         VStack(alignment: .leading, spacing: 8) {
             Button(action: onOpen) {
                 ZStack(alignment: .bottomLeading) {
-                    PosterFallbackView(titleId: titleId, title: title, kind: kind, year: year)
+                    PosterArtView(raw: poster, role: .backdrop, widthPixels: pixels, titleId: titleId, title: title,
+                                  kind: kind, year: year, aspectRatio: 16 / 9)
                         .frame(width: cardWidth, height: height)
                     LinearGradient(colors: [.clear, .black.opacity(0.45)], startPoint: .top, endPoint: .bottom)
                     VStack(alignment: .leading, spacing: 0) {
@@ -668,13 +674,16 @@ struct SkeletonTile: View {
     var width: CGFloat? = nil
     var aspectRatio: CGFloat = 2 / 3
     var cornerRadius: CGFloat = 10
+    var fillsAvailable: Bool = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pulse = false
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         Group {
-            if let width {
+            if fillsAvailable {
+                shape.fill(LanternTheme.artPlaceholder).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let width {
                 shape.fill(LanternTheme.artPlaceholder).frame(width: width, height: width / aspectRatio)
             } else {
                 shape.fill(LanternTheme.artPlaceholder).aspectRatio(aspectRatio, contentMode: .fit)

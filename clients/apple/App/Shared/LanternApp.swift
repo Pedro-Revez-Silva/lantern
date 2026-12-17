@@ -1,3 +1,4 @@
+import Combine
 import LanternCore
 import SwiftUI
 import UIKit
@@ -33,6 +34,7 @@ struct LanternApp: App {
                 .preferredColorScheme(.dark)
                 .tint(LanternTheme.amber)
                 .modifier(ConnectLinkHandler(model: model))
+                .modifier(MemoryWarningHandler(model: model))
                 .onAppear { if model.route == .launching { model.launch() } }
         }
         .onChange(of: scenePhase) { _, phase in
@@ -69,6 +71,20 @@ struct ConnectLinkHandler: ViewModifier {
     func body(content: Content) -> some View {
         #if os(iOS)
         content.onOpenURL { url in model.receiveConnectLink(url) }
+        #else
+        content
+        #endif
+    }
+}
+
+struct MemoryWarningHandler: ViewModifier {
+    let model: AppModel
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            model.memoryWarning()
+        }
         #else
         content
         #endif
