@@ -81,14 +81,14 @@ func TestAppleAppMatchesOnlyTheReservedNamespace(t *testing.T) {
 		"//api/apple-app/release":     true,
 		"/api//apple-app/release":     true,
 		"///api///apple-app/manifest": true,
-		"":                         false,
-		"/":                        false,
-		"/api":                     false,
-		"/apple-app":               false,
-		"/other/apple-app/release": false,
-		"/api/android-app/release": false,
-		"/%zz/apple-app/release":   false,
-		"/api/%zz/release":         false,
+		"":                            false,
+		"/":                           false,
+		"/api":                        false,
+		"/apple-app":                  false,
+		"/other/apple-app/release":    false,
+		"/api/android-app/release":    false,
+		"/%zz/apple-app/release":      false,
+		"/api/%zz/release":            false,
 	} {
 		if got := AppleApp(pathname); got != want {
 			t.Errorf("AppleApp(%q) = %v, want %v", pathname, got, want)

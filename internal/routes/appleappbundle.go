@@ -19,11 +19,11 @@ const (
 	appleBundleMemberPathMax  = 512
 	appleBundleMemberDepthMax = 32
 	appleBundleMemberBytes    = 128 << 20
-	appleBundleTotalBytes  = 512 << 20
-	appleMachOCommandBytes = 1 << 20
-	appleMachOSlices       = 16
-	appleCoreBundleID      = "local.lantern.core"
-	appleCoreFramework     = "Frameworks/LanternCore.framework"
+	appleBundleTotalBytes     = 512 << 20
+	appleMachOCommandBytes    = 1 << 20
+	appleMachOSlices          = 16
+	appleCoreBundleID         = "local.lantern.core"
+	appleCoreFramework        = "Frameworks/LanternCore.framework"
 
 	appleLoadCodeSignature    = 0x1d
 	appleLoadEncryptionInfo   = 0x21

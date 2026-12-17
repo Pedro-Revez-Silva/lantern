@@ -756,24 +756,31 @@ def inspect_zip_budget(ipa_path):
             raise ValueError("The IPA central directory exceeds supported limits.")
 
 
-def validate_plist_limits(value):
+def validate_plist_limits(value, raw=b""):
+    if raw.startswith(b"bplist00"):
+        if len(raw) < 40:
+            raise ValueError("The property list is malformed.")
+        object_count = struct.unpack_from(">Q", raw, len(raw) - 24)[0]
+        if object_count == 0 or object_count > MAX_PLIST_OBJECTS:
+            raise ValueError("The property list exceeds object limits.")
     count = 0
 
     def walk(node, depth):
         nonlocal count
+        if depth > MAX_PLIST_DEPTH:
+            raise ValueError("The property list exceeds nesting depth limits.")
         count += 1
         if count > MAX_PLIST_OBJECTS:
             raise ValueError("The property list exceeds object limits.")
         if isinstance(node, dict):
-            if depth >= MAX_PLIST_DEPTH:
-                raise ValueError("The property list exceeds nesting depth limits.")
             for key, item in node.items():
                 if not isinstance(key, str):
                     raise ValueError("The property list is malformed.")
+                count += 1
+                if count > MAX_PLIST_OBJECTS:
+                    raise ValueError("The property list exceeds object limits.")
                 walk(item, depth + 1)
         elif isinstance(node, list):
-            if depth >= MAX_PLIST_DEPTH:
-                raise ValueError("The property list exceeds nesting depth limits.")
             for item in node:
                 walk(item, depth + 1)
 
@@ -790,7 +797,7 @@ def read_bounded_plist(zf, member, error_message):
         raise ValueError("A property list member exceeds the 1 MiB size limit.")
     try:
         parsed = plistlib.loads(raw)
-        validate_plist_limits(parsed)
+        validate_plist_limits(parsed, raw)
     except ValueError as error:
         if "limits" in str(error):
             raise
