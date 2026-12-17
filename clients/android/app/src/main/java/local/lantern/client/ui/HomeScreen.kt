@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,6 +41,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -76,6 +78,8 @@ internal sealed interface LoadState<out T> {
 }
 
 private const val PREVIEW_DEBOUNCE_MILLIS = 250L
+internal const val HOME_PLACE = "home:list"
+private val RECORDINGS_CHIP_HEIGHT = 44.dp
 private const val TV_TITLE_SHRINK = 0.6f
 
 internal fun remainingLabel(position: Double, duration: Double): String? {
@@ -234,11 +238,37 @@ fun MainActivity.HomeScreen(page: MainActivity.Page) {
         if ((focusedId ?: hero?.id) == target) previewId = target
     }
 
-    val hasRails = continuing.isNotEmpty() || nextUp.isNotEmpty() || recordings.isNotEmpty() ||
-        watchLater.isNotEmpty() || recommended.isNotEmpty() || family.isNotEmpty() || recent.isNotEmpty() || ready.isNotEmpty()
+    val rails = remember(continuing, nextUp, recordings, watchLater, recommended, family, recent, ready, profile.name) {
+        homeRails(continuing, nextUp, recordings, watchLater, recommended, family, recent, ready, profile.name)
+    }
+    val railKeys = remember(rails) { homeRailKeys(rails) }
+    val identity = placeIdentity()
+    val savedColumn = remember(page.gen) { placeAnchor(HOME_PLACE) }
+    val listState = rememberLazyListState()
+    val prefix = if (tv) 0 else (if (configured) 2 else 1)
+    val settled = feed is LoadState.Ready
+    val columnPlan = remember(settled, railKeys) {
+        if (!settled) null
+        else planAnchor(savedColumn, railKeys, false, prefix, focusable = rails.map { it.key }) as? AnchorPlan.Restore
+    }
+    val railFocus = LocalRailFocus.current
+    val column = rememberPlace(
+        key = page.gen,
+        anchor = savedColumn,
+        scroll = remember(listState) { listState.place() },
+        ids = railKeys.takeIf { settled },
+        headers = prefix,
+        focusable = rails.map { it.key },
+        save = { savePlaceAnchor(identity, HOME_PLACE, it) },
+    )
+    val wantsFocus = tv && savedColumn?.focusId != null
+    LaunchedEffect(page.gen, wantsFocus, feed is LoadState.Loading, columnPlan?.focusId) {
+        if (wantsFocus && feed !is LoadState.Loading && columnPlan?.focusId == null) railFocus()
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(colors.bg)) {
         val previewHeight = maxHeight * (if (tv) 0.5f else 0.56f)
+        val heroLimit = if (tv) maxHeight * TV_HERO_SHARE else maxHeight - (if (configured) RECORDINGS_CHIP_HEIGHT else 0.dp)
         val focusCard: (Title) -> Modifier = remember(tv, page.gen) {
             if (!tv) {
                 { _ -> Modifier }
@@ -246,25 +276,36 @@ fun MainActivity.HomeScreen(page: MainActivity.Page) {
                 { title -> Modifier.onFocusChanged { if (it.isFocused) focusedId = title.id } }
             }
         }
+        val host = HomeRailHost(
+            activity = this@HomeScreen,
+            page = page,
+            tv = tv,
+            gutter = dimens.gutter,
+            railGap = dimens.railGap,
+            focusCard = focusCard,
+            onPlay = play::play,
+            focusRail = columnPlan?.focusId.takeIf { wantsFocus },
+            onRailFocused = { column.focused = it },
+        )
+        val recordingsChip: @Composable () -> Unit = {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = dimens.gutter, vertical = 4.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                LanternChip(
+                    label = "Recordings",
+                    selected = false,
+                    onClick = { go { recordings() } },
+                    modifier = Modifier.testTag("home-recordings"),
+                )
+            }
+        }
+        val empty = feed is LoadState.Ready && rails.isEmpty() && hero == null
         if (tv) {
             val preview = model.find(previewId) ?: hero
-            val failed = feed is LoadState.Failed
-            val recordingsChip: @Composable () -> Unit = {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = dimens.gutter, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        LanternChip(
-                            label = "Recordings",
-                            selected = false,
-                            onClick = { go { recordings() } },
-                            modifier = Modifier.testTag("home-recordings"),
-                        )
-                    }
-            }
             Column(Modifier.fillMaxSize()) {
-                if (configured && (failed || preview == null)) recordingsChip()
+                if (configured && (feed is LoadState.Failed || preview == null)) recordingsChip()
                 if (feed is LoadState.Failed) {
                     HomeMessage(
                         title = "Home is unavailable",
@@ -279,6 +320,7 @@ fun MainActivity.HomeScreen(page: MainActivity.Page) {
                                 page = page,
                                 title = preview,
                                 height = previewHeight,
+                                limit = heroLimit,
                                 saving = savingId == preview.id,
                                 onPlay = { play.play(preview) },
                                 onDetails = { go { details(preview.id) } },
@@ -295,122 +337,76 @@ fun MainActivity.HomeScreen(page: MainActivity.Page) {
                             LanternText("Loading Home…", color = colors.muted)
                         }
                     }
-                    if (feed is LoadState.Loading || feed is LoadState.Ready) {
-                        HomeRails(
-                            page = page,
-                            modifier = Modifier.weight(1f),
-                            tv = tv,
-                            gutter = dimens.gutter,
-                            feed = feed,
-                            hero = hero,
-                            continuing = continuing,
-                            nextUp = nextUp,
-                            recordings = recordings,
-                            watchLater = watchLater,
-                            recommended = recommended,
-                            family = family,
-                            recent = recent,
-                            ready = ready,
-                            savingId = savingId,
-                            focusCard = focusCard,
-                            onPlay = play::play,
-                            onRetryFeed = { loadFeed() },
-                            onBrowseLibrary = { go { library() } },
-                            onLiveTv = { go { channels() } },
-                            onToggleWatchLater = { toggleWatchLater(it) },
-                            profileName = profile.name,
-                        )
+                    LazyColumn(
+                        Modifier.weight(1f).fillMaxWidth().testTag("home-rails"),
+                        state = listState,
+                        contentPadding = PaddingValues(bottom = 24.dp),
+                    ) {
+                        if (empty) {
+                            item(key = "home-empty-tv") {
+                                HomeMessage(
+                                    title = "Let’s make this place yours.",
+                                    detail = "Nothing is ready to watch yet. Browse the library or live TV, or add titles in the web app.",
+                                    primary = "Browse Library" to { go { library() } },
+                                    secondary = "Live TV" to { go { channels() } },
+                                )
+                            }
+                        }
+                        homeRailItems(rails, host)
                     }
                 }
             }
         } else {
             LazyColumn(
                 Modifier.fillMaxSize().testTag("home-list"),
+                state = listState,
                 contentPadding = PaddingValues(bottom = 24.dp),
             ) {
                 if (configured) {
-                    item(key = "home-recordings") {
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = dimens.gutter, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.End,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            LanternChip(
-                                label = "Recordings",
-                                selected = false,
-                                onClick = { go { recordings() } },
-                                modifier = Modifier.testTag("home-recordings"),
-                            )
-                        }
-                    }
+                    item(key = "home-recordings") { recordingsChip() }
                 }
                 item(key = "home-hero") {
-                    when (val state = feed) {
+                    when (feed) {
                         is LoadState.Loading -> Box(
-                            Modifier.fillMaxWidth().height(previewHeight).background(colors.surface1),
+                            Modifier.fillMaxWidth().height(minOf(previewHeight, heroLimit)).background(colors.surface1),
                             contentAlignment = Alignment.Center,
                         ) {
                             LanternText("Loading Home…", color = colors.muted)
                         }
                         is LoadState.Failed -> HomeMessage(
                             title = "Home is unavailable",
-                            detail = state.message,
+                            detail = feed.message,
                             primary = "Retry" to { loadFeed() },
                             secondary = "Browse Library" to { go { library() } },
                         )
                         is LoadState.Ready -> {
-                            val shown = hero
-                            if (shown != null) {
+                            if (hero != null) {
                                 HomeHero(
                                     page = page,
-                                    title = shown,
+                                    title = hero,
                                     height = previewHeight,
-                                    saving = savingId == shown.id,
-                                    onPlay = { play.play(shown) },
-                                    onDetails = { go { details(shown.id) } },
-                                    onWatchLater = { toggleWatchLater(shown) },
+                                    limit = heroLimit,
+                                    saving = savingId == hero.id,
+                                    onPlay = { play.play(hero) },
+                                    onDetails = { go { details(hero.id) } },
+                                    onWatchLater = { toggleWatchLater(hero) },
                                     preview = false,
                                 )
                             }
                         }
                     }
                 }
-                if (feed is LoadState.Ready) {
-                    if (!hasRails && hero == null) {
-                        item(key = "home-empty") {
-                            HomeMessage(
-                                title = "Let’s make this place yours.",
-                                detail = "Nothing is ready to watch yet. Browse the library or live TV, or add titles in the web app.",
-                                primary = "Browse Library" to { go { library() } },
-                                secondary = "Live TV" to { go { channels() } },
-                            )
-                        }
-                    }
-                    homeRailItems(
-                        activity = this@HomeScreen,
-                        page = page,
-                        tv = false,
-                        gutter = dimens.gutter,
-                        railGap = dimens.railGap,
-                        continuing = continuing,
-                        nextUp = nextUp,
-                        recordings = recordings,
-                        watchLater = watchLater,
-                        recommended = recommended,
-                        family = family,
-                        recent = recent,
-                        ready = ready,
-                        savingId = savingId,
-                        focusCard = focusCard,
-                        onPlay = play::play,
-                        onSeeAllSaved = { go { saved() } },
-                        onSeeAllNewest = { go { library(openAsNewest = true) } },
-                        profileName = profile.name,
-                    )
-                    if (recordings.isEmpty() && configured) {
-                        item(key = "home-recordings-space") { Spacer(Modifier.height(8.dp)) }
+                if (empty) {
+                    item(key = "home-empty") {
+                        HomeMessage(
+                            title = "Let’s make this place yours.",
+                            detail = "Nothing is ready to watch yet. Browse the library or live TV, or add titles in the web app.",
+                            primary = "Browse Library" to { go { library() } },
+                            secondary = "Live TV" to { go { channels() } },
+                        )
                     }
                 }
+                if (feed is LoadState.Ready) homeRailItems(rails, host)
             }
         }
     }
@@ -441,6 +437,7 @@ private fun HomeHero(
     page: MainActivity.Page,
     title: Title,
     height: Dp,
+    limit: Dp,
     saving: Boolean,
     onPlay: () -> Unit,
     onDetails: () -> Unit,
@@ -454,7 +451,17 @@ private fun HomeHero(
     val choose = title.isSeries && (title.playbackAction == "choose" || title.playEpisodeId == null)
     val showPlay = available && !choose
     val resume = title.playbackAction == "resume" || (!title.completed && title.position > 0.0)
-    Box(Modifier.fillMaxWidth().heightIn(min = height).background(colors.surface1)) {
+    val meta = titleMeta(title)
+    val progress = titleProgress(title).takeIf { showPlay && !tv }
+    val plan = heroPlan(
+        available = limit.value,
+        m = heroMetrics(LanternTheme.type, dimens, tv, LocalDensity.current.fontScale),
+        titleLines = if (tv) 1 else 2,
+        hasMeta = meta.isNotEmpty(),
+        overviewLines = if (title.overview.isNotBlank()) 2 else 0,
+        hasProgress = progress != null,
+    )
+    Box(Modifier.fillMaxWidth().heightIn(min = minOf(height, limit), max = limit).background(colors.surface1)) {
         val reference = title.backdrop.ifBlank { title.poster }
         PosterArt(
             titleId = title.id,
@@ -495,33 +502,40 @@ private fun HomeHero(
             Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth(if (tv) 0.62f else 1f)
-                .padding(horizontal = dimens.gutter, vertical = if (tv) 12.dp else 20.dp)
+                .padding(horizontal = dimens.gutter, vertical = plan.padding.dp)
                 .testTag("home-hero"),
             verticalArrangement = Arrangement.spacedBy(if (tv) 6.dp else 8.dp),
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(7.dp).clip(CircleShape).background(if (available) colors.sage else colors.danger))
+            Column(
+                Modifier.weight(1f, fill = false),
+                verticalArrangement = Arrangement.spacedBy(if (tv) 6.dp else 8.dp),
+            ) {
+                if (plan.availability) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(if (available) colors.sage else colors.danger))
+                        LanternText(
+                            if (available) "Available" else "Unavailable",
+                            style = LanternTheme.type.meta,
+                            color = if (available) colors.sage else colors.danger,
+                            maxLines = 1,
+                        )
+                        if (preview) LanternText("Preview", style = LanternTheme.type.meta, color = colors.muted)
+                    }
+                }
+                val display = LanternTheme.type.display
                 LanternText(
-                    if (available) "Available" else "Unavailable",
-                    style = LanternTheme.type.meta,
-                    color = if (available) colors.sage else colors.danger,
-                    maxLines = 1,
+                    title.name,
+                    style = display,
+                    maxLines = maxOf(1, plan.titleLines),
+                    autoSize = if (tv) TextAutoSize.StepBased(display.fontSize * TV_TITLE_SHRINK, display.fontSize, 2.sp) else null,
                 )
-                if (preview) LanternText("Preview", style = LanternTheme.type.meta, color = colors.muted)
-            }
-            val display = LanternTheme.type.display
-            LanternText(
-                title.name,
-                style = display,
-                maxLines = if (tv) 1 else 2,
-                autoSize = if (tv) TextAutoSize.StepBased(display.fontSize * TV_TITLE_SHRINK, display.fontSize, 2.sp) else null,
-            )
-            val meta = titleMeta(title)
-            if (meta.isNotEmpty()) LanternText(meta, style = LanternTheme.type.meta, color = colors.muted, maxLines = 1)
-            if (title.overview.isNotBlank()) {
-                LanternText(title.overview, style = LanternTheme.type.body, color = colors.textSecondary, maxLines = 2)
+                if (plan.meta) LanternText(meta, style = LanternTheme.type.meta, color = colors.muted, maxLines = 1)
+                if (plan.overviewLines > 0) {
+                    LanternText(title.overview, style = LanternTheme.type.body, color = colors.textSecondary, maxLines = plan.overviewLines)
+                }
             }
             Row(
+                Modifier.testTag("hero-actions"),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -546,8 +560,7 @@ private fun HomeHero(
                     modifier = Modifier.testTag("hero-watch-later"),
                 )
             }
-            val progress = titleProgress(title)
-            if (progress != null && showPlay && !tv) {
+            if (progress != null && plan.progress) {
                 Box(Modifier.width(220.dp)) {
                     LanternProgressBar(progress)
                 }
@@ -571,12 +584,21 @@ private fun SectionHeader(title: String, seeAll: String? = null, onSeeAll: (() -
     }
 }
 
-private fun LazyListScope.homeRailItems(
-    activity: MainActivity,
-    page: MainActivity.Page,
-    tv: Boolean,
-    gutter: Dp,
-    railGap: Dp,
+internal enum class HomeSeeAll { Saved, Newest }
+
+internal data class HomeRail(
+    val key: String,
+    val heading: String,
+    val titles: List<Title> = emptyList(),
+    val recordings: List<Recording> = emptyList(),
+    val landscape: Boolean = false,
+    val seeAll: HomeSeeAll? = null,
+    val reasoned: Boolean = false,
+) {
+    val ids: List<String> get() = if (recordings.isNotEmpty()) recordings.map { it.id } else titles.map { it.id }
+}
+
+internal fun homeRails(
     continuing: List<Title>,
     nextUp: List<Title>,
     recordings: List<Recording>,
@@ -585,293 +607,119 @@ private fun LazyListScope.homeRailItems(
     family: List<Title>,
     recent: List<Title>,
     ready: List<Title>,
-    savingId: String?,
-    focusCard: (Title) -> Modifier,
-    onPlay: (Title) -> Unit,
-    onSeeAllSaved: () -> Unit,
-    onSeeAllNewest: () -> Unit,
     profileName: String,
-) {
-    val cardPad = PaddingValues(horizontal = gutter + 6.dp, vertical = 10.dp)
-    if (continuing.isNotEmpty()) {
-        item(key = "rail-continuing-header") {
-            Box(Modifier.padding(horizontal = gutter)) { SectionHeader("Continue watching") }
-        }
-        item(key = "rail-continuing") {
-            LazyRow(
-                modifier = Modifier.testTag("rail-continuing"),
-                contentPadding = cardPad,
-                horizontalArrangement = Arrangement.spacedBy(railGap),
-            ) {
-                items(continuing, key = { it.id }) { title ->
-                    LandscapeCard(
-                        titleId = title.id,
-                        title = title.name,
-                        caption = episodeLabel(title) ?: titleYearKind(title),
-                        reference = title.backdrop.ifBlank { title.poster },
-                        onClick = { onPlay(title) },
-                        modifier = focusCard(title),
-                        eyebrow = if (title.isSeries) "SERIES" else "FILM",
-                        progress = titleProgress(title),
-                        trailing = titleRemaining(title),
-                    )
+): List<HomeRail> = listOf(
+    HomeRail("rail-continuing", "Continue watching", continuing, landscape = true),
+    HomeRail("rail-next", "Next episodes", nextUp, landscape = true),
+    HomeRail("rail-recordings", "Recordings to finish", recordings = recordings, landscape = true),
+    HomeRail("rail-watch-later", "Watch later", watchLater, seeAll = HomeSeeAll.Saved),
+    HomeRail("rail-recommended", "Picked for $profileName", recommended, reasoned = true),
+    HomeRail("rail-family", "For the family", family),
+    HomeRail("rail-recent", "Newest available", recent, seeAll = HomeSeeAll.Newest),
+    HomeRail("rail-ready", "Ready to watch", ready),
+).filter { it.ids.isNotEmpty() }
+
+internal fun homeRailKeys(rails: List<HomeRail>): List<String> = rails.flatMap { listOf("${it.key}-header", it.key) }
+
+internal fun recordingRailCaption(r: Recording): String? = r.channelName.takeIf { it.isNotBlank() && !r.restricted }
+
+private class HomeRailHost(
+    val activity: MainActivity,
+    val page: MainActivity.Page,
+    val tv: Boolean,
+    val gutter: Dp,
+    val railGap: Dp,
+    val focusCard: (Title) -> Modifier,
+    val onPlay: (Title) -> Unit,
+    val focusRail: String?,
+    val onRailFocused: (String) -> Unit,
+)
+
+private fun LazyListScope.homeRailItems(rails: List<HomeRail>, host: HomeRailHost) {
+    for (rail in rails) {
+        item(key = "${rail.key}-header") {
+            Box(Modifier.padding(horizontal = host.gutter)) {
+                when (rail.seeAll) {
+                    HomeSeeAll.Saved -> SectionHeader(rail.heading, "See all") { host.activity.go { host.activity.saved() } }
+                    HomeSeeAll.Newest -> SectionHeader(rail.heading, "See all") { host.activity.go { host.activity.library(openAsNewest = true) } }
+                    null -> SectionHeader(rail.heading)
                 }
             }
         }
-    }
-    if (nextUp.isNotEmpty()) {
-        item(key = "rail-next-header") {
-            Box(Modifier.padding(horizontal = gutter)) { SectionHeader("Next episodes") }
-        }
-        item(key = "rail-next") {
-            LazyRow(
-                modifier = Modifier.testTag("rail-next"),
-                contentPadding = cardPad,
-                horizontalArrangement = Arrangement.spacedBy(railGap),
-            ) {
-                items(nextUp, key = { it.id }) { title ->
-                    LandscapeCard(
-                        titleId = title.id,
-                        title = title.name,
-                        caption = episodeLabel(title) ?: titleYearKind(title),
-                        reference = title.backdrop.ifBlank { title.poster },
-                        onClick = { onPlay(title) },
-                        modifier = focusCard(title),
-                        eyebrow = "SERIES",
-                        progress = titleProgress(title),
-                        trailing = titleRemaining(title),
-                    )
-                }
-            }
-        }
-    }
-    if (recordings.isNotEmpty()) {
-        item(key = "rail-recordings-header") {
-            Box(Modifier.padding(horizontal = gutter)) { SectionHeader("Recordings to finish") }
-        }
-        item(key = "rail-recordings") {
-            LazyRow(
-                modifier = Modifier.testTag("rail-recordings"),
-                contentPadding = cardPad,
-                horizontalArrangement = Arrangement.spacedBy(railGap),
-            ) {
-                items(recordings, key = { it.id }) { rec ->
-                    LandscapeCard(
-                        titleId = "recording:${rec.id}",
-                        title = if (rec.restricted) "Restricted recording" else rec.title.ifBlank { "Recording" },
-                        caption = rec.channelName.takeIf { it.isNotBlank() },
-                        reference = "",
-                        onClick = { activity.go { activity.recording(rec.id) } },
-                        eyebrow = "RECORDING",
-                        progress = recordingProgress(rec),
-                        trailing = remainingLabel(rec.position, rec.duration),
-                    )
-                }
-            }
-        }
-    }
-    if (watchLater.isNotEmpty()) {
-        item(key = "rail-watch-later-header") {
-            Box(Modifier.padding(horizontal = gutter)) { SectionHeader("Watch later", "See all", onSeeAllSaved) }
-        }
-        item(key = "rail-watch-later") {
-            LazyRow(
-                modifier = Modifier.testTag("rail-watch-later"),
-                contentPadding = cardPad,
-                horizontalArrangement = Arrangement.spacedBy(railGap),
-            ) {
-                items(watchLater, key = { it.id }) { title ->
-                    PosterCard(
-                        titleId = title.id,
-                        title = title.name,
-                        caption = listOfNotNull(title.year.takeIf { it > 0 }?.toString(), if (title.isSeries) "Series" else "Film").joinToString(" · "),
-                        reference = title.poster.ifBlank { title.backdrop },
-                        onClick = { activity.go { activity.details(title.id) } },
-                        modifier = focusCard(title),
-                        eyebrow = if (title.isSeries) "SERIES" else "FILM",
-                        badge = if (!title.available) "Unavailable" else null,
-                        progress = titleProgress(title),
-                        watched = title.completed,
-                    )
-                }
-            }
-        }
-    }
-    if (recommended.isNotEmpty()) {
-        item(key = "rail-recommended-header") {
-            Box(Modifier.padding(horizontal = gutter)) { SectionHeader("Picked for $profileName") }
-        }
-        item(key = "rail-recommended") {
-            LazyRow(
-                modifier = Modifier.testTag("rail-recommended"),
-                contentPadding = cardPad,
-                horizontalArrangement = Arrangement.spacedBy(railGap),
-            ) {
-                items(recommended, key = { it.id }) { title ->
-                    PosterCard(
-                        titleId = title.id,
-                        title = title.name,
-                        caption = title.reason?.takeIf { it.isNotBlank() } ?: titleYearKind(title),
-                        reference = title.poster.ifBlank { title.backdrop },
-                        onClick = { activity.go { activity.details(title.id) } },
-                        modifier = focusCard(title),
-                        eyebrow = if (title.isSeries) "SERIES" else "FILM",
-                        badge = if (!title.available) "Unavailable" else null,
-                        progress = titleProgress(title),
-                        watched = title.completed,
-                    )
-                }
-            }
-        }
-    }
-    if (family.isNotEmpty()) {
-        item(key = "rail-family-header") {
-            Box(Modifier.padding(horizontal = gutter)) { SectionHeader("For the family") }
-        }
-        item(key = "rail-family") {
-            LazyRow(
-                modifier = Modifier.testTag("rail-family"),
-                contentPadding = cardPad,
-                horizontalArrangement = Arrangement.spacedBy(railGap),
-            ) {
-                items(family, key = { it.id }) { title ->
-                    PosterCard(
-                        titleId = title.id,
-                        title = title.name,
-                        caption = titleYearKind(title),
-                        reference = title.poster.ifBlank { title.backdrop },
-                        onClick = { activity.go { activity.details(title.id) } },
-                        modifier = focusCard(title),
-                        eyebrow = if (title.isSeries) "SERIES" else "FILM",
-                        badge = if (!title.available) "Unavailable" else null,
-                        progress = titleProgress(title),
-                        watched = title.completed,
-                    )
-                }
-            }
-        }
-    }
-    if (recent.isNotEmpty()) {
-        item(key = "rail-recent-header") {
-            Box(Modifier.padding(horizontal = gutter)) { SectionHeader("Newest available", "See all", onSeeAllNewest) }
-        }
-        item(key = "rail-recent") {
-            LazyRow(
-                modifier = Modifier.testTag("rail-recent"),
-                contentPadding = cardPad,
-                horizontalArrangement = Arrangement.spacedBy(railGap),
-            ) {
-                items(recent, key = { it.id }) { title ->
-                    PosterCard(
-                        titleId = title.id,
-                        title = title.name,
-                        caption = titleYearKind(title),
-                        reference = title.poster.ifBlank { title.backdrop },
-                        onClick = { activity.go { activity.details(title.id) } },
-                        modifier = focusCard(title),
-                        eyebrow = if (title.isSeries) "SERIES" else "FILM",
-                        badge = if (!title.available) "Unavailable" else null,
-                        progress = titleProgress(title),
-                        watched = title.completed,
-                    )
-                }
-            }
-        }
-    }
-    if (ready.isNotEmpty()) {
-        item(key = "rail-ready-header") {
-            Box(Modifier.padding(horizontal = gutter)) { SectionHeader("Ready to watch") }
-        }
-        item(key = "rail-ready") {
-            LazyRow(
-                modifier = Modifier.testTag("rail-ready"),
-                contentPadding = cardPad,
-                horizontalArrangement = Arrangement.spacedBy(railGap),
-            ) {
-                items(ready, key = { it.id }) { title ->
-                    PosterCard(
-                        titleId = title.id,
-                        title = title.name,
-                        caption = titleYearKind(title),
-                        reference = title.poster.ifBlank { title.backdrop },
-                        onClick = { activity.go { activity.details(title.id) } },
-                        modifier = focusCard(title),
-                        eyebrow = if (title.isSeries) "SERIES" else "FILM",
-                        badge = if (!title.available) "Unavailable" else null,
-                        progress = titleProgress(title),
-                        watched = title.completed,
-                    )
-                }
-            }
-        }
-    }
-    if (watchLater.isNotEmpty() && savingId != null) {
-        item(key = "rail-saving") { Spacer(Modifier.height(4.dp)) }
-    }
-    if (continuityEmpty(continuing, nextUp, recordings, watchLater, recommended, family, recent, ready)) {
-        item(key = "rail-empty-spacer") { Spacer(Modifier.height(8.dp)) }
+        item(key = rail.key) { HomeRailRow(rail, host) }
     }
 }
 
-private fun continuityEmpty(vararg lists: List<*>) = lists.all { it.isEmpty() }
-
 @Composable
-private fun MainActivity.HomeRails(
-    page: MainActivity.Page,
-    modifier: Modifier,
-    tv: Boolean,
-    gutter: Dp,
-    feed: LoadState<HomeShelves>,
-    hero: Title?,
-    continuing: List<Title>,
-    nextUp: List<Title>,
-    recordings: List<Recording>,
-    watchLater: List<Title>,
-    recommended: List<Title>,
-    family: List<Title>,
-    recent: List<Title>,
-    ready: List<Title>,
-    savingId: String?,
-    focusCard: (Title) -> Modifier,
-    onPlay: (Title) -> Unit,
-    onRetryFeed: () -> Unit,
-    onBrowseLibrary: () -> Unit,
-    onLiveTv: () -> Unit,
-    onToggleWatchLater: (Title) -> Unit,
-    profileName: String,
-) {
-    val railGap = LanternTheme.dimens.railGap
-    LazyColumn(modifier.fillMaxWidth().testTag("home-rails"), contentPadding = PaddingValues(bottom = 24.dp)) {
-        if (feed is LoadState.Ready && continuityEmpty(continuing, nextUp, recordings, watchLater, recommended, family, recent, ready) && hero == null) {
-            item(key = "home-empty-tv") {
-                HomeMessage(
-                    title = "Let’s make this place yours.",
-                    detail = "Nothing is ready to watch yet. Browse the library or live TV, or add titles in the web app.",
-                    primary = "Browse Library" to onBrowseLibrary,
-                    secondary = "Live TV" to onLiveTv,
+private fun HomeRailRow(rail: HomeRail, host: HomeRailHost) {
+    val activity = host.activity
+    val name = "home:row:${rail.key}"
+    val identity = activity.placeIdentity()
+    val ids = rail.ids
+    val saved = remember(host.page.gen, rail.key) { activity.placeAnchor(name) }
+    val start = remember(host.page.gen, rail.key) { planAnchor(saved, ids, false) as? AnchorPlan.Restore }
+    val rowState = rememberLazyListState(start?.index ?: 0, start?.offset ?: 0)
+    val railFocus = LocalRailFocus.current
+    val place = rememberPlace(
+        key = host.page.gen to rail.key,
+        anchor = saved,
+        scroll = remember(rowState) { rowState.place() },
+        ids = ids,
+        takeFocus = host.tv && host.focusRail == rail.key,
+        onUnfocused = railFocus,
+        save = { activity.savePlaceAnchor(identity, name, it) },
+    )
+    fun card(id: String): Modifier =
+        place.modifier(id).onFocusChanged { if (it.isFocused) host.onRailFocused(rail.key) }
+    LazyRow(
+        state = rowState,
+        modifier = Modifier.testTag(rail.key),
+        contentPadding = PaddingValues(horizontal = host.gutter + 6.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(host.railGap),
+    ) {
+        if (rail.recordings.isNotEmpty()) {
+            items(rail.recordings, key = { it.id }) { rec ->
+                LandscapeCard(
+                    titleId = "recording:${rec.id}",
+                    title = if (rec.restricted) "Restricted recording" else rec.title.ifBlank { "Recording" },
+                    caption = recordingRailCaption(rec),
+                    reference = "",
+                    onClick = { activity.go { activity.recording(rec.id) } },
+                    modifier = card(rec.id),
+                    eyebrow = "RECORDING",
+                    progress = recordingProgress(rec),
+                    trailing = remainingLabel(rec.position, rec.duration),
+                )
+            }
+        } else if (rail.landscape) {
+            items(rail.titles, key = { it.id }) { title ->
+                LandscapeCard(
+                    titleId = title.id,
+                    title = title.name,
+                    caption = episodeLabel(title) ?: titleYearKind(title),
+                    reference = title.backdrop.ifBlank { title.poster },
+                    onClick = { host.onPlay(title) },
+                    modifier = host.focusCard(title).then(card(title.id)),
+                    eyebrow = if (title.isSeries) "SERIES" else "FILM",
+                    progress = titleProgress(title),
+                    trailing = titleRemaining(title),
+                )
+            }
+        } else {
+            items(rail.titles, key = { it.id }) { title ->
+                PosterCard(
+                    titleId = title.id,
+                    title = title.name,
+                    caption = title.reason?.takeIf { rail.reasoned && it.isNotBlank() } ?: titleYearKind(title),
+                    reference = title.poster.ifBlank { title.backdrop },
+                    onClick = { activity.go { activity.details(title.id) } },
+                    modifier = host.focusCard(title).then(card(title.id)),
+                    eyebrow = if (title.isSeries) "SERIES" else "FILM",
+                    badge = if (!title.available) "Unavailable" else null,
+                    progress = titleProgress(title),
+                    watched = title.completed,
                 )
             }
         }
-        homeRailItems(
-            activity = this@HomeRails,
-            page = page,
-            tv = tv,
-            gutter = gutter,
-            railGap = railGap,
-            continuing = continuing,
-            nextUp = nextUp,
-            recordings = recordings,
-            watchLater = watchLater,
-            recommended = recommended,
-            family = family,
-            recent = recent,
-            ready = ready,
-            savingId = savingId,
-            focusCard = focusCard,
-            onPlay = onPlay,
-            onSeeAllSaved = { go { saved() } },
-            onSeeAllNewest = { go { library(openAsNewest = true) } },
-            profileName = profileName,
-        )
     }
 }

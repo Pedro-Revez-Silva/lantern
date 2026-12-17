@@ -54,7 +54,7 @@ fun LanternPrimaryButton(
     val ink = if (enabled) colors.onAmber else colors.faint
     Row(
         modifier = modifier
-            .lanternFocus(source, dimens.buttonRadius, ring = false, focusedScale = dimens.buttonFocusScale)
+            .lanternFocus(source, dimens.buttonRadius, focusedScale = dimens.buttonFocusScale)
             .defaultMinSize(minHeight = dimens.buttonHeight)
             .clip(shape)
             .drawBehind { drawRect(if (enabled) lerp(colors.amber, colors.amberPressed, lift.value) else colors.surface3) }

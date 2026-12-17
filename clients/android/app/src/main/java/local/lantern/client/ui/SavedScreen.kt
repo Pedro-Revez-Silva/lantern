@@ -20,7 +20,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -41,12 +40,15 @@ fun MainActivity.saved() {
     clearTitleHistory()
     lastTab = ShellTab.Saved
     placeIdentity()?.let { app.places.activate(it) }
+    val restoresFocus = placeAnchor(SAVED_PLACE)?.focusId != null
     screen(back = { go { home() } }) { page ->
-        Shell(page, ShellTab.Saved, "Watch later") {
+        Shell(page, ShellTab.Saved, "Watch later", restoresFocus = restoresFocus) {
             SavedScreen(page)
         }
     }
 }
+
+private const val SAVED_PLACE = "saved:grid"
 
 @Composable
 fun MainActivity.SavedScreen(page: MainActivity.Page) {
@@ -59,8 +61,9 @@ fun MainActivity.SavedScreen(page: MainActivity.Page) {
     val identity = placeIdentity()
     identity?.let { app.places.activate(it) }
     var state by remember(page.gen) { mutableStateOf<LoadState<List<Title>>>(LoadState.Loading) }
-    val savedAnchor = remember(page.gen) { identity?.let { app.places.anchor(it, "saved:grid") } ?: 0 }
-    val gridState = rememberLazyGridState(initialFirstVisibleItemIndex = savedAnchor)
+    val savedAnchor = remember(page.gen) { placeAnchor(SAVED_PLACE) }
+    val gridState = rememberLazyGridState()
+    val headers = if (tv) BROWSE_HEADERS else 0
 
     fun load() {
         state = LoadState.Loading
@@ -78,35 +81,37 @@ fun MainActivity.SavedScreen(page: MainActivity.Page) {
 
     val revision = dataRevision
     LaunchedEffect(page.gen, revision) { load() }
-    LaunchedEffect(page.gen, gridState) {
-        snapshotFlow { gridState.firstVisibleItemIndex }.collect { index ->
-            identity?.let { app.places.saveAnchor(it, "saved:grid", index) }
-        }
-    }
+    val titleIds = remember(state) { (state as? LoadState.Ready<List<Title>>)?.value?.map { it.id } }
+    val railFocus = LocalRailFocus.current
+    val place = rememberPlace(
+        key = page.gen,
+        anchor = savedAnchor,
+        scroll = remember(gridState) { gridState.place() },
+        ids = titleIds,
+        headers = headers,
+        takeFocus = tv,
+        onUnfocused = railFocus,
+        save = { savePlaceAnchor(identity, SAVED_PLACE, it) },
+    )
 
     BoxWithConstraints(Modifier.fillMaxSize().background(colors.bg)) {
         val columns = posterColumnCount(formFactor, maxWidth)
         Column(Modifier.fillMaxSize()) {
-            LanternText(
-                "Watch later",
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = dimens.gutter, vertical = if (tv) dimens.overscanVertical else 8.dp)
-                    .semantics { heading() },
-                type.headline,
-                colors.text,
-                maxLines = 1,
-            )
             val cellPad = if (tv) 6.dp else 3.dp
             val gridGap = if (tv) 20.dp - cellPad * 2 else 10.dp
             LazyVerticalGrid(
                 columns = GridCells.Fixed(columns),
                 state = gridState,
                 modifier = Modifier.weight(1f).fillMaxWidth().testTag("saved-grid"),
-                contentPadding = PaddingValues(horizontal = dimens.gutter, vertical = 8.dp),
+                contentPadding = PaddingValues(horizontal = dimens.gutter, vertical = if (tv) dimens.overscanVertical else 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(gridGap),
                 verticalArrangement = Arrangement.spacedBy(if (tv) 16.dp else 12.dp),
             ) {
+                if (tv) {
+                    item(key = "header", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
+                        LanternText("Watch later", Modifier.fillMaxWidth().semantics { heading() }, type.headline, colors.text, maxLines = 1)
+                    }
+                }
                 when (val current = state) {
                     is LoadState.Loading -> item(key = "loading", span = { GridItemSpan(maxLineSpan) }) {
                         Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
@@ -153,6 +158,7 @@ fun MainActivity.SavedScreen(page: MainActivity.Page) {
                                         ).joinToString(" · "),
                                         reference = title.poster.ifBlank { title.backdrop },
                                         onClick = { go { details(title.id) } },
+                                        modifier = place.modifier(title.id),
                                         width = null,
                                         eyebrow = if (title.isSeries) "SERIES" else "FILM",
                                         badge = if (!title.available) "Unavailable" else null,

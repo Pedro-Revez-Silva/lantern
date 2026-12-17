@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -60,12 +61,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.isActive
 import local.lantern.client.model.Catchup
 import local.lantern.client.model.CatchupException
 import local.lantern.client.model.CatchupPage
 import local.lantern.client.model.CatchupProgramme
 import local.lantern.client.model.CatchupView
+import local.lantern.client.model.PlaceAnchor
 import local.lantern.client.model.Recording
 import local.lantern.client.model.Recordings
 import local.lantern.client.model.TvChannel
@@ -130,7 +133,7 @@ fun catchupTime(iso: String): String = try {
 }
 
 fun recordingCaption(r: Recording): String = listOfNotNull(
-    r.channelName.takeIf { it.isNotBlank() },
+    r.channelName.takeIf { it.isNotBlank() && !r.restricted },
     DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(r.startsAt)),
     r.state.replaceFirstChar { it.uppercase() },
     when {
@@ -174,7 +177,7 @@ fun MainActivity.channel(channelId: String, notice: String? = null) {
     placeIdentity()?.let { app.places.activate(it) }
     screen(back = { go { channels() } }) { page ->
         if (notice != null) page.say(notice)
-        Shell(page, ShellTab.LiveTv, "Channel") {
+        Shell(page, ShellTab.LiveTv, "Channel", onBack = { goBack() }) {
             ChannelScreen(page, channelId)
         }
     }
@@ -185,7 +188,7 @@ fun MainActivity.catchup(channel: TvChannel, view: CatchupView? = null, notice: 
     placeIdentity()?.let { app.places.activate(it) }
     screen(back = { go { channel(channel.id) } }) { page ->
         if (notice != null) page.say(notice)
-        Shell(page, ShellTab.LiveTv, "Earlier on ${channel.name}") {
+        Shell(page, ShellTab.LiveTv, "Earlier on ${channel.name}", onBack = { goBack() }, restoresFocus = true) {
             CatchupScreen(page, channel, view)
         }
     }
@@ -207,13 +210,24 @@ fun MainActivity.recording(recordingId: String, notice: String? = null) {
     if (app.profile == null) return profiles()
     screen(back = { go { recordings() } }) { page ->
         if (notice != null) page.say(notice)
-        Shell(page, ShellTab.LiveTv, "Recording") {
+        Shell(page, ShellTab.LiveTv, "Recording", onBack = { goBack() }) {
             RecordingScreen(page, recordingId)
         }
     }
 }
 
 private enum class TvSegment { Guide, Recordings }
+
+internal fun catchupAnchor(ids: List<String>?, focus: Int, headers: Int, tv: Boolean, grew: Boolean): PlaceAnchor? {
+    if (ids.isNullOrEmpty()) return null
+    val index = when {
+        focus in ids.indices -> focus
+        tv -> 0
+        else -> return null
+    }
+    if (!tv && grew) return null
+    return PlaceAnchor(ids[index], headers + index, 0, focusId = ids[index], focusIndex = index)
+}
 
 @Composable
 private fun MainActivity.LiveTvScreen(page: MainActivity.Page, initialQuery: String = "") {
@@ -264,7 +278,7 @@ private fun MainActivity.LiveTvScreen(page: MainActivity.Page, initialQuery: Str
     val revision = dataRevision
     LaunchedEffect(page.gen, revision) { loadGuide() }
     LaunchedEffect(page.gen) {
-        snapshotFlow { searchState.text.toString() }.collectLatest {
+        snapshotFlow { searchState.text.toString() }.drop(1).collectLatest {
             delay(SEARCH_DEBOUNCE_MILLIS)
             if (page.live) loadGuide()
         }
@@ -276,17 +290,9 @@ private fun MainActivity.LiveTvScreen(page: MainActivity.Page, initialQuery: Str
         }
     }
 
-    Column(Modifier.fillMaxSize().background(colors.bg)) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(
-                    horizontal = dimens.gutter,
-                    vertical = if (tv) dimens.overscanVertical else 8.dp,
-                ),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            LanternText("Live TV", Modifier.semantics { heading() }, type.headline, colors.text, maxLines = 1)
+    val header: @Composable () -> Unit = {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (tv) LanternText("Live TV", Modifier.semantics { heading() }, type.headline, colors.text, maxLines = 1)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 LanternChip(
                     label = "Channels",
@@ -355,31 +361,63 @@ private fun MainActivity.LiveTvScreen(page: MainActivity.Page, initialQuery: Str
                 }
             }
         }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (segment == TvSegment.Recordings) {
-                RecordingsPanel(page, initialCursor = null)
-            } else {
-                when (val state = guide) {
-                    is LoadState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        LanternText("Loading channels…", color = colors.muted)
+    }
+    Box(Modifier.fillMaxSize().background(colors.bg)) {
+        if (segment == TvSegment.Recordings) {
+            RecordingsPanel(page, initialCursor = null, header = header)
+        } else {
+            val phone = formFactor == local.lantern.client.ui.theme.FormFactor.Phone
+            val state = guide
+            val data = (state as? LoadState.Ready<TvGuide>)?.value
+            val elapsed = (SystemClock.elapsedRealtime() - receivedAt).coerceAtLeast(0L)
+            val query = searchState.text.toString().trim()
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(if (phone) 1 else 2),
+                modifier = Modifier.fillMaxSize().testTag(if (phone) "tv-guide-list" else "tv-guide-grid"),
+                contentPadding = PaddingValues(horizontal = dimens.gutter, vertical = if (tv) dimens.overscanVertical else 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (tv) 20.dp else 12.dp),
+                verticalArrangement = Arrangement.spacedBy(if (tv) 16.dp else if (phone) 10.dp else 12.dp),
+            ) {
+                item(key = "header", span = { GridItemSpan(maxLineSpan) }, contentType = "header") { header() }
+                when {
+                    state is LoadState.Loading -> item(key = "loading", span = { GridItemSpan(maxLineSpan) }) {
+                        GuideMessage("Loading channels…")
                     }
-                    is LoadState.Failed -> Column(
-                        Modifier.fillMaxSize().padding(horizontal = dimens.gutter),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        LanternText(state.message, color = colors.danger, textAlign = TextAlign.Center)
-                        LanternSecondaryButton("Retry", { loadGuide() }, Modifier.padding(top = 12.dp).testTag("tv-retry"))
+                    state is LoadState.Failed -> item(key = "failed", span = { GridItemSpan(maxLineSpan) }) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            LanternText(state.message, color = colors.danger, textAlign = TextAlign.Center)
+                            LanternSecondaryButton("Retry", { loadGuide() }, Modifier.padding(top = 12.dp).testTag("tv-retry"))
+                        }
                     }
-                    is LoadState.Ready -> {
-                        val data = state.value
-                        GuideContent(
-                            page = page,
-                            guide = data,
-                            receivedAt = receivedAt,
-                            clockTick = clockTick,
-                            query = searchState.text.toString().trim(),
-                        )
+                    data == null -> Unit
+                    data.source == "not-configured" -> item(key = "message", span = { GridItemSpan(maxLineSpan) }) {
+                        GuideMessage("Live TV is not configured on this Lantern server.")
+                    }
+                    data.channels.isEmpty() -> item(key = "message", span = { GridItemSpan(maxLineSpan) }) {
+                        GuideMessage(if (query.isEmpty()) "No channels are available for this profile." else "No channels match.")
+                    }
+                    else -> {
+                        val warning = data.warning
+                        if (!warning.isNullOrBlank()) {
+                            item(key = "warning", span = { GridItemSpan(maxLineSpan) }) {
+                                LanternText(warning, style = type.meta, color = colors.muted, maxLines = 3)
+                            }
+                        }
+                        gridItems(data.channels, key = { it.id }, contentType = { "channel" }) { channel ->
+                            ChannelCard(page, channel, elapsed, clockTick, Modifier.fillMaxWidth())
+                        }
+                        if (data.more) {
+                            item(key = "more", span = { GridItemSpan(maxLineSpan) }) {
+                                LanternText(
+                                    "Showing the first ${data.channels.size} of ${data.total} channels. Search to narrow the list.",
+                                    style = type.meta,
+                                    color = colors.muted,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -391,86 +429,9 @@ private fun MainActivity.LiveTvScreen(page: MainActivity.Page, initialQuery: Str
 }
 
 @Composable
-private fun MainActivity.GuideContent(
-    page: MainActivity.Page,
-    guide: TvGuide,
-    receivedAt: Long,
-    clockTick: Int,
-    query: String,
-) {
-    val colors = LanternTheme.colors
-    val type = LanternTheme.type
-    val dimens = LanternTheme.dimens
-    val formFactor = LanternTheme.formFactor
-    val tv = formFactor.tv
-    val elapsed = (SystemClock.elapsedRealtime() - receivedAt).coerceAtLeast(0L)
-    if (guide.source == "not-configured") {
-        GuideMessage("Live TV is not configured on this Lantern server.")
-        return
-    }
-    if (guide.channels.isEmpty()) {
-        GuideMessage(if (query.isEmpty()) "No channels are available for this profile." else "No channels match.")
-        return
-    }
-    val warning = guide.warning
-    val more = guide.more
-    val total = guide.total
-    val channels = guide.channels
-    if (formFactor == local.lantern.client.ui.theme.FormFactor.Phone) {
-        LazyColumn(
-            Modifier.fillMaxSize().testTag("tv-guide-list"),
-            contentPadding = PaddingValues(horizontal = dimens.gutter, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (!warning.isNullOrBlank()) {
-                item(key = "warning") { LanternText(warning, style = type.meta, color = colors.muted, maxLines = 3) }
-            }
-            items(channels, key = { it.id }, contentType = { "channel" }) { channel ->
-                ChannelCard(page, channel, elapsed, clockTick, Modifier.fillMaxWidth())
-            }
-            if (more) {
-                item(key = "more") {
-                    LanternText(
-                        "Showing the first ${channels.size} of $total channels. Search to narrow the list.",
-                        style = type.meta,
-                        color = colors.muted,
-                    )
-                }
-            }
-        }
-    } else {
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
-            modifier = Modifier.fillMaxSize().testTag("tv-guide-grid"),
-            contentPadding = PaddingValues(horizontal = dimens.gutter, vertical = if (tv) dimens.overscanVertical else 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(if (tv) 20.dp else 12.dp),
-            verticalArrangement = Arrangement.spacedBy(if (tv) 16.dp else 12.dp),
-        ) {
-            if (!warning.isNullOrBlank()) {
-                item(key = "warning", span = { GridItemSpan(maxLineSpan) }) {
-                    LanternText(warning, style = type.meta, color = colors.muted, maxLines = 3)
-                }
-            }
-            gridItems(channels, key = { it.id }, contentType = { "channel" }) { channel ->
-                ChannelCard(page, channel, elapsed, clockTick, Modifier.fillMaxWidth())
-            }
-            if (more) {
-                item(key = "more", span = { GridItemSpan(maxLineSpan) }) {
-                    LanternText(
-                        "Showing the first ${channels.size} of $total channels. Search to narrow the list.",
-                        style = type.meta,
-                        color = colors.muted,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun GuideMessage(text: String) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        LanternText(text, Modifier.padding(horizontal = LanternTheme.dimens.gutter), style = LanternTheme.type.body, color = LanternTheme.colors.muted, textAlign = TextAlign.Center)
+    Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
+        LanternText(text, style = LanternTheme.type.body, color = LanternTheme.colors.muted, textAlign = TextAlign.Center)
     }
 }
 
@@ -561,7 +522,11 @@ private fun MainActivity.RecordingsScreen(page: MainActivity.Page, initialCursor
 }
 
 @Composable
-private fun MainActivity.RecordingsPanel(page: MainActivity.Page, initialCursor: String?) {
+private fun MainActivity.RecordingsPanel(
+    page: MainActivity.Page,
+    initialCursor: String?,
+    header: (@Composable () -> Unit)? = null,
+) {
     val colors = LanternTheme.colors
     val type = LanternTheme.type
     val dimens = LanternTheme.dimens
@@ -589,43 +554,38 @@ private fun MainActivity.RecordingsPanel(page: MainActivity.Page, initialCursor:
     val revision = dataRevision
     LaunchedEffect(page.gen, revision, cursor, reload) { load() }
 
-    when (val current = state) {
-        is LoadState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            LanternText("Loading recordings…", color = colors.muted)
-        }
-        is LoadState.Failed -> Column(
-            Modifier.fillMaxSize().padding(horizontal = dimens.gutter),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            LanternText(current.message, color = colors.danger, textAlign = TextAlign.Center)
-            LanternSecondaryButton("Retry", { reload += 1 }, Modifier.padding(top = 12.dp).testTag("recordings-retry"))
-        }
-        is LoadState.Ready -> {
-            val result = current.value
-            if (!result.configured) {
-                GuideMessage("Recordings are not configured on this Lantern server.")
-                return
+    val current = state
+    val result = (current as? LoadState.Ready<Recordings>)?.value
+    LazyColumn(
+        Modifier.fillMaxSize().testTag("recordings-list"),
+        contentPadding = PaddingValues(
+            horizontal = dimens.gutter,
+            vertical = if (tv) dimens.overscanVertical else 8.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(if (tv) 16.dp else 10.dp),
+    ) {
+        if (header != null) item(key = "header", contentType = "header") { header() }
+        when {
+            current is LoadState.Loading -> item(key = "loading") { GuideMessage("Loading recordings…") }
+            current is LoadState.Failed -> item(key = "failed") {
+                Column(
+                    Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    LanternText(current.message, color = colors.danger, textAlign = TextAlign.Center)
+                    LanternSecondaryButton("Retry", { reload += 1 }, Modifier.padding(top = 12.dp).testTag("recordings-retry"))
+                }
             }
-            if (result.items.isEmpty() && cursor == null) {
-                GuideMessage("No recordings yet.")
-                return
-            }
-            val items = result.items
-            LazyColumn(
-                Modifier.fillMaxSize().testTag("recordings-list"),
-                contentPadding = PaddingValues(
-                    horizontal = dimens.gutter,
-                    vertical = if (tv) dimens.overscanVertical else 8.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(if (tv) 16.dp else 10.dp),
-            ) {
-                if (items.isEmpty() && cursor != null) {
+            result == null -> Unit
+            !result.configured -> item(key = "message") { GuideMessage("Recordings are not configured on this Lantern server.") }
+            result.items.isEmpty() && cursor == null -> item(key = "message") { GuideMessage("No recordings yet.") }
+            else -> {
+                if (result.items.isEmpty()) {
                     item(key = "empty-older") {
                         LanternText("No older recordings.", style = type.meta, color = colors.muted)
                     }
                 }
-                items(items, key = { it.id }, contentType = { "recording" }) { rec ->
+                items(result.items, key = { it.id }, contentType = { "recording" }) { rec ->
                     RecordingCard(rec, Modifier.fillMaxWidth())
                 }
                 if (cursor != null) {
@@ -951,8 +911,8 @@ private fun MainActivity.CatchupScreen(page: MainActivity.Page, channel: TvChann
     var state by remember(page.gen) { mutableStateOf<LoadState<Unit>>(if (current != null) LoadState.Ready(Unit) else LoadState.Loading) }
     var reload by remember(page.gen) { mutableIntStateOf(0) }
     var loadingMore by remember(page.gen) { mutableStateOf(false) }
-    val firstFocus = remember(page.gen) { FocusRequester() }
-    var focusIndex by remember(page.gen) { mutableIntStateOf(-1) }
+    var grew by remember(page.gen) { mutableStateOf(false) }
+    val listState = rememberLazyListState()
 
     fun loadFirst() {
         state = LoadState.Loading
@@ -977,12 +937,26 @@ private fun MainActivity.CatchupScreen(page: MainActivity.Page, channel: TvChann
     LaunchedEffect(page.gen, revision, reload) {
         if (current == null) loadFirst()
     }
-    LaunchedEffect(page.gen, current?.focus, current?.items?.size) {
-        if (!tv) return@LaunchedEffect
-        val view = current ?: return@LaunchedEffect
-        val index = view.focus.takeIf { it in view.items.indices } ?: 0
-        if (view.items.isNotEmpty()) runCatching { firstFocus.requestFocus() }
-        focusIndex = index
+    val shown = current.takeIf { state is LoadState.Ready }
+    val headers = if (tv) 1 else 0
+    val itemIds = remember(shown?.items) { shown?.items?.map { it.id } }
+    val playableIds = remember(shown?.items) { shown?.items?.filter { it.playable }?.map { it.id } }
+    val anchor = remember(page.gen, shown?.focus, itemIds, tv, grew) {
+        catchupAnchor(itemIds, shown?.focus ?: -1, headers, tv, grew)
+    }
+    val railFocus = LocalRailFocus.current
+    val place = rememberPlace(
+        key = Triple(page.gen, shown?.focus, itemIds?.size),
+        anchor = anchor,
+        scroll = remember(listState) { listState.place() },
+        ids = itemIds,
+        headers = headers,
+        focusable = playableIds,
+        takeFocus = tv,
+        onUnfocused = railFocus,
+    )
+    LaunchedEffect(page.gen, state, tv) {
+        if (tv && state is LoadState.Failed) railFocus()
     }
 
     Column(Modifier.fillMaxSize().background(colors.bg)) {
@@ -1002,20 +976,23 @@ private fun MainActivity.CatchupScreen(page: MainActivity.Page, channel: TvChann
                 val view = current ?: return@Column
                 LazyColumn(
                     Modifier.fillMaxSize().testTag("catchup-list"),
+                    state = listState,
                     contentPadding = PaddingValues(
                         horizontal = dimens.gutter,
                         vertical = if (tv) dimens.overscanVertical else 8.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(if (tv) 12.dp else 8.dp),
                 ) {
-                    item(key = "heading") {
-                        LanternText(
-                            "Earlier on ${channel.name}",
-                            Modifier.semantics { heading() },
-                            type.headline,
-                            colors.text,
-                            maxLines = 2,
-                        )
+                    if (tv) {
+                        item(key = "heading") {
+                            LanternText(
+                                "Earlier on ${channel.name}",
+                                Modifier.semantics { heading() },
+                                type.headline,
+                                colors.text,
+                                maxLines = 2,
+                            )
+                        }
                     }
                     if (!view.status.available) {
                         item(key = "unavailable") {
@@ -1037,13 +1014,13 @@ private fun MainActivity.CatchupScreen(page: MainActivity.Page, channel: TvChann
                             Column(
                                 Modifier
                                     .fillMaxWidth()
+                                    .then(place.modifier(item.id))
                                     .lanternFocus(source, dimens.cardRadius, focusedScale = 1f)
                                     .clip(RoundedCornerShape(dimens.cardRadius))
                                     .drawBehind { drawRect(colors.surface2) }
                                     .then(if (item.playable) Modifier.clickable(source, ripple(color = Color.White), role = Role.Button) {
                                         go { PlayerScreen.catchup(this@CatchupScreen, channel, item, view.copy(focus = index)) }
                                     } else Modifier)
-                                    .then(if (index == view.focus || (tv && index == 0 && view.focus < 0)) Modifier.focusRequester(firstFocus) else Modifier)
                                     .testTag("catchup-${item.id}")
                                     .padding(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -1076,6 +1053,7 @@ private fun MainActivity.CatchupScreen(page: MainActivity.Page, channel: TvChann
                                                 )
                                             }
                                             if (page.live) {
+                                                grew = true
                                                 current = view.copy(
                                                     items = view.items + more.programmes,
                                                     next = more.next,

@@ -9,6 +9,7 @@ import local.lantern.client.model.CataloguePager
 import local.lantern.client.model.CatalogueRequest
 import local.lantern.client.model.Episode
 import local.lantern.client.model.Feed
+import local.lantern.client.model.PlaceAnchor
 import local.lantern.client.model.PlaceCache
 import local.lantern.client.model.PlaceIdentity
 import local.lantern.client.model.Season
@@ -499,18 +500,18 @@ class PlaceCacheTest {
         cache.activate(first)
         assertTrue(cache.saveCatalogue(first, criteria))
         assertTrue(cache.saveSeason(first, "show", 2))
-        assertTrue(cache.saveAnchor(first, "library:grid", 14))
+        assertTrue(cache.saveAnchor(first, "library:grid", PlaceAnchor("t-14", 14, 9)))
         assertEquals(criteria, cache.catalogue(first))
         assertEquals(2, cache.season(first, "show"))
-        assertEquals(14, cache.anchor(first, "library:grid"))
+        assertEquals(PlaceAnchor("t-14", 14, 9), cache.anchor(first, "library:grid"))
         assertNull(cache.catalogue(second))
         assertNull(cache.season(second, "show"))
         assertNull(cache.anchor(second, "library:grid"))
         assertFalse(cache.saveCatalogue(second, criteria))
         assertFalse(cache.saveSeason(second, "show", 3))
-        assertFalse(cache.saveAnchor(second, "library:grid", 4))
-        assertTrue(cache.saveAnchor(first, "negative", -5))
-        assertEquals(0, cache.anchor(first, "negative"))
+        assertFalse(cache.saveAnchor(second, "library:grid", PlaceAnchor("t-4", 4, 0)))
+        assertTrue(cache.saveAnchor(first, "negative", PlaceAnchor(null, -5, -2)))
+        assertEquals(PlaceAnchor(null, 0, 0), cache.anchor(first, "negative"))
     }
 
     @Test fun identityChangesAndClearWipeEverything() {
@@ -519,7 +520,7 @@ class PlaceCacheTest {
         cache.activate(first)
         cache.saveCatalogue(first, criteria)
         cache.saveSeason(first, "show", 1)
-        cache.saveAnchor(first, "home", 7)
+        cache.saveAnchor(first, "home", PlaceAnchor("rail-recent", 7, 0))
         cache.activate(PlaceIdentity(first.origin, first.token, "other-profile"))
         assertNull(cache.catalogue(first))
         assertNull(cache.season(first, "show"))

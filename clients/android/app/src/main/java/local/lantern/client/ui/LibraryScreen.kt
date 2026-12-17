@@ -75,6 +75,8 @@ internal fun posterColumnCount(formFactor: FormFactor, width: Dp): Int = when (f
 }
 
 private const val SEARCH_DEBOUNCE_MILLIS = 300L
+private const val LIBRARY_PLACE = "library:grid"
+internal const val BROWSE_HEADERS = 1
 private const val PREFETCH_DISTANCE = 6
 
 fun MainActivity.library(openAsNewest: Boolean = false, focusSearch: Boolean = false) {
@@ -89,8 +91,9 @@ fun MainActivity.library(openAsNewest: Boolean = false, focusSearch: Boolean = f
             app.places.saveCatalogue(key, CatalogueCriteria())
         }
     }
+    val restoresFocus = !focusSearch && placeAnchor(LIBRARY_PLACE)?.focusId != null
     screen(back = { go { home() } }) { page ->
-        Shell(page, ShellTab.Library, "Library") {
+        Shell(page, ShellTab.Library, "Library", restoresFocus = restoresFocus) {
             LibraryScreen(page, focusSearch)
         }
     }
@@ -126,8 +129,8 @@ fun MainActivity.LibraryScreen(page: MainActivity.Page, focusSearch: Boolean = f
     var sheetOpen by remember(page.gen) { mutableStateOf(false) }
     var facets by remember(page.gen) { mutableStateOf<LoadState<CatalogueFacets>>(LoadState.Loading) }
     val scope = rememberCoroutineScope()
-    val savedAnchor = remember(page.gen) { identity?.let { app.places.anchor(it, "library:grid") } ?: 0 }
-    val gridState = rememberLazyGridState(initialFirstVisibleItemIndex = savedAnchor)
+    val savedAnchor = remember(page.gen) { placeAnchor(LIBRARY_PLACE) }
+    val gridState = rememberLazyGridState()
 
     fun loadFacets() {
         facets = LoadState.Loading
@@ -210,7 +213,10 @@ fun MainActivity.LibraryScreen(page: MainActivity.Page, focusSearch: Boolean = f
         }
     }
 
+    var browsed by remember(page.gen) { mutableStateOf(false) }
+
     fun updateCriteria(next: CatalogueCriteria, scrollTop: Boolean = true) {
+        if (next != criteria) browsed = true
         criteria = next
         identity?.let { app.places.saveCatalogue(it, next) }
         if (scrollTop) scope.launch { gridState.scrollToItem(0) }
@@ -236,132 +242,144 @@ fun MainActivity.LibraryScreen(page: MainActivity.Page, focusSearch: Boolean = f
             }
         }
     }
-    LaunchedEffect(page.gen, gridState) {
-        snapshotFlow { gridState.firstVisibleItemIndex }.collect { index ->
-            identity?.let { app.places.saveAnchor(it, "library:grid", index) }
-        }
-    }
+    val cardIds = remember(cards) { cards.map { it.id } }
+    val railFocus = LocalRailFocus.current
+    val place = rememberPlace(
+        key = page.gen,
+        anchor = savedAnchor.takeUnless { browsed },
+        scroll = remember(gridState) { gridState.place() },
+        ids = cardIds.takeIf { initial is LoadState.Ready },
+        headers = BROWSE_HEADERS,
+        canLoadMore = canLoadMore && appendError == null,
+        loadMore = { loadNext() },
+        margin = pager.limit,
+        takeFocus = tv && !focusSearch,
+        onUnfocused = railFocus,
+        save = { savePlaceAnchor(identity, LIBRARY_PLACE, it) },
+    )
     LaunchedEffect(gridState, cards.size, canLoadMore, appendLoading, appendError) {
         snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }.collectLatest { last ->
-            if (initial is LoadState.Ready && canLoadMore && !appendLoading && appendError == null && last >= cards.size - PREFETCH_DISTANCE) {
+            if (initial is LoadState.Ready && canLoadMore && !appendLoading && appendError == null && last >= BROWSE_HEADERS + cards.size - PREFETCH_DISTANCE) {
                 loadNext(force = true)
             }
         }
     }
 
-    val scroll = rememberScrollState()
     BoxWithConstraints(Modifier.fillMaxSize().background(colors.bg)) {
         val columns = posterColumnCount(formFactor, maxWidth)
         Column(Modifier.fillMaxSize()) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = dimens.gutter, vertical = if (tv) dimens.overscanVertical else 6.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LanternText(
-                        "Library",
-                        Modifier.weight(1f).semantics { heading() },
-                        type.headline,
-                        colors.text,
-                        maxLines = 1,
-                    )
-                    if (initial is LoadState.Ready && total > 0) {
-                        LanternText("Showing 1–${cards.size} of $total", style = type.meta, color = colors.muted, maxLines = 1)
-                    }
-                }
-                LanternTextField(
-                    state = searchState,
-                    placeholder = "Search titles and descriptions",
-                    description = "Search the library",
-                    leadingIcon = LanternIcon.Search,
-                    trailing = if (searchState.text.isNotEmpty()) {
-                        { ClearSearchButton { searchState.clearSearchText() } }
-                    } else null,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    onSubmit = {
-                        val next = searchState.text.toString().trim()
-                        if (next != criteria.q) updateCriteria(criteria.copy(q = next))
-                    },
-                    modifier = Modifier.fillMaxWidth().focusRequester(searchFocus).testTag("library-search"),
-                )
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        Modifier.weight(1f).focusScrollRow(rememberScrollState()).padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        for ((kind, label) in listOf(
-                            CatalogueCriteria.KINDS_ALL to "All",
-                            CatalogueCriteria.KIND_MOVIE to "Films",
-                            CatalogueCriteria.KIND_SERIES to "Series",
-                        )) {
-                            LanternChip(
-                                label = label,
-                                selected = criteria.kind == kind,
-                                onClick = { if (criteria.kind != kind) updateCriteria(criteria.copy(kind = kind)) },
-                                modifier = Modifier.testTag("library-kind-$kind"),
-                            )
-                        }
-                    }
-                    val count = criteria.secondaryFilterCount()
-                    LanternSecondaryButton(
-                        label = if (count > 0) "Filters ($count)" else "Filters",
-                        onClick = { sheetOpen = true },
-                        modifier = Modifier.testTag("filters"),
-                    )
-                }
-                val hasChips = criteria.available || criteria.genre.isNotBlank() || criteria.year != null ||
-                    criteria.liked || criteria.sourceLibrary.isNotBlank() ||
-                    criteria.watched != CatalogueCriteria.WATCHED_ALL || criteria.sort != CatalogueCriteria.SORT_NEWEST
-                if (hasChips) {
-                    Box(Modifier.fillMaxWidth().focusScrollRow(rememberScrollState()).padding(vertical = 6.dp)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (criteria.available) {
-                                LanternChip("Available", true, { updateCriteria(criteria.copy(available = false)) }, icon = LanternIcon.Close, modifier = Modifier.testTag("filter-chip-available"))
-                            }
-                            if (criteria.watched != CatalogueCriteria.WATCHED_ALL) {
-                                val label = when (criteria.watched) {
-                                    CatalogueCriteria.WATCHED_UNWATCHED -> "Unwatched"
-                                    CatalogueCriteria.WATCHED_PROGRESS -> "In progress"
-                                    else -> "Watched"
-                                }
-                                LanternChip(label, true, { updateCriteria(criteria.copy(watched = CatalogueCriteria.WATCHED_ALL)) }, icon = LanternIcon.Close, modifier = Modifier.testTag("filter-chip-watched"))
-                            }
-                            if (criteria.liked) {
-                                LanternChip("Liked", true, { updateCriteria(criteria.copy(liked = false)) }, icon = LanternIcon.Close, modifier = Modifier.testTag("filter-chip-liked"))
-                            }
-                            if (criteria.genre.isNotBlank()) {
-                                LanternChip("Genre: ${criteria.genre}", true, { updateCriteria(criteria.copy(genre = "")) }, icon = LanternIcon.Close, modifier = Modifier.testTag("filter-chip-genre"))
-                            }
-                            criteria.year?.let { year ->
-                                LanternChip("Year: $year", true, { updateCriteria(criteria.copy(year = null)) }, icon = LanternIcon.Close, modifier = Modifier.testTag("filter-chip-year"))
-                            }
-                            if (criteria.sourceLibrary.isNotBlank()) {
-                                LanternChip("Source: ${criteria.sourceLibrary}", true, { updateCriteria(criteria.copy(sourceLibrary = "")) }, icon = LanternIcon.Close, modifier = Modifier.testTag("filter-chip-source"))
-                            }
-                            if (criteria.sort != CatalogueCriteria.SORT_NEWEST) {
-                                val sortLabel = if (criteria.sort == CatalogueCriteria.SORT_OLDEST) "Oldest first" else "Name A–Z"
-                                LanternChip(sortLabel, true, { updateCriteria(criteria.copy(sort = CatalogueCriteria.SORT_NEWEST)) }, icon = LanternIcon.Close, modifier = Modifier.testTag("filter-chip-sort"))
-                            }
-                        }
-                    }
-                }
-            }
             val cellPad = if (tv) 6.dp else 3.dp
             val gridGap = if (tv) 20.dp - cellPad * 2 else 10.dp
             LazyVerticalGrid(
                 columns = GridCells.Fixed(columns),
                 state = gridState,
                 modifier = Modifier.weight(1f).fillMaxWidth().testTag("library-grid"),
-                contentPadding = PaddingValues(horizontal = dimens.gutter, vertical = 8.dp),
+                contentPadding = PaddingValues(horizontal = dimens.gutter, vertical = if (tv) dimens.overscanVertical else 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(gridGap),
                 verticalArrangement = Arrangement.spacedBy(if (tv) 16.dp else 12.dp),
             ) {
+                item(key = "header", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
+                    Column(
+                        Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val shown = if (initial is LoadState.Ready && total > 0) "Showing 1–${cards.size} of $total" else null
+                        if (tv) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                LanternText(
+                                    "Library",
+                                    Modifier.weight(1f).semantics { heading() },
+                                    type.headline,
+                                    colors.text,
+                                    maxLines = 1,
+                                )
+                                if (shown != null) LanternText(shown, style = type.meta, color = colors.muted, maxLines = 1)
+                            }
+                        } else if (shown != null) {
+                            LanternText(shown, Modifier.testTag("library-count"), style = type.meta, color = colors.muted, maxLines = 1)
+                        }
+                        LanternTextField(
+                            state = searchState,
+                            placeholder = "Search titles and descriptions",
+                            description = "Search the library",
+                            leadingIcon = LanternIcon.Search,
+                            trailing = if (searchState.text.isNotEmpty()) {
+                                { ClearSearchButton { searchState.clearSearchText() } }
+                            } else null,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            onSubmit = {
+                                val next = searchState.text.toString().trim()
+                                if (next != criteria.q) updateCriteria(criteria.copy(q = next))
+                            },
+                            modifier = Modifier.fillMaxWidth().focusRequester(searchFocus).testTag("library-search"),
+                        )
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                Modifier.weight(1f).focusScrollRow(rememberScrollState()).padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                for ((kind, label) in listOf(
+                                    CatalogueCriteria.KINDS_ALL to "All",
+                                    CatalogueCriteria.KIND_MOVIE to "Films",
+                                    CatalogueCriteria.KIND_SERIES to "Series",
+                                )) {
+                                    LanternChip(
+                                        label = label,
+                                        selected = criteria.kind == kind,
+                                        onClick = { if (criteria.kind != kind) updateCriteria(criteria.copy(kind = kind)) },
+                                        modifier = Modifier.testTag("library-kind-$kind"),
+                                    )
+                                }
+                            }
+                            val count = criteria.secondaryFilterCount()
+                            LanternSecondaryButton(
+                                label = if (count > 0) "Filters ($count)" else "Filters",
+                                onClick = { sheetOpen = true },
+                                modifier = Modifier.testTag("filters"),
+                            )
+                        }
+                        val hasChips = criteria.available || criteria.genre.isNotBlank() || criteria.year != null ||
+                            criteria.liked || criteria.sourceLibrary.isNotBlank() ||
+                            criteria.watched != CatalogueCriteria.WATCHED_ALL || criteria.sort != CatalogueCriteria.SORT_NEWEST
+                        if (hasChips) {
+                            Box(Modifier.fillMaxWidth().focusScrollRow(rememberScrollState()).padding(vertical = 6.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    if (criteria.available) {
+                                        LanternChip("Available", true, { updateCriteria(criteria.copy(available = false)) }, icon = LanternIcon.Close, modifier = Modifier.testTag("filter-chip-available"))
+                                    }
+                                    if (criteria.watched != CatalogueCriteria.WATCHED_ALL) {
+                                        val label = when (criteria.watched) {
+                                            CatalogueCriteria.WATCHED_UNWATCHED -> "Unwatched"
+                                            CatalogueCriteria.WATCHED_PROGRESS -> "In progress"
+                                            else -> "Watched"
+                                        }
+                                        LanternChip(label, true, { updateCriteria(criteria.copy(watched = CatalogueCriteria.WATCHED_ALL)) }, icon = LanternIcon.Close, modifier = Modifier.testTag("filter-chip-watched"))
+                                    }
+                                    if (criteria.liked) {
+                                        LanternChip("Liked", true, { updateCriteria(criteria.copy(liked = false)) }, icon = LanternIcon.Close, modifier = Modifier.testTag("filter-chip-liked"))
+                                    }
+                                    if (criteria.genre.isNotBlank()) {
+                                        LanternChip("Genre: ${criteria.genre}", true, { updateCriteria(criteria.copy(genre = "")) }, icon = LanternIcon.Close, modifier = Modifier.testTag("filter-chip-genre"))
+                                    }
+                                    criteria.year?.let { year ->
+                                        LanternChip("Year: $year", true, { updateCriteria(criteria.copy(year = null)) }, icon = LanternIcon.Close, modifier = Modifier.testTag("filter-chip-year"))
+                                    }
+                                    if (criteria.sourceLibrary.isNotBlank()) {
+                                        LanternChip("Source: ${criteria.sourceLibrary}", true, { updateCriteria(criteria.copy(sourceLibrary = "")) }, icon = LanternIcon.Close, modifier = Modifier.testTag("filter-chip-source"))
+                                    }
+                                    if (criteria.sort != CatalogueCriteria.SORT_NEWEST) {
+                                        val sortLabel = if (criteria.sort == CatalogueCriteria.SORT_OLDEST) "Oldest first" else "Name A–Z"
+                                        LanternChip(sortLabel, true, { updateCriteria(criteria.copy(sort = CatalogueCriteria.SORT_NEWEST)) }, icon = LanternIcon.Close, modifier = Modifier.testTag("filter-chip-sort"))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 if (initial is LoadState.Loading) {
                     item(key = "loading", span = { GridItemSpan(maxLineSpan) }) {
                         Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
@@ -410,6 +428,7 @@ fun MainActivity.LibraryScreen(page: MainActivity.Page, focusSearch: Boolean = f
                                 ).joinToString(" · "),
                                 reference = card.poster.ifBlank { card.backdrop },
                                 onClick = { go { details(card.id) } },
+                                modifier = place.modifier(card.id),
                                 width = null,
                                 eyebrow = if (card.isSeries) "SERIES" else "FILM",
                                 badge = when {

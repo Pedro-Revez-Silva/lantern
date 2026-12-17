@@ -67,6 +67,7 @@ import kotlinx.coroutines.CancellationException
 import local.lantern.client.model.Episode
 import local.lantern.client.model.MediaVersion
 import local.lantern.client.model.MediaVersionList
+import local.lantern.client.model.PlaceAnchor
 import local.lantern.client.model.PresentationPerson
 import local.lantern.client.model.RelatedTitle
 import local.lantern.client.model.SeasonEpisodePresentation
@@ -183,8 +184,8 @@ fun MainActivity.TitleDetailScreen(page: MainActivity.Page, titleId: String, ope
     val profileId = profile.id
     val identity = placeIdentity()
     identity?.let { app.places.activate(it) }
-    val savedAnchor = remember(page.gen) { identity?.let { app.places.anchor(it, "title:$titleId") } ?: 0 }
-    val listState = rememberLazyListState(initialFirstVisibleItemIndex = savedAnchor)
+    val savedAnchor = remember(page.gen) { placeAnchor("title:$titleId") }
+    val listState = rememberLazyListState(savedAnchor?.index ?: 0, savedAnchor?.offset ?: 0)
     var presentation by remember(page.gen) { mutableStateOf<TitlePresentation?>(null) }
     var synopsisExpanded by remember(page.gen) { mutableStateOf(false) }
     var episodeSheetId by remember(page.gen) { mutableStateOf(openEpisodeId) }
@@ -234,13 +235,13 @@ fun MainActivity.TitleDetailScreen(page: MainActivity.Page, titleId: String, ope
             }
         }
     }
-    LaunchedEffect(page.gen, listState) {
-        snapshotFlow { listState.firstVisibleItemIndex }.collect { index ->
-            identity?.let { app.places.saveAnchor(it, "title:$titleId", index) }
+    val title = (titleState as? LoadState.Ready<Title>)?.value
+    LaunchedEffect(page.gen, listState, title != null) {
+        if (title == null) return@LaunchedEffect
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }.collect { (index, offset) ->
+            savePlaceAnchor(identity, "title:$titleId", PlaceAnchor(null, index, offset))
         }
     }
-
-    val title = (titleState as? LoadState.Ready<Title>)?.value
     LaunchedEffect(tv, title?.id, title?.isSeries, filmVersions, focusRequested) {
         if (tv && title != null && !focusRequested && (title.isSeries || filmVersions is LoadState.Ready || filmVersions is LoadState.Failed)) {
             focusRequested = true

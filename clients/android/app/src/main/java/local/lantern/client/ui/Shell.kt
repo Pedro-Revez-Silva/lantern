@@ -39,6 +39,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
@@ -91,6 +92,8 @@ fun MainActivity.Shell(
     title: String,
     showChrome: Boolean = true,
     onSearch: (() -> Unit)? = null,
+    onBack: (() -> Unit)? = null,
+    restoresFocus: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val colors = LanternTheme.colors
@@ -124,8 +127,9 @@ fun MainActivity.Shell(
             val railWidth by animateDpAsState(if (railFocused) 240.dp else 72.dp, tween(FOCUS_MILLIS), label = "railWidth")
             val initial = remember(page.gen, active) { FocusRequester() }
             LaunchedEffect(page.gen, active) {
-                runCatching { initial.requestFocus() }
+                if (!restoresFocus) runCatching { initial.requestFocus() }
             }
+            val railFocus: () -> Unit = remember(initial) { { runCatching { initial.requestFocus() } } }
             Row(Modifier.fillMaxSize()) {
                 Column(
                     Modifier
@@ -163,7 +167,9 @@ fun MainActivity.Shell(
                 Column(Modifier.weight(1f).fillMaxHeight()) {
                     UnsavedBanner(page, formFactor.tv)
                     NoticeStack(page)
-                    Box(Modifier.weight(1f).fillMaxWidth()) { content() }
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        CompositionLocalProvider(LocalRailFocus provides railFocus) { content() }
+                    }
                 }
             }
         } else {
@@ -174,6 +180,7 @@ fun MainActivity.Shell(
                     profileName = nome,
                     avatar = profile?.avatar,
                     onSearch = onSearch,
+                    onBack = onBack,
                     onProfile = { profileMenu = true },
                 )
                 UnsavedBanner(page, false)
@@ -188,6 +195,7 @@ fun MainActivity.Shell(
 
 private fun MainActivity.navigateTo(tab: ShellTab) {
     lastTab = tab
+    placeIdentity()?.let { app.places.releaseFocus(it) }
     when (tab) {
         ShellTab.Home -> go { home() }
         ShellTab.Library -> go { library() }
@@ -341,6 +349,7 @@ private fun TopBar(
     profileName: String,
     avatar: String?,
     onSearch: (() -> Unit)?,
+    onBack: (() -> Unit)?,
     onProfile: () -> Unit,
 ) {
     val colors = LanternTheme.colors
@@ -355,6 +364,7 @@ private fun TopBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        if (onBack != null) BackAction(onBack)
         Box(Modifier.weight(1f)) {
             if (active == ShellTab.Home) {
                 LanternWordmark(textSize = 22.sp, flameSize = 20.dp)
@@ -366,6 +376,23 @@ private fun TopBar(
             SearchAction(onSearch)
         }
         ProfileAction(profileName, avatar, onProfile)
+    }
+}
+
+@Composable
+private fun BackAction(onClick: () -> Unit) {
+    val colors = LanternTheme.colors
+    val source = remember { MutableInteractionSource() }
+    Box(
+        Modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .clickable(source, ripple(color = colors.textSecondary), role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = "Back" }
+            .testTag("screen-back"),
+        contentAlignment = Alignment.Center,
+    ) {
+        LanternIconImage(LanternIcon.Back, tint = colors.text, size = 24.dp)
     }
 }
 

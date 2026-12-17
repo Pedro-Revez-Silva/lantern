@@ -45,6 +45,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import local.lantern.client.BuildConfig
 import local.lantern.client.LanternApp
 import local.lantern.client.model.Bootstrap
+import local.lantern.client.model.PlaceAnchor
 import local.lantern.client.model.PlaceIdentity
 import local.lantern.client.model.Preferences
 import local.lantern.client.model.Profile
@@ -555,6 +556,12 @@ class MainActivity : ComponentActivity() {
         return PlaceIdentity(origin, token, profileId)
     }
 
+    internal fun placeAnchor(name: String): PlaceAnchor? = placeIdentity()?.let { app.places.anchor(it, name) }
+
+    internal fun savePlaceAnchor(identity: PlaceIdentity?, name: String, anchor: PlaceAnchor) {
+        if (identity != null) app.places.saveAnchor(identity, name, anchor)
+    }
+
     internal fun playVisit(page: Page): PlayVisit? {
         if (!page.live) return null
         return placeIdentity()?.let { PlayVisit(page.gen, it) }
@@ -565,8 +572,9 @@ class MainActivity : ComponentActivity() {
         clearTitleHistory()
         lastTab = ShellTab.Home
         placeIdentity()?.let { app.places.activate(it) }
+        val restoresFocus = placeAnchor(HOME_PLACE)?.focusId != null
         screen(back = { finish() }) { page ->
-            Shell(page, ShellTab.Home, "Home", onSearch = { go { library(focusSearch = true) } }) {
+            Shell(page, ShellTab.Home, "Home", onSearch = { go { library(focusSearch = true) } }, restoresFocus = restoresFocus) {
                 HomeScreen(page)
             }
         }
