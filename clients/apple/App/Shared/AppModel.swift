@@ -24,7 +24,7 @@ enum Route: Equatable {
     case connectLink(ServerOrigin)
     case preparing(PlayRequest)
     case player
-    case stopped(Stopped)
+    indirect case stopped(Stopped)
     case disconnect
     case disconnectFailed(message: String)
     case savedOutage(message: String)
@@ -483,7 +483,7 @@ final class AppModel {
                 http.deviceToken = saved.token
                 rebuildArtwork()
                 do {
-                    let next = Bootstrap.read(try await http.call("bootstrap", method: "GET", body: nil, profile: nil))
+                    let next = try Bootstrap.read(try await http.call("bootstrap", method: "GET", body: nil, profile: nil))
                     guard self.http === http, http.deviceToken == saved.token, isCurrent(ticket), visitID == visit else { return }
                     if !next.profiles.isEmpty {
                         let cleared = try Bootstrap.read(try await http.call("profiles/clear", method: "POST", body: .object(JSONObject()), profile: nil))

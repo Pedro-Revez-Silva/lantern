@@ -336,7 +336,7 @@ struct IconAction: View {
     let action: () -> Void
 
     var body: some View {
-        let side = LanternMetrics.currentIdiom == .tv ? 56 : 44
+        let side: CGFloat = LanternMetrics.currentIdiom == .tv ? 56 : 44
         let symbolSize: CGFloat = LanternMetrics.currentIdiom == .tv ? 24 : 20
         Button(action: action) {
             Image(systemName: systemName)
@@ -413,7 +413,7 @@ struct Rail<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     var body: some View {
-        let gap = LanternMetrics.currentIdiom == .tv ? 28 : (LanternMetrics.currentIdiom == .pad ? 16 : 12)
+        let gap: CGFloat = LanternMetrics.currentIdiom == .tv ? 28 : (LanternMetrics.currentIdiom == .pad ? 16 : 12)
         VStack(alignment: .leading, spacing: 12) {
             if title != nil || onSeeAll != nil {
                 HStack(alignment: .firstTextBaseline) {

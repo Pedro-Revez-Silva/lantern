@@ -105,7 +105,7 @@ struct CatalogueTile: View {
 
     private var caption: String {
         var parts = [yearText, kindLabel]
-        if let availabilityLabel { parts.append(availabilityLabel) }
+        if let availabilityLabel = item.availabilityLabel { parts.append(availabilityLabel) }
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
@@ -117,7 +117,7 @@ struct CatalogueTile: View {
         var parts = [item.name]
         if item.year > 0 { parts.append(String(item.year)) }
         parts.append(kindLabel)
-        if let availabilityLabel { parts.append(availabilityLabel) }
+        if let availabilityLabel = item.availabilityLabel { parts.append(availabilityLabel) }
         if let progress = item.resumeProgress, progress.isFinite {
             parts.append("\(Int((min(1, max(0, progress)) * 100).rounded()))% watched")
         }
@@ -155,12 +155,6 @@ struct CatalogueTile: View {
                         .lineLimit(1)
                 }
                 .frame(width: width, alignment: .leading)
-                if let availabilityLabel, !availabilityLabel.isEmpty {
-                    Text(availabilityLabel)
-                        .font(LanternType.metadata)
-                        .foregroundStyle(LanternTheme.muted)
-                        .lineLimit(1)
-                }
             }
             .frame(width: width, alignment: .leading)
         }

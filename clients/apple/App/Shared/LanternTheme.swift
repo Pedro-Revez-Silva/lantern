@@ -270,13 +270,21 @@ enum LanternType {
         let textStyle: UIFont.TextStyle
     }
 
+    private static var spotlightTextStyle: UIFont.TextStyle {
+        #if os(iOS)
+        return .largeTitle
+        #else
+        return .title1
+        #endif
+    }
+
     static func specification(_ role: Role, scale: Scale = .current) -> Specification {
         switch role {
         case .spotlight:
             switch scale {
-            case .compact: return Specification(face: .manrope, weight: 750, size: 34, lineHeight: 38, trackingEm: -0.03, textStyle: .largeTitle)
-            case .regular: return Specification(face: .manrope, weight: 750, size: 44, lineHeight: 50, trackingEm: -0.03, textStyle: .largeTitle)
-            case .tv: return Specification(face: .manrope, weight: 750, size: 64, lineHeight: 72, trackingEm: -0.03, textStyle: .largeTitle)
+            case .compact: return Specification(face: .manrope, weight: 750, size: 34, lineHeight: 38, trackingEm: -0.03, textStyle: spotlightTextStyle)
+            case .regular: return Specification(face: .manrope, weight: 750, size: 44, lineHeight: 50, trackingEm: -0.03, textStyle: spotlightTextStyle)
+            case .tv: return Specification(face: .manrope, weight: 750, size: 64, lineHeight: 72, trackingEm: -0.03, textStyle: spotlightTextStyle)
             }
         case .page:
             switch scale {
@@ -351,14 +359,17 @@ enum LanternType {
         let postScript = family == .manrope ? manropePostScript : dmSansPostScript
         guard let base = registeredDescriptor(file: file, postScript: postScript) else { return nil }
         let variation: [NSNumber: NSNumber] = [
-            NSNumber(value: weightAxis),
-            NSNumber(value: Double(weight)),
+            NSNumber(value: weightAxis): NSNumber(value: Double(weight)),
         ]
-        let attributes: [UIFontDescriptor.AttributeName: Any] = [
-            UIFontDescriptor.AttributeName(rawValue: "NSCTFontVariationAttribute"): variation,
-        ]
-        let descriptor = base.addingAttributes(attributes)
+        let attribute = UIFontDescriptor.AttributeName(rawValue: kCTFontVariationAttribute as String)
+        let descriptor = base.addingAttributes([attribute: variation])
         let font = UIFont(descriptor: descriptor, size: size)
+        guard let raw = CTFontCopyVariation(font as CTFont) else { return nil }
+        let applied = raw as NSDictionary
+        guard let axis = applied[NSNumber(value: weightAxis)] as? NSNumber,
+              abs(axis.doubleValue - Double(weight)) < 1 else {
+            return nil
+        }
         guard scale != .tv else { return font }
         return UIFontMetrics(forTextStyle: textStyle).scaledFont(for: font)
     }
