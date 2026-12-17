@@ -1,0 +1,276 @@
+import Foundation
+@testable import LanternCore
+import XCTest
+
+private final class TestVault: SecretVault {
+    var data: Data?
+    var failWrite = false
+    var failRemove = false
+    var corruptWrite: Data?
+
+    init(data: Data? = nil) { self.data = data }
+
+    func read() -> Data? { data }
+
+    func write(_ newData: Data) -> Bool {
+        if failWrite { return false }
+        data = corruptWrite ?? newData
+        return true
+    }
+
+    @discardableResult
+    func remove() -> Bool {
+        if failRemove { return false }
+        data = nil
+        return true
+    }
+}
+
+private final class TestVaultFactory: CredentialVaultFactory {
+    var vaults: [String: TestVault] = [:]
+
+    subscript(account: String) -> TestVault {
+        if let existing = vaults[account] { return existing }
+        let created = TestVault()
+        vaults[account] = created
+        return created
+    }
+
+    func vault(account: String) -> SecretVault { self[account] }
+}
+
+final class ServerRegistryTests: XCTestCase {
+    let tokenA = String(repeating: "a", count: 64)
+    let tokenB = String(repeating: "b", count: 64)
+    let expires = Double(2_000_000_000_000)
+    let originA = try! ServerOrigin.parse("https://a.example", allowLocalCleartext: false).get()
+    let originB = try! ServerOrigin.parse("https://b.example", allowLocalCleartext: false).get()
+
+    func record(origin: String, token: String, expiresAt: Double? = nil) -> Data {
+        JSON.data(.object(JSONObject([
+            ("version", 1), ("origin", .string(origin)), ("token", .string(token)),
+            ("expiresAt", .number(expiresAt ?? 2_000_000_000_000)),
+        ])))
+    }
+
+    func now() -> Double { 1_000_000_000_000 }
+
+    func testSHA256AndAccountNames() {
+        XCTAssertEqual(SHA256Hex.digest("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        XCTAssertEqual(SHA256Hex.digest(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+        XCTAssertEqual(SHA256Hex.digest("https://a.example"), "38612c965a9c4c35d713439919804ad960eb54d0ad41b4362ffd85343d4bbb4f")
+        XCTAssertEqual(SHA256Hex.digest("https://lantern.example.net"), "efacc60c80dcf87b9ec5f6703f671813610c06124f04f6fe3a01490849fd2825")
+        XCTAssertEqual(ServerRegistry.credentialAccount(for: originA), "device-credential-v2-" + SHA256Hex.digest(originA.value))
+        XCTAssertEqual(ServerRegistry.retiredAccount(for: originA), "device-credential-v1-retired-" + SHA256Hex.digest(originA.value))
+    }
+
+    func testMigratesV1ToV2WithReadBackBeforeDeletingLegacy() throws {
+        let storage = MemoryKeyValueStorage([ServerRegistry.legacyOriginKey: originA.value])
+        let factory = TestVaultFactory()
+        factory[ServerRegistry.legacyAccount].data = record(origin: originA.value, token: tokenA)
+        let registry = ServerRegistry(storage: storage, vaults: factory, now: now)
+        XCTAssertNil(registry.storageWarning)
+        XCTAssertEqual(registry.origins, [originA])
+        XCTAssertEqual(registry.selected, originA)
+        XCTAssertEqual(registry.legacyBoundOrigin, originA)
+        XCTAssertNil(factory[ServerRegistry.legacyAccount].data)
+        let migrated = try JSON.parse(try XCTUnwrap(factory[ServerRegistry.credentialAccount(for: originA)].data)).objectValue
+        XCTAssertEqual(migrated?.string("origin"), originA.value)
+        XCTAssertEqual(migrated?.string("token"), tokenA)
+        XCTAssertEqual(migrated?.number("expiresAt"), expires)
+        let saved = try XCTUnwrap(registry.credentials(for: originA).read(origin: originA.value))
+        XCTAssertEqual(saved.origin, originA.value)
+        XCTAssertEqual(saved.token, tokenA)
+        XCTAssertEqual(saved.expiresAt, expires)
+        let stored = try XCTUnwrap(storage.string(forKey: ServerRegistry.storageKey))
+        let storedObject = try XCTUnwrap(try JSON.parse(stored).objectValue)
+        XCTAssertEqual(storedObject.keySet, ["origins", "selected"])
+        XCTAssertEqual(storedObject.string("selected"), originA.value)
+        XCTAssertFalse(stored.contains(tokenA))
+        XCTAssertFalse(stored.contains("device-credential"))
+    }
+
+    func testMigrationReadBackFailureRetainsLegacyAndWarns() throws {
+        let storage = MemoryKeyValueStorage([ServerRegistry.legacyOriginKey: originA.value])
+        let factory = TestVaultFactory()
+        let legacy = factory[ServerRegistry.legacyAccount]
+        legacy.data = record(origin: originA.value, token: tokenA)
+        let v2 = factory[ServerRegistry.credentialAccount(for: originA)]
+        v2.corruptWrite = record(origin: originA.value, token: tokenB)
+        let registry = ServerRegistry(storage: storage, vaults: factory, now: now)
+        XCTAssertNotNil(registry.storageWarning)
+        XCTAssertEqual(legacy.data, record(origin: originA.value, token: tokenA))
+        XCTAssertNil(v2.data)
+        let fallback = try XCTUnwrap(registry.credentials(for: originA).read(origin: originA.value))
+        XCTAssertEqual(fallback.token, tokenA)
+        v2.corruptWrite = nil
+        let retried = try XCTUnwrap(registry.credentials(for: originA).read(origin: originA.value))
+        XCTAssertEqual(retried.token, tokenA)
+        XCTAssertNil(registry.storageWarning)
+        XCTAssertNil(legacy.data)
+        let migrated = try JSON.parse(try XCTUnwrap(v2.data)).objectValue
+        XCTAssertEqual(migrated?.string("token"), tokenA)
+    }
+
+    func testMigrationWriteFailureKeepsLegacyUsable() throws {
+        let storage = MemoryKeyValueStorage([ServerRegistry.legacyOriginKey: originA.value])
+        let factory = TestVaultFactory()
+        let legacy = factory[ServerRegistry.legacyAccount]
+        legacy.data = record(origin: originA.value, token: tokenA)
+        let v2 = factory[ServerRegistry.credentialAccount(for: originA)]
+        v2.failWrite = true
+        let registry = ServerRegistry(storage: storage, vaults: factory, now: now)
+        XCTAssertNotNil(registry.storageWarning)
+        XCTAssertEqual(legacy.data, record(origin: originA.value, token: tokenA))
+        let fallback = try XCTUnwrap(registry.credentials(for: originA).read(origin: originA.value))
+        XCTAssertEqual(fallback.token, tokenA)
+    }
+
+    func testLegacyBindsToOriginalOriginBeforeSwitching() throws {
+        let storage = MemoryKeyValueStorage([ServerRegistry.legacyOriginKey: originA.value])
+        let factory = TestVaultFactory()
+        factory[ServerRegistry.legacyAccount].data = record(origin: originA.value, token: tokenA)
+        let registry = ServerRegistry(storage: storage, vaults: factory, now: now)
+        XCTAssertTrue(registry.add(originB))
+        XCTAssertTrue(registry.select(originB))
+        XCTAssertEqual(registry.selected, originB)
+        XCTAssertNotNil(factory[ServerRegistry.credentialAccount(for: originA)].data)
+        XCTAssertNil(factory[ServerRegistry.credentialAccount(for: originB)].data)
+        XCTAssertNil(registry.credentials(for: originB).read(origin: originB.value))
+        XCTAssertEqual(registry.credentials(for: originA).read(origin: originA.value)?.token, tokenA)
+        XCTAssertNil(factory[ServerRegistry.legacyAccount].data)
+    }
+
+    func testMismatchedLegacyRecordIsNeverProbedOrDeleted() throws {
+        let storage = MemoryKeyValueStorage([ServerRegistry.legacyOriginKey: originA.value])
+        let factory = TestVaultFactory()
+        let legacy = factory[ServerRegistry.legacyAccount]
+        legacy.data = record(origin: originB.value, token: tokenB)
+        let registry = ServerRegistry(storage: storage, vaults: factory, now: now)
+        XCTAssertNotNil(registry.storageWarning)
+        XCTAssertEqual(legacy.data, record(origin: originB.value, token: tokenB))
+        XCTAssertNil(factory[ServerRegistry.credentialAccount(for: originA)].data)
+        XCTAssertNil(factory[ServerRegistry.credentialAccount(for: originB)].data)
+        XCTAssertNil(registry.credentials(for: originB).read(origin: originB.value))
+        XCTAssertEqual(registry.credentials(for: originB).read(origin: originA.value), nil)
+        XCTAssertEqual(legacy.data, record(origin: originB.value, token: tokenB))
+    }
+
+    func testCapDedupeSelectionAndPersistence() throws {
+        let storage = MemoryKeyValueStorage()
+        let factory = TestVaultFactory()
+        let registry = ServerRegistry(storage: storage, vaults: factory, now: now)
+        var origins: [ServerOrigin] = []
+        for index in 0 ..< 12 {
+            let origin = try ServerOrigin.parse("https://s\(index).example", allowLocalCleartext: false).get()
+            origins.append(origin)
+            XCTAssertTrue(registry.add(origin))
+        }
+        XCTAssertEqual(registry.origins.count, 12)
+        let thirteenth = try ServerOrigin.parse("https://s12.example", allowLocalCleartext: false).get()
+        XCTAssertFalse(registry.add(thirteenth))
+        let alias = try ServerOrigin.parse("https://S0.example:443", allowLocalCleartext: false).get()
+        XCTAssertEqual(alias.value, "https://s0.example")
+        XCTAssertTrue(registry.add(alias))
+        XCTAssertEqual(registry.origins.count, 12)
+        XCTAssertTrue(registry.select(origins[1]))
+        XCTAssertFalse(registry.select(thirteenth))
+        XCTAssertEqual(registry.selected, origins[1])
+        XCTAssertTrue(registry.remove(origins[1]))
+        XCTAssertEqual(registry.selected, origins[0])
+        XCTAssertFalse(registry.remove(thirteenth))
+        XCTAssertEqual(registry.origins.count, 11)
+        XCTAssertTrue(registry.add(thirteenth))
+        let reloaded = ServerRegistry(storage: storage, vaults: TestVaultFactory(), now: now)
+        XCTAssertEqual(reloaded.origins.map(\.value), registry.origins.map(\.value))
+        XCTAssertEqual(reloaded.selected, registry.selected)
+        let stored = try XCTUnwrap(storage.string(forKey: ServerRegistry.storageKey))
+        let object = try XCTUnwrap(try JSON.parse(stored).objectValue)
+        XCTAssertEqual(object.keySet, ["origins", "selected"])
+    }
+
+    func testCorruptAndStaleStorageRecovery() throws {
+        let corruptStorage = MemoryKeyValueStorage([
+            ServerRegistry.storageKey: "not json",
+            ServerRegistry.legacyOriginKey: originA.value,
+        ])
+        let recovered = ServerRegistry(storage: corruptStorage, vaults: TestVaultFactory(), now: now)
+        XCTAssertEqual(recovered.origins, [originA])
+        XCTAssertEqual(recovered.selected, originA)
+        let repaired = try XCTUnwrap(corruptStorage.string(forKey: ServerRegistry.storageKey))
+        XCTAssertEqual(try JSON.parse(repaired).objectValue?.string("selected"), originA.value)
+        let stored = try JSON.serialize(.object(JSONObject([
+            ("origins", .array([.string(originA.value), .string(originA.value), .string("bad"), .string(originB.value)])),
+            ("selected", .string("https://missing.example")),
+        ])))
+        let staleStorage = MemoryKeyValueStorage([ServerRegistry.storageKey: stored])
+        let stale = ServerRegistry(storage: staleStorage, vaults: TestVaultFactory(), now: now)
+        XCTAssertEqual(stale.origins, [originA, originB])
+        XCTAssertNil(stale.selected)
+        let overflow = (0 ..< 15).map { "https://o\($0).example" }
+        let overflowStorage = MemoryKeyValueStorage([
+            ServerRegistry.storageKey: try JSON.serialize(.object(JSONObject([
+                ("origins", .array(overflow.map { .string($0) })),
+                ("selected", .string("https://o0.example")),
+            ]))),
+        ])
+        let capped = ServerRegistry(storage: overflowStorage, vaults: TestVaultFactory(), now: now)
+        XCTAssertEqual(capped.origins.count, 12)
+        XCTAssertEqual(capped.selected?.value, "https://o0.example")
+    }
+
+    func testForgetRemovesCredentialAndPreventsResurrection() throws {
+        let storage = MemoryKeyValueStorage([ServerRegistry.legacyOriginKey: originA.value])
+        let factory = TestVaultFactory()
+        factory[ServerRegistry.legacyAccount].data = record(origin: originA.value, token: tokenA)
+        let registry = ServerRegistry(storage: storage, vaults: factory, now: now)
+        XCTAssertNotNil(factory[ServerRegistry.credentialAccount(for: originA)].data)
+        let store = registry.credentials(for: originA)
+        XCTAssertTrue(store.remember(origin: originA.value, token: tokenB, expiresAt: 2_100_000_000_000))
+        XCTAssertEqual(store.read(origin: originA.value)?.token, tokenB)
+        XCTAssertTrue(registry.forgetCredential(originA))
+        XCTAssertNil(factory[ServerRegistry.credentialAccount(for: originA)].data)
+        XCTAssertNil(store.read(origin: originA.value))
+        let reloaded = ServerRegistry(storage: storage, vaults: factory, now: now)
+        XCTAssertNil(reloaded.credentials(for: originA).read(origin: originA.value))
+        XCTAssertEqual(reloaded.origins, [originA])
+        XCTAssertTrue(reloaded.remove(originA))
+        XCTAssertEqual(reloaded.origins, [])
+        XCTAssertNil(reloaded.selected)
+    }
+
+    func testForgetTombstonePreventsLegacyResurrectionWhenRemovalFails() throws {
+        let storage = MemoryKeyValueStorage([ServerRegistry.legacyOriginKey: originA.value])
+        let factory = TestVaultFactory()
+        let legacy = factory[ServerRegistry.legacyAccount]
+        legacy.data = record(origin: originA.value, token: tokenA)
+        legacy.failRemove = true
+        let registry = ServerRegistry(storage: storage, vaults: factory, now: now)
+        XCTAssertNotNil(registry.storageWarning)
+        XCTAssertNotNil(legacy.data)
+        XCTAssertNil(factory[ServerRegistry.credentialAccount(for: originA)].data)
+        XCTAssertFalse(registry.forgetCredential(originA))
+        XCTAssertNotNil(factory[ServerRegistry.retiredAccount(for: originA)].data)
+        legacy.failRemove = false
+        let reloaded = ServerRegistry(storage: storage, vaults: factory, now: now)
+        XCTAssertNil(reloaded.credentials(for: originA).read(origin: originA.value))
+        XCTAssertNil(factory[ServerRegistry.credentialAccount(for: originA)].data)
+        XCTAssertNotNil(legacy.data)
+    }
+
+    func testCredentialStoreStorageFailureNeverContainsSecret() throws {
+        let storage = MemoryKeyValueStorage()
+        let factory = TestVaultFactory()
+        let registry = ServerRegistry(storage: storage, vaults: factory, now: now)
+        XCTAssertTrue(registry.add(originA))
+        XCTAssertTrue(registry.select(originA))
+        let store = registry.credentials(for: originA)
+        XCTAssertTrue(store.remember(origin: originA.value, token: tokenA, expiresAt: 2_000_000_000_000))
+        let stored = try XCTUnwrap(storage.string(forKey: ServerRegistry.storageKey))
+        XCTAssertFalse(stored.contains(tokenA))
+        XCTAssertFalse(stored.contains("token"))
+        XCTAssertFalse(stored.contains("expires"))
+        let value = try XCTUnwrap(try JSON.parse(stored).objectValue)
+        XCTAssertEqual(value.keySet, ["origins", "selected"])
+    }
+}
