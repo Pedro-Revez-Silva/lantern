@@ -105,6 +105,44 @@ func EndsInNumber(name string) bool {
 	return strings.Trim(last, "0123456789") == ""
 }
 
+func SplitAuthority(authority string) (string, string, bool) {
+	host, port := authority, ""
+	if strings.HasPrefix(authority, "[") {
+		end := strings.IndexByte(authority, ']')
+		if end < 0 {
+			return "", "", false
+		}
+		host = authority[:end+1]
+		rest := authority[end+1:]
+		if rest != "" {
+			if rest[0] != ':' || len(rest) == 1 {
+				return "", "", false
+			}
+			port = rest[1:]
+		}
+	} else if at := strings.LastIndexByte(authority, ':'); at >= 0 {
+		host, port = authority[:at], authority[at+1:]
+		if port == "" || strings.IndexByte(host, ':') >= 0 {
+			return "", "", false
+		}
+	}
+	if host == "" {
+		return "", "", false
+	}
+	if port != "" {
+		number, err := strconv.Atoi(port)
+		if err != nil || number < 1 || number > 65535 || strconv.Itoa(number) != port {
+			return "", "", false
+		}
+	}
+	return host, port, true
+}
+
+func StrictAuthority(authority string) bool {
+	host, _, ok := SplitAuthority(authority)
+	return ok && StrictHost(host)
+}
+
 func StrictHost(host string) bool {
 	if host == "" || len(host) > 253 || strings.HasSuffix(host, ".") {
 		return false

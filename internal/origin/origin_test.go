@@ -43,3 +43,59 @@ func TestCanonicalRefusesWhatIsNotAHost(t *testing.T) {
 		t.Error("ftp accepted")
 	}
 }
+
+func TestStrictAuthorityValidatesTheHostnameSeparatelyFromThePort(t *testing.T) {
+	for _, authority := range []string{
+		"lantern.example.net",
+		"lantern.example.net:8443",
+		"192.0.2.10",
+		"192.0.2.10:8443",
+		"[2001:db8::1]",
+		"[2001:db8::1]:8443",
+		"lantern.example.net:65535",
+	} {
+		if !StrictAuthority(authority) {
+			t.Errorf("StrictAuthority(%q) = false, want true", authority)
+		}
+		canonical, err := Canonical("https", authority)
+		if err != nil || canonical.Host != authority {
+			t.Errorf("Canonical(https, %q) = %q, %v; want the same authority", authority, canonical.Host, err)
+		}
+	}
+	for _, authority := range []string{
+		"",
+		"lantern.example.net.",
+		"lantern.example.net.:8443",
+		"lantern_app.example.net:8443",
+		"-lantern.example.net:8443",
+		"Lantern.example.net:8443",
+		"lantern.example.net:",
+		"lantern.example.net:0",
+		"lantern.example.net:08443",
+		"lantern.example.net:65536",
+		"lantern.example.net:8443:1",
+		"lantern.example.net:port",
+		":8443",
+		"[2001:db8::1]:",
+		"[2001:db8::1]8443",
+		"[2001:0db8::1]:8443",
+		"[2001:db8::1",
+		"2001:db8::1",
+		"127.1:8443",
+	} {
+		if StrictAuthority(authority) {
+			t.Errorf("StrictAuthority(%q) = true, want false", authority)
+		}
+	}
+	for authority, want := range map[string][2]string{
+		"lantern.example.net":      {"lantern.example.net", ""},
+		"lantern.example.net:8443": {"lantern.example.net", "8443"},
+		"[2001:db8::1]:8443":       {"[2001:db8::1]", "8443"},
+		"[2001:db8::1]":            {"[2001:db8::1]", ""},
+	} {
+		host, port, ok := SplitAuthority(authority)
+		if !ok || host != want[0] || port != want[1] {
+			t.Errorf("SplitAuthority(%q) = %q, %q, %v", authority, host, port, ok)
+		}
+	}
+}
