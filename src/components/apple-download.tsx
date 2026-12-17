@@ -18,12 +18,14 @@ import {
 type InstallToken = {
   href: string
   expiresAt: number
+  visibleUntil: number
 }
 
 type StoreToken = {
   sourcePath: string
   sourceUrl: string
   expiresAt: number
+  visibleUntil: number
   grantId: string
   store: 'altstore' | 'sidestore'
   legacyAltstore: boolean
@@ -31,12 +33,20 @@ type StoreToken = {
 
 type PendingAction = 'install' | 'altstore' | 'sidestore' | `revoke:${string}`
 
+type RetryAction =
+  | { kind: 'install' }
+  | { kind: 'altstore' }
+  | { kind: 'sidestore' }
+  | { kind: 'revoke'; id: string }
+
 type ActionCapture = {
   generation: number
   identity: string
   releaseKey: string
   origin: string
 }
+
+const HANDOFF_VISIBLE_MS = 5 * 60 * 1000
 
 const formatSize = (bytes: number) =>
   new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(bytes / 1024 / 1024)
@@ -64,7 +74,8 @@ export function AppleDownloadSection() {
     gcTime: 0,
     refetchOnMount: 'always',
   })
-  const release = enabled ? validateAppleRelease(releaseQuery.data, currentOrigin ?? undefined) : null
+  const release =
+    enabled && !releaseQuery.isError ? validateAppleRelease(releaseQuery.data, currentOrigin ?? undefined) : null
   const sideload = release?.distributionKind === 'sideload'
   const storeSourceAvailable = sideload && !!release?.altstoreSourcePath
   const grantsQuery = useQuery({
@@ -75,7 +86,7 @@ export function AppleDownloadSection() {
         redirect: 'error',
         signal,
       }),
-    enabled: enabled && storeSourceAvailable,
+    enabled: enabled && !!release,
     retry: false,
     gcTime: 0,
     refetchOnMount: 'always',
@@ -85,57 +96,83 @@ export function AppleDownloadSection() {
   const [ticket, setTicket] = useState<InstallToken | null>(null)
   const [storeToken, setStoreToken] = useState<StoreToken | null>(null)
   const [message, setMessage] = useState<string | null>(null)
+  const [retry, setRetry] = useState<RetryAction | null>(null)
+  const [copyFallback, setCopyFallback] = useState(false)
   const [legacyAltstore, setLegacyAltstore] = useState(false)
 
   const mountedRef = useRef(true)
   const generationRef = useRef(0)
+  const busyRef = useRef(false)
+  const abortRef = useRef<AbortController | null>(null)
   const identityRef = useRef(identity)
-  const releaseKey = release ? `${release.buildNumber}:${release.sha256}` : ''
+  const releaseKey = release
+    ? `${release.buildNumber}:${release.sha256}:${release.distributionKind}:${release.altstoreSourcePath ? '1' : '0'}`
+    : ''
   const releaseKeyRef = useRef(releaseKey)
   const originRef = useRef(currentOrigin)
+  const copyInputRef = useRef<HTMLInputElement | null>(null)
   identityRef.current = identity
   releaseKeyRef.current = releaseKey
   originRef.current = currentOrigin
+
+  const abortActive = () => {
+    const controller = abortRef.current
+    abortRef.current = null
+    if (controller) controller.abort()
+  }
+
+  const invalidate = (clearMessage: boolean) => {
+    generationRef.current += 1
+    busyRef.current = false
+    abortActive()
+    setPending(null)
+    setTicket(null)
+    setStoreToken(null)
+    setRetry(null)
+    setCopyFallback(false)
+    if (clearMessage) setMessage(null)
+  }
 
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
       generationRef.current += 1
+      busyRef.current = false
+      const controller = abortRef.current
+      abortRef.current = null
+      if (controller) controller.abort()
     }
   }, [])
 
   useEffect(() => {
-    generationRef.current += 1
-    setPending(null)
-    setTicket(null)
-    setStoreToken(null)
-    setMessage(null)
+    invalidate(true)
   }, [identity])
 
   useEffect(() => {
-    generationRef.current += 1
-    setPending(null)
-    setTicket(null)
-    setStoreToken(null)
+    invalidate(false)
   }, [releaseKey])
+
+  useEffect(() => {
+    if (!release) invalidate(true)
+  }, [release === null])
 
   useEffect(() => {
     const timers: number[] = []
     if (ticket) {
-      const remaining = ticket.expiresAt - Date.now()
+      const delay = Math.max(0, Math.min(ticket.expiresAt, ticket.visibleUntil) - Date.now())
       timers.push(
         window.setTimeout(
           () =>
             setTicket((current) =>
               current && current.href === ticket.href && current.expiresAt === ticket.expiresAt ? null : current,
             ),
-          Math.max(0, remaining),
+          delay,
         ),
       )
     }
     if (storeToken) {
-      const remaining = storeToken.expiresAt - Date.now()
+      const delay = Math.max(0, Math.min(storeToken.expiresAt, storeToken.visibleUntil) - Date.now())
       timers.push(
         window.setTimeout(
           () =>
@@ -144,7 +181,7 @@ export function AppleDownloadSection() {
                 ? null
                 : current,
             ),
-          Math.max(0, remaining),
+          delay,
         ),
       )
     }
@@ -154,24 +191,30 @@ export function AppleDownloadSection() {
   }, [ticket, storeToken])
 
   useEffect(() => {
+    if (!storeToken) setCopyFallback(false)
+  }, [storeToken])
+
+  useEffect(() => {
     const onVisibility = () => {
-      if (typeof document !== 'undefined' && document.hidden) {
-        setPending(null)
-        setTicket(null)
-        setStoreToken(null)
-        setMessage(null)
-      }
+      if (typeof document !== 'undefined' && document.hidden) invalidate(true)
     }
+    const onPageHide = () => invalidate(true)
     document.addEventListener('visibilitychange', onVisibility)
-    return () => document.removeEventListener('visibilitychange', onVisibility)
+    window.addEventListener('pagehide', onPageHide)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('pagehide', onPageHide)
+    }
   }, [])
 
   if (!release || !currentOrigin) return null
 
   const appleMobile = typeof window !== 'undefined' && isAppleMobileBrowser(window.navigator)
   const connectUrl = makeConnectUrl(currentOrigin)
-  const grantItems = validateAppleStoreGrantList(grantsQuery.data) ?? []
-  const activeGrantItems = grantItems.filter((item) => item.expiresAt > Date.now())
+  const grantItems = validateAppleStoreGrantList(grantsQuery.data)
+  const grantsFailed = grantsQuery.isError || (grantsQuery.data !== undefined && grantItems === null)
+  const grantsLoading = !grantsFailed && grantsQuery.data === undefined
+  const activeGrantItems = (grantItems ?? []).filter((item) => item.expiresAt > Date.now())
   const manualStoreHref = storeToken
     ? makeStoreLink(
         storeToken.store === 'sidestore'
@@ -205,23 +248,31 @@ export function AppleDownloadSection() {
   }
 
   const install = async () => {
-    if (pending || !release) return
+    if (busyRef.current || pending || !release) return
     const capturedRelease: AppleRelease = release
     const captured = capture()
+    const controller = new AbortController()
+    abortActive()
+    abortRef.current = controller
+    busyRef.current = true
     setPending('install')
     setTicket(null)
+    setStoreToken(null)
     setMessage(null)
+    setRetry(null)
+    setCopyFallback(false)
     try {
       const result = await app.request<unknown>('apple-app/install-ticket', {
         method: 'POST',
         cache: 'no-store',
         redirect: 'error',
+        signal: controller.signal,
         body: JSON.stringify({
           buildNumber: capturedRelease.buildNumber,
           sha256: capturedRelease.sha256,
         }),
       })
-      if (!stillCurrent(captured)) return
+      if (!stillCurrent(captured) || abortRef.current !== controller) return
       const valid = validateAppleTicket(
         result,
         { buildNumber: capturedRelease.buildNumber, sha256: capturedRelease.sha256 },
@@ -229,14 +280,20 @@ export function AppleDownloadSection() {
       )
       if (!valid) {
         setMessage('The installer response was not valid. Tap Retry to request a fresh installation link.')
+        setRetry({ kind: 'install' })
         return
       }
       const href = makeOtaInstallUrl(valid.manifestPath, captured.origin)
       if (!href) {
         setMessage('The installer link was not valid. Tap Retry to request a fresh installation link.')
+        setRetry({ kind: 'install' })
         return
       }
-      setTicket({ href, expiresAt: valid.expiresAt })
+      setTicket({
+        href,
+        expiresAt: valid.expiresAt,
+        visibleUntil: Math.min(valid.expiresAt, Date.now() + HANDOFF_VISIBLE_MS),
+      })
       try {
         openSystemUrl(href)
         setMessage(
@@ -246,39 +303,53 @@ export function AppleDownloadSection() {
         setMessage(
           'Installation handoff was blocked. Open this page in Safari, then tap Continue installation or Retry.',
         )
+        setRetry({ kind: 'install' })
       }
     } catch (error) {
-      if (!stillCurrent(captured)) return
+      if (!stillCurrent(captured) || abortRef.current !== controller) return
       if (error instanceof ApiError && error.status === 409) {
-        setMessage('The available release changed. Tap Retry to request a fresh installation link.')
+        setMessage('The available release changed. Review the updated build and install again.')
         await releaseQuery.refetch().catch(() => {})
       } else {
         setMessage('The installation link could not be created. Tap Retry to try again.')
+        setRetry({ kind: 'install' })
       }
     } finally {
-      if (stillCurrent(captured)) setPending(null)
+      if (abortRef.current === controller) abortRef.current = null
+      if (stillCurrent(captured)) {
+        busyRef.current = false
+        setPending(null)
+      }
     }
   }
 
   const addToStore = async (store: 'altstore' | 'sidestore') => {
-    if (pending || !release || !release.altstoreSourcePath) return
+    if (busyRef.current || pending || !release || !release.altstoreSourcePath) return
     const capturedRelease: AppleRelease = release
     const captured = capture()
     const legacy = store === 'altstore' && legacyAltstore
+    const controller = new AbortController()
+    abortActive()
+    abortRef.current = controller
+    busyRef.current = true
     setPending(store)
     setStoreToken(null)
+    setTicket(null)
     setMessage(null)
+    setRetry(null)
+    setCopyFallback(false)
     try {
       const result = await app.request<unknown>('apple-app/altstore-grants', {
         method: 'POST',
         cache: 'no-store',
         redirect: 'error',
+        signal: controller.signal,
         body: JSON.stringify({
           buildNumber: capturedRelease.buildNumber,
           sha256: capturedRelease.sha256,
         }),
       })
-      if (!stillCurrent(captured)) return
+      if (!stillCurrent(captured) || abortRef.current !== controller) return
       const grant = validateAppleStoreGrant(
         result,
         { buildNumber: capturedRelease.buildNumber, sha256: capturedRelease.sha256 },
@@ -286,6 +357,7 @@ export function AppleDownloadSection() {
       )
       if (!grant) {
         setMessage('The private store link could not be created. Download the IPA or tap Retry.')
+        setRetry({ kind: store })
         return
       }
       const sourceUrl = makeSourceUrl(grant.sourcePath, captured.origin)
@@ -296,12 +368,14 @@ export function AppleDownloadSection() {
       )
       if (!sourceUrl || !href) {
         setMessage('The private store link was not valid. Download the IPA or tap Retry.')
+        setRetry({ kind: store })
         return
       }
       setStoreToken({
         sourcePath: grant.sourcePath,
         sourceUrl,
         expiresAt: grant.expiresAt,
+        visibleUntil: Math.min(grant.expiresAt, Date.now() + HANDOFF_VISIBLE_MS),
         grantId: grant.id,
         store,
         legacyAltstore: legacy,
@@ -321,59 +395,86 @@ export function AppleDownloadSection() {
         )
       }
     } catch (error) {
-      if (!stillCurrent(captured)) return
+      if (!stillCurrent(captured) || abortRef.current !== controller) return
       if (error instanceof ApiError && error.status === 409) {
         setMessage('The available release changed. Tap Add to AltStore or Add to SideStore again.')
+        setRetry({ kind: store })
         await releaseQuery.refetch().catch(() => {})
       } else {
-        setMessage('The private store link could not be created. Download the IPA or try again.')
+        setMessage('The private store link could not be created. Download the IPA or tap Retry.')
+        setRetry({ kind: store })
       }
     } finally {
-      if (stillCurrent(captured)) setPending(null)
+      if (abortRef.current === controller) abortRef.current = null
+      if (stillCurrent(captured)) {
+        busyRef.current = false
+        setPending(null)
+      }
     }
   }
 
   const revokeGrant = async (id: string) => {
-    if (pending || !/^[0-9a-f]{32}$/.test(id)) return
+    if (busyRef.current || pending || !/^[0-9a-f]{32}$/.test(id)) return
     const captured = capture()
+    const controller = new AbortController()
+    abortActive()
+    abortRef.current = controller
+    busyRef.current = true
     setPending(`revoke:${id}`)
     setMessage(null)
+    setRetry(null)
     try {
       await app.request<unknown>(`apple-app/altstore-grants/${id}`, {
         method: 'DELETE',
         cache: 'no-store',
         redirect: 'error',
+        signal: controller.signal,
       })
-      if (!stillCurrent(captured)) return
+      if (!stillCurrent(captured) || abortRef.current !== controller) return
       setStoreToken((current) => (current?.grantId === id ? null : current))
       await queryClient.invalidateQueries({
         queryKey: ['apple-app-altstore-grants', app.profile?.accountId, app.profile?.id],
       })
       setMessage('Private store access revoked.')
     } catch (error) {
-      if (!stillCurrent(captured)) return
+      if (!stillCurrent(captured) || abortRef.current !== controller) return
       if (error instanceof ApiError && error.status === 409) {
         setMessage('The available release changed. Refresh and try revoking again.')
       } else {
-        setMessage('The private store link could not be revoked. Try again.')
+        setMessage('The private store link could not be revoked. Tap Retry to try again.')
+        setRetry({ kind: 'revoke', id })
       }
     } finally {
-      if (stillCurrent(captured)) setPending(null)
+      if (abortRef.current === controller) abortRef.current = null
+      if (stillCurrent(captured)) {
+        busyRef.current = false
+        setPending(null)
+      }
     }
   }
 
   const copySource = async (sourceUrl: string) => {
     const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : undefined
     if (!clipboard?.writeText) {
-      setMessage('Copying is not available here. Select and copy the source link manually.')
+      setCopyFallback(true)
+      setMessage('Copying is not available here. Select the source link below.')
       return
     }
     try {
       await clipboard.writeText(sourceUrl)
+      setCopyFallback(false)
       setMessage('Source link copied.')
     } catch {
-      setMessage('Copying the source link failed. Select and copy it manually.')
+      setCopyFallback(true)
+      setMessage('Copying the source link failed. Select the source link below.')
     }
+  }
+
+  const runRetry = () => {
+    if (!retry || busyRef.current) return
+    if (retry.kind === 'install') void install()
+    else if (retry.kind === 'altstore' || retry.kind === 'sidestore') void addToStore(retry.kind)
+    else void revokeGrant(retry.id)
   }
 
   const channelCopy =
@@ -383,8 +484,8 @@ export function AppleDownloadSection() {
         ? 'For eligible organization-enrolled devices. You may need to trust your organization in Settings before opening Lantern.'
         : 'A re-signable IPA for AltStore Classic or SideStore on your own device. Free Personal Team provisioning expires after seven days.'
 
-  const ticketVisible = !!ticket && ticket.expiresAt > Date.now()
-  const storeTokenVisible = !!storeToken && storeToken.expiresAt > Date.now()
+  const ticketVisible = !!ticket && ticket.expiresAt > Date.now() && ticket.visibleUntil > Date.now()
+  const storeTokenVisible = !!storeToken && storeToken.expiresAt > Date.now() && storeToken.visibleUntil > Date.now()
 
   return (
     <section className="settings-section apple-download">
@@ -412,7 +513,13 @@ export function AppleDownloadSection() {
               ) : (
                 <p className="apple-download-hint">Open this page in Safari on the registered device.</p>
               ))}
-            <a className="button secondary compact" href={release.ipaPath} download>
+            <a
+              className="button secondary compact"
+              href={release.ipaPath}
+              download
+              referrerPolicy="no-referrer"
+              rel="noreferrer"
+            >
               Download IPA
             </a>
           </div>
@@ -473,7 +580,12 @@ export function AppleDownloadSection() {
             </div>
             <div className="apple-download-actions">
               {manualStoreHref && (
-                <a className="button primary compact" href={manualStoreHref}>
+                <a
+                  className="button primary compact"
+                  href={manualStoreHref}
+                  referrerPolicy="no-referrer"
+                  rel="noreferrer"
+                >
                   {storeToken.store === 'sidestore' ? 'Continue in SideStore' : 'Continue in AltStore'}
                 </a>
               )}
@@ -481,6 +593,27 @@ export function AppleDownloadSection() {
                 Copy source link
               </button>
             </div>
+            {copyFallback && (
+              <div className="apple-download-actions">
+                <input
+                  ref={copyInputRef}
+                  type="text"
+                  readOnly
+                  aria-label="Private source link"
+                  value={storeToken.sourceUrl}
+                  onFocus={(event) => event.currentTarget.select()}
+                />
+                <button
+                  className="button secondary compact"
+                  onClick={() => {
+                    copyInputRef.current?.focus()
+                    copyInputRef.current?.select()
+                  }}
+                >
+                  Select source link
+                </button>
+              </div>
+            )}
           </div>
         )}
         {ticket && ticketVisible && (
@@ -493,43 +626,59 @@ export function AppleDownloadSection() {
               </p>
             </div>
             <div className="apple-download-actions">
-              <a className="button primary compact" href={ticket.href}>
+              <a
+                className="button primary compact"
+                href={ticket.href}
+                referrerPolicy="no-referrer"
+                rel="noreferrer"
+              >
                 Continue installation
               </a>
             </div>
           </div>
         )}
-        {sideload && storeSourceAvailable && (
-          <div className="setting-row">
-            <div>
-              <h3>Active store links</h3>
-              <p>Manage private store links for this profile. Revoking removes access to future builds.</p>
-              {activeGrantItems.length > 0 ? (
-                <ul className="apple-download-grants">
-                  {activeGrantItems.map((item: AppleStoreGrantItem) => (
-                    <li key={item.id}>
-                      <span>Expires {formatExpiry(item.expiresAt)}</span>
-                      <button
-                        className="button secondary compact"
-                        disabled={pending !== null}
-                        onClick={() => void revokeGrant(item.id)}
-                      >
-                        Revoke
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p>No active store links.</p>
-              )}
-            </div>
+        <div className="setting-row">
+          <div>
+            <h3>Active store links</h3>
+            <p>Manage private store links for this profile. Revoking removes access to future builds.</p>
+            {grantsFailed ? (
+              <p className="apple-download-message" role="alert">
+                Active store links could not be loaded.
+              </p>
+            ) : grantsLoading ? (
+              <p>Loading active store links…</p>
+            ) : activeGrantItems.length > 0 ? (
+              <ul className="apple-download-grants">
+                {activeGrantItems.map((item: AppleStoreGrantItem) => (
+                  <li key={item.id}>
+                    <span>Expires {formatExpiry(item.expiresAt)}</span>
+                    <button
+                      className="button secondary compact"
+                      disabled={pending !== null}
+                      onClick={() => void revokeGrant(item.id)}
+                    >
+                      Revoke
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p>No active store links.</p>
+            )}
           </div>
-        )}
+        </div>
         {message && (
           <div className="setting-row">
             <p className="apple-download-message" role="status">
               {message}
             </p>
+            {retry && (
+              <div className="apple-download-actions">
+                <button className="button secondary compact" disabled={pending !== null} onClick={runRetry}>
+                  Retry
+                </button>
+              </div>
+            )}
           </div>
         )}
         {connectUrl && (
@@ -538,7 +687,12 @@ export function AppleDownloadSection() {
               After installing, open Lantern to connect to this server. Pairing with this server still requires
               approval in Connect a device.
             </p>
-            <a className="button secondary compact" href={connectUrl}>
+            <a
+              className="button secondary compact"
+              href={connectUrl}
+              referrerPolicy="no-referrer"
+              rel="noreferrer"
+            >
               Open Lantern
             </a>
           </div>

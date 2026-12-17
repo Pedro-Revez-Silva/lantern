@@ -12,6 +12,7 @@ export const Route = createRootRoute({
       { name: 'viewport', content: 'width=device-width, initial-scale=1, viewport-fit=cover' },
       { title: 'Lantern · A good night in' },
       { name: 'theme-color', content: '#101113' },
+      { name: 'referrer', content: 'no-referrer' },
       {
         name: 'description',
         content:

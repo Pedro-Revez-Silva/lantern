@@ -228,6 +228,11 @@ test('apple release helpers enforce the distribution contract and single encodin
     { ...baseRelease, altstoreSourcePath: '/api/apple-app/altstore/{ticket}.json' },
     { ...baseRelease, homeServer: 'http://lantern.local' },
     { ...baseRelease, homeServer: 'https://lantern.local/' },
+    { ...baseRelease, homeServer: 'https://lantern.local.' },
+    { ...baseRelease, homeServer: 'https://lantern_local' },
+    { ...baseRelease, homeServer: 'https://-lantern.local' },
+    { ...baseRelease, homeServer: 'https://lantern.127.1' },
+    { ...baseRelease, homeServer: 'https://lantern.local:443' },
     { ...baseRelease, distributionKind: 'sideload', manifestPath: '/api/apple-app/manifest/{ticket}.plist' },
     {
       ...baseRelease,
@@ -238,6 +243,10 @@ test('apple release helpers enforce the distribution contract and single encodin
   ])
     assert.equal(validateAppleRelease(invalid, ORIGIN), null)
   assert.equal(validateAppleRelease({ ...baseRelease, homeServer: 'https://other.example' }, ORIGIN), null)
+  assert.equal(validateAppleRelease({ ...baseRelease, homeServer: 'https://lantern.example.net.' }, 'https://lantern.example.net.'), null)
+  assert.equal(makeOtaInstallUrl('/api/apple-app/manifest/short.plist', 'https://lantern.local.'), null)
+  assert.equal(validateAppleRelease({ ...baseRelease, homeServer: 'https://[::1]' }, 'https://[::1]') !== null, true)
+  assert.equal(validateAppleRelease({ ...baseRelease, homeServer: 'https://[2001:0db8::1]' }, 'https://[2001:0db8::1]'), null)
   assert.equal(validateAppleRelease({ ...baseRelease, extra: true }, ORIGIN), null)
 
   const manifestPath = `/api/apple-app/manifest/${TOKEN}.plist`
@@ -351,10 +360,14 @@ test('signed-in iPhone sees the Apple download section without any POST on load'
     const download = b.query<HTMLAnchorElement>('a[download]')!
     assert.equal(download.getAttribute('href'), baseRelease.ipaPath)
     assert.equal(download.textContent?.trim(), 'Download IPA')
+    assert.equal(download.getAttribute('referrerpolicy'), 'no-referrer')
+    assert.equal(download.getAttribute('rel'), 'noreferrer')
     assert.equal(
       b.query<HTMLAnchorElement>('a[href^="lantern:"]')!.getAttribute('href'),
       'lantern://connect?server=https%3A%2F%2Flantern.local',
     )
+    assert.equal(b.query<HTMLAnchorElement>('a[href^="lantern:"]')!.getAttribute('referrerpolicy'), 'no-referrer')
+    assert.equal(b.query<HTMLAnchorElement>('a[href^="lantern:"]')!.getAttribute('rel'), 'noreferrer')
     assert.match(b.container.textContent ?? '', /pairing with this server still requires approval/i)
     assert.equal(b.counts.ticket, 0)
     assert.equal(b.counts.grant, 0)
@@ -454,6 +467,8 @@ test('installing an OTA build posts once, hands off immediately, and keeps a man
     const anchor = b.query<HTMLAnchorElement>('a[href^="itms-services://"]')!
     assert.equal(anchor.getAttribute('href'), expected)
     assert.equal(anchor.textContent?.trim(), 'Continue installation')
+    assert.equal(anchor.getAttribute('referrerpolicy'), 'no-referrer')
+    assert.equal(anchor.getAttribute('rel'), 'noreferrer')
     assert.equal(b.counts.ticket, 1)
     assert.deepEqual(
       b.sent.filter((request) => request.path === '/api/apple-app/install-ticket'),
@@ -491,8 +506,11 @@ test('a blocked handoff keeps the manual anchor and tells the user to use Safari
     await b.settle(() => !!b.query('a[href^="itms-services://"]'), 'manual install anchor')
     assert.match(b.container.textContent ?? '', /Open this page in Safari/)
     assert.match(b.container.textContent ?? '', /Retry/)
+    assert.ok(b.buttonNamed('Retry'))
     assert.equal(handoff.opened.length, 0)
     assert.ok(b.buttonNamed('Install on iPhone / iPad'))
+    await b.fire(b.buttonNamed('Retry')!, 'click')
+    await b.settle(() => b.counts.ticket === 2 && !!b.query('a[href^="itms-services://"]'), 'retry ticket')
   } finally {
     await b.cleanup()
   }
@@ -761,14 +779,15 @@ test('sideload without a source template keeps Download IPA and manual guidance'
   }
   const b = await mount({ release: () => Response.json(release) })
   try {
-    await b.settle(() => !!b.query('a[download]'), 'sideload download')
+    await b.settle(() => !!b.query('a[download]') && b.counts.list === 1 && !b.client.isFetching(), 'sideload download')
     assert.ok(b.query('a[download]'))
     assert.match(b.container.textContent ?? '', /Private store updates are unavailable on this server/)
     assert.equal(b.buttonNamed('Add to AltStore'), undefined)
     assert.equal(b.buttonNamed('Add to SideStore'), undefined)
     assert.equal(b.counts.grant, 0)
-    assert.equal(b.counts.list, 0)
+    assert.equal(b.counts.list, 1)
     assert.equal(b.counts.ticket, 0)
+    assert.match(b.container.textContent ?? '', /No active store links\./)
   } finally {
     await b.cleanup()
   }
@@ -803,6 +822,253 @@ test('grant 409 refetches release metadata without retrying the POST', async () 
     assert.equal(b.counts.grant, 1)
     assert.match(b.container.textContent ?? '', /available release changed/i)
     assert.equal(b.query('a[href^="sidestore://"]'), null)
+  } finally {
+    await b.cleanup()
+  }
+})
+
+test('long-lived store grants keep manual handoff and copy visible with bounded UI timers', async () => {
+  for (const days of [30, 90]) {
+    for (const blocked of [false, true]) {
+      const copied: string[] = []
+      const expiresAt = Date.now() + days * 24 * 60 * 60 * 1000
+      const release = {
+        ...baseRelease,
+        distributionKind: 'sideload',
+        manifestPath: null,
+        altstoreSourcePath: '/api/apple-app/altstore/{ticket}.json',
+      }
+      const b = await mount({
+        setup: (win) => {
+          Object.defineProperty(win.navigator, 'clipboard', {
+            value: {
+              writeText: async (text: string) => {
+                copied.push(text)
+              },
+            },
+            configurable: true,
+          })
+        },
+        release: () => Response.json(release),
+        grant: () => Response.json(grantResponse({ expiresAt })),
+      })
+      try {
+        await b.settle(() => !!b.buttonNamed('Add to AltStore'), 'sideload section')
+        const handoff = interceptHandoff(b)
+        if (blocked) handoff.block()
+        await b.fire(b.buttonNamed('Add to AltStore')!, 'click')
+        await b.settle(() => !!b.query('a[href^="altstore-classic://"]'), 'store handoff')
+        await new Promise((resolve) => setTimeout(resolve, 80))
+        const anchor = b.query<HTMLAnchorElement>('a[href^="altstore-classic://"]')
+        assert.ok(anchor, `${days}-day grant lost its manual handoff`)
+        assert.equal(anchor.getAttribute('referrerpolicy'), 'no-referrer')
+        assert.equal(anchor.getAttribute('rel'), 'noreferrer')
+        assert.ok(b.buttonNamed('Copy source link'))
+        assert.match(b.container.textContent ?? '', new RegExp(new Date(expiresAt).toLocaleString().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+        await b.fire(b.buttonNamed('Copy source link')!, 'click')
+        await b.settle(() => copied.length === 1, 'explicit copy')
+        assert.equal(copied[0], `${ORIGIN}/api/apple-app/altstore/${SOURCE_TOKEN}.json`)
+        if (blocked) assert.equal(handoff.opened.length, 0)
+        else assert.equal(handoff.opened.length, 1)
+      } finally {
+        await b.cleanup()
+      }
+    }
+  }
+})
+
+test('hidden and pagehide invalidate in-flight handoffs and overlapping clicks post once', async () => {
+  for (const event of ['visibilitychange', 'pagehide'] as const) {
+    let resolveTicket!: (response: Response) => void
+    const pending = new Promise<Response>((done) => {
+      resolveTicket = done
+    })
+    const b = await mount({
+      setup: iphoneSetup,
+      ticket: () => pending,
+    })
+    try {
+      await b.settle(() => !!b.buttonNamed('Install on iPhone / iPad'), 'install button')
+      const handoff = interceptHandoff(b)
+      const button = b.buttonNamed('Install on iPhone / iPad')!
+      await b.fire(button, 'click')
+      await b.fire(button, 'click')
+      await b.settle(() => b.counts.ticket === 1 && button.disabled, 'single pending request')
+      assert.equal(b.counts.ticket, 1)
+      if (event === 'visibilitychange') {
+        Object.defineProperty(b.win.document, 'hidden', { configurable: true, get: () => true })
+        await b.fire(b.win.document, 'visibilitychange')
+        Object.defineProperty(b.win.document, 'hidden', { configurable: true, get: () => false })
+        await b.fire(b.win.document, 'visibilitychange')
+      } else {
+        await b.fire(b.win, 'pagehide')
+      }
+      await b.settle(() => !b.buttonNamed('Install on iPhone / iPad')!.disabled, 'button after hide')
+      resolveTicket(Response.json(ticketResponse()))
+      await new Promise((resolve) => setTimeout(resolve, 80))
+      assert.equal(handoff.opened.length, 0)
+      assert.equal(b.query('a[href^="itms-services://"]'), null)
+      assert.equal(b.buttonNamed('Install on iPhone / iPad')!.disabled, false)
+    } finally {
+      await b.cleanup()
+    }
+  }
+})
+
+test('store link management is decoupled from sideload enrollment and reports failures distinctly', async () => {
+  let items = [grantItem()]
+  const b = await mount({
+    release: () => Response.json(baseRelease),
+    grantsList: () => Response.json({ items }),
+    deleteGrant: () => {
+      items = []
+      return Response.json({ ok: true })
+    },
+  })
+  try {
+    await b.settle(() => !!b.buttonNamed('Revoke') && b.counts.list === 1, 'adhoc grants list')
+    assert.ok(b.query('a[download]'))
+    assert.equal(b.buttonNamed('Add to AltStore'), undefined)
+    await b.fire(b.buttonNamed('Revoke')!, 'click')
+    await b.settle(() => b.counts.delete === 1 && !b.buttonNamed('Revoke'), 'revoke from adhoc release')
+    assert.match(b.container.textContent ?? '', /No active store links\./)
+  } finally {
+    await b.cleanup()
+  }
+
+  for (const handler of [
+    () => Response.json({ error: 'Unavailable' }, { status: 503 }),
+    () => Response.json({ items: 'malformed' }),
+  ]) {
+    const failed = await mount({ release: () => Response.json(baseRelease), grantsList: handler })
+    try {
+      await failed.settle(() => failed.counts.list === 1 && !failed.client.isFetching(), 'failed grants list')
+      assert.match(failed.container.textContent ?? '', /Active store links could not be loaded\./)
+      assert.doesNotMatch(failed.container.textContent ?? '', /No active store links\./)
+      assert.equal(failed.buttonNamed('Revoke'), undefined)
+    } finally {
+      await failed.cleanup()
+    }
+  }
+
+  const release = {
+    ...baseRelease,
+    distributionKind: 'sideload',
+    manifestPath: null,
+    altstoreSourcePath: '/api/apple-app/altstore/{ticket}.json',
+  }
+  let listCalls = 0
+  const refreshing = await mount({
+    release: () => Response.json(release),
+    grantsList: () => {
+      listCalls++
+      if (listCalls === 1) return Response.json({ items: [grantItem()] })
+      return Response.json({ error: 'Unavailable' }, { status: 503 })
+    },
+    grant: () => Response.json(grantResponse(), { status: 201 }),
+  })
+  try {
+    await refreshing.settle(() => !!refreshing.buttonNamed('Revoke'), 'initial grants')
+    interceptHandoff(refreshing)
+    await refreshing.fire(refreshing.buttonNamed('Add to SideStore')!, 'click')
+    await refreshing.settle(() => refreshing.counts.list >= 2 && !refreshing.client.isFetching(), 'failed refresh')
+    assert.match(refreshing.container.textContent ?? '', /Active store links could not be loaded\./)
+    assert.doesNotMatch(refreshing.container.textContent ?? '', /No active store links\./)
+  } finally {
+    await refreshing.cleanup()
+  }
+})
+
+test('failed release refresh hides stale actions and enrollment changes clear handoff state', async () => {
+  let releaseCalls = 0
+  const stale = await mount({
+    setup: iphoneSetup,
+    release: () => {
+      releaseCalls++
+      if (releaseCalls === 1) return Response.json(baseRelease)
+      return Response.json({ error: 'Not found' }, { status: 404 })
+    },
+    ticket: () => Response.json({ error: 'Changed', code: 'apple-release-changed' }, { status: 409 }),
+  })
+  try {
+    await stale.settle(() => releaseCalls === 1 && !!stale.buttonNamed('Install on iPhone / iPad'), 'initial release')
+    interceptHandoff(stale)
+    await stale.fire(stale.buttonNamed('Install on iPhone / iPad')!, 'click')
+    await stale.settle(() => releaseCalls >= 2 && !stale.client.isFetching(), 'failed release refetch')
+    assert.equal(stale.query('a[download]'), null)
+    assert.doesNotMatch(stale.container.textContent ?? '', /Get Lantern for iPhone & iPad/)
+    assert.equal(stale.buttonNamed('Install on iPhone / iPad'), undefined)
+  } finally {
+    await stale.cleanup()
+  }
+
+  const sideload = {
+    ...baseRelease,
+    distributionKind: 'sideload',
+    manifestPath: null,
+    altstoreSourcePath: '/api/apple-app/altstore/{ticket}.json',
+  }
+  let sideloadCalls = 0
+  const b = await mount({
+    release: () => {
+      sideloadCalls++
+      if (sideloadCalls === 1) return Response.json(sideload)
+      return Response.json({ ...sideload, altstoreSourcePath: null })
+    },
+    grant: () => Response.json(grantResponse(), { status: 201 }),
+  })
+  try {
+    await b.settle(() => !!b.buttonNamed('Add to AltStore'), 'sideload with source')
+    interceptHandoff(b)
+    await b.fire(b.buttonNamed('Add to AltStore')!, 'click')
+    await b.settle(() => !!b.query('a[href^="altstore-classic://"]'), 'store handoff')
+    await act(async () => {
+      await b.client.invalidateQueries({ queryKey: ['apple-app-release', 'home', 'member'] })
+    })
+    await b.settle(() => sideloadCalls >= 2 && b.query('a[href^="altstore-classic://"]') === null, 'enrollment change')
+    assert.match(b.container.textContent ?? '', /Private store updates are unavailable on this server/)
+    assert.equal(b.buttonNamed('Add to AltStore'), undefined)
+  } finally {
+    await b.cleanup()
+  }
+})
+
+test('manual copy failure reveals a selectable live source link only while the grant is visible', async () => {
+  const release = {
+    ...baseRelease,
+    distributionKind: 'sideload',
+    manifestPath: null,
+    altstoreSourcePath: '/api/apple-app/altstore/{ticket}.json',
+  }
+  const b = await mount({
+    setup: (win) => {
+      Object.defineProperty(win.navigator, 'clipboard', {
+        value: {
+          writeText: async () => {
+            throw new Error('denied')
+          },
+        },
+        configurable: true,
+      })
+    },
+    release: () => Response.json(release),
+    grant: () => Response.json(grantResponse(), { status: 201 }),
+  })
+  try {
+    await b.settle(() => !!b.buttonNamed('Add to AltStore'), 'sideload section')
+    interceptHandoff(b)
+    await b.fire(b.buttonNamed('Add to AltStore')!, 'click')
+    await b.settle(() => !!b.buttonNamed('Copy source link'), 'copy control')
+    await b.fire(b.buttonNamed('Copy source link')!, 'click')
+    await b.settle(() => !!b.query('input[aria-label="Private source link"]'), 'manual copy fallback')
+    const input = b.query<HTMLInputElement>('input[aria-label="Private source link"]')!
+    assert.equal(input.value, `${ORIGIN}/api/apple-app/altstore/${SOURCE_TOKEN}.json`)
+    assert.match(b.container.textContent ?? '', /Select the source link below\./)
+    assert.ok(b.buttonNamed('Select source link'))
+    Object.defineProperty(b.win.document, 'hidden', { configurable: true, get: () => true })
+    await b.fire(b.win.document, 'visibilitychange')
+    await b.settle(() => !b.query('input[aria-label="Private source link"]'), 'hidden fallback discard')
+    assert.equal(b.query('input[aria-label="Private source link"]'), null)
   } finally {
     await b.cleanup()
   }

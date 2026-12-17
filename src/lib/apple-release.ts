@@ -82,6 +82,32 @@ function isFiniteInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && Number.isInteger(value)
 }
 
+function validStrictIPv4(host: string): boolean {
+  const parts = host.split('.')
+  if (parts.length !== 4) return false
+  for (const part of parts) {
+    if (!/^(?:0|[1-9][0-9]{0,2})$/.test(part)) return false
+    if (Number(part) > 255) return false
+  }
+  return true
+}
+
+function validStrictHost(host: string): boolean {
+  if (!host || host.length > 253 || host.endsWith('.')) return false
+  if (host.startsWith('[') || host.endsWith(']')) {
+    return host.startsWith('[') && host.endsWith(']') && host.length > 2
+  }
+  if (host !== host.toLowerCase()) return false
+  const labels = host.split('.')
+  for (const label of labels) {
+    if (!label || label.length > 63 || label.startsWith('-') || label.endsWith('-')) return false
+    if (!/^[a-z0-9-]+$/.test(label)) return false
+  }
+  const last = labels[labels.length - 1]
+  if (/^[0-9]+$/.test(last) || last.startsWith('0x')) return validStrictIPv4(host)
+  return true
+}
+
 function canonicalHttpsOrigin(value: unknown): string | null {
   if (typeof value !== 'string' || !value || value !== value.trim()) return null
   if (!value.startsWith('https://')) return null
@@ -93,6 +119,7 @@ function canonicalHttpsOrigin(value: unknown): string | null {
   }
   if (url.protocol !== 'https:' || url.username || url.password || url.pathname !== '/' || url.search || url.hash)
     return null
+  if (!validStrictHost(url.hostname)) return null
   if (url.origin !== value) return null
   return value
 }
