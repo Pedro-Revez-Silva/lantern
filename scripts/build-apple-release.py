@@ -26,22 +26,26 @@ ROOT = Path(__file__).resolve().parents[1]
 BUNDLE_ID = "local.lantern.apple"
 APP_NAME = "Lantern"
 SCHEME = "Lantern-iOS"
+APP_TARGET = "Lantern iOS"
+CORE_TARGET = "LanternCore-iOS"
 MAX_IPA_BYTES = 268435456
+MAX_MEMBERS = 16384
 MAX_MEMBER_BYTES = 128 * 1024 * 1024
 MAX_TOTAL_UNCOMPRESSED = 512 * 1024 * 1024
 MAX_RELEASE_BYTES = 4096
 WARNING_DAYS = 30
 CPU_TYPE_ARM64 = 0x0100000C
+MH_MAGIC = 0xFEEDFACE
 MH_MAGIC_64 = 0xFEEDFACF
 MH_EXECUTE = 2
 MH_DYLIB = 6
+NESTED_CODE_TYPES = {".framework": MH_DYLIB, ".appex": MH_EXECUTE, ".app": MH_EXECUTE, ".xpc": MH_EXECUTE}
 FAT_MAGIC = 0xCAFEBABE
 FAT_MAGIC_64 = 0xCAFEBABF
 LC_ENCRYPTION_INFO = 0x21
 LC_ENCRYPTION_INFO_64 = 0x2C
 LC_CODE_SIGNATURE = 0x1D
 LC_VERSION_MIN_MACOSX = 0x24
-LC_VERSION_MIN_IPHONEOS = 0x25
 LC_VERSION_MIN_TVOS = 0x2F
 LC_VERSION_MIN_WATCHOS = 0x30
 LC_BUILD_VERSION = 0x32
@@ -66,6 +70,7 @@ ALLOWED_EXPORT_METHODS = {
     "enterprise": ("enterprise",),
 }
 DEFAULT_SCRATCH = Path.home() / ".cache/lantern-apple-release"
+STATE_NAME = "lantern-apple-release-state"
 
 
 def strict_ipv4(value):
@@ -245,7 +250,23 @@ def resolve_state_dir(explicit):
     configured = os.environ.get("LANTERN_APPLE_STATE_DIR")
     if configured:
         return require_external(configured, "Apple version state directory")
-    return require_external(Path.home() / ".cache/lantern-apple-release-state", "Apple version state directory")
+    state_home = os.environ.get("XDG_STATE_HOME", "")
+    base = Path(state_home) if os.path.isabs(state_home) else Path.home() / ".local/state"
+    target = base / STATE_NAME
+    legacy = Path.home() / ".cache" / STATE_NAME
+    if legacy.resolve() != target.resolve() and has_version_ledger(legacy) and not has_version_ledger(target):
+        raise ValueError(
+            f"Move the Apple version state from {legacy} to {target} before releasing; "
+            "the cache location is no longer used.")
+    return require_external(target, "Apple version state directory")
+
+
+def has_version_ledger(directory):
+    try:
+        return any(entry.name.startswith("versions-") and entry.name.endswith(".json")
+                   for entry in os.scandir(directory))
+    except OSError:
+        return False
 
 
 def resolve_scratch():
@@ -300,11 +321,17 @@ def load_signing_config(path, required):
     return data
 
 
+def build_setting_text(value):
+    return (isinstance(value, str) and value != "" and value == value.strip() and
+            all(0x20 <= ord(character) <= 0x7E for character in value) and
+            "$" not in value and "//" not in value)
+
+
 def signing_identity(config):
     for key in ("signingIdentity", "identity", "certificateIdentity", "certificateName"):
         value = config.get(key)
         if value is not None:
-            if not isinstance(value, str) or not value.strip() or any(ord(character) < 0x20 or ord(character) > 0x7E for character in value):
+            if not isinstance(value, str) or not build_setting_text(value.strip()):
                 raise ValueError("The signing configuration identity is malformed.")
             return value.strip()
     return "Apple Distribution"
@@ -331,7 +358,7 @@ def validate_signing_config(config, kind, archive=False):
         parse_rfc3339(config["certificateExpiresAt"])
     if archive and kind in ("adhoc", "enterprise"):
         profiles = config.get("provisioningProfiles")
-        if not isinstance(profiles, dict) or not isinstance(profiles.get(BUNDLE_ID), str) or not profiles[BUNDLE_ID].strip():
+        if not isinstance(profiles, dict) or not build_setting_text(profiles.get(BUNDLE_ID)):
             raise ValueError("The signing configuration needs a provisioning profile for the iOS bundle.")
     return method
 
@@ -440,8 +467,10 @@ def reserve_archive_version(state_dir, build, version):
 def macho_prefix(prefix):
     if len(prefix) < 4:
         return False
-    return (prefix in (b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf") or
-            int.from_bytes(prefix, "big") in (FAT_MAGIC, FAT_MAGIC_64))
+    big = int.from_bytes(prefix[:4], "big")
+    little = int.from_bytes(prefix[:4], "little")
+    return (big in (MH_MAGIC, MH_MAGIC_64, FAT_MAGIC, FAT_MAGIC_64) or
+            little in (MH_MAGIC, MH_MAGIC_64))
 
 
 def parse_macho_slice(data, label):
@@ -465,6 +494,7 @@ def parse_macho_slice(data, label):
     offset = 32
     encrypted = False
     signed = False
+    foreign = False
     platforms = []
     for _ in range(ncmds):
         if offset + 8 > command_end:
@@ -484,20 +514,15 @@ def parse_macho_slice(data, label):
         elif command == LC_BUILD_VERSION:
             if command_size < 24:
                 raise ValueError(f"{label} has a malformed Mach-O build version load command.")
-            platforms.append(("build_version", struct.unpack_from(f"{endian}I", data, offset + 8)[0]))
-        elif command == LC_VERSION_MIN_IPHONEOS:
-            if command_size < 16:
-                raise ValueError(f"{label} has a malformed Mach-O version load command.")
-            platforms.append(("iphoneos", LC_VERSION_MIN_IPHONEOS))
+            platforms.append(struct.unpack_from(f"{endian}I", data, offset + 8)[0])
         elif command in (LC_VERSION_MIN_MACOSX, LC_VERSION_MIN_TVOS, LC_VERSION_MIN_WATCHOS):
-            if command_size < 16:
-                raise ValueError(f"{label} has a malformed Mach-O version load command.")
-            platforms.append(("other", command))
+            foreign = True
         offset += command_size
     return {
         "cpu_type": cpu_type,
         "filetype": filetype,
         "platforms": platforms,
+        "foreign": foreign,
         "encrypted": encrypted,
         "signed": signed,
     }
@@ -542,36 +567,22 @@ def require_macho_info(data, label, expected_filetype, reject_encryption=False, 
             raise ValueError(f"{label} is not an arm64 Mach-O binary.")
         if item["filetype"] != expected_filetype:
             raise ValueError(f"{label} has an unexpected Mach-O file type.")
-        if not item["platforms"]:
-            raise ValueError(f"{label} does not declare an iOS device build platform.")
-        for kind, value in item["platforms"]:
-            if kind == "iphoneos":
-                continue
-            if kind == "build_version" and value == PLATFORM_IOS:
-                continue
-            if kind == "build_version" and value == PLATFORM_IOSSIMULATOR:
-                raise ValueError(f"{label} was built for the simulator, not an iOS device.")
+        if item["foreign"]:
             raise ValueError(f"{label} is not built for iOS devices.")
+        for value in item["platforms"]:
+            if value == PLATFORM_IOSSIMULATOR:
+                raise ValueError(f"{label} was built for the simulator, not an iOS device.")
+            if value != PLATFORM_IOS:
+                raise ValueError(f"{label} is not built for iOS devices.")
+        if not item["platforms"]:
+            raise ValueError(f"{label} does not declare an iOS device build version.")
         encrypted = encrypted or item["encrypted"]
         signed = signed or item["signed"]
     if reject_encryption and encrypted:
-        raise ValueError(f"{label} is encrypted and cannot be used for sideloading.")
+        raise ValueError(f"{label} is encrypted and cannot be distributed.")
     if reject_signed and signed:
         raise ValueError(f"{label} is signed and cannot be used for sideloading.")
     return {"encrypted": encrypted, "signed": signed}
-
-
-def require_macho(data, label, expected_filetype=MH_EXECUTE, reject_encryption=False, reject_signed=False):
-    return require_macho_info(data, label, expected_filetype, reject_encryption=reject_encryption, reject_signed=reject_signed)
-
-
-def macho_details(data):
-    try:
-        slices = macho_slices(data, "Mach-O")
-    except ValueError:
-        return False, False
-    arm64 = bool(slices) and all(item["cpu_type"] == CPU_TYPE_ARM64 for item in slices)
-    return arm64, any(item["encrypted"] for item in slices)
 
 
 def der_read_tlv(data, offset):
@@ -670,14 +681,32 @@ def inspect_zip_members(zf):
     infos = zf.infolist()
     if not infos:
         raise ValueError("The IPA archive is empty.")
+    if len(infos) > MAX_MEMBERS:
+        raise ValueError("The IPA contains too many members.")
     names = []
-    entries = {}
-    folded = {}
+    seen = {}
+    apps = set()
     total = 0
+
+    def claim(exact, directory, explicit):
+        key = exact.lower()
+        previous = seen.get(key)
+        if previous is None:
+            seen[key] = [exact, directory, explicit]
+            return
+        if previous[1] != directory:
+            raise ValueError("The IPA uses one path as both a file and a directory.")
+        if previous[0] != exact:
+            raise ValueError("The IPA contains member paths that differ only by case.")
+        if not directory or (explicit and previous[2]):
+            raise ValueError("The IPA contains duplicate member paths.")
+        if explicit:
+            previous[2] = True
+
     for info in infos:
         name = info.filename
-        if (not name or name.startswith("/") or "\\" in name or "\x00" in name or
-                any(ord(character) < 0x20 for character in name)):
+        if (not name or info.orig_filename != name or name.startswith("/") or "\\" in name or
+                any(not 0x20 <= ord(character) <= 0x7E for character in name)):
             raise ValueError("The IPA contains an unsafe member path.")
         is_directory = name.endswith("/")
         trimmed = name[:-1] if is_directory else name
@@ -687,21 +716,23 @@ def inspect_zip_members(zf):
         mode = (info.external_attr >> 16) & 0xFFFF
         file_type = mode & 0o170000
         if is_directory:
-            if file_type not in (0, stat.S_IFDIR):
+            if file_type not in (0, stat.S_IFDIR) or info.file_size != 0:
                 raise ValueError("The IPA contains an unsupported member type.")
         elif file_type not in (0, stat.S_IFREG):
             raise ValueError("The IPA contains an unsupported member type.")
-        if trimmed in entries:
-            raise ValueError("The IPA contains duplicate or conflicting member paths.")
-        key = trimmed.casefold()
-        if key in folded:
-            raise ValueError("The IPA contains case-insensitive member path collisions.")
-        entries[trimmed] = is_directory
-        folded[key] = name
         if info.flag_bits & 0x1:
             raise ValueError("The IPA contains encrypted zip entries.")
         if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
             raise ValueError("The IPA uses an unsupported compression method.")
+        if parts[0] != "Payload" or (len(parts) == 1 and not is_directory):
+            raise ValueError("The IPA must contain a single Payload app bundle.")
+        if len(parts) >= 2:
+            if not parts[1].endswith(".app") or parts[1] == ".app" or (len(parts) == 2 and not is_directory):
+                raise ValueError("The IPA must contain a single Payload app bundle.")
+            apps.add(parts[1])
+        for depth in range(1, len(parts)):
+            claim("/".join(parts[:depth]), True, False)
+        claim(trimmed, is_directory, True)
         if is_directory:
             continue
         if info.file_size < 0 or info.file_size > MAX_MEMBER_BYTES:
@@ -710,29 +741,10 @@ def inspect_zip_members(zf):
         if total > MAX_TOTAL_UNCOMPRESSED:
             raise ValueError("The IPA expands beyond the supported size limit.")
         names.append(name)
-    for name, is_directory in entries.items():
-        if is_directory:
-            continue
-        parts = name.split("/")
-        for index in range(1, len(parts)):
-            parent = "/".join(parts[:index])
-            if parent in entries and not entries[parent]:
-                raise ValueError("The IPA contains conflicting file and directory names.")
+    if len(apps) != 1 or not names:
+        raise ValueError("The IPA must contain exactly one Payload app bundle.")
     if zf.testzip() is not None:
         raise ValueError("The IPA archive failed its integrity check.")
-    apps = set()
-    for name in names:
-        if not name.startswith("Payload/"):
-            raise ValueError("The IPA must contain a single Payload app bundle.")
-        rest = name[len("Payload/"):]
-        if "/" not in rest:
-            raise ValueError("The IPA must contain a single Payload app bundle.")
-        app_name = rest.split("/", 1)[0]
-        if not app_name.endswith(".app"):
-            raise ValueError("The IPA must contain a single Payload app bundle.")
-        apps.add(app_name)
-    if len(apps) != 1:
-        raise ValueError("The IPA must contain exactly one Payload app bundle.")
     return names, f"Payload/{next(iter(apps))}/"
 
 
@@ -791,7 +803,19 @@ def validate_usage_descriptions(info, all_infos, app_root):
     return privacy
 
 
-def validate_entitlements(entitlements, team_id, source):
+def team_scoped_identifier(value, team_id):
+    prefix = f"{team_id}."
+    return (isinstance(value, str) and value.startswith(prefix) and len(value) > len(prefix) and
+            "*" not in value)
+
+
+def profile_grants(granted, value, team_id):
+    if not team_scoped_identifier(value, team_id):
+        return False
+    return granted == value or granted == f"{team_id}.*"
+
+
+def validate_entitlements(entitlements, team_id, source, profile=False):
     if not isinstance(entitlements, dict):
         raise ValueError(f"The {source} entitlements are malformed.")
     unknown = set(entitlements.keys()) - SIGNED_ALLOWED_ENTITLEMENTS
@@ -799,8 +823,9 @@ def validate_entitlements(entitlements, team_id, source):
         raise ValueError(f"The {source} entitlements include an unapproved key.")
     if "get-task-allow" in entitlements and entitlements["get-task-allow"] is not False:
         raise ValueError(f"The {source} entitlements enable debugging.")
+    wildcard = f"{team_id}.*"
     identifier = entitlements.get("application-identifier")
-    if identifier is not None and identifier != f"{team_id}.{BUNDLE_ID}":
+    if identifier is not None and identifier != f"{team_id}.{BUNDLE_ID}" and not (profile and identifier == wildcard):
         raise ValueError(f"The {source} application identifier does not match.")
     team_value = entitlements.get("com.apple.developer.team-identifier")
     if team_value is not None and team_value != team_id:
@@ -808,17 +833,25 @@ def validate_entitlements(entitlements, team_id, source):
     groups = entitlements.get("keychain-access-groups")
     if groups is not None:
         if not isinstance(groups, list) or any(
-                not isinstance(group, str) or not group.startswith(f"{team_id}.") for group in groups):
+                not team_scoped_identifier(group, team_id) and not (profile and group == wildcard)
+                for group in groups):
             raise ValueError(f"The {source} keychain access groups do not match.")
     return entitlements
 
 
-def compatible_entitlements(signed, profile, source):
+def compatible_entitlements(signed, profile, source, team_id):
     for key, value in signed.items():
         if key not in profile:
             raise ValueError(f"The {source} entitlements exceed the provisioning profile.")
         expected = profile[key]
-        if isinstance(value, list):
+        if key == "application-identifier":
+            if not profile_grants(expected, value, team_id):
+                raise ValueError(f"The {source} entitlements do not match the provisioning profile.")
+        elif key == "keychain-access-groups":
+            if (not isinstance(value, list) or not isinstance(expected, list) or
+                    any(not any(profile_grants(granted, item, team_id) for granted in expected) for item in value)):
+                raise ValueError(f"The {source} entitlements exceed the provisioning profile.")
+        elif isinstance(value, list):
             if not isinstance(expected, list) or any(item not in expected for item in value):
                 raise ValueError(f"The {source} entitlements exceed the provisioning profile.")
         elif value != expected:
@@ -936,8 +969,8 @@ def verify_signed(app_dir, app_root, zip_bytes, signing, kind, now, codesign_run
     profile_entitlements = profile.get("Entitlements")
     if not isinstance(profile_entitlements, dict):
         raise ValueError("The provisioning profile entitlements are malformed.")
-    validate_entitlements(profile_entitlements, team_id, "provisioning profile")
-    if profile_entitlements.get("application-identifier") != f"{team_id}.{BUNDLE_ID}":
+    validate_entitlements(profile_entitlements, team_id, "provisioning profile", profile=True)
+    if not profile_grants(profile_entitlements.get("application-identifier"), f"{team_id}.{BUNDLE_ID}", team_id):
         raise ValueError("The provisioning profile application identifier does not match.")
     provisions_all = profile.get("ProvisionsAllDevices") is True
     devices = profile.get("ProvisionedDevices")
@@ -983,7 +1016,7 @@ def verify_signed(app_dir, app_root, zip_bytes, signing, kind, now, codesign_run
             if item["application"]:
                 if entitlements.get("application-identifier") != f"{team_id}.{BUNDLE_ID}":
                     raise ValueError("The signed build application identifier does not match.")
-            compatible_entitlements(entitlements, profile_entitlements, item["label"])
+            compatible_entitlements(entitlements, profile_entitlements, item["label"], team_id)
     effective_expiry = min([expiration, *leaf_expiries])
     warnings = []
     horizon = now + timedelta(days=WARNING_DAYS)
@@ -1052,17 +1085,39 @@ def stage_ipa_snapshot(ipa_path):
             os.close(fd)
 
 
-def nested_expected_filetype(relative):
-    if relative.endswith(".dylib"):
-        return MH_DYLIB
-    parts = relative.split("/")
-    if len(parts) >= 2 and parts[-2].endswith(".framework"):
-        name = parts[-2][:-len(".framework")]
-        if parts[-1] == name:
-            return MH_DYLIB
-    if len(parts) >= 2 and parts[-2].endswith(".appex"):
-        return MH_EXECUTE
-    return None
+def bundle_executable_name(plist):
+    name = plist.get("CFBundleExecutable")
+    if not isinstance(name, str) or not name or "/" in name or name in (".", ".."):
+        raise ValueError("An Info.plist in the app bundle has an invalid executable name.")
+    return name
+
+
+def code_bundle_type(directory):
+    return NESTED_CODE_TYPES.get(os.path.splitext(directory.rsplit("/", 1)[-1])[1])
+
+
+def declared_code(names, app_root, executable_member, all_infos):
+    declared = {executable_member: (MH_EXECUTE, "The app executable")}
+    bundles = set()
+    for member, plist in all_infos.items():
+        directory = member.rsplit("/", 1)[0]
+        if f"{directory}/" == app_root or "CFBundleExecutable" not in plist:
+            continue
+        expected = code_bundle_type(directory)
+        if expected is None:
+            raise ValueError("The app bundle declares code in an unrecognized nested bundle.")
+        relative = directory[len(app_root):]
+        declared[f"{directory}/{bundle_executable_name(plist)}"] = (
+            expected, f"The nested bundle executable in {relative}")
+        bundles.add(directory)
+    for member in names:
+        parts = member[len(app_root):].split("/")
+        for depth in range(1, len(parts)):
+            directory = app_root + "/".join(parts[:depth])
+            if code_bundle_type(directory) is not None and directory not in bundles:
+                raise ValueError(
+                    f"The nested bundle {directory[len(app_root):]} does not declare its executable.")
+    return declared
 
 
 def verify_ipa_snapshot(snapshot, kind, version, build, home_server, signing=None, *, now=None,
@@ -1113,15 +1168,16 @@ def verify_ipa_snapshot(snapshot, kind, version, build, home_server, signing=Non
             raise ValueError("The IPA was built against a simulator SDK.")
         if isinstance(info.get("NSAppTransportSecurity"), dict) and info["NSAppTransportSecurity"].get("NSAllowsArbitraryLoads") is True:
             raise ValueError("The app allows arbitrary insecure network loads.")
-        executable_name = info.get("CFBundleExecutable")
-        if not isinstance(executable_name, str) or not executable_name or "/" in executable_name or executable_name in (".", ".."):
-            raise ValueError("The app Info.plist has an invalid executable name.")
+        try:
+            executable_name = bundle_executable_name(info)
+        except ValueError:
+            raise ValueError("The app Info.plist has an invalid executable name.") from None
         executable_member = f"{app_root}{executable_name}"
         if executable_member not in names:
             raise ValueError("The app executable is missing.")
         all_infos = {info_path: info}
         for member in names:
-            if member.endswith("Info.plist") and member.startswith(app_root) and member not in all_infos:
+            if member.rsplit("/", 1)[-1] == "Info.plist" and member not in all_infos:
                 try:
                     plist_data = plistlib.loads(zf.read(member))
                 except Exception:
@@ -1139,39 +1195,39 @@ def verify_ipa_snapshot(snapshot, kind, version, build, home_server, signing=Non
         if (not isinstance(framework_info, dict) or framework_info.get("CFBundleIdentifier") != "local.lantern.core" or
                 framework_info.get("CFBundleExecutable") != "LanternCore"):
             raise ValueError("The embedded LanternCore framework identity does not match.")
-        macho_members = {}
+        declared = declared_code(names, app_root, executable_member, all_infos)
+        macho_members = set()
         for member in names:
             with zf.open(member) as member_stream:
-                prefix = member_stream.read(4)
-            if macho_prefix(prefix):
-                macho_members[member] = zf.read(member)
-        if executable_member not in macho_members:
-            raise ValueError("The app executable is not an arm64 Mach-O binary.")
-        if framework_member not in macho_members:
-            raise ValueError("The embedded LanternCore framework is not an arm64 Mach-O binary.")
-        for member, data in macho_members.items():
-            if member == executable_member:
-                expected = MH_EXECUTE
-                label = "The app executable"
-            elif member == framework_member:
-                expected = MH_DYLIB
-                label = "The embedded LanternCore framework"
+                recognized = macho_prefix(member_stream.read(4))
+            relative = member[len(app_root):]
+            if member in declared:
+                expected, label = declared[member]
+                if member == framework_member:
+                    label = "The embedded LanternCore framework"
+                if not recognized:
+                    raise ValueError(f"{label} is not an arm64 Mach-O binary.")
+            elif not recognized:
+                continue
+            elif member.endswith(".dylib"):
+                expected, label = MH_DYLIB, f"The nested Mach-O binary {relative}"
             else:
-                relative = member[len(app_root):]
-                expected = nested_expected_filetype(relative)
-                if expected is None:
-                    raise ValueError(f"Unexpected Mach-O binary in the app bundle: {relative}")
-                label = f"The nested Mach-O binary {relative}"
+                raise ValueError(f"Unexpected Mach-O binary in the app bundle: {relative}")
             require_macho_info(
-                data, label, expected,
-                reject_encryption=kind == "sideload", reject_signed=kind == "sideload")
+                zf.read(member), label, expected,
+                reject_encryption=True, reject_signed=kind == "sideload")
+            macho_members.add(member)
+        for member, (expected, label) in declared.items():
+            if member not in macho_members:
+                raise ValueError(f"{label} is missing.")
         if kind == "sideload":
             for member in names:
                 if not member.startswith(app_root):
                     continue
                 base = member.rsplit("/", 1)[-1]
                 if (base in ("embedded.mobileprovision", "embedded.provisionprofile", "archived-expanded-entitlements.xcent") or
-                        member.endswith((".mobileprovision", ".provisionprofile", ".entitlements", ".xcent"))):
+                        member.endswith((".mobileprovision", ".provisionprofile", ".entitlements", ".xcent")) or
+                        "_CodeSignature" in member[len(app_root):].split("/")):
                     raise ValueError("The sideload IPA contains embedded signing or debug material.")
             for plist in all_infos.values():
                 if "get-task-allow" in plist and plist["get-task-allow"] is not False:
@@ -1209,18 +1265,17 @@ def verify_ipa_snapshot(snapshot, kind, version, build, home_server, signing=Non
                     {"label": "The embedded LanternCore framework", "target": framework_root,
                      "executable": framework_root / "LanternCore", "application": False},
                 ]
-                for member in macho_members:
+                for member in sorted(macho_members):
                     if member in (executable_member, framework_member):
                         continue
                     relative = member[len(app_root):]
                     executable = app_dir / relative
                     parts = relative.split("/")
                     target = executable
-                    if len(parts) >= 2 and parts[-2].endswith(".appex"):
-                        target = executable.parent
-                    elif ".framework" in parts:
-                        index = next(index for index, part in enumerate(parts) if part.endswith(".framework"))
-                        target = app_dir / "/".join(parts[:index + 1])
+                    enclosing = [index for index, part in enumerate(parts[:-1])
+                                 if code_bundle_type(part) is not None]
+                    if enclosing:
+                        target = app_dir / "/".join(parts[:enclosing[-1] + 1])
                     code_objects.append({
                         "label": f"The nested code object {relative}",
                         "target": target,
@@ -1467,6 +1522,77 @@ def xcode_supports_export_method(help_text, method):
     return re.search(pattern, help_text) is not None
 
 
+def signing_xcconfig(team_id, identity, profile):
+    lines = [
+        f"DEVELOPMENT_TEAM = {team_id}",
+        "CODE_SIGN_STYLE = Manual",
+        f"LANTERN_RELEASE_IDENTITY_{APP_NAME} = {identity}",
+        f"LANTERN_RELEASE_PROFILE_{APP_NAME} = {profile}",
+        f"LANTERN_RELEASE_SIGNING_{APP_NAME} = YES",
+        "CODE_SIGN_IDENTITY = $(LANTERN_RELEASE_IDENTITY_$(PRODUCT_NAME))",
+        "PROVISIONING_PROFILE_SPECIFIER = $(LANTERN_RELEASE_PROFILE_$(PRODUCT_NAME))",
+        "PROVISIONING_PROFILE = ",
+        "CODE_SIGNING_REQUIRED = $(LANTERN_RELEASE_SIGNING_$(PRODUCT_NAME))",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def write_private(path, content):
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(descriptor, "wb") as handle:
+        handle.write(content)
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def resolved_target_settings(project, xcconfig, target):
+    result = run_command([
+        "xcodebuild",
+        "-project", str(project),
+        "-target", target,
+        "-configuration", "Release",
+        "-sdk", "iphoneos",
+        "-xcconfig", str(xcconfig),
+        "-showBuildSettings",
+        "-json",
+    ])
+    code, stdout, stderr = result_parts(result)
+    if code != 0:
+        raise ValueError(f"Xcode could not resolve the signing settings of {target}.")
+    try:
+        entries = json.loads(stdout)
+    except json.JSONDecodeError:
+        raise ValueError(f"Xcode could not resolve the signing settings of {target}.") from None
+    matches = [entry for entry in entries if isinstance(entry, dict) and entry.get("target") == target] if isinstance(entries, list) else []
+    if len(matches) != 1 or not isinstance(matches[0].get("buildSettings"), dict):
+        raise ValueError(f"Xcode could not resolve the signing settings of {target}.")
+    return matches[0]["buildSettings"]
+
+
+def require_scoped_signing(project, xcconfig, team_id, identity, profile):
+    app = resolved_target_settings(project, xcconfig, APP_TARGET)
+    expected = {
+        "PRODUCT_BUNDLE_IDENTIFIER": BUNDLE_ID,
+        "DEVELOPMENT_TEAM": team_id,
+        "CODE_SIGN_STYLE": "Manual",
+        "CODE_SIGN_IDENTITY": identity,
+        "PROVISIONING_PROFILE_SPECIFIER": profile,
+        "CODE_SIGNING_REQUIRED": "YES",
+    }
+    for key, value in expected.items():
+        if app.get(key) != value:
+            raise ValueError(f"The app target did not resolve the release {key} setting.")
+    if app.get("PROVISIONING_PROFILE", "") != "":
+        raise ValueError("The app target resolved an unexpected provisioning profile.")
+    core = resolved_target_settings(project, xcconfig, CORE_TARGET)
+    for key in ("CODE_SIGN_IDENTITY", "PROVISIONING_PROFILE_SPECIFIER", "PROVISIONING_PROFILE"):
+        if core.get(key, "") != "":
+            raise ValueError(f"The LanternCore target resolved the app-only {key} setting.")
+    if (core.get("CODE_SIGN_STYLE") != "Manual" or core.get("CODE_SIGNING_REQUIRED", "") not in ("", "NO") or
+            core.get("PRODUCT_BUNDLE_IDENTIFIER") == BUNDLE_ID):
+        raise ValueError("The LanternCore target did not resolve its own signing settings.")
+
+
 def build_release(source, work, kind, version, build, home_server, signing=None):
     apple = source / "clients/apple"
     project = apple / "Lantern.xcodeproj"
@@ -1529,12 +1655,12 @@ def build_release(source, work, kind, version, build, home_server, signing=None)
         archive_path = work / "Lantern.xcarchive"
         export_dir = work / "export"
         export_dir.mkdir(parents=True, exist_ok=True)
+        xcconfig_path = work / "LanternReleaseSigning.xcconfig"
+        write_private(xcconfig_path, signing_xcconfig(team_id, identity, profile).encode("ascii"))
+        require_scoped_signing(project, xcconfig_path, team_id, identity, profile)
         command = common + [
             "-archivePath", str(archive_path),
-            f"DEVELOPMENT_TEAM={team_id}",
-            "CODE_SIGN_STYLE=Manual",
-            f"CODE_SIGN_IDENTITY={identity}",
-            f"PROVISIONING_PROFILE_SPECIFIER={profile}",
+            "-xcconfig", str(xcconfig_path),
             "archive",
         ]
         result = run_command(command)
@@ -1554,11 +1680,7 @@ def build_release(source, work, kind, version, build, home_server, signing=None)
             "uploadSymbols": False,
         }
         options_path = work / "ExportOptions.plist"
-        with options_path.open("wb") as handle:
-            os.chmod(options_path, 0o600)
-            plistlib.dump(export_options, handle)
-            handle.flush()
-            os.fsync(handle.fileno())
+        write_private(options_path, plistlib.dumps(export_options))
         result = run_command([
             "xcodebuild",
             "-exportArchive",
