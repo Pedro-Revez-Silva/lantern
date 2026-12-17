@@ -104,7 +104,7 @@ class Journey(TS.Journey):
                 }
             if 'PausePlay' in chips:
                 chips['Pause'] = chips['Play'] = chips['PausePlay']
-        return {'visible': visible, 'rows': {}, 'chips': chips}
+        return {'visible': visible, 'rows': {}, 'chips': chips, 'focus': EA.focus_point(root) if visible else None}
 
     def controls(self):
         state = self.ctl()
@@ -118,35 +118,49 @@ class Journey(TS.Journey):
         time.sleep(0.6)
         return self.ctl()
 
-    def chip(self, label: str):
+    def steer(self, label: str):
         state = self.controls()
         target = state['chips'].get(label)
         if target is None:
             raise EA.Failed(f'no {label!r} control; have {sorted(state["chips"])}')
         if not target['enabled']:
             raise EA.Failed(f'{label!r} is disabled')
-        if self.tv:
-            for _ in range(20):
-                state = self.ctl()
-                target = state['chips'].get(label)
-                if target is None:
+        for _ in range(20):
+            state = self.ctl()
+            target = state['chips'].get(label)
+            if target is None:
+                if state['visible']:
                     raise EA.Failed(f'{label!r} disappeared')
-                if target['focused']:
-                    break
-                focused = next((b for b in state['chips'].values() if b['focused']), None)
-                if focused is None:
-                    key = 'DPAD_UP'
-                elif abs(focused['y'] - target['y']) > 10:
-                    key = 'DPAD_DOWN' if target['y'] > focused['y'] else 'DPAD_UP'
-                else:
-                    key = 'DPAD_RIGHT' if target['x'] > focused['x'] else 'DPAD_LEFT'
-                self.lab.shell('input', 'keyevent', f'KEYCODE_{key}')
-                time.sleep(0.3)
+                self.controls()
+                continue
+            if target['focused']:
+                break
+            focused = next((b for b in state['chips'].values() if b['focused']), None) or state['focus']
+            if focused is None:
+                key = 'DPAD_UP'
+            elif abs(focused['y'] - target['y']) > 10:
+                key = 'DPAD_DOWN' if target['y'] > focused['y'] else 'DPAD_UP'
             else:
-                raise EA.Failed(f'D-pad could not reach {label!r}')
-            self.lab.shell('input', 'keyevent', 'KEYCODE_DPAD_CENTER')
+                key = 'DPAD_RIGHT' if target['x'] > focused['x'] else 'DPAD_LEFT'
+            self.lab.shell('input', 'keyevent', f'KEYCODE_{key}')
+            time.sleep(0.3)
         else:
-            self.lab.shell('input', 'tap', str(target['x']), str(target['y']))
+            raise EA.Failed(f'D-pad could not reach {label!r}')
+        self.lab.shell('input', 'keyevent', 'KEYCODE_DPAD_CENTER')
+
+    def chip(self, label: str):
+        if self.tv:
+            with self.controls_held():
+                self.steer(label)
+            time.sleep(0.6)
+            return
+        state = self.controls()
+        target = state['chips'].get(label)
+        if target is None:
+            raise EA.Failed(f'no {label!r} control; have {sorted(state["chips"])}')
+        if not target['enabled']:
+            raise EA.Failed(f'{label!r} is disabled')
+        self.lab.shell('input', 'keyevent', 'KEYCODE_SHIFT_LEFT', '&&', 'sleep', '0.3', '&&', 'input', 'tap', str(target['x']), str(target['y']))
         time.sleep(0.6)
 
     def press(self, action: str):
@@ -256,10 +270,7 @@ class Journey(TS.Journey):
         time.sleep(2)
         self.check('Return to live closed the catch-up lease', next(l for l in self.leases() if l['id'] == retry['id'])['released'] is not None)
         self.check('live started only after Return to live', len(self.events('live-start')) == 1)
-        self.lab.key('KEYCODE_BACK')
-        time.sleep(0.8)
-        if self.surface() is not None:
-            self.lab.key('KEYCODE_BACK')
+        self.leave_player(lambda: self.surface() is not None)
         self.wait('^Watch live$|^Earlier programmes$', 40)
         time.sleep(1)
         # A grant that arrives after Back is closed and never attached.

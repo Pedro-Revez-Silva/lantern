@@ -45,6 +45,8 @@ REPO = HERE.parents[2]
 PACKAGE = 'local.lantern.client'
 CODE = EA.CODE
 FPS = 25
+HUD_MARGIN = 56
+MEASURED_SHARE = 0.05
 PAIR = re.compile(r'(\w+)=(\S*)')
 SCRATCH_ROOT = L.SCRATCH / 'timeshift'
 
@@ -61,10 +63,26 @@ def frame_ids(path: str, crop: str = 'iw:ih/2:0:0') -> list[int]:
     return ids
 
 
-def luma(path: str, crop: str) -> float:
-    p = subprocess.run(['ffmpeg', '-v', 'error', '-i', path, '-vf', f'crop={crop},scale=1:1:flags=area,format=gray', '-f', 'rawvideo', 'pipe:1'],
+def uncovered_luma(path: str, region: tuple[int, int, int, int], covered: list[tuple[int, int, int, int]]) -> tuple[float, float]:
+    x, y, w, h = region
+    p = subprocess.run(['ffmpeg', '-v', 'error', '-i', path, '-vf', f'crop={w}:{h}:{x}:{y},format=gray', '-f', 'rawvideo', 'pipe:1'],
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
-    return float(p.stdout[0]) if p.stdout else -1.0
+    data = p.stdout
+    if len(data) != w * h:
+        return -1.0, 0.0
+    total = count = 0
+    for row in range(h):
+        line = data[row * w:(row + 1) * w]
+        at = 0
+        for a, b in sorted((max(x1 - x, 0), min(x2 - x, w)) for x1, y1, x2, y2 in covered if y1 <= y + row < y2):
+            if a > at:
+                total += sum(line[at:a])
+                count += a - at
+            at = max(at, b)
+        if at < w:
+            total += sum(line[at:w])
+            count += w - at
+    return (total / count if count else -1.0), count / (w * h)
 
 
 def beeps(path: str) -> list[float]:
@@ -188,11 +206,22 @@ class Journey(EA.Journey):
         rect = self.rect
         path = self.report / f'{self.kind}-{name}.png'
         self.lab.screenshot(path)
+        root = self.lab.dump()
+        hud = self.lab.find_id('player-hud', root)
+        covered = []
+        for node in ([] if hud is None else hud.iter('node')):
+            if node is hud or not (node.get('text') or node.get('resource-id')):
+                continue
+            x1, y1, x2, y2 = map(int, re.findall(r'\d+', node.get('bounds')))
+            covered.append((x1 - HUD_MARGIN, y1 - HUD_MARGIN, x2 + HUD_MARGIN, y2 + HUD_MARGIN))
         x, y, w, h = rect
-        top = luma(str(path), f'{w - 8}:{h // 2 - 8}:{x + 4}:{y + 4}')
-        bottom = luma(str(path), f'{w - 8}:{h // 4}:{x + 4}:{y + h // 2 + 4}')
-        surface = self.surface()
-        return {'topLuma': top, 'bottomLuma': bottom, 'surfaceNode': surface is not None}
+        top, top_share = uncovered_luma(str(path), (x + 4, y + 4, w - 8, h // 2 - 8), covered)
+        bottom, bottom_share = uncovered_luma(str(path), (x + 4, y + h // 2 + 4, w - 8, h // 4), covered)
+        result = {'topLuma': round(top, 2), 'bottomLuma': round(bottom, 2), 'topMeasured': round(top_share, 3), 'bottomMeasured': round(bottom_share, 3),
+                  'surfaceNode': self.surface() is not None}
+        if min(top, bottom) < 0 or min(top_share, bottom_share) < MEASURED_SHARE:
+            raise EA.Failed(f'too little of the picture area is left to measure: {result}')
+        return result
 
     # ------------------------------------------------------------- acting
     VIEW = re.compile(r'^(\s*)([\w.$]+)\{[0-9a-f]+ (\S{9}) (\S{8}) (-?\d+),(-?\d+)-(-?\d+),(-?\d+)')
@@ -271,7 +300,7 @@ class Journey(EA.Journey):
     def ctl(self) -> dict:
         root = self.hud_root()
         visible = self.lab.find_id('player-hud', root) is not None
-        return {'visible': visible, 'rows': {}, 'chips': self.hud_chips(root) if visible else {}}
+        return {'visible': visible, 'rows': {}, 'chips': self.hud_chips(root) if visible else {}, 'focus': EA.focus_point(root) if visible else None}
 
     def controls(self):
         state = self.ctl()
@@ -285,36 +314,55 @@ class Journey(EA.Journey):
         time.sleep(0.6)
         return self.ctl()
 
-    def chip(self, label: str):
-        """Touch on the phone; D-pad focus and centre on TV."""
+    def shown_texts(self):
+        with self.controls_held():
+            time.sleep(0.8)
+            return self.texts()
+
+    def steer(self, label: str):
         state = self.controls()
         target = state['chips'].get(label)
         if target is None:
             raise EA.Failed(f'no {label!r} control; have {sorted(state["chips"])}')
         if not target['enabled']:
             raise EA.Failed(f'{label!r} is disabled')
-        if self.tv:
-            for _ in range(20):
-                state = self.ctl()
-                target = state['chips'].get(label)
-                if target is None:
+        for _ in range(20):
+            state = self.ctl()
+            target = state['chips'].get(label)
+            if target is None:
+                if state['visible']:
                     raise EA.Failed(f'{label!r} disappeared')
-                if target['focused']:
-                    break
-                focused = next((b for b in state['chips'].values() if b['focused']), None)
-                if focused is None:
-                    key = 'DPAD_UP'
-                elif abs(focused['y'] - target['y']) > 10:
-                    key = 'DPAD_DOWN' if target['y'] > focused['y'] else 'DPAD_UP'
-                else:
-                    key = 'DPAD_RIGHT' if target['x'] > focused['x'] else 'DPAD_LEFT'
-                self.lab.shell('input', 'keyevent', f'KEYCODE_{key}')
-                time.sleep(0.3)
+                self.controls()
+                continue
+            if target['focused']:
+                break
+            focused = next((b for b in state['chips'].values() if b['focused']), None) or state['focus']
+            if focused is None:
+                key = 'DPAD_UP'
+            elif abs(focused['y'] - target['y']) > 10:
+                key = 'DPAD_DOWN' if target['y'] > focused['y'] else 'DPAD_UP'
             else:
-                raise EA.Failed(f'D-pad could not reach {label!r}')
-            self.lab.shell('input', 'keyevent', 'KEYCODE_DPAD_CENTER')
+                key = 'DPAD_RIGHT' if target['x'] > focused['x'] else 'DPAD_LEFT'
+            self.lab.shell('input', 'keyevent', f'KEYCODE_{key}')
+            time.sleep(0.3)
         else:
-            self.lab.shell('input', 'tap', str(target['x']), str(target['y']))
+            raise EA.Failed(f'D-pad could not reach {label!r}')
+        self.lab.shell('input', 'keyevent', 'KEYCODE_DPAD_CENTER')
+
+    def chip(self, label: str):
+        """Touch on the phone; D-pad focus and centre on TV."""
+        if self.tv:
+            with self.controls_held():
+                self.steer(label)
+            time.sleep(0.6)
+            return
+        state = self.controls()
+        target = state['chips'].get(label)
+        if target is None:
+            raise EA.Failed(f'no {label!r} control; have {sorted(state["chips"])}')
+        if not target['enabled']:
+            raise EA.Failed(f'{label!r} is disabled')
+        self.lab.shell('input', 'keyevent', 'KEYCODE_SHIFT_LEFT', '&&', 'sleep', '0.3', '&&', 'input', 'tap', str(target['x']), str(target['y']))
         time.sleep(0.6)
 
     def dialog_pick(self, index: int):
@@ -353,15 +401,30 @@ class Journey(EA.Journey):
         if self.tv and action in keys:
             self.lab.shell('input', 'keyevent', keys[action])
             time.sleep(0.6)
+        elif action == 'pause':
+            self.pause_by_touch()
         else:
             self.chip(labels[action] or 'PausePlay')
 
+    def pause_by_touch(self):
+        for attempt in range(1, 4):
+            self.chip('Pause')
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                if self.tick().get('paused') == 'true':
+                    return
+                time.sleep(0.5)
+            root = self.lab.dump()
+            notice = self.lab.find_id('player-message', root)
+            self.measurements.append({
+                'label': 'pause tap repeated', 'attempt': attempt,
+                'controlsVisible': self.lab.find_id('player-hud', root) is not None,
+                'notice': None if notice is None else [n.get('text') for n in notice.iter('node') if n.get('text')],
+            })
+        raise EA.Failed('Pause had no effect after three taps')
+
     def leave(self):
-        self.lab.key('KEYCODE_BACK')
-        time.sleep(1)
-        if self.surface() is not None:
-            self.lab.key('KEYCODE_BACK')
-            time.sleep(1)
+        self.leave_player(lambda: self.surface() is not None)
         self.wait('^Watch live$', 40)
         time.sleep(1)
 
@@ -381,11 +444,6 @@ class Journey(EA.Journey):
     def window_at_least(self, seconds: float, timeout=200):
         return self.wait_tick(lambda r: r['available'] == 'true' and self.num(r, 'live') - self.num(r, 'oldest') >= seconds,
                               f'a {seconds}s pause window', timeout)
-
-    def leave(self):
-        self.lab.key('KEYCODE_BACK')
-        self.wait('^Watch live$', 40)
-        time.sleep(1)
 
     # ---------------------------------------------------------- measuring
     def view_media(self, view_id8: str):
@@ -515,6 +573,7 @@ class Journey(EA.Journey):
         self.press('pause')
         time.sleep(2.5)
         tick = self.wait_tick(lambda r: r['mode'] == 'view' and r['playing'] == 'false', 'a paused snapshot', 20)
+        self.check(f'{label}: pausing inside a snapshot raises no notice', self.lab.find_id('player-message') is None, self.texts()[:6])
         frame = self.shown_frame(f'{label}-paused-view')
         a = self.lead(f'{label}: paused after resume', view, frame, self.tick())
         segs = self.segment_map(view['reply'], view['id'])
@@ -666,8 +725,9 @@ class Journey(EA.Journey):
                    any('profiles without content limits' in t for t in texts), {'texts': texts[:12], **cleared})
         self.press('return')
         tick = self.wait_tick(lambda r: r['mode'] == 'live' and r['recovery'] == 'false' and int(r['rendered']) > 3, 'restricted ordinary live', 60)
+        shown = self.shown_texts()
         self.check('the restricted profile keeps honest ordinary live with the reason', tick['reason'] == 'restricted' and
-                   any(t.startswith('Live only · Pause and rewind are available only on profiles') for t in self.texts()), self.texts()[:10])
+                   any(t.startswith('Live only · Pause and rewind are available only on profiles') for t in shown), shown[:10])
         # Controls refuse with the reason instead of acting.
         views0 = len(fx.views())
         if self.tv:
@@ -723,10 +783,7 @@ class Journey(EA.Journey):
         events0 = len(fx.events())
         self.press('back30')
         time.sleep(0.8)
-        self.lab.key('KEYCODE_BACK')
-        time.sleep(0.8)
-        if self.surface() is not None:
-            self.lab.key('KEYCODE_BACK')
+        self.leave_player(lambda: self.surface() is not None, settle=0)
         self.wait('^Watch live$', 30)
         time.sleep(9)
         later = fx.events()[events0:]
@@ -742,10 +799,7 @@ class Journey(EA.Journey):
         self.lab.shell('logcat', '-c', check=False)
         self.activate('^Watch live$', timeout=40)
         self.wait_tick(lambda r: r['mode'] == 'live' and int(r['rendered']) >= 5, 'visit A', 120)
-        self.lab.key('KEYCODE_BACK')
-        time.sleep(0.8)
-        if self.surface() is not None:
-            self.lab.key('KEYCODE_BACK')
+        self.leave_player(lambda: self.surface() is not None)
         self.wait('^Watch live$', 30)
         self.activate('^Watch live$', timeout=40)
         time.sleep(12)
@@ -786,6 +840,8 @@ class Journey(EA.Journey):
         """A recording that needs the tuner stops live; nothing reclaims it."""
         fx = self.fx
         fx.send({'cmd': 'tuners', 'value': 1})
+        policy = fx.send({'cmd': 'policy', 'mode': 'preempt'})
+        self.check('the household allows recordings to stop live TV', policy.get('ok') is True, policy)
         self.watch(channel)
         self.window_at_least(20)
         self.press('back30')
@@ -797,6 +853,10 @@ class Journey(EA.Journey):
         starts = len([e for e in fx.events() if e['kind'] == 'lease-start'])
         self.check('a recording that needs the tuner stops live and nothing re-tunes', rec.get('ok') and starts == starts0 and 'Retry' in self.texts(),
                    {'record': rec, 'starts': [starts0, starts], 'texts': self.texts()[:6]})
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline and any(s in ('scheduled', 'recording') for s in fx.state()['recordings']):
+            time.sleep(2)
+        fx.send({'cmd': 'policy', 'mode': 'share'})
         fx.send({'cmd': 'tuners', 'value': 2})
         self.lab.key('KEYCODE_BACK')
         time.sleep(1)
@@ -830,7 +890,7 @@ class Journey(EA.Journey):
         time.sleep(3)
         self.check('a profile switch on the server ends the visit; nothing keeps playing', fx.state()['sessions'] == 0 and self.tick().get('event') == 'tick')
         self.activate('^Viewer$')
-        self.wait('^Profile: Viewer', 60)
+        self.wait('^Profile: Viewer', 60, desc=True)
 
     def run(self):
         facts = self.setup()

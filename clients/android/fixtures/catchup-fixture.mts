@@ -40,7 +40,7 @@ if (password.length < 12) {
   out({ ready: false, error: 'LANTERN_FIXTURE_PASSWORD (12+) is required' })
   process.exit(2)
 }
-const seconds = 600
+const seconds = 2400
 const portArg = Number(process.argv[process.argv.indexOf('--port') + 1] || 0)
 const cleanups: (() => unknown)[] = []
 const t = { after: (fn: () => unknown) => cleanups.push(fn) }

@@ -33,7 +33,7 @@ ADB = SDK / 'platform-tools/adb'
 AVDMANAGER = SDK / 'cmdline-tools/22.0/bin/avdmanager'
 EMULATOR = SDK / 'emulator/emulator'
 IMAGES = {
-    'phone': ('system-images;android-36;default;x86_64', 'pixel_2', 'swiftshader'),
+    'phone': ('system-images;android-36;default;x86_64', 'pixel_2', 'swangle'),
     'tv': ('system-images;android-36;android-tv;x86_64', 'tv_1080p', 'swangle'),
 }
 SECRET_LINE = re.compile(r'token|authorization|secret|password|LanternDevice|LanternPair', re.I)
