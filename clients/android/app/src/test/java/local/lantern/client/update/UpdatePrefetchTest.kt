@@ -41,15 +41,20 @@ class UpdatePrefetchTest {
         private var listener: (() -> Unit)? = null
         var starts = 0
 
+        override var monitoring = false
+            private set
+
         override fun isUnmeteredValidated(): Boolean = ok
 
         override fun start(onChange: () -> Unit) {
             starts += 1
             listener = onChange
+            monitoring = true
         }
 
         override fun stop() {
             listener = null
+            monitoring = false
         }
 
         fun set(value: Boolean) {
@@ -87,6 +92,9 @@ class UpdatePrefetchTest {
         configuredOrigin: ServerOrigin = httpsOrigin,
         requireHttps: Boolean = true,
         trust: (ServerOrigin) -> Boolean = { it == configuredOrigin },
+        monitor: PrefetchConnectivity? = null,
+        storage: PrefetchStorage = DiskPrefetchStorage,
+        custom: ReleaseSource? = null,
     ) {
         val origin = configuredOrigin
         val api = LanternApi(origin).apply { deviceToken = tokenA }
@@ -100,6 +108,7 @@ class UpdatePrefetchTest {
         var now = 1_000_000L
         var verifierError: String? = null
         val verified = mutableListOf<File>()
+        val unauthorized = mutableListOf<PrefetchConnection>()
         val connectivity = FakeConnectivity(true)
         val source = FakeSource()
         val dir = File(files.root, "prefetch-${System.nanoTime()}")
@@ -113,8 +122,8 @@ class UpdatePrefetchTest {
             trustedHome = trust,
             installedCode = { installed },
             sdkInt = { sdk },
-            connectivity = connectivity,
-            sourceFactory = { _, _ -> source },
+            connectivity = monitor ?: connectivity,
+            sourceFactory = { _, _ -> custom ?: source },
             verifier = { file, release ->
                 verified += file
                 verifierError?.let { throw UpdateException(it) }
@@ -125,7 +134,16 @@ class UpdatePrefetchTest {
             scope = scope,
             nowMillis = { now },
             requireHttps = requireHttps,
+            onUnauthorized = { unauthorized += it },
+            storage = storage,
         )
+
+        fun ready(): PrefetchState.Ready {
+            foreground = true
+            eligible = true
+            startPrefetch()
+            return prefetch.state.value as PrefetchState.Ready
+        }
 
         fun startPrefetch() {
             prefetch.setForeground(foreground)
@@ -521,6 +539,327 @@ class UpdatePrefetchTest {
         h.prefetch.cleanupOnLaunch()
         assertEquals(PrefetchState.Idle, h.prefetch.state.value)
         assertTrue(h.filesNow().isEmpty())
+        h.close()
+    }
+
+    @Test fun aRevokedDeviceOnTheAutomaticCheckDeletesTheVerifiedFileAndReportsTheConnection() = runBlocking {
+        val h = Harness()
+        val ready = h.ready()
+        assertTrue(ready.file.isFile)
+        h.source.checkResult = UpdateCheck.Unauthorized
+        h.prefetch.forceCheck()
+        assertEquals(PrefetchState.Idle, h.prefetch.state.value)
+        assertFalse(ready.file.exists())
+        assertTrue(h.filesNow().isEmpty())
+        assertEquals(listOf(PrefetchConnection(h.api, tokenA)), h.unauthorized)
+        assertEquals(1, h.source.downloadCalls)
+        try {
+            h.prefetch.recheckReady()
+            fail()
+        } catch (e: UpdateException) {
+            assertEquals("Download the update again.", e.message)
+        }
+        h.close()
+    }
+
+    @Test fun aRevokedDeviceOnTheTapTimeRecheckDeletesTheVerifiedFileAndReportsTheConnection() = runBlocking {
+        val h = Harness()
+        val ready = h.ready()
+        h.source.checkResult = UpdateCheck.Unauthorized
+        try {
+            h.prefetch.recheckReady()
+            fail()
+        } catch (e: UpdateException) {
+            assertTrue(e.message!!.contains("revoked"))
+        }
+        assertEquals(PrefetchState.Idle, h.prefetch.state.value)
+        assertFalse(ready.file.exists())
+        assertTrue(h.filesNow().isEmpty())
+        assertEquals(listOf(PrefetchConnection(h.api, tokenA)), h.unauthorized)
+        h.close()
+    }
+
+    @Test fun aRevokedOtherServerLeavesTheActiveServersVerifiedFileIntact() = runBlocking {
+        val h = Harness()
+        val ready = h.ready()
+        val other = ServerOrigin("https", "friend.example", 443)
+        val outcome = pollOutcome(
+            OfferParty(httpsOrigin, tokenA),
+            listOf(
+                PollResult("home", OfferParty(httpsOrigin, tokenA), UpdateCheck.Available(h.source.release)),
+                PollResult("friend", OfferParty(other, tokenB), UpdateCheck.Unauthorized),
+            ),
+        )
+        assertFalse(outcome.activeUnauthorized)
+        assertEquals(listOf(other), outcome.revoked)
+        assertEquals(listOf("home"), outcome.offers.map { it.source })
+        outcome.revoked.forEach { h.prefetch.unauthorized(it) }
+        assertEquals(ready, h.prefetch.state.value)
+        assertTrue(ready.file.isFile)
+        assertEquals(ready, h.prefetch.recheckReady())
+        assertTrue(h.unauthorized.isEmpty())
+
+        h.prefetch.unauthorized(httpsOrigin)
+        assertEquals(PrefetchState.Idle, h.prefetch.state.value)
+        assertTrue(h.filesNow().isEmpty())
+        h.close()
+    }
+
+    @Test fun aRevokedActiveServerCancelsItsTransferInFlight() = runBlocking {
+        val h = Harness()
+        h.source.downloadGate = CompletableDeferred()
+        h.source.downloadStarted = CompletableDeferred()
+        h.foreground = true
+        h.eligible = true
+        h.startPrefetch()
+        withTimeout(3000) { h.source.downloadStarted!!.await() }
+        h.prefetch.unauthorized(ServerOrigin("https", "friend.example", 443))
+        assertTrue(h.prefetch.state.value is PrefetchState.Downloading)
+        h.prefetch.unauthorized(httpsOrigin)
+        assertEquals(PrefetchState.Idle, h.prefetch.state.value)
+        assertTrue(h.filesNow().isEmpty())
+        h.source.downloadGate!!.complete(Unit)
+        assertEquals(0, h.verified.size)
+        h.close()
+    }
+
+    @Test fun aTransientlyUnreachableServerStillRetainsTheVerifiedFile() = runBlocking {
+        val h = Harness()
+        val ready = h.ready()
+        h.source.checkResult = UpdateCheck.Unreachable
+        h.prefetch.forceCheck()
+        assertEquals(ready, h.prefetch.state.value)
+        assertTrue(ready.file.isFile)
+        try {
+            h.prefetch.recheckReady()
+            fail()
+        } catch (e: UpdateException) {
+            assertTrue(e.message!!.startsWith("Cannot check"))
+        }
+        assertEquals(ready, h.prefetch.state.value)
+        assertTrue(ready.file.isFile)
+        assertTrue(h.unauthorized.isEmpty())
+        h.source.checkResult = UpdateCheck.Available(h.source.release)
+        assertEquals(ready, h.prefetch.recheckReady())
+        h.close()
+    }
+
+    @Test fun aFailedCallbackRegistrationRefusesAutomaticDownloadsUntilAForegroundRetrySucceeds() = runBlocking {
+        for (failure in listOf(SecurityException("denied"), IllegalStateException("too many callbacks"))) {
+            val network = FakeNetwork()
+            network.failure = failure
+            val h = Harness(monitor = MonitoredConnectivity(network))
+            h.foreground = true
+            h.eligible = true
+            h.startPrefetch()
+            network.emit(NetworkStatus(validated = true, unmetered = true))
+            h.prefetch.onConditionsChanged()
+            h.prefetch.forceCheck()
+            assertEquals(PrefetchState.Idle, h.prefetch.state.value)
+            assertEquals(0, h.source.checkCalls)
+            assertEquals(0, h.source.downloadCalls)
+            assertEquals(0, network.registrations)
+
+            MockWebServer().use { server ->
+                val origin = ServerOrigin.parse(server.url("/").toString(), allowLocalCleartext = true).origin!!
+                val manual = AndroidReleaseSource(LanternApi(origin), "paired")
+                val target = files.newFile()
+                server.enqueue(MockResponse().addHeader("Content-Type", AndroidRelease.APK_TYPE).setBody(String(payload)))
+                manual.download(h.source.release, target)
+                assertTrue(target.readBytes().contentEquals(payload))
+            }
+            assertEquals(PrefetchState.Idle, h.prefetch.state.value)
+            assertEquals(0, h.source.downloadCalls)
+
+            network.failure = null
+            h.prefetch.setForeground(false)
+            h.prefetch.setForeground(true)
+            assertEquals(1, network.registrations)
+            assertEquals(0, h.source.checkCalls)
+            network.emit(NetworkStatus(validated = true, unmetered = true))
+            assertTrue(h.prefetch.state.value is PrefetchState.Ready)
+            assertEquals(1, h.source.downloadCalls)
+            h.close()
+        }
+    }
+
+    @Test fun aRegisteredCallbackThatHasNotReportedCapabilitiesIsNotTrusted() = runBlocking {
+        val network = FakeNetwork()
+        val h = Harness(monitor = MonitoredConnectivity(network))
+        h.foreground = true
+        h.eligible = true
+        h.startPrefetch()
+        assertEquals(1, network.registrations)
+        h.prefetch.forceCheck()
+        assertEquals(0, h.source.checkCalls)
+        network.emit(NetworkStatus(validated = false, unmetered = true))
+        network.emit(NetworkStatus(validated = true, unmetered = false))
+        network.emit(null)
+        assertEquals(0, h.source.checkCalls)
+        assertEquals(PrefetchState.Idle, h.prefetch.state.value)
+        h.close()
+    }
+
+    @Test fun losingUnmeteredOrValidatedOnTheActiveCallbackCancelsTheDownloadMidBody() = runBlocking {
+        val losses = listOf(
+            NetworkStatus(validated = true, unmetered = false),
+            NetworkStatus(validated = false, unmetered = true),
+            null,
+        )
+        for (loss in losses) {
+            val network = FakeNetwork()
+            val h = Harness(monitor = MonitoredConnectivity(network))
+            val gate = CompletableDeferred<Unit>()
+            h.source.downloadGate = gate
+            h.source.downloadStarted = CompletableDeferred()
+            h.foreground = true
+            h.eligible = true
+            h.startPrefetch()
+            network.emit(NetworkStatus(validated = true, unmetered = true))
+            withTimeout(3000) { h.source.downloadStarted!!.await() }
+            assertTrue("$loss", h.prefetch.state.value is PrefetchState.Downloading)
+            assertTrue("$loss", h.filesNow().any { it.endsWith(".part") })
+
+            network.emit(loss)
+            assertEquals("$loss", PrefetchState.Idle, h.prefetch.state.value)
+            assertTrue("$loss", h.filesNow().isEmpty())
+            gate.complete(Unit)
+            assertEquals("$loss", PrefetchState.Idle, h.prefetch.state.value)
+            assertTrue("$loss", h.filesNow().isEmpty())
+            assertEquals("$loss", 0, h.verified.size)
+            assertEquals("$loss", 1, h.source.downloadCalls)
+
+            network.emit(NetworkStatus(validated = true, unmetered = true))
+            assertTrue("$loss", h.prefetch.state.value is PrefetchState.Ready)
+            assertEquals("$loss", 2, h.source.downloadCalls)
+            h.close()
+        }
+    }
+
+    @Test fun aStorageFailureAfterTheRenameLeavesNoOrphanedPackageOrMetadata() = runBlocking {
+        val metadataWrite = object : PrefetchStorage {
+            override fun move(from: File, to: File) = DiskPrefetchStorage.move(from, to)
+            override fun write(file: File, text: String) {
+                file.writeText(text.take(5))
+                throw java.io.IOException("No space left on device")
+            }
+        }
+        val metadataMove = object : PrefetchStorage {
+            override fun move(from: File, to: File) {
+                if (to.name == "prefetch.json") throw java.io.IOException("Read-only file system")
+                DiskPrefetchStorage.move(from, to)
+            }
+            override fun write(file: File, text: String) = DiskPrefetchStorage.write(file, text)
+        }
+        val packageCopy = object : PrefetchStorage {
+            override fun move(from: File, to: File) {
+                to.writeBytes(from.readBytes().copyOf(3))
+                throw java.io.IOException("No space left on device")
+            }
+            override fun write(file: File, text: String) = DiskPrefetchStorage.write(file, text)
+        }
+        for ((name, storage) in listOf("metadata write" to metadataWrite, "metadata move" to metadataMove, "package copy" to packageCopy)) {
+            val h = Harness(storage = storage)
+            h.foreground = true
+            h.eligible = true
+            h.startPrefetch()
+            val failed = h.prefetch.state.value
+            assertTrue(name, failed is PrefetchState.Failed)
+            assertEquals(name, "The update could not be downloaded and verified.", (failed as PrefetchState.Failed).message)
+            assertEquals(name, emptyList<String>(), h.filesNow())
+            assertEquals(name, 1, h.verified.size)
+            try {
+                h.prefetch.recheckReady()
+                fail(name)
+            } catch (e: UpdateException) {
+                assertEquals(name, "Download the update again.", e.message)
+            }
+            h.close()
+        }
+    }
+
+    @Test fun orphanedPackagesAndMetadataAreRemovedOnLaunchAndOnTheNextEvaluation() = runBlocking {
+        val launch = Harness()
+        launch.dir.mkdirs()
+        File(launch.dir, UpdatePrefetch.fileNameFor(launch.source.release)).writeBytes(payload)
+        File(launch.dir, "prefetch.json.tmp").writeText("{")
+        launch.connectivity.ok = false
+        launch.startPrefetch()
+        assertEquals(emptyList<String>(), launch.filesNow())
+        assertEquals(PrefetchState.Idle, launch.prefetch.state.value)
+        launch.close()
+
+        val h = Harness()
+        val ready = h.ready()
+        File(h.dir, "prefetch.json.tmp").writeText("{")
+        File(h.dir, "lantern-update-11-${"0".repeat(64)}.apk").writeText("orphan")
+        h.prefetch.forceCheck()
+        assertEquals(ready, h.prefetch.state.value)
+        assertEquals(listOf(ready.file.name, "prefetch.json").sorted(), h.filesNow())
+        h.close()
+    }
+
+    @Test fun repeatedChecksWhileATransferIsInFlightNeverCancelOrRestartIt() = runBlocking {
+        val h = Harness()
+        val gate = CompletableDeferred<Unit>()
+        h.source.downloadGate = gate
+        h.source.downloadStarted = CompletableDeferred()
+        h.foreground = true
+        h.eligible = true
+        h.startPrefetch()
+        withTimeout(3000) { h.source.downloadStarted!!.await() }
+        val part = h.filesNow()
+        repeat(3) { h.prefetch.forceCheck() }
+        assertTrue(h.prefetch.state.value is PrefetchState.Downloading)
+        assertEquals(part, h.filesNow())
+        assertEquals(1, h.source.checkCalls)
+        assertEquals(1, h.source.downloadCalls)
+        gate.complete(Unit)
+        assertTrue(h.prefetch.state.value is PrefetchState.Ready)
+        assertEquals(1, h.source.downloadCalls)
+        assertEquals(1, h.verified.size)
+        h.prefetch.forceCheck()
+        assertEquals(2, h.source.checkCalls)
+        assertEquals(1, h.source.downloadCalls)
+        h.close()
+    }
+
+    @Test fun aCancelledTransferThatFinishesLateNeverPublishesOverItsReplacement() = runBlocking {
+        val gates = listOf(CompletableDeferred<Unit>(), CompletableDeferred())
+        val started = listOf(CompletableDeferred<Unit>(), CompletableDeferred())
+        val release = AndroidRelease(12, "2026.12.2", payload.size.toLong(), sha256(payload), 26)
+        val stubborn = object : ReleaseSource {
+            var downloads = 0
+            override suspend fun check(installed: Long, sdk: Int): UpdateCheck = UpdateCheck.Available(release)
+            override suspend fun download(release: AndroidRelease, target: File) {
+                val mine = downloads
+                downloads += 1
+                started[mine].complete(Unit)
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { gates[mine].await() }
+                target.writeBytes(payload)
+            }
+        }
+        val h = Harness(custom = stubborn)
+        h.foreground = true
+        h.eligible = true
+        h.startPrefetch()
+        withTimeout(3000) { started[0].await() }
+        h.connectivity.set(false)
+        assertEquals(PrefetchState.Idle, h.prefetch.state.value)
+        h.connectivity.set(true)
+        withTimeout(3000) { started[1].await() }
+        assertTrue(h.prefetch.state.value is PrefetchState.Downloading)
+
+        gates[0].complete(Unit)
+        assertTrue(h.prefetch.state.value is PrefetchState.Downloading)
+        assertEquals(0, h.verified.size)
+        assertFalse(h.filesNow().any { it.endsWith(".apk") || it == "prefetch.json" })
+
+        gates[1].complete(Unit)
+        assertTrue(h.prefetch.state.value is PrefetchState.Ready)
+        assertEquals(1, h.verified.size)
+        assertEquals(2, stubborn.downloads)
+        assertEquals(listOf(UpdatePrefetch.fileNameFor(release), "prefetch.json").sorted(), h.filesNow())
         h.close()
     }
 }

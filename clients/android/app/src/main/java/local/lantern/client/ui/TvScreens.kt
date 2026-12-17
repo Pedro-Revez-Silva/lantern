@@ -199,7 +199,7 @@ fun MainActivity.recordings(cursor: String? = null) {
     clearTitleHistory()
     lastTab = ShellTab.LiveTv
     placeIdentity()?.let { app.places.activate(it) }
-    screen(back = { go { home() } }) { page ->
+    screen(back = { go { home() } }, allowUpdates = false) { page ->
         Shell(page, ShellTab.LiveTv, "Recordings") {
             RecordingsScreen(page, initialCursor = cursor)
         }
@@ -208,7 +208,7 @@ fun MainActivity.recordings(cursor: String? = null) {
 
 fun MainActivity.recording(recordingId: String, notice: String? = null) {
     if (app.profile == null) return profiles()
-    screen(back = { go { recordings() } }) { page ->
+    screen(back = { go { recordings() } }, allowUpdates = false) { page ->
         if (notice != null) page.say(notice)
         Shell(page, ShellTab.LiveTv, "Recording", onBack = { goBack() }) {
             RecordingScreen(page, recordingId)
@@ -216,7 +216,7 @@ fun MainActivity.recording(recordingId: String, notice: String? = null) {
     }
 }
 
-private enum class TvSegment { Guide, Recordings }
+internal enum class TvSegment(val allowsUpdates: Boolean) { Guide(true), Recordings(false) }
 
 internal fun catchupAnchor(ids: List<String>?, focus: Int, headers: Int, tv: Boolean, grew: Boolean): PlaceAnchor? {
     if (ids.isNullOrEmpty()) return null
@@ -239,6 +239,9 @@ private fun MainActivity.LiveTvScreen(page: MainActivity.Page, initialQuery: Str
     val profileId = profile.id
     val recordingsConfigured = app.bootstrap?.recordingsConfigured == true
     var segment by remember(page.gen) { mutableStateOf(TvSegment.Guide) }
+    LaunchedEffect(page.gen, segment) {
+        if (page.live) updates.onScreen(segment.allowsUpdates)
+    }
     var guide by remember(page.gen) { mutableStateOf<LoadState<TvGuide>>(LoadState.Loading) }
     var receivedAt by remember(page.gen) { mutableLongStateOf(0L) }
     var clockTick by remember(page.gen) { mutableIntStateOf(0) }

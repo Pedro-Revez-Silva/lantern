@@ -1,0 +1,98 @@
+package local.lantern.client.update
+
+import local.lantern.client.net.ServerOrigin
+import local.lantern.client.ui.TvSegment
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class UpdateOffersTest {
+    private val home = ServerOrigin("https", "lantern.example", 443)
+    private val friend = ServerOrigin("https", "friend.example", 443)
+    private val tokenA = "a".repeat(64)
+    private val tokenB = "b".repeat(64)
+    private val release = AndroidRelease(12, "2026.12.2", 16, "c".repeat(64), 26)
+    private val newer = AndroidRelease(13, "2026.12.3", 18, "d".repeat(64), 26)
+
+    private class Held(val key: OfferKey)
+
+    private fun poll(vararg checks: Pair<OfferParty, UpdateCheck>) = pollOutcome(
+        OfferParty(home, tokenA),
+        checks.map { (party, check) -> PollResult(Any(), party, check) },
+    )
+
+    @Test fun anOfferKeepsItsIdentityWhenAPollRebuildsIt() {
+        val first = poll(
+            OfferParty(home, tokenA) to UpdateCheck.Available(release),
+            OfferParty(friend, tokenB) to UpdateCheck.Available(newer),
+        )
+        val second = poll(
+            OfferParty(ServerOrigin("https", "friend.example", 443), "b".repeat(64)) to UpdateCheck.Available(newer.copy()),
+            OfferParty(ServerOrigin("https", "lantern.example", 443), "a".repeat(64)) to UpdateCheck.Available(release.copy()),
+        )
+        assertEquals(first.offers.map { it.key }, second.offers.map { it.key })
+        assertEquals(listOf(newer, release), second.offers.map { it.key.release })
+        assertTrue(first.offers.zip(second.offers).none { (a, b) -> a.source === b.source })
+
+        val held = Held(first.offers[1].key)
+        assertSame(held, sameOffer(held, second.offers[1].key) { it.key })
+        assertNull(sameOffer(held, second.offers[0].key) { it.key })
+        assertNull(sameOffer(null as Held?, second.offers[1].key) { it.key })
+    }
+
+    @Test fun aDifferentReleaseSourceOrOwnerIsADifferentOffer() {
+        val key = OfferKey(OfferParty(home, tokenA), OfferParty(friend, tokenB), release)
+        assertEquals(key, OfferKey(OfferParty(home, tokenA), OfferParty(friend, tokenB), release.copy()))
+        assertNotEquals(key, key.copy(release = newer))
+        assertNotEquals(key, key.copy(release = release.copy(sha256 = "e".repeat(64))))
+        assertNotEquals(key, key.copy(source = OfferParty(home, tokenB)))
+        assertNotEquals(key, key.copy(source = OfferParty(friend, tokenA)))
+        assertNotEquals(key, key.copy(owner = OfferParty(home, tokenB)))
+        assertNotEquals(key, key.copy(owner = OfferParty(friend, tokenA)))
+    }
+
+    @Test fun aPartyNeverPrintsItsToken() {
+        val key = OfferKey(OfferParty(home, tokenA), OfferParty(friend, tokenB), release)
+        assertFalse(key.toString().contains(tokenA))
+        assertFalse(key.toString().contains(tokenB))
+        assertEquals(home.value, OfferParty(home, tokenA).toString())
+    }
+
+    @Test fun aRevokedOtherServerIsReportedWithoutTouchingTheActiveOffer() {
+        val outcome = poll(
+            OfferParty(home, tokenA) to UpdateCheck.Available(release),
+            OfferParty(friend, tokenB) to UpdateCheck.Unauthorized,
+        )
+        assertFalse(outcome.activeUnauthorized)
+        assertEquals(listOf(friend), outcome.revoked)
+        assertEquals(listOf(OfferKey(OfferParty(home, tokenA), OfferParty(home, tokenA), release)), outcome.offers.map { it.key })
+        assertEquals(UPDATE_POLL_MINUTES, outcome.retryMinutes)
+    }
+
+    @Test fun aRevokedActiveServerIsReportedApartFromTheOthers() {
+        val outcome = poll(
+            OfferParty(home, tokenA) to UpdateCheck.Unauthorized,
+            OfferParty(friend, tokenB) to UpdateCheck.Available(newer),
+        )
+        assertTrue(outcome.activeUnauthorized)
+        assertTrue(outcome.revoked.isEmpty())
+        assertEquals(listOf(newer), outcome.offers.map { it.key.release })
+    }
+
+    @Test fun onlyAnUnreachableServerBringsTheNextCheckForward() {
+        assertEquals(UPDATE_RETRY_MINUTES, poll(OfferParty(home, tokenA) to UpdateCheck.Unreachable).retryMinutes)
+        assertEquals(UPDATE_POLL_MINUTES, poll(OfferParty(home, tokenA) to UpdateCheck.Unauthorized).retryMinutes)
+        assertEquals(UPDATE_POLL_MINUTES, poll(OfferParty(home, tokenA) to UpdateCheck.Current).retryMinutes)
+        assertEquals(UPDATE_POLL_MINUTES, poll(OfferParty(home, tokenA) to UpdateCheck.NoPackage).retryMinutes)
+        assertFalse(poll(OfferParty(home, tokenA) to UpdateCheck.Unreachable).activeUnauthorized)
+    }
+
+    @Test fun viewingRecordingsPausesUpdateChecksAndTheGuideDoesNot() {
+        assertTrue(TvSegment.Guide.allowsUpdates)
+        assertFalse(TvSegment.Recordings.allowsUpdates)
+    }
+}

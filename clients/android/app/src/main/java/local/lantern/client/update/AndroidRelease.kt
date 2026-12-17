@@ -66,6 +66,7 @@ internal sealed interface UpdateCheck {
     data object Current : UpdateCheck
     data object NoPackage : UpdateCheck
     data object Unreachable : UpdateCheck
+    data object Unauthorized : UpdateCheck
 }
 
 internal class UpdateException(message: String) : IOException(message)
@@ -77,6 +78,7 @@ internal class AndroidReleaseSource(private val api: LanternApi, private val tok
         request("/api/android-app/release", "application/json") { response ->
             when (response.code) {
                 404 -> UpdateCheck.NoPackage
+                401 -> UpdateCheck.Unauthorized
                 200 -> {
                     val source = response.body?.source() ?: throw UpdateException("Lantern sent an empty Android release.")
                     if (source.request(4097)) throw UpdateException("Lantern sent an oversized Android release.")

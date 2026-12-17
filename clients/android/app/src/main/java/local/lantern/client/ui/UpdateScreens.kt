@@ -48,7 +48,13 @@ import local.lantern.client.ui.components.LanternText
 import local.lantern.client.ui.theme.LanternTheme
 import local.lantern.client.update.AndroidRelease
 import local.lantern.client.update.AndroidReleaseSource
-import local.lantern.client.update.AndroidPrefetchConnectivity
+import local.lantern.client.update.AndroidDefaultNetwork
+import local.lantern.client.update.MonitoredConnectivity
+import local.lantern.client.update.OfferKey
+import local.lantern.client.update.OfferParty
+import local.lantern.client.update.PollResult
+import local.lantern.client.update.pollOutcome
+import local.lantern.client.update.sameOffer
 import local.lantern.client.update.AndroidReleaseSourceAdapter
 import local.lantern.client.update.AndroidUpdateInstaller
 import local.lantern.client.update.PrefetchConnection
@@ -69,7 +75,13 @@ internal class UpdateOffer(
     val release: AndroidRelease,
     internal val source: Connection,
     internal val owner: Connection,
-)
+) {
+    val key = OfferKey(
+        OfferParty(owner.api.origin, owner.token),
+        OfferParty(source.api.origin, source.token),
+        release,
+    )
+}
 
 internal enum class ManualPhase { Idle, Downloading, Ready, Preparing, AwaitingConfirmation }
 
@@ -120,10 +132,11 @@ internal class UpdateScreens(private val activity: MainActivity) {
         trustedHome = { trustedHomeOrigin(it, activity.app.homeServer) },
         installedCode = { installer.installedCode() },
         sdkInt = { Build.VERSION.SDK_INT },
-        connectivity = AndroidPrefetchConnectivity(activity),
+        connectivity = MonitoredConnectivity(AndroidDefaultNetwork(activity)),
         sourceFactory = { api, token -> AndroidReleaseSourceAdapter(AndroidReleaseSource(api, token)) },
         verifier = { file, release -> installer.verify(file, release) },
         scope = scope,
+        onUnauthorized = { activity.accessEnded(it.api, it.token) },
     )
 
     private val prefetchCoordinator = PrefetchInstallCoordinator(
@@ -265,12 +278,20 @@ internal class UpdateScreens(private val activity: MainActivity) {
                     checking = false
                 }
                 if (!resumed || !eligible || connection() != owner) break
-                offers = results.mapNotNull { (source, result) ->
-                    (result as? UpdateCheck.Available)?.let { UpdateOffer(source.api.origin, it.release, source, owner) }
-                }.sortedByDescending { it.release.versionCode }
-                val delayMinutes = if (results.any { it.second == UpdateCheck.Unreachable }) 30 else 360
-                nextCheck = SystemClock.elapsedRealtime() + delayMinutes * 60_000
-                if (prefetchEnabled && enabled) prefetch.forceCheck()
+                val outcome = pollOutcome(
+                    OfferParty(owner.api.origin, owner.token),
+                    results.map { (source, result) -> PollResult(source, OfferParty(source.api.origin, source.token), result) },
+                )
+                offers = outcome.offers.map { UpdateOffer(it.source.api.origin, it.key.release, it.source, owner) }
+                nextCheck = SystemClock.elapsedRealtime() + outcome.retryMinutes * 60_000L
+                manual?.takeIf { it.offer.origin in outcome.revoked }?.let { discardManual() }
+                outcome.revoked.forEach { prefetch.unauthorized(it) }
+                if (outcome.activeUnauthorized) {
+                    prefetch.unauthorized(owner.api.origin)
+                    activity.accessEnded(owner.api, owner.token)
+                } else if (prefetchEnabled && enabled) {
+                    prefetch.forceCheck()
+                }
             }
         }
     }
@@ -291,15 +312,15 @@ internal class UpdateScreens(private val activity: MainActivity) {
         }.awaitAll().filterNotNull()
     }
 
-    private fun activeOffer(): Boolean = resumed && connection() != null
+    fun manualFor(offer: UpdateOffer): ManualUpdate? = sameOffer(manual, offer.key) { it.offer.key }
 
     fun download(offer: UpdateOffer) {
         if (!resumed || connection() != offer.owner) {
-            val current = manual?.takeIf { it.offer === offer }
+            val current = manualFor(offer)
             if (current != null) current.message = "Reconnect and try again."
             return
         }
-        if (manual?.offer === offer && manual?.phase == ManualPhase.Downloading) return
+        if (manualFor(offer)?.phase == ManualPhase.Downloading) return
         discardManual()
         val op = ManualUpdate(offer)
         manual = op
@@ -336,7 +357,7 @@ internal class UpdateScreens(private val activity: MainActivity) {
     }
 
     fun install(offer: UpdateOffer) {
-        val op = manual?.takeIf { it.offer === offer } ?: return
+        val op = manualFor(offer) ?: return
         if (op.phase != ManualPhase.Ready || !op.ready) return
         if (!resumed || connection() != offer.owner) return
         if (!activity.packageManager.canRequestPackageInstalls()) {
@@ -643,7 +664,7 @@ internal fun MainActivity.UpdateSection(modifier: Modifier = Modifier) {
             }
         }
         for (offer in offers) {
-            val active = manual?.takeIf { it.offer === offer }
+            val active = controller.manualFor(offer)
             Column(
                 Modifier
                     .fillMaxWidth()

@@ -410,6 +410,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    internal fun accessEnded(api: LanternApi, token: String) {
+        val page = current ?: return
+        if (app.api !== api || api.deviceToken != token || !page.live) return
+        val profileId = app.profile?.id
+        page.launch { recoverAccess(page, api, token, profileId) }
+    }
+
     private suspend fun recoverAccess(page: Page, api: LanternApi, token: String, profileId: String?) {
         val next = try {
             Bootstrap.read(api.obj("bootstrap"))

@@ -43,6 +43,19 @@ class AndroidReleaseTest {
         }
     }
 
+    @Test fun aRevokedDeviceIsReportedApartFromAnUnreachableServer() = runBlocking {
+        MockWebServer().use { server ->
+            val source = source(server)
+            server.enqueue(MockResponse().setResponseCode(401).setBody("{\"error\":\"unauthorized\"}"))
+            assertEquals(UpdateCheck.Unauthorized, source.check(11, 36))
+            assertEquals("LanternDevice paired", server.takeRequest().getHeader("Authorization"))
+            for (status in listOf(403, 429, 500, 503)) {
+                server.enqueue(MockResponse().setResponseCode(status))
+                assertEquals(UpdateCheck.Unreachable, source.check(11, 36))
+            }
+        }
+    }
+
     @Test fun staleSchemaAndUntrustedPathsAreRefused() = runBlocking {
         MockWebServer().use { server ->
             val source = source(server)

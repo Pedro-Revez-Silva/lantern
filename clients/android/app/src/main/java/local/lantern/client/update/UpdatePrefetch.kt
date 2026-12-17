@@ -39,6 +39,22 @@ internal sealed interface PrefetchState {
     data class Failed(val message: String) : PrefetchState
 }
 
+internal interface PrefetchStorage {
+    fun move(from: File, to: File)
+    fun write(file: File, text: String)
+}
+
+internal object DiskPrefetchStorage : PrefetchStorage {
+    override fun move(from: File, to: File) {
+        if (!from.renameTo(to)) {
+            from.copyTo(to, overwrite = true)
+            from.delete()
+        }
+    }
+
+    override fun write(file: File, text: String) = file.writeText(text)
+}
+
 internal fun trustedHomeOrigin(origin: ServerOrigin, home: ServerOrigin?): Boolean =
     home != null && origin == home && !origin.cleartext && origin.host.isNotEmpty()
 
@@ -57,6 +73,8 @@ internal class UpdatePrefetch(
     private val scope: CoroutineScope,
     private val nowMillis: () -> Long = System::currentTimeMillis,
     private val requireHttps: Boolean = true,
+    private val onUnauthorized: (PrefetchConnection) -> Unit = {},
+    private val storage: PrefetchStorage = DiskPrefetchStorage,
 ) {
     private val stateFlow = MutableStateFlow<PrefetchState>(PrefetchState.Idle)
     val state: StateFlow<PrefetchState> = stateFlow.asStateFlow()
@@ -71,6 +89,7 @@ internal class UpdatePrefetch(
     private var playbackActive = false
     private var forceCheck = false
     private var lastMetadataAt = 0L
+    private var run = 0
 
     companion object {
         const val MAX_AGE_MS = 24L * 60 * 60 * 1000
@@ -88,9 +107,13 @@ internal class UpdatePrefetch(
         if (!started) {
             started = true
             cleanupOnLaunch()
-            connectivity.start { onConditionsChanged() }
         }
+        monitor()
         evaluate()
+    }
+
+    private fun monitor() {
+        if (started && !connectivity.monitoring) connectivity.start { onConditionsChanged() }
     }
 
     fun stop() {
@@ -106,6 +129,7 @@ internal class UpdatePrefetch(
     fun setForeground(active: Boolean) {
         if (foreground == active) return
         foreground = active
+        if (active) monitor()
         onConditionsChanged()
     }
 
@@ -142,15 +166,24 @@ internal class UpdatePrefetch(
     }
 
     fun forceCheck() {
+        if (job?.isActive == true && inFlight(stateFlow.value)) return
         forceCheck = true
         lastMetadataAt = 0
-        if (job?.isActive == true) {
-            job?.cancel()
-            activeTemp?.delete()
-            activeTemp = null
-        }
         onConditionsChanged()
     }
+
+    fun unauthorized(origin: ServerOrigin) {
+        val active = activeConnection()?.api?.origin == origin
+        val held = ready?.origin == origin
+        if (!active && !held) return
+        if (active) cancelActive()
+        if (held) clearReady()
+        lastMetadataAt = nowMillis()
+        stateFlow.value = ready ?: PrefetchState.Idle
+    }
+
+    private fun inFlight(state: PrefetchState): Boolean =
+        state is PrefetchState.Checking || state is PrefetchState.Downloading || state is PrefetchState.Verifying
 
     fun discardReady() {
         clearReady()
@@ -200,6 +233,12 @@ internal class UpdatePrefetch(
         val source = sourceFactory(conn.api, conn.token)
         val check = withTimeoutOrNull(12_000) { source.check(installedCode(), sdkInt()) } ?: UpdateCheck.Unreachable
         if (check == UpdateCheck.Unreachable) throw UpdateException("Cannot check whether this update is still available. Try again.")
+        if (check == UpdateCheck.Unauthorized) {
+            discardReady()
+            lastMetadataAt = nowMillis()
+            onUnauthorized(conn)
+            throw UpdateException("This device’s sign-in ended or was revoked. Connect it again.")
+        }
         if (check !is UpdateCheck.Available || check.release != current.release) {
             discardReady()
             throw UpdateException("This update is no longer available. Check again.")
@@ -220,12 +259,16 @@ internal class UpdatePrefetch(
         if (!trustedHome(origin)) return false
         if (activeOrigin() != origin) return false
         if (conn.api.deviceToken != conn.token) return false
-        if (!connectivity.isUnmeteredValidated()) return false
+        if (!connectivity.monitoring || !connectivity.isUnmeteredValidated()) return false
         return true
     }
 
-    private fun conditionsStillValid(conn: PrefetchConnection): Boolean =
-        qualifies() && activeConnection() == conn
+    private fun conditionsStillValid(conn: PrefetchConnection, id: Int): Boolean =
+        id == run && qualifies() && activeConnection() == conn
+
+    private fun show(id: Int, state: PrefetchState) {
+        if (id == run) stateFlow.value = state
+    }
 
     private fun baseOriginAllowed(origin: ServerOrigin): Boolean =
         trustedHome(origin) && !(requireHttps && origin.cleartext)
@@ -266,12 +309,12 @@ internal class UpdatePrefetch(
     private fun cancelActive() {
         val active = job
         if (active?.isActive == true) {
+            run += 1
             active.cancel()
             activeTemp?.delete()
             activeTemp = null
-            if (job === active) job = null
-            val settled = ready
-            stateFlow.value = settled ?: PrefetchState.Idle
+            job = null
+            stateFlow.value = ready ?: PrefetchState.Idle
         }
     }
 
@@ -282,17 +325,19 @@ internal class UpdatePrefetch(
             return
         }
         if (job?.isActive == true) return
+        run += 1
+        val id = run
         job = scope.launch {
-            runEvaluation()
+            runEvaluation(id)
         }
     }
 
-    private suspend fun runEvaluation() {
+    private suspend fun runEvaluation(id: Int) {
         val forced = forceCheck
         forceCheck = false
         try {
             val conn = activeConnection() ?: return
-            if (!conditionsStillValid(conn)) return
+            if (!conditionsStillValid(conn, id)) return
             val dir = prepareDir()
             cleanupStray(dir, ready?.file)
             val existing = ready
@@ -303,105 +348,123 @@ internal class UpdatePrefetch(
             val current = ready
             val now = nowMillis()
             if (!forced && lastMetadataAt != 0L && now - lastMetadataAt in 0..METADATA_INTERVAL_MS) {
-                stateFlow.value = current ?: PrefetchState.Idle
+                show(id, current ?: PrefetchState.Idle)
                 return
             }
-            stateFlow.value = PrefetchState.Checking
+            show(id, PrefetchState.Checking)
             val source = sourceFactory(conn.api, conn.token)
             val check = withTimeoutOrNull(12_000) { source.check(installedCode(), sdkInt()) } ?: UpdateCheck.Unreachable
-            if (!conditionsStillValid(conn)) return
+            if (!conditionsStillValid(conn, id)) {
+                show(id, ready ?: PrefetchState.Idle)
+                return
+            }
             when (check) {
                 is UpdateCheck.Available -> {
                     val release = check.release
                     if (release.versionCode <= installedCode() || release.minSdk > sdkInt()) {
                         clearReady()
-                        stateFlow.value = PrefetchState.Idle
+                        show(id, PrefetchState.Idle)
                         return
                     }
                     val already = ready
                     if (already != null && already.release == release && keepReadyBase(already)) {
                         lastMetadataAt = nowMillis()
                         boundSession = conn
-                        stateFlow.value = already
+                        show(id, already)
                         return
                     }
                     if (already != null) clearReady()
                     cleanupStray(dir, null)
-                    stateFlow.value = PrefetchState.Downloading(release)
+                    show(id, PrefetchState.Downloading(release))
                     val temp = File.createTempFile("prefetch-", ".part", dir)
                     activeTemp = temp
                     try {
                         source.download(release, temp)
-                        if (!conditionsStillValid(conn)) {
+                        if (!conditionsStillValid(conn, id)) {
                             temp.delete()
+                            show(id, ready ?: PrefetchState.Idle)
                             return
                         }
-                        stateFlow.value = PrefetchState.Verifying(release)
+                        show(id, PrefetchState.Verifying(release))
                         verifier(temp, release)
-                        if (!conditionsStillValid(conn)) {
+                        if (!conditionsStillValid(conn, id)) {
                             temp.delete()
+                            show(id, ready ?: PrefetchState.Idle)
                             return
                         }
                         if (!temp.isFile || temp.length() != release.sizeBytes) {
                             throw UpdateException("The update size does not match the release.")
                         }
                         val finalFile = File(dir, fileNameFor(release))
-                        if (finalFile.exists()) finalFile.delete()
-                        if (!temp.renameTo(finalFile)) {
-                            temp.copyTo(finalFile, overwrite = true)
-                            temp.delete()
-                        }
                         val verifiedAt = nowMillis()
                         val readyNew = PrefetchState.Ready(conn.api.origin, release, finalFile, verifiedAt)
-                        writeMetadata(dir, readyNew)
+                        try {
+                            if (finalFile.exists()) finalFile.delete()
+                            storage.move(temp, finalFile)
+                            writeMetadata(dir, readyNew)
+                        } catch (e: Exception) {
+                            discardUnpublished(dir, finalFile)
+                            throw e
+                        }
                         ready = readyNew
                         boundSession = conn
                         lastMetadataAt = verifiedAt
-                        stateFlow.value = readyNew
+                        show(id, readyNew)
                     } catch (e: CancellationException) {
                         temp.delete()
                         if (activeTemp === temp) activeTemp = null
-                        settleAfterCancel()
+                        show(id, ready ?: PrefetchState.Idle)
                         throw e
                     } catch (e: Exception) {
                         temp.delete()
                         if (activeTemp === temp) activeTemp = null
-                        lastMetadataAt = nowMillis()
-                        stateFlow.value = PrefetchState.Failed(
-                            (e as? UpdateException)?.message ?: "The update could not be downloaded and verified.",
-                        )
+                        if (id == run) {
+                            lastMetadataAt = nowMillis()
+                            stateFlow.value = PrefetchState.Failed(
+                                (e as? UpdateException)?.message ?: "The update could not be downloaded and verified.",
+                            )
+                        }
                     } finally {
                         if (activeTemp === temp) activeTemp = null
                     }
                 }
+                UpdateCheck.Unreachable -> {
+                    lastMetadataAt = nowMillis()
+                    val kept = ready
+                    show(id, if (kept != null && keepReadyBase(kept)) kept else PrefetchState.Idle)
+                }
+                UpdateCheck.Unauthorized -> {
+                    clearReady()
+                    cleanupStray(dir, null)
+                    lastMetadataAt = nowMillis()
+                    show(id, PrefetchState.Idle)
+                    onUnauthorized(conn)
+                }
                 else -> {
-                    if (check == UpdateCheck.Unreachable) {
-                        lastMetadataAt = nowMillis()
-                        val kept = ready
-                        if (kept != null && keepReadyBase(kept)) stateFlow.value = kept else stateFlow.value = PrefetchState.Idle
-                    } else {
-                        clearReady()
-                        lastMetadataAt = nowMillis()
-                        stateFlow.value = PrefetchState.Idle
-                    }
+                    clearReady()
+                    lastMetadataAt = nowMillis()
+                    show(id, PrefetchState.Idle)
                 }
             }
         } catch (e: CancellationException) {
-            settleAfterCancel()
+            show(id, ready ?: PrefetchState.Idle)
             throw e
         } catch (e: Exception) {
-            activeTemp?.delete()
-            activeTemp = null
-            lastMetadataAt = nowMillis()
-            stateFlow.value = PrefetchState.Failed(
-                (e as? UpdateException)?.message ?: "The update could not be downloaded and verified.",
-            )
+            if (id == run) {
+                activeTemp?.delete()
+                activeTemp = null
+                lastMetadataAt = nowMillis()
+                stateFlow.value = PrefetchState.Failed(
+                    (e as? UpdateException)?.message ?: "The update could not be downloaded and verified.",
+                )
+            }
         }
     }
 
-    private fun settleAfterCancel() {
-        val kept = ready
-        stateFlow.value = kept ?: PrefetchState.Idle
+    private fun discardUnpublished(dir: File, target: File) {
+        target.delete()
+        File(dir, META).delete()
+        File(dir, META_TMP).delete()
     }
 
     private fun prepareDir(): File {
@@ -414,11 +477,7 @@ internal class UpdatePrefetch(
 
     private fun cleanupStray(dir: File, keep: File?) {
         dir.listFiles()?.forEach { file ->
-            if (file != keep && file.name != META && file.name != META_TMP) file.deleteRecursively()
-        }
-        if (keep == null) {
-            File(dir, META).delete()
-            File(dir, META_TMP).delete()
+            if (file != keep && (keep == null || file.name != META)) file.deleteRecursively()
         }
     }
 
@@ -435,11 +494,8 @@ internal class UpdatePrefetch(
             .put("fileName", update.file.name)
         val tmp = File(dir, META_TMP)
         val target = File(dir, META)
-        tmp.writeText(json.toString())
-        if (!tmp.renameTo(target)) {
-            target.writeText(json.toString())
-            tmp.delete()
-        }
+        storage.write(tmp, json.toString())
+        storage.move(tmp, target)
     }
 
     private fun parseMetadata(meta: File, dir: File): PrefetchState.Ready? {
