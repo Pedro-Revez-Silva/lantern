@@ -97,8 +97,8 @@ fun MainActivity.SavedScreen(page: MainActivity.Page) {
                 colors.text,
                 maxLines = 1,
             )
-            val gridGap = if (tv) 20.dp else 10.dp
             val cellPad = if (tv) 6.dp else 3.dp
+            val gridGap = if (tv) 20.dp - cellPad * 2 else 10.dp
             LazyVerticalGrid(
                 columns = GridCells.Fixed(columns),
                 state = gridState,

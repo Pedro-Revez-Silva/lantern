@@ -1,6 +1,7 @@
 package local.lantern.client.ui.components
 
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -17,6 +18,7 @@ fun LanternText(
     color: Color = LanternTheme.colors.text,
     maxLines: Int = Int.MAX_VALUE,
     textAlign: TextAlign = TextAlign.Unspecified,
+    autoSize: TextAutoSize? = null,
 ) {
     BasicText(
         text = text,
@@ -24,6 +26,7 @@ fun LanternText(
         style = style.merge(TextStyle(color = color, textAlign = textAlign)),
         maxLines = maxLines,
         overflow = TextOverflow.Ellipsis,
+        autoSize = autoSize,
     )
 }
 

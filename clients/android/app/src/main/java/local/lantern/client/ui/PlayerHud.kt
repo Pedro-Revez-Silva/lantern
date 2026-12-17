@@ -10,15 +10,17 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -31,7 +33,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -220,6 +221,7 @@ private fun HudCircleButton(
     primary: Boolean = false,
 ) {
     val colors = LanternTheme.colors
+    val tv = LanternTheme.formFactor.tv
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     val shape = CircleShape
@@ -227,18 +229,19 @@ private fun HudCircleButton(
         modifier
             .alpha(if (enabled) 1f else 0.4f)
             .semantics { if (!enabled) disabled() }
-            .clickable(source, ripple(color = Color.White), enabled, role = Role.Button, onClick = onClick)
+            .clickable(source, null, enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description }
             .testTag(tag),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(if (tv) 10.dp else 2.dp),
     ) {
         Box(
             Modifier
-                .then(if (LanternTheme.formFactor.tv) Modifier.lanternFocus(source, 999.dp, focusedScale = 1.04f) else Modifier)
+                .then(if (tv) Modifier.lanternFocus(source, 999.dp, focusedScale = 1.04f) else Modifier)
                 .size(size)
                 .clip(shape)
                 .drawBehind { drawRect(if (primary) colors.amber else HudButtonFill) }
+                .indication(source, ripple(color = Color.White))
                 .border(1.dp, if (focused) colors.amber else HudButtonBorder, shape),
             contentAlignment = Alignment.Center,
         ) {
@@ -518,17 +521,17 @@ private fun HudLiveBar(state: PlayerHudState) {
 @Composable
 private fun HudCaptions(state: PlayerHudState, visible: Boolean) {
     val tv = LanternTheme.formFactor.tv
-    val lifted = animateDpAsState(
-        if (visible) (if (tv) 220.dp else 170.dp) else (if (tv) 64.dp else 48.dp),
-        label = "captionLift",
-    )
     if (state.captionText.isEmpty()) return
-    Box(
+    BoxWithConstraints(
         Modifier
-            .fillMaxWidth()
+            .fillMaxSize()
             .padding(horizontal = if (tv) 96.dp else 24.dp),
         contentAlignment = Alignment.BottomCenter,
     ) {
+        val lifted = animateDpAsState(
+            if (visible) maxHeight / 2 + (if (tv) 60.dp else 56.dp) else (if (tv) 64.dp else 48.dp),
+            label = "captionLift",
+        )
         Box(
             Modifier
                 .padding(bottom = lifted.value)
@@ -951,10 +954,11 @@ fun PlayerHud(state: PlayerHudState, callbacks: HudCallbacks) {
                             Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(HudTrack))
                         }
                     }
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    FlowRow(
+                        Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (state.showReturnLive) {
                             HudPill(
@@ -986,7 +990,7 @@ fun PlayerHud(state: PlayerHudState, callbacks: HudCallbacks) {
                             Modifier.testTag("player-status"),
                             LanternTheme.type.meta,
                             HudWhiteSecondary,
-                            maxLines = 2,
+                            maxLines = 3,
                         )
                     }
                     if (state.notes.isNotEmpty()) {

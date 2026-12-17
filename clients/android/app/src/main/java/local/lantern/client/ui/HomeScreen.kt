@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
@@ -45,6 +47,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import local.lantern.client.model.Feed
@@ -73,6 +76,7 @@ internal sealed interface LoadState<out T> {
 }
 
 private const val PREVIEW_DEBOUNCE_MILLIS = 250L
+private const val TV_TITLE_SHRINK = 0.6f
 
 internal fun remainingLabel(position: Double, duration: Double): String? {
     if (duration <= 0.0) return null
@@ -290,7 +294,7 @@ fun MainActivity.HomeScreen(page: MainActivity.Page) {
         watchLater.isNotEmpty() || recommended.isNotEmpty() || family.isNotEmpty() || recent.isNotEmpty() || ready.isNotEmpty()
 
     BoxWithConstraints(Modifier.fillMaxSize().background(colors.bg)) {
-        val previewHeight = maxHeight * (if (tv) 0.44f else 0.56f)
+        val previewHeight = maxHeight * (if (tv) 0.5f else 0.56f)
         val focusCard: (Title) -> Modifier = remember(tv, page.gen) {
             if (!tv) {
                 { _ -> Modifier }
@@ -300,8 +304,8 @@ fun MainActivity.HomeScreen(page: MainActivity.Page) {
         }
         if (tv) {
             val preview = previewShown ?: hero
-            Column(Modifier.fillMaxSize()) {
-                if (configured) {
+            val failed = feed is LoadState.Failed
+            val recordingsChip: @Composable () -> Unit = {
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = dimens.gutter, vertical = 4.dp),
                         horizontalArrangement = Arrangement.End,
@@ -314,7 +318,9 @@ fun MainActivity.HomeScreen(page: MainActivity.Page) {
                             modifier = Modifier.testTag("home-recordings"),
                         )
                     }
-                }
+            }
+            Column(Modifier.fillMaxSize()) {
+                if (configured && (failed || preview == null)) recordingsChip()
                 if (feed is LoadState.Failed) {
                     HomeMessage(
                         title = "Home is unavailable",
@@ -324,16 +330,19 @@ fun MainActivity.HomeScreen(page: MainActivity.Page) {
                     )
                 } else {
                     if (preview != null) {
-                        HomeHero(
-                            page = page,
-                            title = preview,
-                            height = previewHeight,
-                            saving = savingId == preview.id,
-                            onPlay = { go { quickPlayTarget(page, preview) } },
-                            onDetails = { go { details(preview.id) } },
-                            onWatchLater = { toggleWatchLater(preview) },
-                            preview = true,
-                        )
+                        Box(Modifier.fillMaxWidth()) {
+                            HomeHero(
+                                page = page,
+                                title = preview,
+                                height = previewHeight,
+                                saving = savingId == preview.id,
+                                onPlay = { go { quickPlayTarget(page, preview) } },
+                                onDetails = { go { details(preview.id) } },
+                                onWatchLater = { toggleWatchLater(preview) },
+                                preview = true,
+                            )
+                            if (configured) recordingsChip()
+                        }
                     } else if (feed is LoadState.Loading) {
                         Box(
                             Modifier.fillMaxWidth().height(previewHeight).background(colors.surface1),
@@ -499,7 +508,7 @@ private fun HomeHero(
     val choose = title.isSeries && (title.playbackAction == "choose" || title.playEpisodeId == null)
     val showPlay = available && !choose
     val resume = title.playbackAction == "resume" || (!title.completed && title.position > 0.0)
-    Box(Modifier.fillMaxWidth().height(height).background(colors.surface1)) {
+    Box(Modifier.fillMaxWidth().heightIn(min = height).background(colors.surface1)) {
         val reference = title.backdrop.ifBlank { title.poster }
         PosterArt(
             titleId = title.id,
@@ -540,9 +549,9 @@ private fun HomeHero(
             Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth(if (tv) 0.62f else 1f)
-                .padding(horizontal = dimens.gutter, vertical = if (tv) 16.dp else 20.dp)
+                .padding(horizontal = dimens.gutter, vertical = if (tv) 12.dp else 20.dp)
                 .testTag("home-hero"),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(if (tv) 6.dp else 8.dp),
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(7.dp).clip(CircleShape).background(if (available) colors.sage else colors.danger))
@@ -554,7 +563,13 @@ private fun HomeHero(
                 )
                 if (preview) LanternText("Preview", style = LanternTheme.type.meta, color = colors.muted)
             }
-            LanternText(title.name, style = LanternTheme.type.display, maxLines = 2)
+            val display = LanternTheme.type.display
+            LanternText(
+                title.name,
+                style = display,
+                maxLines = if (tv) 1 else 2,
+                autoSize = if (tv) TextAutoSize.StepBased(display.fontSize * TV_TITLE_SHRINK, display.fontSize, 2.sp) else null,
+            )
             val meta = titleMeta(title)
             if (meta.isNotEmpty()) LanternText(meta, style = LanternTheme.type.meta, color = colors.muted, maxLines = 1)
             if (title.overview.isNotBlank()) {
@@ -586,8 +601,8 @@ private fun HomeHero(
                 )
             }
             val progress = titleProgress(title)
-            if (progress != null && showPlay) {
-                Box(Modifier.width(if (tv) 320.dp else 220.dp)) {
+            if (progress != null && showPlay && !tv) {
+                Box(Modifier.width(220.dp)) {
                     LanternProgressBar(progress)
                 }
             }

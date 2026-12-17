@@ -726,7 +726,7 @@ private fun MainActivity.ProfileGrid(
         tv -> 128.dp
         else -> dimens.avatarTile
     }
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
         val maxColumns = when (formFactor) {
             FormFactor.Tv -> 6
             FormFactor.Tablet -> 5
@@ -757,7 +757,7 @@ private fun MainActivity.ProfileGrid(
                             Modifier
                                 .width(tile + spacing)
                                 .then(if (index == 0) Modifier.focusRequester(firstFocus) else Modifier)
-                                .clickable(source, ripple(color = Color.White), role = Role.Button) {
+                                .clickable(source, null, role = Role.Button) {
                                     if (profile.locked) pin(profile) else selectProfile(profile, null, page)
                                 }
                                 .semantics { contentDescription = label }
@@ -863,7 +863,7 @@ internal fun MainActivity.PinScreen(page: MainActivity.Page, profile: Profile) {
         }
     }
 
-    OnboardingScaffold(page) {
+    val identity: @Composable () -> Unit = {
         ProfileAvatarFace(
             tint = AvatarTint.of(profile.avatar),
             size = if (tv) 88.dp else 72.dp,
@@ -888,6 +888,8 @@ internal fun MainActivity.PinScreen(page: MainActivity.Page, profile: Profile) {
                 }
                 .testTag("pin"),
         )
+    }
+    val keypad: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             val rows = listOf(
                 listOf("1", "2", "3"),
@@ -896,19 +898,18 @@ internal fun MainActivity.PinScreen(page: MainActivity.Page, profile: Profile) {
                 listOf("Delete", "0", "Confirm"),
             )
             val keySize = if (tv) 76.dp else 64.dp
+            val glyph = if (tv) 30.dp else 26.dp
             for (row in rows) {
                 Row(horizontalArrangement = Arrangement.spacedBy(if (tv) 18.dp else 14.dp)) {
                     for (label in row) {
                         val isConfirm = label == "Confirm"
                         val isDelete = label == "Delete"
                         val source = remember(label) { MutableInteractionSource() }
-                        val shape = RoundedCornerShape(if (isConfirm) dimens.cardRadius else 999.dp)
                         Box(
                             Modifier
-                                .width(if (isConfirm) keySize * 1.75f else keySize)
-                                .height(keySize)
-                                .lanternFocus(source, if (isConfirm) dimens.cardRadius else 999.dp, focusedScale = 1f)
-                                .clip(shape)
+                                .size(keySize)
+                                .lanternFocus(source, 999.dp, focusedScale = 1f)
+                                .clip(CircleShape)
                                 .drawBehind { drawRect(if (isConfirm) colors.amber else colors.surface2) }
                                 .clickable(source, ripple(color = if (isConfirm) colors.onAmber else Color.White), role = Role.Button) {
                                     if (submitting) return@clickable
@@ -918,6 +919,7 @@ internal fun MainActivity.PinScreen(page: MainActivity.Page, profile: Profile) {
                                         else -> if (pinState.text.length < 8) pinState.edit { append(label) }
                                     }
                                 }
+                                .then(if (isConfirm || isDelete) Modifier.semantics { contentDescription = label } else Modifier)
                                 .then(
                                     when {
                                         isConfirm -> Modifier.testTag("pin-confirm")
@@ -927,18 +929,48 @@ internal fun MainActivity.PinScreen(page: MainActivity.Page, profile: Profile) {
                                 ),
                             contentAlignment = Alignment.Center,
                         ) {
-                            LanternText(
-                                label,
-                                style = if (isConfirm) type.label else type.title.merge(androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace)),
-                                color = if (isConfirm) colors.onAmber else colors.text,
-                                maxLines = 1,
-                            )
+                            when {
+                                isConfirm -> LanternIconImage(LanternIcon.Check, tint = colors.onAmber, size = glyph, strokeWidth = 2.5f)
+                                isDelete -> LanternIconImage(LanternIcon.Backspace, tint = colors.text, size = glyph)
+                                else -> LanternText(
+                                    label,
+                                    style = type.title.merge(androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace)),
+                                    color = colors.text,
+                                    maxLines = 1,
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+    }
+    val cancel: @Composable () -> Unit = {
         LanternSecondaryButton("Cancel", { profiles() }, Modifier.fillMaxWidth().testTag("pin-cancel"))
+    }
+
+    OnboardingScaffold(page) {
+        if (tv) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    identity()
+                    cancel()
+                }
+                keypad()
+            }
+        } else {
+            identity()
+            keypad()
+            cancel()
+        }
     }
     if (tv) {
         LaunchedEffect(page.gen) {

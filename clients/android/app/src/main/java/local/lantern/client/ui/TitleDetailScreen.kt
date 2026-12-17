@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -88,6 +89,7 @@ import local.lantern.client.ui.components.LocalArtwork
 import local.lantern.client.ui.components.PosterArt
 import local.lantern.client.ui.components.PosterCard
 import local.lantern.client.ui.theme.LanternTheme
+import local.lantern.client.ui.theme.focusScrollLead
 import local.lantern.client.ui.theme.lanternFocus
 import kotlin.math.roundToInt
 
@@ -411,6 +413,7 @@ fun MainActivity.TitleDetailScreen(page: MainActivity.Page, titleId: String, ope
 
     BoxWithConstraints(Modifier.fillMaxSize().background(colors.bg)) {
         val heroHeight = maxHeight * (if (tv) 0.5f else 0.48f)
+        val heroLead = heroHeight + HERO_ACTION_GAP
         when (val state = titleState) {
             is LoadState.Loading -> Box(Modifier.fillMaxSize()) {
                 TitleBackButton(Modifier.align(Alignment.TopStart)) { goBack() }
@@ -535,7 +538,7 @@ fun MainActivity.TitleDetailScreen(page: MainActivity.Page, titleId: String, ope
                                     },
                                     enabled = !available || targetEpisode != null || episodes.isNotEmpty(),
                                     icon = if (label == "Choose") null else LanternIcon.Play,
-                                    modifier = Modifier.fillMaxWidth().focusRequester(primaryFocus).testTag("title-primary"),
+                                    modifier = Modifier.fillMaxWidth().focusScrollLead(top = heroLead).focusRequester(primaryFocus).testTag("title-primary"),
                                 )
                                 targetEpisode?.let { episode ->
                                     LanternText(
@@ -588,7 +591,7 @@ fun MainActivity.TitleDetailScreen(page: MainActivity.Page, titleId: String, ope
                                                         }
                                                     },
                                                     icon = LanternIcon.Play,
-                                                    modifier = Modifier.fillMaxWidth().focusRequester(primaryFocus).testTag("title-primary"),
+                                                    modifier = Modifier.fillMaxWidth().focusScrollLead(top = heroLead).focusRequester(primaryFocus).testTag("title-primary"),
                                                 )
                                                 LanternSecondaryButton(
                                                     "Play from the beginning",
@@ -604,7 +607,7 @@ fun MainActivity.TitleDetailScreen(page: MainActivity.Page, titleId: String, ope
                                                         }
                                                     },
                                                     icon = LanternIcon.Play,
-                                                    modifier = Modifier.fillMaxWidth().focusRequester(primaryFocus).testTag("title-primary"),
+                                                    modifier = Modifier.fillMaxWidth().focusScrollLead(top = heroLead).focusRequester(primaryFocus).testTag("title-primary"),
                                                 )
                                             }
                                             LanternText(chosen.summary(), style = type.meta, color = colors.muted)
@@ -941,13 +944,15 @@ private fun TitleBackButton(modifier: Modifier = Modifier, onClick: () -> Unit) 
     }
 }
 
+private val HERO_ACTION_GAP = 12.dp
+
 @Composable
 private fun CircleAction(label: String, content: @Composable () -> Unit) {
     val colors = LanternTheme.colors
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp),
-        modifier = Modifier.width(96.dp),
+        modifier = Modifier.widthIn(min = 96.dp),
     ) {
         content()
         LanternText(label, style = LanternTheme.type.meta, color = colors.muted, maxLines = 1, textAlign = TextAlign.Center)

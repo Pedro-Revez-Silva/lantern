@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -32,13 +33,16 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import local.lantern.client.ui.theme.LanternTheme
+import local.lantern.client.ui.theme.focusScrollLead
 import local.lantern.client.ui.theme.lanternFocus
 
 const val POSTER_RATIO = 2f / 3f
 const val LANDSCAPE_RATIO = 16f / 9f
 private const val CARD_SCRIM_ALPHA = 0.45f
 private const val CARD_SCRIM_SHARE = 0.6f
+private const val BADGE_SHRINK = 0.75f
 
 fun cardDescription(title: String, caption: String?): String = if (caption.isNullOrBlank()) title else "$title. $caption"
 
@@ -59,15 +63,17 @@ fun LanternProgressBar(progress: Float, modifier: Modifier = Modifier) {
 @Composable
 fun LanternBadge(label: String, modifier: Modifier = Modifier, color: Color = LanternTheme.colors.text) {
     val colors = LanternTheme.colors
+    val meta = LanternTheme.type.meta
     LanternText(
         text = label,
         modifier = modifier
             .clip(RoundedCornerShape(6.dp))
             .drawBehind { drawRect(colors.bg.copy(alpha = 0.9f)) }
             .padding(horizontal = 6.dp, vertical = 2.dp),
-        style = LanternTheme.type.meta,
+        style = meta,
         color = color,
         maxLines = 1,
+        autoSize = TextAutoSize.StepBased(meta.fontSize * BADGE_SHRINK, meta.fontSize, 1.sp),
     )
 }
 
@@ -103,6 +109,7 @@ fun PosterCard(
     Column(
         modifier
             .then(if (width != null) Modifier.width(width) else Modifier.fillMaxWidth())
+            .focusScrollLead()
             .clickable(source, null, role = Role.Button, onClick = onClick)
             .clearAndSetSemantics { contentDescription = description },
     ) {
@@ -140,6 +147,7 @@ fun LandscapeCard(
     Column(
         modifier
             .width(width)
+            .focusScrollLead()
             .clickable(source, null, role = Role.Button, onClick = onClick)
             .clearAndSetSemantics { contentDescription = description },
     ) {
