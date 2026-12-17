@@ -14,10 +14,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicSecureTextField
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.KeyboardActionHandler
 import androidx.compose.foundation.text.input.TextFieldDecorator
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,6 +63,7 @@ fun LanternTextField(
     secure: Boolean = false,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     onSubmit: (() -> Unit)? = null,
+    inputTransformation: InputTransformation? = null,
 ) {
     val colors = LanternTheme.colors
     val dimens = LanternTheme.dimens
@@ -129,9 +132,11 @@ fun LanternTextField(
             state = state,
             modifier = field,
             enabled = enabled,
+            inputTransformation = inputTransformation,
             textStyle = style,
             keyboardOptions = options,
             onKeyboardAction = submit,
+            textObfuscationMode = TextObfuscationMode.Hidden,
             interactionSource = source,
             cursorBrush = SolidColor(colors.amber),
             decorator = decorator,
@@ -141,6 +146,7 @@ fun LanternTextField(
             state = state,
             modifier = field,
             enabled = enabled,
+            inputTransformation = inputTransformation,
             textStyle = style,
             keyboardOptions = options,
             onKeyboardAction = submit,

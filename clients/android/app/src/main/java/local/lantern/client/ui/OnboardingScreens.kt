@@ -47,7 +47,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,7 +88,6 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -831,15 +829,14 @@ internal fun MainActivity.PinScreen(page: MainActivity.Page, profile: Profile) {
     val type = LanternTheme.type
     val dimens = LanternTheme.dimens
     val tv = LanternTheme.formFactor.tv
-    val pinState = rememberTextFieldState()
+    val pinState = rememberPinFieldState(page.gen, profile.id)
     val fieldFocus = remember(page.gen) { FocusRequester() }
     var submitting by remember(page.gen) { mutableStateOf(false) }
     val submit: () -> Unit = {
         if (!submitting) {
-            val value = pinState.text.toString()
+            val value = pinState.takePin()
             if (value.isNotEmpty()) {
                 submitting = true
-                pinState.edit { replace(0, length, "") }
                 selectProfile(profile, value, page)
                 page.launch {
                     delay(PIN_SUBMIT_GUARD_MS)
@@ -849,17 +846,11 @@ internal fun MainActivity.PinScreen(page: MainActivity.Page, profile: Profile) {
         }
     }
 
-    DisposableEffect(page.gen) {
-        clearSensitiveInput = { pinState.edit { replace(0, length, "") } }
+    DisposableEffect(page.gen, pinState) {
+        clearSensitiveInput = { pinState.clearPin() }
         onDispose {
             clearSensitiveInput = null
-            pinState.edit { replace(0, length, "") }
-        }
-    }
-    LaunchedEffect(pinState) {
-        snapshotFlow { pinState.text.toString() }.collectLatest { raw ->
-            val digits = raw.filter { it.isDigit() }.take(8)
-            if (digits != raw) pinState.edit { replace(0, length, digits) }
+            pinState.clearPin()
         }
     }
 
@@ -875,6 +866,7 @@ internal fun MainActivity.PinScreen(page: MainActivity.Page, profile: Profile) {
             placeholder = "Profile PIN",
             description = "Profile PIN",
             secure = true,
+            inputTransformation = PinInput,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
             onSubmit = submit,
             modifier = Modifier
@@ -915,8 +907,8 @@ internal fun MainActivity.PinScreen(page: MainActivity.Page, profile: Profile) {
                                     if (submitting) return@clickable
                                     when {
                                         isConfirm -> submit()
-                                        isDelete -> if (pinState.text.isNotEmpty()) pinState.edit { delete(length - 1, length) }
-                                        else -> if (pinState.text.length < 8) pinState.edit { append(label) }
+                                        isDelete -> pinState.deletePinDigit()
+                                        else -> pinState.appendPinDigit(label[0])
                                     }
                                 }
                                 .then(if (isConfirm || isDelete) Modifier.semantics { contentDescription = label } else Modifier)

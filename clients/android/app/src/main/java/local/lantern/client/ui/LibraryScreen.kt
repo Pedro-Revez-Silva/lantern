@@ -23,7 +23,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -113,7 +112,7 @@ fun MainActivity.LibraryScreen(page: MainActivity.Page, focusSearch: Boolean = f
     identity?.let { app.places.activate(it) }
     val initialCriteria = remember(page.gen) { identity?.let { app.places.catalogue(it) } ?: CatalogueCriteria() }
     var criteria by remember(page.gen) { mutableStateOf(initialCriteria) }
-    val searchState = rememberTextFieldState(initialText = initialCriteria.q)
+    val searchState = rememberPageFieldState(page.gen, initialCriteria.q)
     val searchFocus = remember(page.gen) { androidx.compose.ui.focus.FocusRequester() }
     val pager = remember(page.gen) { CataloguePager() }
     var cards by remember(page.gen) { mutableStateOf(emptyList<CatalogueCard>()) }
