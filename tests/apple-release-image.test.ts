@@ -1,19 +1,66 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { access, chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { access, chmod, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 
 const HOME_SERVER = 'https://lantern.example.net'
 const TEAM = 'TEAMID1234'
-const CERT = 'fake-cert'
-const CERT_SHA = createHash('sha256').update(CERT, 'latin1').digest('hex')
 const SCRIPT = resolve('scripts/build-apple-release.py')
 
+function derLength(length: number) {
+  if (length < 0x80) return Buffer.from([length])
+  const bytes: number[] = []
+  let remaining = length
+  while (remaining > 0) {
+    bytes.unshift(remaining & 0xff)
+    remaining >>= 8
+  }
+  return Buffer.from([0x80 | bytes.length, ...bytes])
+}
+
+function der(tag: number, content: Buffer) {
+  return Buffer.concat([Buffer.from([tag]), derLength(content.length), content])
+}
+
+function utcTime(date: Date) {
+  const text = date.toISOString().slice(0, 19).replace(/[-:T]/g, '').slice(2, 14) + 'Z'
+  return Buffer.from(text, 'ascii')
+}
+
+function makeCertificate(notAfter: Date, serial = 1) {
+  const notBefore = new Date(Math.min(Date.now() - 86_400_000, notAfter.getTime() - 86_400_000))
+  const serialContent = Buffer.from([serial & 0xff])
+  const tbs = der(
+    0x30,
+    Buffer.concat([
+      der(0x02, serialContent),
+      der(0x30, Buffer.alloc(0)),
+      der(0x30, Buffer.alloc(0)),
+      der(0x30, Buffer.concat([der(0x17, utcTime(notBefore)), der(0x17, utcTime(notAfter))])),
+    ]),
+  )
+  return der(0x30, Buffer.concat([tbs, der(0x30, Buffer.alloc(0)), der(0x03, Buffer.from([0]))]))
+}
+
+const CERT_BYTES = makeCertificate(new Date(Date.now() + 60 * 86_400_000), 1)
+const CERT = CERT_BYTES.toString('latin1')
+const CERT_SHA = createHash('sha256').update(CERT_BYTES).digest('hex')
+const OTHER_CERT_BYTES = makeCertificate(new Date(Date.now() + 90 * 86_400_000), 2)
+const OTHER_CERT = OTHER_CERT_BYTES.toString('latin1')
+const OTHER_CERT_SHA = createHash('sha256').update(OTHER_CERT_BYTES).digest('hex')
+const SHORT_CERT_EXPIRY = new Date(Date.now() + 10 * 86_400_000)
+const SHORT_CERT_BYTES = makeCertificate(SHORT_CERT_EXPIRY, 3)
+const SHORT_CERT = SHORT_CERT_BYTES.toString('latin1')
+const SHORT_CERT_SHA = createHash('sha256').update(SHORT_CERT_BYTES).digest('hex')
+const SHORT_CERT_RFC3339 = SHORT_CERT_EXPIRY.toISOString().slice(0, 19) + 'Z'
+const UNREADABLE_CERT = 'fake-cert'
+const UNREADABLE_CERT_SHA = createHash('sha256').update(UNREADABLE_CERT, 'latin1').digest('hex')
+
 const ipaBuilder = `
-import datetime, json, pathlib, plistlib, struct, sys, zipfile
+import datetime, json, pathlib, plistlib, stat, struct, sys, zipfile
 spec = json.load(sys.stdin)
 path = pathlib.Path(sys.argv[1])
 
@@ -32,13 +79,20 @@ def convert(value):
         return [convert(item) for item in value]
     return value
 
-def macho(encrypted=False, cpu=0x0100000C, filetype=2):
-    ncmds = 1 if encrypted else 0
-    size = 20 if encrypted else 0
-    data = struct.pack("<IIIIIIII", 0xFEEDFACF, cpu, 0, filetype, ncmds, size, 0, 0)
+def macho(encrypted=False, cpu=0x0100000C, filetype=2, platform=2,
+          platform_command="build_version", signed=False):
+    commands = []
+    if platform_command == "build_version" and platform is not None:
+        commands.append(struct.pack("<IIIIII", 0x32, 24, platform, 0x000E0000, 0x000E0000, 0))
+    elif platform_command == "min_iphoneos":
+        commands.append(struct.pack("<IIII", 0x25, 16, 0x000E0000, 0x000E0000))
     if encrypted:
-        data += struct.pack("<IIIII", 0x2C, 20, 0, 0, 1)
-    return data
+        commands.append(struct.pack("<IIIIII", 0x2C, 24, 0, 0, 1, 0))
+    if signed:
+        commands.append(struct.pack("<IIII", 0x1D, 16, 0, 0))
+    body = b"".join(commands)
+    header = struct.pack("<IIIIIIII", 0xFEEDFACF, cpu, 0, filetype, len(commands), len(body), 0, 0)
+    return header + body
 
 app_name = spec.get("appName", "Lantern")
 prefix = "Payload/" + app_name + ".app/"
@@ -49,15 +103,25 @@ files[prefix + "Info.plist"] = plistlib.dumps(info, fmt=fmt)
 executable = spec.get("executable") or {}
 if not isinstance(executable, dict):
     executable = {}
-files[prefix + "Lantern"] = macho(encrypted=executable.get("encrypted", False), cpu=executable.get("cpu", 0x0100000C))
+files[prefix + "Lantern"] = macho(
+    encrypted=executable.get("encrypted", False), cpu=executable.get("cpu", 0x0100000C),
+    filetype=executable.get("filetype", 2), platform=executable.get("platform", 2),
+    platform_command=executable.get("platformCommand", "build_version"),
+    signed=executable.get("signed", False))
 if not spec.get("missingFramework"):
     framework = spec.get("framework") or {}
     if not isinstance(framework, dict):
         framework = {}
     files[prefix + "Frameworks/LanternCore.framework/LanternCore"] = macho(
-        encrypted=framework.get("encrypted", False), cpu=framework.get("cpu", 0x0100000C), filetype=6)
-    files[prefix + "Frameworks/LanternCore.framework/Info.plist"] = plistlib.dumps(
-        {"CFBundleIdentifier": "local.lantern.core", "CFBundleExecutable": "LanternCore"}, fmt=plistlib.FMT_XML)
+        encrypted=framework.get("encrypted", False), cpu=framework.get("cpu", 0x0100000C),
+        filetype=framework.get("filetype", 6), platform=framework.get("platform", 2),
+        platform_command=framework.get("platformCommand", "build_version"),
+        signed=framework.get("signed", False))
+    framework_info = spec.get("frameworkInfo") or {
+        "CFBundleIdentifier": "local.lantern.core", "CFBundleExecutable": "LanternCore"}
+    if not spec.get("missingFrameworkInfo"):
+        files[prefix + "Frameworks/LanternCore.framework/Info.plist"] = plistlib.dumps(
+            convert(framework_info), fmt=plistlib.FMT_XML)
 if not spec.get("missingIcon"):
     files[prefix + "Assets.car"] = b"asset"
 if spec.get("profile") is not None and not spec.get("missingProfile"):
@@ -69,17 +133,28 @@ with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr(name, content)
     if spec.get("traversal"):
         archive.writestr("Payload/Lantern.app/../../evil.txt", b"evil")
-`
-
-const plistWriter = `
-import json, pathlib, plistlib, sys
-value = json.loads(sys.argv[1])
-pathlib.Path(sys.argv[2]).write_bytes(plistlib.dumps(value, fmt=plistlib.FMT_XML))
+    if spec.get("unixSymlink"):
+        entry = zipfile.ZipInfo(prefix + "link")
+        entry.create_system = 3
+        entry.external_attr = 0o120777 << 16
+        archive.writestr(entry, "/etc/passwd")
+    if spec.get("unixFifo"):
+        entry = zipfile.ZipInfo(prefix + "pipe")
+        entry.create_system = 3
+        entry.external_attr = 0o010644 << 16
+        archive.writestr(entry, b"")
+    if spec.get("caseCollision"):
+        archive.writestr(prefix + "info.plist", b"lower")
+    if spec.get("fileDirConflict"):
+        archive.writestr(prefix + "conflict", b"file")
+        archive.writestr(prefix + "conflict/child", b"child")
 `
 
 const codesignStub = `
 import os, sys
 args = sys.argv[1:]
+last = args[-1]
+is_framework = "Frameworks/LanternCore.framework" in " ".join(args)
 if "--verify" in args:
     if os.environ.get("FAKE_CODESIGN_VERIFY_FAIL") == "1":
         print("invalid signature")
@@ -88,15 +163,66 @@ if "--verify" in args:
     print("satisfies its Designated Requirement")
     sys.exit(0)
 if "-dv" in args:
-    team = os.environ.get("FAKE_TEAM", "TEAMID1234")
+    team = os.environ.get("FAKE_FRAMEWORK_TEAM" if is_framework else "FAKE_TEAM", "TEAMID1234")
     print("TeamIdentifier=" + team)
     print("Authority=Apple Distribution: Lantern (" + team + ")")
+    for arg in args:
+        if arg.startswith("--extract-certificates="):
+            prefix = arg.split("=", 1)[1]
+            cert_path = os.environ.get("FAKE_FRAMEWORK_CERT_FILE" if is_framework else "FAKE_CERT_FILE") or os.environ.get("FAKE_CERT_FILE")
+            if cert_path:
+                with open(cert_path, "rb") as source:
+                    data = source.read()
+                with open(prefix + "0", "wb") as target:
+                    target.write(data)
     sys.exit(0)
 if "-d" in args and "--entitlements" in args:
-    path = os.environ.get("FAKE_ENTITLEMENTS_FILE")
+    env_name = "FAKE_FRAMEWORK_ENTITLEMENTS_FILE" if is_framework else "FAKE_ENTITLEMENTS_FILE"
+    path = os.environ.get(env_name) or os.environ.get("FAKE_ENTITLEMENTS_FILE")
     if path:
         with open(path, "r") as handle:
             sys.stdout.write(handle.read())
+    sys.exit(0)
+sys.exit(2)
+`
+
+const plistWriter = `
+import json, pathlib, plistlib, sys
+value = json.loads(sys.argv[1])
+pathlib.Path(sys.argv[2]).write_bytes(plistlib.dumps(value, fmt=plistlib.FMT_XML))
+`
+
+const xcodebuildStub = `
+import os, pathlib, shutil, sys
+args = sys.argv[1:]
+if args == ["-version"]:
+    print("Xcode 16.0")
+    sys.exit(0)
+if args == ["-help"]:
+    print(os.environ.get("FAKE_XCODE_HELP", "Usage: xcodebuild -exportArchive -exportOptionsPlist path. Valid methods: release-testing, ad-hoc, enterprise, app-store"))
+    sys.exit(0)
+log = os.environ.get("FAKE_XCODE_LOG")
+if log:
+    with open(log, "a") as handle:
+        handle.write(" ".join(args) + "\\n")
+if "archive" in args:
+    archive = args[args.index("-archivePath") + 1]
+    pathlib.Path(archive).mkdir(parents=True, exist_ok=True)
+    sys.exit(0)
+if "-exportArchive" in args:
+    export = pathlib.Path(args[args.index("-exportPath") + 1])
+    export.mkdir(parents=True, exist_ok=True)
+    if os.environ.get("FAKE_XCODE_EXPORT_OPTIONS_OUT"):
+        options = pathlib.Path(args[args.index("-exportOptionsPlist") + 1])
+        shutil.copyfile(options, os.environ["FAKE_XCODE_EXPORT_OPTIONS_OUT"])
+    shutil.copyfile(os.environ["FAKE_EXPORT_IPA"], export / "Lantern.ipa")
+    sys.exit(0)
+if "build" in args:
+    if os.environ.get("FAKE_BUILD_APP_DIR"):
+        derived = pathlib.Path(args[args.index("-derivedDataPath") + 1])
+        destination = derived / "Build/Products/Release-iphoneos/Lantern.app"
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(os.environ["FAKE_BUILD_APP_DIR"], destination, dirs_exist_ok=True)
     sys.exit(0)
 sys.exit(2)
 `
@@ -166,6 +292,7 @@ function signingConfig(kind: string, overrides: Record<string, unknown> = {}) {
   return {
     teamId: TEAM,
     certificateSha256: CERT_SHA,
+    signingIdentity: `Apple Distribution: Lantern (${TEAM})`,
     method: kind === 'enterprise' ? 'enterprise' : 'release-testing',
     provisioningProfiles: { 'local.lantern.apple': 'profile-uuid' },
     ...overrides,
@@ -202,6 +329,7 @@ async function installStubs(root: string) {
   for (const [name, body] of [
     ['codesign', codesignStub],
     ['security', securityStub],
+    ['xcodebuild', xcodebuildStub],
   ] as const) {
     const path = join(bin, name)
     await writeFile(path, shebang + body.trimStart())
@@ -219,6 +347,7 @@ function runCli(root: string, bin: string, args: string[], env: Record<string, s
       TMPDIR: root,
       LANTERN_APPLE_STATE_DIR: join(root, 'state'),
       FAKE_TEAM: TEAM,
+      FAKE_CERT_FILE: join(root, 'certificate.der'),
       ...env,
     },
   })
@@ -242,7 +371,13 @@ async function signedFixture(
     traversal?: boolean
     executable?: Record<string, unknown>
     framework?: Record<string, unknown>
+    frameworkInfo?: Record<string, unknown>
+    missingFrameworkInfo?: boolean
     extras?: Record<string, unknown>
+    unixSymlink?: boolean
+    unixFifo?: boolean
+    caseCollision?: boolean
+    fileDirConflict?: boolean
   } = {},
 ) {
   const root = await makeRoot(t)
@@ -254,6 +389,10 @@ async function signedFixture(
   writePlistSync(entitlementsPath, baseEntitlements(options.entitlementsOverrides))
   const signingPath = join(root, 'signing.json')
   await writeFile(signingPath, JSON.stringify(signingConfig(kind, options.configOverrides), null, 2))
+  await writeFile(join(root, 'certificate.der'), CERT_BYTES)
+  await writeFile(join(root, 'other-certificate.der'), OTHER_CERT_BYTES)
+  await writeFile(join(root, 'short-certificate.der'), SHORT_CERT_BYTES)
+  await writeFile(join(root, 'unreadable-certificate.der'), Buffer.from(UNREADABLE_CERT, 'latin1'))
   const profile =
     options.profile === null ? null : options.profile ?? baseProfile(options.profileOverrides)
   const ipa = buildIpa(root, 'lantern.ipa', {
@@ -265,6 +404,8 @@ async function signedFixture(
     traversal: options.traversal,
     executable: options.executable,
     framework: options.framework,
+    frameworkInfo: options.frameworkInfo,
+    missingFrameworkInfo: options.missingFrameworkInfo,
     extras: options.extras,
   })
   return {
@@ -292,8 +433,14 @@ async function sideloadFixture(
     traversal?: boolean
     executable?: Record<string, unknown>
     framework?: Record<string, unknown>
+    frameworkInfo?: Record<string, unknown>
+    missingFrameworkInfo?: boolean
     profile?: Record<string, unknown> | null
     extras?: Record<string, unknown>
+    unixSymlink?: boolean
+    unixFifo?: boolean
+    caseCollision?: boolean
+    fileDirConflict?: boolean
   } = {},
 ) {
   const root = await makeRoot(t)
@@ -308,8 +455,14 @@ async function sideloadFixture(
     traversal: options.traversal,
     executable: options.executable,
     framework: options.framework,
+    frameworkInfo: options.frameworkInfo,
+    missingFrameworkInfo: options.missingFrameworkInfo,
     profile: options.profile,
     extras: options.extras,
+    unixSymlink: options.unixSymlink,
+    unixFifo: options.unixFifo,
+    caseCollision: options.caseCollision,
+    fileDirConflict: options.fileDirConflict,
   })
   return { root, bin, ipa, version, build, stateDir: join(root, 'state') }
 }
@@ -645,6 +798,431 @@ test('the version lock rejects reuse and decreasing versions', async (t) => {
   result = await publish('2026.12.10', 10, next.ipa, 'release-5')
   assert.equal(result.status, 0, result.stderr)
   for (const name of ['release-2', 'release-3', 'release-4']) await assert.rejects(access(join(f.root, name)))
+})
+
+test('a sideload build packages the real app bundle directory name through verify and publish', async (t) => {
+  const f = await sideloadFixture(t)
+  const extracted = join(f.root, 'extracted')
+  const extract = spawnSync('python3', [
+    '-B',
+    '-c',
+    'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])',
+    f.ipa,
+    extracted,
+  ], { encoding: 'utf8' })
+  assert.equal(extract.status, 0, extract.stderr)
+  const appDir = join(extracted, 'Payload', 'Lantern.app')
+  await mkdir(join(f.root, 'source'), { recursive: true })
+  const harness = `
+import importlib.util, pathlib, sys, zipfile
+spec = importlib.util.spec_from_file_location("release", sys.argv[1])
+release = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(release)
+source = pathlib.Path(sys.argv[2])
+work = pathlib.Path(sys.argv[3])
+work.mkdir(parents=True, exist_ok=True)
+ipa, version = release.build_release(source, work, "sideload", "2026.12.9", 9, "https://lantern.example.net")
+assert version == "Xcode 16.0"
+with zipfile.ZipFile(ipa) as archive:
+    names = archive.namelist()
+    assert names and all(name.startswith("Payload/Lantern.app/") for name in names), names
+    assert "Payload/Lantern.app/Info.plist" in names, names
+verification = release.verify_ipa(ipa, "sideload", "2026.12.9", 9, "https://lantern.example.net")
+document = release.publish_release(ipa, "sideload", "2026.12.9", 9, "https://lantern.example.net", sys.argv[4], state_dir=sys.argv[5])
+assert document["sha256"] == verification["sha256"]
+assert (pathlib.Path(sys.argv[4]) / "lantern.ipa").is_file()
+print("ok")
+`
+  const output = join(f.root, 'release')
+  const result = spawnSync(
+    'python3',
+    ['-B', '-c', harness, SCRIPT, join(f.root, 'source'), join(f.root, 'work'), output, f.stateDir],
+    {
+      encoding: 'utf8',
+      env: {
+        PATH: `${f.bin}:${process.env.PATH ?? ''}`,
+        HOME: f.root,
+        TMPDIR: f.root,
+        FAKE_BUILD_APP_DIR: appDir,
+      },
+    },
+  )
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /ok/)
+  assert.deepEqual((await readdir(output)).sort(), ['lantern.ipa', 'release.json'])
+})
+
+test('one durable default version state root is shared across channels and signing directories', async (t) => {
+  const adhoc = await signedFixture(t, { version: '2026.12.9', build: 9 })
+  const sideload = await sideloadFixture(t, { version: '2026.12.9', build: 9 })
+  const next = await signedFixture(t, { version: '2026.12.10', build: 10 })
+  const shared = await makeRoot(t)
+  const signingOne = join(shared, 'signing-one')
+  const signingTwo = join(shared, 'signing-two')
+  await mkdir(signingOne, { recursive: true })
+  await mkdir(signingTwo, { recursive: true })
+  const signingOnePath = join(signingOne, 'release.json')
+  const signingTwoPath = join(signingTwo, 'release.json')
+  await writeFile(signingOnePath, await readFile(adhoc.signingPath))
+  await writeFile(signingTwoPath, await readFile(next.signingPath))
+  const baseEnv = {
+    LANTERN_APPLE_STATE_DIR: '',
+    FAKE_ENTITLEMENTS_FILE: adhoc.entitlementsPath,
+    FAKE_CERT_FILE: join(adhoc.root, 'certificate.der'),
+  }
+  const first = runCli(
+    shared,
+    adhoc.bin,
+    ['publish', ...commonArgs('adhoc', adhoc.version, adhoc.build), '--signing-config', signingOnePath, '--ipa', adhoc.ipa, '--output', join(shared, 'release-1')],
+    baseEnv,
+  )
+  assert.equal(first.status, 0, first.stderr)
+  const stateRoot = join(shared, '.cache', 'lantern-apple-release-state')
+  const stateFile = join(stateRoot, 'versions-local.lantern.apple.json')
+  const firstState = JSON.parse(await readFile(stateFile, 'utf8'))
+  assert.equal(firstState.lastPublished.buildNumber, 9)
+  const duplicateAcrossChannel = runCli(
+    shared,
+    adhoc.bin,
+    ['publish', ...commonArgs('sideload', sideload.version, sideload.build), '--ipa', sideload.ipa, '--output', join(shared, 'release-2')],
+    baseEnv,
+  )
+  assert.notEqual(duplicateAcrossChannel.status, 0)
+  await assert.rejects(access(join(shared, 'release-2')))
+  const nextRelease = runCli(
+    shared,
+    adhoc.bin,
+    ['publish', ...commonArgs('adhoc', next.version, next.build), '--signing-config', signingTwoPath, '--ipa', next.ipa, '--output', join(shared, 'release-3')],
+    { ...baseEnv, FAKE_ENTITLEMENTS_FILE: next.entitlementsPath, FAKE_CERT_FILE: join(next.root, 'certificate.der') },
+  )
+  assert.equal(nextRelease.status, 0, nextRelease.stderr)
+  const secondState = JSON.parse(await readFile(stateFile, 'utf8'))
+  assert.equal(secondState.lastPublished.buildNumber, 10)
+  await assert.rejects(access(join(signingOne, 'versions-local.lantern.apple.json')))
+  await assert.rejects(access(join(signingTwo, 'versions-local.lantern.apple.json')))
+})
+
+test('packager enforces strict origins and serialized release bounds before publishing', async (t) => {
+  const f = await sideloadFixture(t)
+  for (const server of [
+    'https://lantern.example.net.',
+    'https://lantern_app.example.net',
+    'https://-lantern.example.net',
+    'https://[2001:0db8::1]',
+  ]) {
+    const result = runCli(f.root, f.bin, [
+      'verify',
+      '--kind',
+      'sideload',
+      '--version',
+      f.version,
+      '--build',
+      String(f.build),
+      '--home-server',
+      server,
+      '--ipa',
+      f.ipa,
+    ])
+    assert.notEqual(result.status, 0, server)
+  }
+  const oversized = await sideloadFixture(t, {
+    infoOverrides: { NSLocalNetworkUsageDescription: 'Réseau local '.repeat(400) },
+  })
+  const output = join(oversized.root, 'release')
+  const published = runCli(
+    oversized.root,
+    oversized.bin,
+    ['publish', ...commonArgs('sideload', oversized.version, oversized.build), '--ipa', oversized.ipa, '--output', output],
+  )
+  assert.notEqual(published.status, 0)
+  assert.match(published.stderr, /4096|release description/i)
+  await assert.rejects(access(output))
+  await assert.rejects(access(oversized.stateDir))
+  const harness = `
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("release", sys.argv[1])
+release = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(release)
+document = {
+    "schemaVersion": 1,
+    "bundleId": "local.lantern.apple",
+    "buildNumber": 9,
+    "versionName": "2026.12.9",
+    "sha256": "a" * 64,
+    "sizeBytes": 1,
+    "minOSVersion": "17.0",
+    "homeServer": "https://lantern.example.net",
+    "distributionKind": "adhoc",
+    "publishedAt": "2030-01-01T00:00:00Z",
+    "provisioningExpiresAt": "2030-01-01T00:00:00Z",
+}
+try:
+    release.validate_release_document(document)
+    raise AssertionError("equal publication and expiry accepted")
+except ValueError:
+    pass
+document["publishedAt"] = "2029-01-01T00:00:00Z"
+document["provisioningExpiresAt"] = "2030-01-01T00:00:00Z"
+release.validate_release_document(document)
+print("ok")
+`
+  const check = spawnSync('python3', ['-B', '-c', harness, SCRIPT], { encoding: 'utf8' })
+  assert.equal(check.status, 0, check.stderr)
+  assert.match(check.stdout, /ok/)
+})
+
+test('signed verification binds actual leaf certificates, expiry and profile authorization', async (t) => {
+  const multiple = await signedFixture(t, {
+    profileOverrides: { DeveloperCertificates: [OTHER_CERT, CERT] },
+  })
+  const report = join(multiple.root, 'report.json')
+  let result = runCli(
+    multiple.root,
+    multiple.bin,
+    ['verify', ...commonArgs('adhoc', multiple.version, multiple.build), '--signing-config', multiple.signingPath, '--ipa', multiple.ipa, '--output', report],
+    { FAKE_ENTITLEMENTS_FILE: multiple.entitlementsPath },
+  )
+  assert.equal(result.status, 0, result.stderr)
+
+  const leafMismatch = await signedFixture(t)
+  result = runCli(
+    leafMismatch.root,
+    leafMismatch.bin,
+    ['verify', ...commonArgs('adhoc', leafMismatch.version, leafMismatch.build), '--signing-config', leafMismatch.signingPath, '--ipa', leafMismatch.ipa],
+    { FAKE_ENTITLEMENTS_FILE: leafMismatch.entitlementsPath, FAKE_CERT_FILE: join(leafMismatch.root, 'other-certificate.der') },
+  )
+  assert.notEqual(result.status, 0)
+
+  const authorizedMismatch = await signedFixture(t, {
+    profileOverrides: { DeveloperCertificates: [CERT, OTHER_CERT] },
+  })
+  result = runCli(
+    authorizedMismatch.root,
+    authorizedMismatch.bin,
+    ['verify', ...commonArgs('adhoc', authorizedMismatch.version, authorizedMismatch.build), '--signing-config', authorizedMismatch.signingPath, '--ipa', authorizedMismatch.ipa],
+    { FAKE_ENTITLEMENTS_FILE: authorizedMismatch.entitlementsPath, FAKE_CERT_FILE: join(authorizedMismatch.root, 'other-certificate.der') },
+  )
+  assert.notEqual(result.status, 0)
+
+  const frameworkMismatch = await signedFixture(t)
+  result = runCli(
+    frameworkMismatch.root,
+    frameworkMismatch.bin,
+    ['verify', ...commonArgs('adhoc', frameworkMismatch.version, frameworkMismatch.build), '--signing-config', frameworkMismatch.signingPath, '--ipa', frameworkMismatch.ipa],
+    { FAKE_ENTITLEMENTS_FILE: frameworkMismatch.entitlementsPath, FAKE_FRAMEWORK_CERT_FILE: join(frameworkMismatch.root, 'other-certificate.der') },
+  )
+  assert.notEqual(result.status, 0)
+
+  const unreadable = await signedFixture(t, {
+    profileOverrides: { DeveloperCertificates: [UNREADABLE_CERT] },
+    configOverrides: { certificateSha256: UNREADABLE_CERT_SHA, certificateExpiresAt: iso(60) },
+  })
+  result = runCli(
+    unreadable.root,
+    unreadable.bin,
+    ['verify', ...commonArgs('adhoc', unreadable.version, unreadable.build), '--signing-config', unreadable.signingPath, '--ipa', unreadable.ipa],
+    { FAKE_ENTITLEMENTS_FILE: unreadable.entitlementsPath, FAKE_CERT_FILE: join(unreadable.root, 'unreadable-certificate.der') },
+  )
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /certificate validity could not be read/i)
+
+  const earlierLeaf = await signedFixture(t, {
+    profileOverrides: { DeveloperCertificates: [SHORT_CERT] },
+    configOverrides: { certificateSha256: SHORT_CERT_SHA },
+  })
+  const earlierReport = join(earlierLeaf.root, 'report.json')
+  result = runCli(
+    earlierLeaf.root,
+    earlierLeaf.bin,
+    ['verify', ...commonArgs('adhoc', earlierLeaf.version, earlierLeaf.build), '--signing-config', earlierLeaf.signingPath, '--ipa', earlierLeaf.ipa, '--output', earlierReport],
+    { FAKE_ENTITLEMENTS_FILE: earlierLeaf.entitlementsPath, FAKE_CERT_FILE: join(earlierLeaf.root, 'short-certificate.der') },
+  )
+  assert.equal(result.status, 0, result.stderr)
+  const verified = JSON.parse(await readFile(earlierReport, 'utf8'))
+  assert.equal(verified.provisioningExpiresAt, SHORT_CERT_RFC3339)
+  assert.equal(verified.warnings.length > 0, true)
+
+  const badEntitlement = await signedFixture(t, {
+    entitlementsOverrides: { 'com.apple.developer.arbitrary': true },
+  })
+  result = runCli(
+    badEntitlement.root,
+    badEntitlement.bin,
+    ['verify', ...commonArgs('adhoc', badEntitlement.version, badEntitlement.build), '--signing-config', badEntitlement.signingPath, '--ipa', badEntitlement.ipa],
+    { FAKE_ENTITLEMENTS_FILE: badEntitlement.entitlementsPath },
+  )
+  assert.notEqual(result.status, 0)
+
+  const incompatible = await signedFixture(t, {
+    entitlementsOverrides: { 'keychain-access-groups': [`${TEAM}.signed`] },
+    profileOverrides: {
+      Entitlements: {
+        'application-identifier': `${TEAM}.local.lantern.apple`,
+        'com.apple.developer.team-identifier': TEAM,
+        'get-task-allow': false,
+        'keychain-access-groups': [`${TEAM}.profile`],
+      },
+    },
+  })
+  result = runCli(
+    incompatible.root,
+    incompatible.bin,
+    ['verify', ...commonArgs('adhoc', incompatible.version, incompatible.build), '--signing-config', incompatible.signingPath, '--ipa', incompatible.ipa],
+    { FAKE_ENTITLEMENTS_FILE: incompatible.entitlementsPath },
+  )
+  assert.notEqual(result.status, 0)
+})
+
+test('archive passes app signing identity and profile settings and checks the export method', async (t) => {
+  const f = await signedFixture(t)
+  await mkdir(join(f.root, 'source'), { recursive: true })
+  const log = join(f.root, 'xcode.log')
+  const optionsOut = join(f.root, 'export-options.plist')
+  const harness = `
+import importlib.util, pathlib, plistlib, sys
+spec = importlib.util.spec_from_file_location("release", sys.argv[1])
+release = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(release)
+release.archive_source = lambda revision, destination: destination.mkdir(parents=True, exist_ok=True)
+release.check_project_generation = lambda source: None
+release.git_revision = lambda: "a" * 40
+release.archive_release("adhoc", "2026.12.9", 9, "https://lantern.example.net", sys.argv[2], signing_path=sys.argv[3], state_dir=sys.argv[4])
+options = plistlib.loads(pathlib.Path(sys.argv[5]).read_bytes())
+assert options["signingCertificate"] == "Apple Distribution: Lantern (TEAMID1234)"
+assert options["provisioningProfiles"]["local.lantern.apple"] == "profile-uuid"
+print("ok")
+`
+  const result = spawnSync(
+    'python3',
+    ['-B', '-c', harness, SCRIPT, join(f.root, 'release'), f.signingPath, f.stateDir, optionsOut],
+    {
+      encoding: 'utf8',
+      env: {
+        PATH: `${f.bin}:${process.env.PATH ?? ''}`,
+        HOME: f.root,
+        TMPDIR: f.root,
+        FAKE_TEAM: TEAM,
+        FAKE_CERT_FILE: join(f.root, 'certificate.der'),
+        FAKE_ENTITLEMENTS_FILE: f.entitlementsPath,
+        FAKE_EXPORT_IPA: f.ipa,
+        FAKE_XCODE_LOG: log,
+        FAKE_XCODE_EXPORT_OPTIONS_OUT: optionsOut,
+      },
+    },
+  )
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /ok/)
+  const commands = await readFile(log, 'utf8')
+  const archiveCommand = commands.split('\n').find((line) => line.includes(' -archive') && !line.includes('-exportArchive')) ?? ''
+  assert.match(archiveCommand, /CODE_SIGN_STYLE=Manual/)
+  assert.match(archiveCommand, /DEVELOPMENT_TEAM=TEAMID1234/)
+  assert.match(archiveCommand, /CODE_SIGN_IDENTITY=Apple Distribution: Lantern \(TEAMID1234\)/)
+  assert.match(archiveCommand, /PROVISIONING_PROFILE_SPECIFIER=profile-uuid/)
+
+  const unsupported = `
+import importlib.util, pathlib, sys
+spec = importlib.util.spec_from_file_location("release", sys.argv[1])
+release = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(release)
+signing = release.load_signing_config(pathlib.Path(sys.argv[2]), required=True)
+try:
+    release.build_release(pathlib.Path(sys.argv[3]), pathlib.Path(sys.argv[4]), "adhoc", "2026.12.9", 9, "https://lantern.example.net", signing)
+    raise AssertionError("unsupported method accepted")
+except ValueError as error:
+    assert "export method" in str(error), error
+print("ok")
+`
+  const rejected = spawnSync(
+    'python3',
+    ['-B', '-c', unsupported, SCRIPT, f.signingPath, join(f.root, 'source'), join(f.root, 'work')],
+    {
+      encoding: 'utf8',
+      env: {
+        PATH: `${f.bin}:${process.env.PATH ?? ''}`,
+        HOME: f.root,
+        TMPDIR: f.root,
+        FAKE_XCODE_HELP: 'Usage: xcodebuild -exportArchive -exportOptionsPlist options. Valid methods: enterprise',
+      },
+    },
+  )
+  assert.equal(rejected.status, 0, rejected.stderr)
+  assert.match(rejected.stdout, /ok/)
+})
+
+test('sideload and signed artifact verification reject machine, role and permission violations', async (t) => {
+  const sideloadCases = [
+    await sideloadFixture(t, { executable: { platform: 7 } }),
+    await sideloadFixture(t, { framework: { platform: 7 } }),
+    await sideloadFixture(t, { executable: { platform: null, platformCommand: 'none' } }),
+    await sideloadFixture(t, { executable: { filetype: 6 } }),
+    await sideloadFixture(t, { framework: { filetype: 2 } }),
+    await sideloadFixture(t, { executable: { signed: true } }),
+    await sideloadFixture(t, { framework: { signed: true } }),
+    await sideloadFixture(t, { infoOverrides: { NSCameraUsageDescription: 'Camera' } }),
+    await sideloadFixture(t, {
+      frameworkInfo: {
+        CFBundleIdentifier: 'local.lantern.core',
+        CFBundleExecutable: 'LanternCore',
+        NSCameraUsageDescription: 'Camera',
+      },
+    }),
+    await sideloadFixture(t, { missingFrameworkInfo: true }),
+  ]
+  for (const f of sideloadCases) {
+    const result = runCli(f.root, f.bin, ['verify', ...commonArgs('sideload', f.version, f.build), '--ipa', f.ipa])
+    assert.notEqual(result.status, 0)
+  }
+})
+
+test('snapshot verification rejects unsafe inputs, member types, collisions and binds publication to one snapshot', async (t) => {
+  const symlinkInput = await sideloadFixture(t)
+  const link = join(symlinkInput.root, 'link.ipa')
+  await symlink(symlinkInput.ipa, link)
+  let result = runCli(symlinkInput.root, symlinkInput.bin, ['verify', ...commonArgs('sideload', symlinkInput.version, symlinkInput.build), '--ipa', link])
+  assert.notEqual(result.status, 0)
+
+  for (const f of [
+    await sideloadFixture(t, { unixSymlink: true }),
+    await sideloadFixture(t, { unixFifo: true }),
+    await sideloadFixture(t, { caseCollision: true }),
+    await sideloadFixture(t, { fileDirConflict: true }),
+  ]) {
+    result = runCli(f.root, f.bin, ['verify', ...commonArgs('sideload', f.version, f.build), '--ipa', f.ipa])
+    assert.notEqual(result.status, 0)
+  }
+
+  const mutation = await sideloadFixture(t)
+  const original = await readFile(mutation.ipa)
+  const harness = `
+import hashlib, importlib.util, pathlib, sys
+spec = importlib.util.spec_from_file_location("release", sys.argv[1])
+release = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(release)
+input_path = pathlib.Path(sys.argv[2])
+original = input_path.read_bytes()
+real = release.verify_ipa_snapshot
+def mutate_after_staging(snapshot, *args, **kwargs):
+    input_path.write_bytes(b"mutated external input")
+    return real(snapshot, *args, **kwargs)
+release.verify_ipa_snapshot = mutate_after_staging
+document = release.publish_release(input_path, "sideload", "2026.12.9", 9, "https://lantern.example.net", sys.argv[3], state_dir=sys.argv[4])
+assert pathlib.Path(sys.argv[3], "lantern.ipa").read_bytes() == original
+assert document["sha256"] == hashlib.sha256(original).hexdigest()
+print("ok")
+`
+  const output = join(mutation.root, 'release')
+  const published = spawnSync(
+    'python3',
+    ['-B', '-c', harness, SCRIPT, mutation.ipa, output, mutation.stateDir],
+    {
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH ?? '', HOME: mutation.root, TMPDIR: mutation.root },
+    },
+  )
+  assert.equal(published.status, 0, published.stderr)
+  assert.match(published.stdout, /ok/)
+  assert.equal((await readFile(mutation.ipa)).equals(Buffer.from('mutated external input')), true)
+  assert.equal((await readFile(join(output, 'lantern.ipa'))).equals(original), true)
 })
 
 test('archive stages reserve versions and reject simulator SDK and enterprise opt-in violations', async (t) => {
