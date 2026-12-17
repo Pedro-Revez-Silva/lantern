@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -147,9 +148,6 @@ private fun MainActivity.returnToTab() {
     }
 }
 
-private fun seriesSeasons(title: Title): List<Int> =
-    (title.seasons.map { it.number } + title.episodes.map { it.season }).distinct().sortedWith(compareBy({ it == 0 }, { it }))
-
 private fun seasonName(title: Title, number: Int): String =
     title.seasons.firstOrNull { it.number == number }?.name?.takeIf { it.isNotBlank() }
         ?: if (number == 0) "Specials" else "Season $number"
@@ -187,205 +185,45 @@ fun MainActivity.TitleDetailScreen(page: MainActivity.Page, titleId: String, ope
     identity?.let { app.places.activate(it) }
     val savedAnchor = remember(page.gen) { identity?.let { app.places.anchor(it, "title:$titleId") } ?: 0 }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = savedAnchor)
-    var titleState by remember(page.gen) { mutableStateOf<LoadState<Title>>(LoadState.Loading) }
     var presentation by remember(page.gen) { mutableStateOf<TitlePresentation?>(null) }
-    var filmVersions by remember(page.gen) { mutableStateOf<LoadState<MediaVersionList>?>(null) }
-    var seasonPresentation by remember(page.gen) { mutableStateOf<LoadState<SeasonPresentation>?>(null) }
-    var selectedSeason by remember(page.gen) { mutableStateOf(identity?.let { app.places.season(it, titleId) }) }
     var synopsisExpanded by remember(page.gen) { mutableStateOf(false) }
     var episodeSheetId by remember(page.gen) { mutableStateOf(openEpisodeId) }
     var versionSheetEpisode by remember(page.gen) { mutableStateOf<Episode?>(null) }
     var versionSheetOpen by remember(page.gen) { mutableStateOf(false) }
     var confirmSeries by remember(page.gen) { mutableStateOf<SeriesConfirm?>(null) }
-    var pendingMutation by remember(page.gen) { mutableStateOf<String?>(null) }
     var focusRequested by remember(page.gen) { mutableStateOf(false) }
     val primaryFocus = remember(page.gen) { FocusRequester() }
-
-    fun requestTitle(showLoading: Boolean, onDone: (() -> Unit)? = null) {
-        if (showLoading) titleState = LoadState.Loading
-        page.launch {
-            try {
-                val loaded = call(page, profileId) { api -> Title.read(api.obj("titles/${enc(titleId)}", profile = profileId)) }
-                if (!page.live) return@launch
-                titleState = LoadState.Ready(loaded)
-                if (loaded.isSeries) {
-                    val available = seriesSeasons(loaded)
-                    val remembered = identity?.let { app.places.season(it, loaded.id) }
-                    val current = selectedSeason
-                    val next = when {
-                        remembered != null && remembered in available -> remembered
-                        current != null && current in available -> current
-                        loaded.playSeason != null && loaded.playSeason in available -> loaded.playSeason
-                        else -> available.firstOrNull { it != 0 } ?: available.firstOrNull()
-                    }
-                    if (next != null) {
-                        if (next != selectedSeason) selectedSeason = next
-                        identity?.let { app.places.saveSeason(it, loaded.id, next) }
-                    }
-                }
-                if (page.live) onDone?.invoke()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (!page.live) return@launch
-                if (showLoading) titleState = LoadState.Failed(messageOf(e)) else page.say(messageOf(e))
-                if (page.live) onDone?.invoke()
-            }
-        }
+    val model = remember(page.gen) {
+        TitleModel(
+            launch = { block -> page.launch { block() } },
+            live = { page.live },
+            readTitle = { call(page, profileId) { api -> Title.read(api.obj("titles/${enc(titleId)}", profile = profileId)) } },
+            readVersions = { episodeId ->
+                val path = "media-versions/${enc(titleId)}" + (episodeId?.let { "?episode=${enc(it)}" } ?: "")
+                call(page, profileId) { api -> MediaVersionList.read(api.obj(path, profile = profileId)) }
+            },
+            readSeason = { number -> call(page, profileId) { api -> api.seasonPresentation(titleId, number, profileId) } },
+            writeWatchLater = { saved -> call(page, profileId) { api -> api.setWatchLater(titleId, saved, profileId) } },
+            writeWatched = { watched, episodeId, reviewed ->
+                call(page, profileId) { api -> api.setWatched(titleId, watched, profileId, episodeId = episodeId, reviewedEpisodeIds = reviewed) }
+            },
+            say = { page.say(it) },
+            describe = { messageOf(it) },
+            conflict = { it is ApiException && it.status == 409 },
+            rememberedSeason = { loaded -> identity?.let { app.places.season(it, loaded.id) } },
+            saveSeason = { loaded, number -> identity?.let { app.places.saveSeason(it, loaded.id, number) } },
+            invalidate = { invalidateData() },
+            initialSeason = identity?.let { app.places.season(it, titleId) },
+        )
     }
-
-    fun requestFilmVersions() {
-        filmVersions = LoadState.Loading
-        page.launch {
-            try {
-                val list = call(page, profileId) { api ->
-                    MediaVersionList.read(api.obj("media-versions/${enc(titleId)}", profile = profileId))
-                }
-                if (page.live) filmVersions = LoadState.Ready(list)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (page.live) filmVersions = LoadState.Failed(messageOf(e))
-            }
-        }
-    }
-
-    fun requestSeasonPresentation(season: Int) {
-        seasonPresentation = LoadState.Loading
-        page.launch {
-            try {
-                val loaded = call(page, profileId) { api -> api.seasonPresentation(titleId, season, profileId) }
-                if (page.live && selectedSeason == season) seasonPresentation = LoadState.Ready(loaded)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (page.live && selectedSeason == season) seasonPresentation = LoadState.Failed(messageOf(e))
-            }
-        }
-    }
-
-    fun updateTitle(transform: (Title) -> Title) {
-        val current = (titleState as? LoadState.Ready<Title>)?.value ?: return
-        titleState = LoadState.Ready(transform(current))
-    }
-
-    fun refreshAfterMutation(reloadFilmVersions: Boolean = true, reloadSeries: Boolean = true, onReloaded: (() -> Unit)? = null) {
-        val current = (titleState as? LoadState.Ready<Title>)?.value
-        requestTitle(false, onReloaded)
-        if (reloadFilmVersions && current != null && !current.isSeries) requestFilmVersions()
-        if (reloadSeries && current != null && current.isSeries) selectedSeason?.let { requestSeasonPresentation(it) }
-        invalidateData()
-    }
-
-    fun reloadAfterConflict() {
-        pendingMutation = "refresh"
-        refreshAfterMutation(onReloaded = { if (page.live && pendingMutation == "refresh") pendingMutation = null })
-    }
-
-    fun toggleWatchLater(title: Title) {
-        if (pendingMutation != null) return
-        val target = !title.inList
-        pendingMutation = "watch-later"
-        updateTitle { it.copy(inList = target) }
-        page.launch {
-            try {
-                call(page, profileId) { api -> api.setWatchLater(title.id, target, profileId) }
-                if (!page.live) return@launch
-                page.say(if (target) "Saved to Watch later." else "Removed from Watch later.")
-                invalidateData()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (page.live) {
-                    updateTitle { it.copy(inList = !target) }
-                    page.say(messageOf(e))
-                }
-            } finally {
-                if (page.live) pendingMutation = null
-            }
-        }
-    }
-
-    fun markFilmWatched(title: Title) {
-        if (pendingMutation != null) return
-        val target = !title.completed
-        val token = "watched:${title.id}"
-        pendingMutation = token
-        updateTitle { it.copy(completed = target) }
-        page.launch {
-            try {
-                call(page, profileId) { api -> api.setWatched(title.id, target, profileId) }
-                if (!page.live) return@launch
-                page.say(if (target) "Marked watched." else "Marked unwatched.")
-                refreshAfterMutation()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (!page.live) return@launch
-                updateTitle { it.copy(completed = !target) }
-                page.say(messageOf(e))
-                if (e is ApiException && e.status == 409) reloadAfterConflict()
-            } finally {
-                if (page.live && pendingMutation == token) pendingMutation = null
-            }
-        }
-    }
-
-    fun markSeriesWatched(title: Title, watched: Boolean, episodeIds: List<String>) {
-        if (pendingMutation != null) return
-        val token = "watched-series:${title.id}"
-        pendingMutation = token
-        page.launch {
-            try {
-                call(page, profileId) { api ->
-                    api.setWatched(title.id, watched, profileId, reviewedEpisodeIds = episodeIds)
-                }
-                if (!page.live) return@launch
-                page.say(if (watched) "Marked series watched." else "Marked series unwatched.")
-                refreshAfterMutation()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (!page.live) return@launch
-                page.say(messageOf(e))
-                if (e is ApiException && e.status == 409) reloadAfterConflict()
-            } finally {
-                if (page.live && pendingMutation == token) pendingMutation = null
-            }
-        }
-    }
-
-    fun markEpisodeWatched(title: Title, episode: Episode) {
-        if (pendingMutation != null) return
-        val target = !episode.completed
-        val token = "watched-episode:${episode.id}"
-        pendingMutation = token
-        updateTitle { current ->
-            current.copy(episodes = current.episodes.map { if (it.id == episode.id) it.copy(completed = target) else it })
-        }
-        page.launch {
-            try {
-                call(page, profileId) { api -> api.setWatched(title.id, target, profileId, episodeId = episode.id) }
-                if (!page.live) return@launch
-                page.say(if (target) "Marked episode watched." else "Marked episode unwatched.")
-                refreshAfterMutation()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (!page.live) return@launch
-                updateTitle { current ->
-                    current.copy(episodes = current.episodes.map { if (it.id == episode.id) it.copy(completed = !target) else it })
-                }
-                page.say(messageOf(e))
-                if (e is ApiException && e.status == 409) reloadAfterConflict()
-            } finally {
-                if (page.live && pendingMutation == token) pendingMutation = null
-            }
-        }
-    }
+    val titleState = model.title
+    val filmVersions = model.versions[FILM_VERSIONS]
+    val seasonPresentation = model.season
+    val selectedSeason = model.selectedSeason
+    val pendingMutation = model.pending
 
     LaunchedEffect(page.gen) {
-        requestTitle(true)
+        model.start()
         page.launch {
             try {
                 val loaded = call(page, profileId) { api -> api.titlePresentation(titleId, profileId) }
@@ -403,12 +241,6 @@ fun MainActivity.TitleDetailScreen(page: MainActivity.Page, titleId: String, ope
     }
 
     val title = (titleState as? LoadState.Ready<Title>)?.value
-    LaunchedEffect(page.gen, title?.id, title?.isSeries) {
-        if (title != null && !title.isSeries && filmVersions == null) requestFilmVersions()
-    }
-    LaunchedEffect(page.gen, title?.id, selectedSeason) {
-        if (title?.isSeries == true && selectedSeason != null) requestSeasonPresentation(selectedSeason!!)
-    }
     LaunchedEffect(tv, title?.id, title?.isSeries, filmVersions, focusRequested) {
         if (tv && title != null && !focusRequested && (title.isSeries || filmVersions is LoadState.Ready || filmVersions is LoadState.Failed)) {
             focusRequested = true
@@ -432,7 +264,7 @@ fun MainActivity.TitleDetailScreen(page: MainActivity.Page, titleId: String, ope
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     LanternText(state.message, color = colors.danger, textAlign = TextAlign.Center)
-                    LanternPrimaryButton("Retry", { requestTitle(true) }, Modifier.testTag("title-retry"))
+                    LanternPrimaryButton("Retry", { model.start() }, Modifier.testTag("title-retry"))
                 }
             }
             is LoadState.Ready -> {
@@ -588,7 +420,7 @@ fun MainActivity.TitleDetailScreen(page: MainActivity.Page, titleId: String, ope
                                     )
                                     is LoadState.Failed -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         LanternText(versionsState.message, style = type.meta, color = colors.danger)
-                                        LanternSecondaryButton("Retry versions", { requestFilmVersions() }, Modifier.testTag("title-versions-retry"))
+                                        LanternSecondaryButton("Retry versions", { model.openVersions(FILM_VERSIONS, fresh = true) }, Modifier.testTag("title-versions-retry"))
                                     }
                                     is LoadState.Ready -> {
                                         val list = versionsState.value
@@ -613,7 +445,7 @@ fun MainActivity.TitleDetailScreen(page: MainActivity.Page, titleId: String, ope
                                                 LanternPrimaryButton(
                                                     label = "Resume at ${clock(resume)}",
                                                     onClick = {
-                                                        if (pendingMutation == null) {
+                                                        if (model.canPlay(FILM_VERSIONS)) {
                                                             activity.go { PlayerScreen.vod(activity, current, null, chosen, resume, list) }
                                                         }
                                                     },
@@ -622,14 +454,14 @@ fun MainActivity.TitleDetailScreen(page: MainActivity.Page, titleId: String, ope
                                                 )
                                                 LanternSecondaryButton(
                                                     "Play from the beginning",
-                                                    { if (pendingMutation == null) activity.go { PlayerScreen.vod(activity, current, null, chosen, 0.0, list) } },
+                                                    { if (model.canPlay(FILM_VERSIONS)) activity.go { PlayerScreen.vod(activity, current, null, chosen, 0.0, list) } },
                                                     Modifier.testTag("title-restart"),
                                                 )
                                             } else {
                                                 LanternPrimaryButton(
                                                     label = "Play",
                                                     onClick = {
-                                                        if (pendingMutation == null) {
+                                                        if (model.canPlay(FILM_VERSIONS)) {
                                                             activity.go { PlayerScreen.vod(activity, current, null, chosen, 0.0, list) }
                                                         }
                                                     },
@@ -657,7 +489,7 @@ fun MainActivity.TitleDetailScreen(page: MainActivity.Page, titleId: String, ope
                                     LanternCircularButton(
                                         icon = LanternIcon.Bookmark,
                                         description = if (current.inList) "Remove from Watch later" else "Watch later",
-                                        onClick = { toggleWatchLater(current) },
+                                        onClick = { model.toggleWatchLater() },
                                         enabled = pendingMutation == null,
                                         active = current.inList,
                                         modifier = Modifier.testTag("save-title"),
@@ -673,13 +505,16 @@ fun MainActivity.TitleDetailScreen(page: MainActivity.Page, titleId: String, ope
                                         },
                                         onClick = {
                                             if (pendingMutation != null) return@LanternCircularButton
-                                            if (current.isSeries) {
+                                            if (!current.isSeries) {
+                                                model.markFilm()
+                                            } else if (model.seriesReviewStale) {
+                                                page.say("This series changed on the server. Reloading it before it can be marked.")
+                                                model.reloadForReview()
+                                            } else {
                                                 when (val review = WatchedRules.seriesReview(current)) {
                                                     is SeriesReview.Blocked -> page.say(review.message)
                                                     is SeriesReview.Ready -> confirmSeries = SeriesConfirm(!current.completed, review.episodeIds)
                                                 }
-                                            } else {
-                                                markFilmWatched(current)
                                             }
                                         },
                                         enabled = pendingMutation == null,
@@ -765,11 +600,7 @@ fun MainActivity.TitleDetailScreen(page: MainActivity.Page, titleId: String, ope
                                                 label = seasonName(current, season),
                                                 selected = selectedSeason == season,
                                                 onClick = {
-                                                    if (selectedSeason != season) {
-                                                        selectedSeason = season
-                                                        identity?.let { app.places.saveSeason(it, current.id, season) }
-                                                        seasonPresentation = null
-                                                    }
+                                                    model.selectSeason(season)
                                                 },
                                                 modifier = Modifier.testTag("season-$season"),
                                             )
@@ -789,8 +620,8 @@ fun MainActivity.TitleDetailScreen(page: MainActivity.Page, titleId: String, ope
                                     LanternSecondaryButton(
                                         "Retry",
                                         {
-                                            requestTitle(false)
-                                            selectedSeason?.let { requestSeasonPresentation(it) }
+                                            model.refresh()
+                                            model.refreshSeason()
                                         },
                                         Modifier.testTag("season-retry"),
                                     )
@@ -818,7 +649,7 @@ fun MainActivity.TitleDetailScreen(page: MainActivity.Page, titleId: String, ope
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     LanternText("Episode details and stills are unavailable right now.", style = type.meta, color = colors.muted)
-                                    LanternSecondaryButton("Retry episode details", { selectedSeason?.let { requestSeasonPresentation(it) } })
+                                    LanternSecondaryButton("Retry episode details", { model.refreshSeason() })
                                 }
                             }
                         }
@@ -881,33 +712,33 @@ fun MainActivity.TitleDetailScreen(page: MainActivity.Page, titleId: String, ope
                 val currentEpisode = episodeSheetId?.let { id -> current.episodes.firstOrNull { it.id == id } }
                 if (currentEpisode != null) {
                     EpisodeSheet(
-                        activity = activity,
                         page = page,
-                        title = current,
+                        model = model,
                         episode = currentEpisode,
                         reviewed = reviewedMap[currentEpisode.id],
                         notice = page.notice,
-                        mutationPending = pendingMutation != null,
                         onDismiss = { episodeSheetId = null },
-                        onToggleWatched = { markEpisodeWatched(current, currentEpisode) },
                         onPlay = { version, list, start ->
-                            episodeSheetId = null
-                            activity.go { PlayerScreen.vod(activity, current, currentEpisode, version, start, list) }
+                            if (model.canPlay(currentEpisode.id)) {
+                                episodeSheetId = null
+                                activity.go { PlayerScreen.vod(activity, current, currentEpisode, version, start, list) }
+                            }
                         },
                     )
                 }
                 if (versionSheetOpen) {
                     VersionSheet(
-                        activity = activity,
                         page = page,
-                        title = current,
+                        model = model,
                         episode = versionSheetEpisode,
                         notice = page.notice,
                         onDismiss = { versionSheetOpen = false },
                         onSelect = { version, list, start ->
-                            versionSheetOpen = false
                             val episode = versionSheetEpisode
-                            activity.go { PlayerScreen.vod(activity, current, episode, version, start, list) }
+                            if (model.canPlay(episode?.id ?: FILM_VERSIONS)) {
+                                versionSheetOpen = false
+                                activity.go { PlayerScreen.vod(activity, current, episode, version, start, list) }
+                            }
                         },
                     )
                 }
@@ -940,7 +771,7 @@ fun MainActivity.TitleDetailScreen(page: MainActivity.Page, titleId: String, ope
                                 {
                                     val chosen = confirm
                                     confirmSeries = null
-                                    markSeriesWatched(current, chosen.watched, chosen.episodeIds)
+                                    model.markSeries(chosen.watched, chosen.episodeIds)
                                 },
                                 Modifier.testTag("series-watched-confirm"),
                             )
@@ -1125,7 +956,7 @@ private fun RelatedCard(item: RelatedTitle, onClick: () -> Unit) {
 }
 
 @Composable
-private fun VersionRow(version: MediaVersion, onPlay: () -> Unit) {
+private fun VersionRow(version: MediaVersion, enabled: Boolean, onPlay: () -> Unit) {
     val colors = LanternTheme.colors
     val type = LanternTheme.type
     val dimens = LanternTheme.dimens
@@ -1138,12 +969,12 @@ private fun VersionRow(version: MediaVersion, onPlay: () -> Unit) {
             .lanternFocus(source, dimens.cardRadius, focusedScale = 1f)
             .clip(shape)
             .background(colors.surface2)
-            .clickable(source, ripple(color = Color.White), role = Role.Button, onClick = onPlay)
+            .clickable(source, ripple(color = Color.White), enabled = enabled, role = Role.Button, onClick = onPlay)
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            LanternText(version.summary(), Modifier.weight(1f), type.cardTitle, colors.text, maxLines = 2)
+            LanternText(version.summary(), Modifier.weight(1f), type.cardTitle, if (enabled) colors.text else colors.muted, maxLines = 2)
             if (version.selected) LanternText("Last watched", style = type.meta, color = colors.sage, maxLines = 1)
         }
         LanternText(if (start > 0.0) "Resume at ${clock(start)}" else "Start", style = type.meta, color = colors.muted)
@@ -1159,9 +990,8 @@ private fun VersionRow(version: MediaVersion, onPlay: () -> Unit) {
 
 @Composable
 private fun VersionSheet(
-    activity: MainActivity,
     page: MainActivity.Page,
-    title: Title,
+    model: TitleModel,
     episode: Episode?,
     notice: String,
     onDismiss: () -> Unit,
@@ -1169,31 +999,20 @@ private fun VersionSheet(
 ) {
     val colors = LanternTheme.colors
     val type = LanternTheme.type
-    val profileId = activity.profile.id
-    var state by remember(page.gen, title.id, episode?.id) { mutableStateOf<LoadState<MediaVersionList>>(LoadState.Loading) }
-    fun load() {
-        state = LoadState.Loading
-        page.launch {
-            try {
-                val path = "media-versions/${enc(title.id)}" + (episode?.let { "?episode=${enc(it.id)}" } ?: "")
-                val list = activity.call(page, profileId) { api -> MediaVersionList.read(api.obj(path, profile = profileId)) }
-                if (page.live) state = LoadState.Ready(list)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (page.live) state = LoadState.Failed(activity.messageOf(e))
-            }
-        }
+    val key = episode?.id ?: FILM_VERSIONS
+    DisposableEffect(page.gen, key) {
+        model.openVersions(key, fresh = episode != null)
+        onDispose { model.closeVersions(key) }
     }
-    LaunchedEffect(page.gen, title.id, episode?.id) { load() }
+    val canPlay = model.canPlay(key)
     val sheetTitle = if (episode != null) "Versions · S${episode.season} E${episode.number} · ${episode.name}" else "Versions"
     LanternSheet(sheetTitle, onDismiss = onDismiss) {
         if (notice.isNotBlank()) LanternText(notice, style = type.meta, color = colors.amber, maxLines = 3)
-        when (val current = state) {
-            is LoadState.Loading -> LanternText("Loading versions…", style = type.meta, color = colors.muted)
+        when (val current = model.versions[key]) {
+            null, is LoadState.Loading -> LanternText("Loading versions…", style = type.meta, color = colors.muted)
             is LoadState.Failed -> {
                 LanternText(current.message, style = type.meta, color = colors.danger)
-                LanternSecondaryButton("Retry", { load() }, Modifier.testTag("versions-retry"))
+                LanternSecondaryButton("Retry", { model.openVersions(key, fresh = true) }, Modifier.testTag("versions-retry"))
             }
             is LoadState.Ready -> {
                 val list = current.value
@@ -1204,7 +1023,7 @@ private fun VersionSheet(
                     LanternText("No playable version is available right now.", style = type.body, color = colors.textSecondary)
                 } else {
                     for (version in list.versions) {
-                        VersionRow(version) { onSelect(version, list, version.resumePoint()) }
+                        VersionRow(version, canPlay) { onSelect(version, list, version.resumePoint()) }
                     }
                 }
             }
@@ -1214,38 +1033,22 @@ private fun VersionSheet(
 
 @Composable
 private fun EpisodeSheet(
-    activity: MainActivity,
     page: MainActivity.Page,
-    title: Title,
+    model: TitleModel,
     episode: Episode,
     reviewed: SeasonEpisodePresentation?,
     notice: String,
-    mutationPending: Boolean,
     onDismiss: () -> Unit,
-    onToggleWatched: () -> Unit,
     onPlay: (MediaVersion, MediaVersionList, Double) -> Unit,
 ) {
     val colors = LanternTheme.colors
     val type = LanternTheme.type
-    val profileId = activity.profile.id
     val name = episodeDisplayName(episode, reviewed)
-    var state by remember(page.gen, title.id, episode.id) { mutableStateOf<LoadState<MediaVersionList>>(LoadState.Loading) }
-    fun load() {
-        state = LoadState.Loading
-        page.launch {
-            try {
-                val path = "media-versions/${enc(title.id)}?episode=${enc(episode.id)}"
-                val list = activity.call(page, profileId) { api -> MediaVersionList.read(api.obj(path, profile = profileId)) }
-                if (page.live) state = LoadState.Ready(list)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (page.live) state = LoadState.Failed(activity.messageOf(e))
-            }
-        }
-    }
-    LaunchedEffect(page.gen, title.id, episode.id) {
-        if (episode.isPlayable) load()
+    val mutationPending = model.pending != null
+    val canPlay = model.canPlay(episode.id)
+    DisposableEffect(page.gen, episode.id) {
+        if (episode.isPlayable) model.openVersions(episode.id, fresh = true)
+        onDispose { model.closeVersions(episode.id) }
     }
     LanternSheet("S${episode.season} E${episode.number} · $name", onDismiss = onDismiss) {
         if (notice.isNotBlank()) LanternText(notice, style = type.meta, color = colors.amber, maxLines = 3)
@@ -1256,11 +1059,11 @@ private fun EpisodeSheet(
                 color = colors.textSecondary,
             )
         } else {
-            when (val current = state) {
-                is LoadState.Loading -> LanternText("Loading versions…", style = type.meta, color = colors.muted)
+            when (val current = model.versions[episode.id]) {
+                null, is LoadState.Loading -> LanternText("Loading versions…", style = type.meta, color = colors.muted)
                 is LoadState.Failed -> {
                     LanternText(current.message, style = type.meta, color = colors.danger)
-                    LanternSecondaryButton("Retry", { load() }, Modifier.testTag("episode-retry"))
+                    LanternSecondaryButton("Retry", { model.openVersions(episode.id, fresh = true) }, Modifier.testTag("episode-retry"))
                 }
                 is LoadState.Ready -> {
                     val list = current.value
@@ -1277,21 +1080,21 @@ private fun EpisodeSheet(
                                 label = "Resume at ${clock(resume)}",
                                 onClick = { onPlay(chosen, list, resume) },
                                 icon = LanternIcon.Play,
-                                enabled = !mutationPending,
+                                enabled = canPlay,
                                 modifier = Modifier.fillMaxWidth().testTag("episode-primary"),
                             )
                             LanternSecondaryButton(
                                 "Play from the beginning",
                                 { onPlay(chosen, list, 0.0) },
                                 Modifier.testTag("episode-restart"),
-                                enabled = !mutationPending,
+                                enabled = canPlay,
                             )
                         } else {
                             LanternPrimaryButton(
                                 label = "Play",
                                 onClick = { onPlay(chosen, list, 0.0) },
                                 icon = LanternIcon.Play,
-                                enabled = !mutationPending,
+                                enabled = canPlay,
                                 modifier = Modifier.fillMaxWidth().testTag("episode-primary"),
                             )
                         }
@@ -1304,7 +1107,7 @@ private fun EpisodeSheet(
                         }
                         LanternText("Versions", style = type.meta, color = colors.muted)
                         for (version in list.versions) {
-                            VersionRow(version) { onPlay(version, list, version.resumePoint()) }
+                            VersionRow(version, canPlay) { onPlay(version, list, version.resumePoint()) }
                         }
                     }
                 }
@@ -1312,7 +1115,7 @@ private fun EpisodeSheet(
         }
         LanternSecondaryButton(
             if (episode.completed) "Mark unwatched" else "Mark watched",
-            onToggleWatched,
+            { model.markEpisode(episode.id) },
             Modifier.fillMaxWidth().testTag("episode-watched"),
             enabled = !mutationPending,
         )
