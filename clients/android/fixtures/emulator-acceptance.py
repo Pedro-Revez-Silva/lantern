@@ -372,7 +372,11 @@ class Journey:
 
     def back(self):
         self.lab.key('KEYCODE_BACK')
-        time.sleep(2)
+        time.sleep(1)
+        if self.lab.find('^Video$', desc=True) is not None:
+            self.lab.key('KEYCODE_BACK')
+            time.sleep(1)
+        time.sleep(1)
 
     def dialog_choose(self, pattern: str):
         self.wait(pattern, 20)

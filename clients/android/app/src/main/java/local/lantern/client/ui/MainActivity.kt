@@ -120,13 +120,7 @@ class MainActivity : ComponentActivity() {
         }
         frame.addView(composed, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         frame.addView(legacy, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        // targetSdk 36 is edge-to-edge: keep text and controls clear of system bars and cutouts.
-        if (Build.VERSION.SDK_INT >= 35) legacy.setOnApplyWindowInsetsListener { view, insets ->
-            val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
-            val ime = insets.getInsets(android.view.WindowInsets.Type.ime())
-            view.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
-            insets
-        }
+        applyLegacyInsets(true)
         setContentView(frame)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = goBack()
@@ -206,6 +200,25 @@ class MainActivity : ComponentActivity() {
 
     // ------------------------------------------------------------------ pages
 
+    private fun applyLegacyInsets(enabled: Boolean) {
+        if (Build.VERSION.SDK_INT < 35) {
+            legacy.setPadding(0, 0, 0, 0)
+            return
+        }
+        if (enabled) {
+            legacy.setOnApplyWindowInsetsListener { view, insets ->
+                val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+                val ime = insets.getInsets(android.view.WindowInsets.Type.ime())
+                view.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+                insets
+            }
+        } else {
+            legacy.setPadding(0, 0, 0, 0)
+            legacy.setOnApplyWindowInsetsListener { _, insets -> insets }
+        }
+        legacy.requestApplyInsets()
+    }
+
     private fun showLegacy() {
         shown = null
         legacy.removeAllViews()
@@ -252,6 +265,7 @@ class MainActivity : ComponentActivity() {
         current?.job?.cancel()
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         showLegacy()
+        applyLegacyInsets(true)
         val scroll = ScrollView(this).apply { isFillViewport = true; isFocusable = false }
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -278,6 +292,7 @@ class MainActivity : ComponentActivity() {
         generation++
         current?.job?.cancel()
         showLegacy()
+        applyLegacyInsets(false)
         val holder = FrameLayout(this).apply { setBackgroundColor(android.graphics.Color.BLACK) }
         legacy.addView(holder, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         val message = TextView(this).apply { visibility = View.GONE }

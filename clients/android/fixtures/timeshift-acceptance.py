@@ -228,34 +228,50 @@ class Journey(EA.Journey):
             stack.append(node)
         return nodes
 
-    def ctl(self) -> dict:
-        nodes = self.tree()
-        holder = next((n for n in nodes if any(c['cls'] == 'androidx.media3.ui.PlayerView' for c in n['children'])), None)
-        if holder is None:
-            return {'visible': False, 'rows': {}, 'chips': {}}
-        controls = [c for c in holder['children'] if c['cls'] == 'android.widget.LinearLayout'][-1]
-        visible = controls['flags'][0] == 'V'
-        def buttons(scroll):
-            row = scroll['children'][0] if scroll['children'] else {'children': []}
-            return [{'x': c['x'] + c['w'] // 2, 'y': c['y'] + c['h'] // 2, 'enabled': c['flags'][2] == 'E', 'focused': c['private'][1] == 'F',
-                     'visible': c['flags'][0] == 'V'} for c in row['children'] if c['cls'] == 'android.widget.Button']
-        rows, chips = {}, {}
-        recovery = next((c for c in controls['children'] if c['cls'] == 'android.widget.LinearLayout'), None)
-        scrolls = [c for c in controls['children'] if c['cls'] == 'android.widget.HorizontalScrollView']
-        if recovery is not None:
-            rec = buttons(next(c for c in recovery['children'] if c['cls'] == 'android.widget.HorizontalScrollView'))
-            rows['recovery'] = rec
-            for label, b in zip((['Oldest available'] if len(rec) == 2 else []) + ['Return to live'], rec):
-                chips[label] = b
-        names = {0: ['Back', 'PausePlay', '−30s', '+30s'], 1: ['Live', 'Audio', 'Captions']}
-        for i, sc in enumerate(scrolls[:2]):
-            row = buttons(sc)
-            rows[('transport', 'options')[i]] = row
-            for label, b in zip(names[i], row):
-                chips[label] = b
+    HUD_LABELS = {
+        'Back': 'player-back',
+        'PausePlay': 'play-pause',
+        '−30s': 'seek-back',
+        '+30s': 'seek-forward',
+        'Live': 'return-live',
+        'Return to live': 'return-live',
+        'Oldest available': 'oldest-available',
+        'Audio': 'audio',
+        'Captions': 'captions',
+        'Quality': 'quality',
+        'Version': 'version',
+        'More': 'more',
+        'Play again': 'play-again',
+    }
+
+    def hud_root(self):
+        return self.lab.dump()
+
+    def hud_chips(self, root=None):
+        root = root if root is not None else self.hud_root()
+        chips = {}
+        for label, rid in self.HUD_LABELS.items():
+            node = self.lab.find_id(rid, root)
+            if node is None:
+                continue
+            x1, y1, x2, y2 = map(int, re.findall(r'\d+', node.get('bounds')))
+            entry = {
+                'x': (x1 + x2) // 2,
+                'y': (y1 + y2) // 2,
+                'enabled': node.get('enabled') != 'false',
+                'focused': node.get('focused') == 'true',
+                'visible': True,
+                'tag': rid,
+            }
+            chips[label] = entry
         if 'PausePlay' in chips:
             chips['Pause'] = chips['Play'] = chips['PausePlay']
-        return {'visible': visible, 'rows': rows, 'chips': chips}
+        return chips
+
+    def ctl(self) -> dict:
+        root = self.hud_root()
+        visible = self.lab.find_id('player-hud', root) is not None
+        return {'visible': visible, 'rows': {}, 'chips': self.hud_chips(root) if visible else {}}
 
     def controls(self):
         state = self.ctl()
@@ -264,10 +280,9 @@ class Journey(EA.Journey):
         if self.tv:
             self.lab.shell('input', 'keyevent', 'KEYCODE_DPAD_UP')
         else:
-            # Touch on the picture reveals the controls (it toggles; they were hidden).
             rect = self.rect or (0, 500, 1080, 800)
             self.lab.shell('input', 'tap', str(rect[0] + rect[2] // 2), str(rect[1] + rect[3] // 2))
-        time.sleep(0.5)
+        time.sleep(0.6)
         return self.ctl()
 
     def chip(self, label: str):
@@ -275,16 +290,18 @@ class Journey(EA.Journey):
         state = self.controls()
         target = state['chips'].get(label)
         if target is None:
-            raise EA.Failed(f'no {label!r} control; rows {[(k, len(v)) for k, v in state["rows"].items()]}')
+            raise EA.Failed(f'no {label!r} control; have {sorted(state["chips"])}')
         if not target['enabled']:
             raise EA.Failed(f'{label!r} is disabled')
         if self.tv:
-            for _ in range(16):
+            for _ in range(20):
                 state = self.ctl()
-                target = state['chips'][label]
+                target = state['chips'].get(label)
+                if target is None:
+                    raise EA.Failed(f'{label!r} disappeared')
                 if target['focused']:
                     break
-                focused = next((b for row in state['rows'].values() for b in row if b['focused']), None)
+                focused = next((b for b in state['chips'].values() if b['focused']), None)
                 if focused is None:
                     key = 'DPAD_UP'
                 elif abs(focused['y'] - target['y']) > 10:
@@ -301,23 +318,25 @@ class Journey(EA.Journey):
         time.sleep(0.6)
 
     def dialog_pick(self, index: int):
-        """Choose the index-th entry of a single-choice dialog (touch, or D-pad on TV)."""
+        """Choose the index-th Compose sheet row (touch, or D-pad on TV)."""
         deadline = time.monotonic() + 30
-        rows = []
-        while time.monotonic() < deadline and not rows:
-            rows = [n for n in self.lab.dump().iter('node') if n.get('class') == 'android.widget.CheckedTextView']
-            time.sleep(0.5)
-        if len(rows) <= index:
-            raise EA.Failed(f'dialog has {len(rows)} rows')
-        label = rows[index].get('text')
+        node = None
+        rid = f'sheet-option-{index}'
+        while time.monotonic() < deadline and node is None:
+            node = self.lab.find_id(rid)
+            if node is None:
+                time.sleep(0.5)
+        if node is None:
+            raise EA.Failed(f'sheet has no row {index}')
+        label = node.get('text') or next((c.get('text') for c in node.iter('node') if c.get('text')), '')
         if self.tv:
-            for _ in range(len(rows) + 2):
-                if self.focused_label() == label:
+            for _ in range(12):
+                if self.lab.focused_id() == rid:
                     break
                 self.lab.key('KEYCODE_DPAD_DOWN')
             self.lab.key('KEYCODE_DPAD_CENTER')
         else:
-            x, y = self.lab.center(rows[index])
+            x, y = self.lab.center(node)
             self.lab.shell('input', 'tap', str(x), str(y))
         time.sleep(1)
         return label
@@ -329,13 +348,22 @@ class Journey(EA.Journey):
         """The same state machine through touch (phone) or remote media keys (TV)."""
         keys = {'pause': 'KEYCODE_MEDIA_PAUSE', 'play': 'KEYCODE_MEDIA_PLAY', 'back30': 'KEYCODE_MEDIA_REWIND', 'fwd30': 'KEYCODE_MEDIA_FAST_FORWARD',
                 'toggle': 'KEYCODE_MEDIA_PLAY_PAUSE'}
-        labels = {'pause': 'Pause', 'play': 'Play', 'back30': '−30s', 'fwd30': '+30s', 'live': 'Live', 'oldest': 'Oldest available',
+        labels = {'pause': 'Pause', 'play': 'Play', 'back30': '−30s', 'fwd30': '+30s', 'live': 'Return to live', 'oldest': 'Oldest available',
                   'return': 'Return to live', 'toggle': None}
         if self.tv and action in keys:
             self.lab.shell('input', 'keyevent', keys[action])
             time.sleep(0.6)
         else:
             self.chip(labels[action] or 'PausePlay')
+
+    def leave(self):
+        self.lab.key('KEYCODE_BACK')
+        time.sleep(1)
+        if self.surface() is not None:
+            self.lab.key('KEYCODE_BACK')
+            time.sleep(1)
+        self.wait('^Watch live$', 40)
+        time.sleep(1)
 
     def watch(self, channel: str):
         self.wait('^Live TV$|^Profile: Viewer', 60)
@@ -692,6 +720,9 @@ class Journey(EA.Journey):
         self.press('back30')
         time.sleep(0.8)
         self.lab.key('KEYCODE_BACK')
+        time.sleep(0.8)
+        if self.surface() is not None:
+            self.lab.key('KEYCODE_BACK')
         self.wait('^Watch live$', 30)
         time.sleep(9)
         later = fx.events()[events0:]
@@ -708,6 +739,9 @@ class Journey(EA.Journey):
         self.activate('^Watch live$', timeout=40)
         self.wait_tick(lambda r: r['mode'] == 'live' and int(r['rendered']) >= 5, 'visit A', 120)
         self.lab.key('KEYCODE_BACK')
+        time.sleep(0.8)
+        if self.surface() is not None:
+            self.lab.key('KEYCODE_BACK')
         self.wait('^Watch live$', 30)
         self.activate('^Watch live$', timeout=40)
         time.sleep(12)

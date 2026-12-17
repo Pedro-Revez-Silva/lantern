@@ -1,17 +1,16 @@
 package local.lantern.client.playback
 
 import androidx.annotation.OptIn
-import android.app.AlertDialog
 import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
-import android.view.Gravity
+import android.os.Build
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
-import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
-import android.widget.LinearLayout
-import android.widget.TextView
+import androidx.compose.ui.platform.ComposeView
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -71,7 +70,19 @@ import local.lantern.client.model.clock
 import local.lantern.client.net.ApiException
 import local.lantern.client.net.LanternApi
 import local.lantern.client.net.ServerOrigin
+import local.lantern.client.ui.GuideClock
+import local.lantern.client.ui.HudAction
+import local.lantern.client.ui.HudCallbacks
+import local.lantern.client.ui.HudFocus
+import local.lantern.client.ui.HudSheetButton
+import local.lantern.client.ui.HudSheetEntry
+import local.lantern.client.ui.HudSheetRow
+import local.lantern.client.ui.HudSheetState
+import local.lantern.client.ui.HudSheetText
+import local.lantern.client.ui.HudTextKind
 import local.lantern.client.ui.MainActivity
+import local.lantern.client.ui.PlayerHudHost
+import local.lantern.client.ui.PlayerHudState
 import local.lantern.client.ui.catchup
 import local.lantern.client.ui.catchupTime
 import local.lantern.client.ui.channel
@@ -88,6 +99,20 @@ import kotlin.math.floor
 
 /** Shared scope for saves/stops that must outlive the page that started them. */
 object ProcessScope : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+internal sealed interface SeekTarget {
+    data class Local(val playerMs: Long) : SeekTarget
+    data class Reopen(val seconds: Double) : SeekTarget
+    data object Ignored : SeekTarget
+}
+
+internal fun planSeek(targetSeconds: Double, duration: Double, mediaClockOffset: Double): SeekTarget {
+    if (duration <= 0.0 || !targetSeconds.isFinite() || !mediaClockOffset.isFinite()) return SeekTarget.Ignored
+    val clamped = targetSeconds.coerceIn(0.0, maxOf(0.0, duration - 1.0))
+    val playerSeconds = clamped + mediaClockOffset
+    if (playerSeconds < 0.0) return SeekTarget.Reopen(clamped)
+    return SeekTarget.Local((playerSeconds * 1000.0).toLong())
+}
 
 /** Choices that a reopen of the same movie/episode version keeps or changes. */
 data class VodOptions(
@@ -140,16 +165,8 @@ class PlayerScreen private constructor(
     private val sessionKey = "android-" + randomHex(16)
     private lateinit var player: ExoPlayer
     private lateinit var playerView: PlayerView
-    private lateinit var controls: LinearLayout
-    private lateinit var buttons: LinearLayout
-    private lateinit var options: LinearLayout
-    private lateinit var extras: LinearLayout
-    private lateinit var statusView: TextView
-    private lateinit var positionView: TextView
-    private lateinit var messageView: TextView
-    private lateinit var captionView: TextView
-    private lateinit var detailsView: TextView
-    private var playPause: TextView? = null
+    private lateinit var hudView: ComposeView
+    private val hud = PlayerHudState()
     private var verified = false
     private var closed = false
     private var lastPosition = 0.0
@@ -202,6 +219,7 @@ class PlayerScreen private constructor(
 
     private fun build(url: String, mime: String?, start: Double, title: String) {
         startPosition = start
+        if (target is Target.Live) liveClockBase = SystemClock.elapsedRealtime()
         val headers = mapOf(
             "Authorization" to "LanternDevice $token",
             "X-Lantern-Profile" to profileId,
@@ -316,95 +334,129 @@ class PlayerScreen private constructor(
             setShutterBackgroundColor(Color.BLACK)
             contentDescription = "Video"
         }
-        // An explicit layer above the video toggles our controls by touch (and for TalkBack).
-        val touch = View(activity).apply {
-            isClickable = true
-            isFocusable = false
-            contentDescription = "Show playback controls"
-            setOnClickListener { toggleControls() }
+        holder.addView(playerView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        hud.title = when (val current = target) {
+            is Target.Vod -> current.title.name
+            is Target.Live -> current.channel.name
+            is Target.Catchup -> if (current.programme.restricted) "Restricted programme" else current.programme.title
+            is Target.Rec -> if (current.recording.restricted) "Restricted recording" else current.recording.title.ifBlank { "Recording" }
+        }.ifBlank { title }
+        hud.subtitle = when (val current = target) {
+            is Target.Vod -> listOfNotNull(
+                current.episode?.let { "S${it.season} E${it.number} · ${it.name}" },
+                current.version.displayName.takeIf { current.list.versions.size > 1 && it.isNotBlank() },
+            ).joinToString(" · ")
+            is Target.Live -> current.channel.group.takeIf { it.isNotBlank() }.orEmpty()
+            is Target.Catchup -> listOfNotNull(current.channel.name.takeIf { it.isNotBlank() }, catchupTime(current.programme.start)).joinToString(" · ")
+            is Target.Rec -> current.recording.channelName.takeIf { it.isNotBlank() }.orEmpty()
         }
-        holder.addView(touch, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        holder.addView(playerView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        captionView = TextView(activity).apply {
-            setTextColor(Color.WHITE)
-            textSize = if (ui.tv) 26f else 18f
-            gravity = Gravity.CENTER
-            setShadowLayer(4f, 0f, 0f, Color.BLACK)
-            setBackgroundColor(Color.argb(140, 0, 0, 0))
-            setPadding(ui.dp(10f), ui.dp(4f), ui.dp(10f), ui.dp(4f))
-            visibility = View.GONE
-            tag = "captions"
+        hud.badge = when (target) {
+            is Target.Live -> "LIVE"
+            is Target.Rec -> "DVR"
+            is Target.Catchup -> "Catch-up"
+            is Target.Vod -> null
         }
-        holder.addView(captionView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            bottomMargin = ui.dp(if (ui.tv) 190f else 170f)
-        })
-        controls = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(Color.argb(235, 10, 12, 13), Color.argb(0, 10, 12, 13)))
-            val side = ui.dp(if (ui.tv) 48f else 12f)
-            setPadding(side, ui.dp(40f), side, ui.dp(if (ui.tv) 24f else 12f))
+        hud.isLive = target is Target.Live
+        hud.isCatchup = target is Target.Catchup
+        hud.isVod = target is Target.Vod
+        hud.showAudio = when (target) {
+            is Target.Vod -> target.session.mode == "adaptive"
+            else -> true
         }
-        ui.text(controls, title)
-        positionView = ui.text(controls, "", small = true).apply { tag = "position" }
-        statusView = ui.text(controls, "", small = true, color = ui.muted).apply { tag = "status" }
-        detailsView = ui.text(controls, "", small = true, color = ui.muted).apply { tag = "details" }
-        messageView = ui.text(controls, "", color = ui.accent).apply { visibility = View.GONE; tag = "player-message" }
-        // Transport controls first, item options on the next rows: everything stays on screen
-        // on a phone and D-pad Up/Down moves between rows on a TV.
-        buttons = ui.row(controls)
-        options = ui.row(controls)
-        extras = ui.row(controls)
-        holder.addView(controls, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
-        ui.chip(buttons, "Back") { leave() }
-        if (target !is Target.Live) {
-            playPause = ui.chip(buttons, "Pause") { toggle() }
-            ui.chip(buttons, "−10s") { seekBy(-10.0) }
-            ui.chip(buttons, "+30s") { seekBy(30.0) }
-        } else liveControls()
+        hud.showCaptions = true
+        hud.showQuality = target is Target.Vod
+        hud.showVersion = target is Target.Vod && target.list.versions.size > 1
+        hud.showMore = true
+        hud.showReturnLive = target is Target.Catchup
+        hud.notes = emptyList()
+        hud.statusText = initialStatus()
+        hud.canSeek = target !is Target.Live && duration > 0.0
+        hud.durationSeconds = if (target is Target.Live) 0.0 else duration
+        hud.visible = true
+        hud.buffering = false
+        hud.ended = false
+        hudView = ComposeView(activity).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            setContent { PlayerHudHost(hud, hudCallbacks(), ui.tv) }
+        }
+        holder.addView(hudView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         when (target) {
             is Target.Vod -> vodControls(target)
-            else -> {
-                ui.chip(options, "Audio") { nativeTrackDialog(C.TRACK_TYPE_AUDIO) }
-                ui.chip(options, "Captions") { nativeTrackDialog(C.TRACK_TYPE_TEXT) }
+            is Target.Live -> liveControls()
+            else -> Unit
+        }
+        updateHudPlayState()
+        showControls()
+        if (ui.tv) requestHudFocus(HudFocus.PlayPause)
+        enterImmersive()
+    }
+
+    private fun initialStatus(): String = when (val current = target) {
+        is Target.Vod -> listOfNotNull(
+            if (current.session.mode == "adaptive") "Auto" else "Original file",
+            current.request.cap?.let { "Quality up to ${it}p" },
+            current.session.burnInSubtitleTrack?.let {
+                if (current.session.burnInSubtitleMode == "forced-only") "Burned-in captions: forced only" else "Burned-in captions"
+            },
+            Capabilities.notice(current.session.capabilities),
+        ).joinToString(" · ")
+        is Target.Live -> ""
+        is Target.Rec -> "Recording"
+        is Target.Catchup -> listOfNotNull(
+            "Catch-up · ${catchupTime(current.programme.start)}",
+            if (current.visit.lease.alignment == "provider") Catchup.UNVERIFIED else null,
+        ).joinToString(" · ")
+    }
+
+    private fun hudCallbacks(): HudCallbacks = HudCallbacks(
+        back = { if (!closed) leave() },
+        togglePlay = { hudTogglePlay() },
+        seekBy = { delta -> seekBy(delta) },
+        seekCommit = { seconds -> commitSeek(seconds) },
+        toggleControls = { toggleControls() },
+        scrubDrag = { active ->
+            hud.dragActive = active
+            if (active) showControls() else scheduleHudHide()
+        },
+        cancelScrub = {
+            hud.cancelScrubToken += 1
+            hud.dragActive = false
+            showControls()
+        },
+        livePause = { shift?.toggle() ?: liveUnavailable() },
+        liveMove = { delta -> shift?.move(delta) ?: liveUnavailable() },
+        liveReturn = {
+            when (val current = target) {
+                is Target.Catchup -> activity.go { live(activity, current.channel) }
+                else -> shift?.live() ?: liveUnavailable()
             }
-        }
-        buttons.getChildAt(if (buttons.childCount > 1) 1 else 0)?.requestFocus()
-        statusView.text = when (target) {
-            is Target.Vod -> listOfNotNull(
-                if (target.session.mode == "adaptive") "Auto" else "Original file",
-                target.request.cap?.let { "Quality up to ${it}p" },
-                target.session.burnInSubtitleTrack?.let { if (target.session.burnInSubtitleMode == "forced-only") "Burned-in captions: forced only" else "Burned-in captions" },
-                Capabilities.notice(target.session.capabilities),
-            ).joinToString(" · ")
-            is Target.Live -> ""
-            is Target.Rec -> "Recording"
-            is Target.Catchup -> listOfNotNull(
-                "Catch-up · ${catchupTime(target.programme.start)}",
-                if (target.visit.lease.alignment == "provider") Catchup.UNVERIFIED else null,
-            ).joinToString(" · ")
-        }
-        if (target is Target.Catchup) {
-            val channel = target.channel
-            ui.chip(extras, "Return to live") { activity.go { live(activity, channel) } }
+        },
+        audio = {
+            when (val current = target) {
+                is Target.Vod -> audioSheet(current)
+                else -> openNativeTrackSheet(C.TRACK_TYPE_AUDIO)
+            }
+        },
+        captions = {
+            when (val current = target) {
+                is Target.Vod -> captionSheet(current)
+                else -> openNativeTrackSheet(C.TRACK_TYPE_TEXT)
+            }
+        },
+        quality = { (target as? Target.Vod)?.let(::qualitySheet) },
+        version = { (target as? Target.Vod)?.let(::versionSheet) },
+        more = { openMoreSheet() },
+        closeSheet = { closeSheet() },
+    )
+
+    private fun hudTogglePlay() {
+        when (target) {
+            is Target.Live -> shift?.toggle() ?: liveUnavailable()
+            else -> toggle()
         }
     }
 
-    // ------------------------------------------------------------- controls
-
     private fun vodControls(v: Target.Vod) {
-        val s = v.session
-        val audio = ui.chip(options, "Audio") { audioDialog(v) }
-        if (s.mode == "direct") audio.isEnabled = false
-        ui.chip(options, "Captions") { captionDialog(v) }
-        val quality = ui.chip(options, "Quality") { qualityDialog(v) }
-        if (s.mode == "direct") quality.isEnabled = false
-        if (!v.version.isRange && !v.version.isParts) {
-            val mode = ui.chip(extras, if (v.options.direct) "Use Auto" else "Use Original") {
-                reopen(v, v.options.copy(direct = !v.options.direct, audio = null))
-            }
-            if (v.options.burnIn != null) mode.isEnabled = false
-        }
-        if (v.list.versions.size > 1) ui.chip(extras, "Version") { versionDialog(v) }
         if (v.version.isRange) note(SessionCheck.SEGMENT_MODE_REASON)
         if (v.version.isParts) note(SessionCheck.PARTS_MODE_REASON)
         if (v.options.burnIn != null) note("These captions are drawn into the video by the server, so playback uses Auto. Turning them off or choosing a text caption reopens the stream at the same place.")
@@ -412,15 +464,25 @@ class PlayerScreen private constructor(
     }
 
     private fun note(text: String) {
-        ui.text(controls, text, small = true, color = ui.muted)
+        if (text.isNotBlank()) hud.notes = hud.notes + text
     }
 
     private fun say(text: String) {
         if (closed) return
-        messageView.text = text
-        messageView.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
-        if (text.isNotEmpty()) messageView.announceForAccessibility(text)
+        hud.messageText = text
+        hud.messageActions = emptyList()
+        if (text.isNotEmpty()) runCatching { holder.announceForAccessibility(text) }
         showControls()
+    }
+
+    private fun sayWithActions(text: String, actions: List<HudAction>) {
+        if (closed) return
+        hud.messageText = text
+        hud.messageActions = actions
+        hud.visible = true
+        hideControls?.cancel()
+        if (text.isNotEmpty()) runCatching { holder.announceForAccessibility(text) }
+        if (ui.tv && actions.isNotEmpty()) requestHudFocus(HudFocus.FirstMessage)
     }
 
     private fun toggle() {
@@ -432,29 +494,104 @@ class PlayerScreen private constructor(
             if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
             player.play()
         }
+        showControls()
+    }
+
+    private fun commitSeek(targetSeconds: Double) {
+        if (closed || target is Target.Live) return
+        when (val decision = planSeek(targetSeconds, duration, mediaClockOffset)) {
+            is SeekTarget.Local -> if (::player.isInitialized) player.seekTo(decision.playerMs)
+            is SeekTarget.Reopen -> (target as? Target.Vod)?.let { v -> reopenAt(v, decision.seconds, retainedOptions(v)) }
+            SeekTarget.Ignored -> Unit
+        }
+        showControls()
     }
 
     private fun seekBy(delta: Double) {
         if (closed || target is Target.Live) return
-        val next = (contentPosition() + delta).coerceIn(0.0, maxOf(0.0, duration - 1))
-        player.seekTo(((next + mediaClockOffset) * 1000).toLong())
-        showControls()
+        commitSeek(contentPosition() + delta)
+    }
+
+    private fun updateHudPlayState() {
+        if (!::player.isInitialized) return
+        hud.playing = player.isPlaying
+        hud.buffering = player.playbackState == Player.STATE_BUFFERING
+        hud.livePaused = shift?.paused == true
     }
 
     private fun showControls() {
-        if (!::controls.isInitialized) return
-        controls.visibility = View.VISIBLE
+        if (closed || !::hudView.isInitialized) return
+        val wasHidden = !hud.visible
+        hud.visible = true
+        if (ui.tv && wasHidden) requestHudFocus(HudFocus.PlayPause)
         hideControls?.cancel()
+        scheduleHudHide()
+    }
+
+    private fun scheduleHudHide() {
+        hideControls?.cancel()
+        if (closed || !::hudView.isInitialized || !hud.visible || !::player.isInitialized) return
+        if (!player.isPlaying || hud.sheet != null || hud.messageText.isNotEmpty() || !hud.recoveryText.isNullOrEmpty() || hud.ended || hud.dragActive) return
         hideControls = page.launch {
-            delay(8000)
-            if (!closed && player.isPlaying && messageView.visibility != View.VISIBLE) {
-                controls.visibility = View.GONE
+            delay(HUD_HIDE_MILLIS)
+            if (!closed && ::player.isInitialized && player.isPlaying && hud.visible && hud.sheet == null &&
+                hud.messageText.isEmpty() && hud.recoveryText.isNullOrEmpty() && !hud.ended && !hud.dragActive) {
+                hud.visible = false
             }
         }
     }
 
     private fun toggleControls() {
-        if (controls.visibility == View.VISIBLE && player.isPlaying) controls.visibility = View.GONE else showControls()
+        if (closed) return
+        if (hud.sheet != null || hud.messageText.isNotEmpty() || !hud.recoveryText.isNullOrEmpty() || hud.dragActive) {
+            showControls()
+            return
+        }
+        if (hud.visible && ::player.isInitialized && player.isPlaying) {
+            hud.visible = false
+            hideControls?.cancel()
+        } else {
+            showControls()
+        }
+    }
+
+    private fun requestHudFocus(target: HudFocus) {
+        if (!ui.tv) return
+        hud.focusTarget = target
+        hud.focusEvent += 1
+    }
+
+    private fun closeSheet() {
+        if (hud.sheet == null) return
+        hud.sheet = null
+        showControls()
+        if (ui.tv) requestHudFocus(HudFocus.PlayPause)
+    }
+
+    private fun enterImmersive() {
+        val window = activity.window
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.insetsController?.let { controller ->
+                controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsets.Type.systemBars())
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+        }
+    }
+
+    private fun exitImmersive() {
+        val window = activity.window
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.insetsController?.show(WindowInsets.Type.systemBars())
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+        }
     }
 
     /** Remote/media keys while playing. Returns true when consumed. */
@@ -473,9 +610,9 @@ class PlayerScreen private constructor(
             KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD -> { seekBy(-10.0); return true }
             KeyEvent.KEYCODE_MEDIA_STOP -> { leave(); return true }
         }
-        if (controls.visibility != View.VISIBLE) {
+        if (!hud.visible) {
             showControls()
-            buttons.getChildAt(1)?.requestFocus()
+            if (ui.tv) requestHudFocus(HudFocus.PlayPause)
             return event.keyCode in listOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN)
         }
         showControls()
@@ -485,6 +622,22 @@ class PlayerScreen private constructor(
     /** Back closes playback (saving its own verified position) and returns to the item. */
     fun handleBack(): Boolean {
         if (closed) return false
+        if (hud.sheet != null) {
+            closeSheet()
+            return true
+        }
+        if (hud.dragActive) {
+            hud.cancelScrubToken += 1
+            hud.dragActive = false
+            showControls()
+            return true
+        }
+        if (hud.visible && ::player.isInitialized && player.isPlaying && !hud.ended &&
+            hud.messageText.isEmpty() && hud.recoveryText.isNullOrEmpty()) {
+            hud.visible = false
+            hideControls?.cancel()
+            return true
+        }
         leave()
         return true
     }
@@ -542,38 +695,79 @@ class PlayerScreen private constructor(
         val position = contentPosition()
         if (verified && player.playbackState != Player.STATE_IDLE) lastPosition = position
         val total = duration
-        positionView.update(when (target) {
-            is Target.Live -> liveLabel()
-            else -> clock(position) + (if (total > 0) " / " + clock(total) else "") +
-                when (player.playbackState) {
-                    Player.STATE_BUFFERING -> " · Buffering…"
-                    Player.STATE_READY -> if (player.isPlaying) "" else " · Paused"
-                    Player.STATE_ENDED -> " · Ended"
-                    else -> ""
-                }
-        })
-        playPause?.update(if (target is Target.Live) (if (shift?.paused == true) "Play" else "Pause") else if (player.isPlaying) "Pause" else "Play")
-        // Real decoder output counters from Media3, kept after the player stops.
+        hud.playing = player.isPlaying && (target !is Target.Live || shift?.paused != true)
+        hud.buffering = player.playbackState == Player.STATE_BUFFERING
+        if (target is Target.Live) {
+            updateLiveDynamic()
+            updateLiveProgrammeProgress()
+            hud.timeText = hud.liveLabel
+            hud.durationText = ""
+            hud.canSeek = false
+            if (hud.captionText.isNotEmpty()) hud.captionText = ""
+        } else {
+            hud.positionSeconds = position
+            hud.durationSeconds = total
+            hud.timeText = clock(position) + when (player.playbackState) {
+                Player.STATE_BUFFERING -> " · Buffering…"
+                Player.STATE_READY -> if (player.isPlaying) "" else " · Paused"
+                Player.STATE_ENDED -> " · Ended"
+                else -> ""
+            }
+            hud.durationText = if (total > 0.0) "-" + clock((total - position).coerceAtLeast(0.0)) else ""
+            hud.canSeek = total > 0.0
+            hud.livePaused = false
+            val text = if (target is Target.Vod && cues.isNotEmpty()) Vtt.active(cues, position) else ""
+            if (hud.captionText != text) hud.captionText = text
+        }
         videoCounters?.let { c ->
             c.ensureUpdated()
             framesShown = maxOf(framesShown, c.renderedOutputBufferCount)
         }
-        detailsView.update(listOfNotNull(
-            decoderName?.let { "Decoder $it" },
-            shownSize,
-            "$framesShown frames shown",
-            if (target is Target.Vod) "Session ${target.session.mode}" else null,
-        ).joinToString(" · "))
         logState(position)
         if (target is Target.Live) logShift()
-        // Captions sit above the controls while they are shown.
-        val lift = if (controls.visibility == View.VISIBLE) -(controls.height - ui.dp(if (ui.tv) 150f else 130f)).coerceAtLeast(0).toFloat() else 0f
-        if (captionView.translationY != lift) captionView.translationY = lift
-        if (target is Target.Vod && cues.isNotEmpty()) {
-            val text = Vtt.active(cues, position)
-            captionView.update(text)
-            captionView.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
-        } else if (captionView.visibility != View.GONE) captionView.visibility = View.GONE
+    }
+
+    private fun updateLiveDynamic() {
+        val s = shift
+        val cap = s?.capability
+        val label = liveLabel()
+        hud.liveLabel = label
+        hud.livePaused = s?.paused == true
+        val available = cap?.available == true
+        val window = cap?.window
+        val recovery = s?.recovery != null
+        hud.liveCapAvailable = available
+        val current = s?.position()
+        hud.liveWindowOldest = if (available && !recovery) window?.oldest else null
+        hud.liveWindowLive = if (available && !recovery) window?.live else null
+        hud.liveWindowPosition = if (available && !recovery) current else null
+        hud.liveWindowBehind = when {
+            !available || window == null || recovery -> ""
+            current != null -> if (s?.paused == true) "Paused · " + Shift.behindLabel(current, window.live) else Shift.behindLabel(current, window.live)
+            else -> s?.label().orEmpty()
+        }
+        hud.liveWindowStartLabel = if (available && !recovery && window != null) "Window " + clock(window.oldest) else ""
+        hud.liveWindowLiveLabel = if (available && !recovery && window != null) "Live " + clock(window.live) else ""
+    }
+
+    private fun updateLiveProgrammeProgress() {
+        val current = target as? Target.Live ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (lastProgrammeProgress != 0L && now - lastProgrammeProgress < 30_000L) return
+        lastProgrammeProgress = now
+        val programme = current.channel.now
+        if (programme == null || programme.restricted || programme.end == null) {
+            hud.programmeProgress = null
+            hud.programmeLabel = null
+            return
+        }
+        val elapsed = (now - liveClockBase).coerceAtLeast(0L)
+        val fraction = GuideClock.progress(current.channel.serverTime, programme.start, programme.end, elapsed)
+        hud.programmeProgress = fraction
+        hud.programmeLabel = if (fraction == null) null else listOfNotNull(
+            "Now · ${programme.title}",
+            GuideClock.rangeLabel(programme.start, programme.end),
+        ).joinToString(" · ")
     }
 
     private var lastLog = 0L
@@ -595,11 +789,6 @@ class PlayerScreen private constructor(
         )
     }
 
-    /** Rewrites a view only when its text changes, so the UI settles between updates. */
-    private fun TextView.update(value: String) {
-        if (text.toString() != value) text = value
-    }
-
     private val listener = object : Player.Listener {
         override fun onPlaybackStateChanged(state: Int) {
             if (closed) return
@@ -610,6 +799,7 @@ class PlayerScreen private constructor(
                 say("")
                 if (target is Target.Vod) ProcessScope.launch { initialCaptions(target) }
             }
+            if (state == Player.STATE_READY && verified && hud.visible) scheduleHudHide()
             if (state == Player.STATE_ENDED && !ended && target !is Target.Live) page.launch { finished() }
             if (state == Player.STATE_ENDED && target is Target.Live) {
                 // A snapshot's natural end continues from that snapshot's own end.
@@ -621,7 +811,9 @@ class PlayerScreen private constructor(
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            if (!isPlaying) showControls()
+            if (closed) return
+            updateHudPlayState()
+            if (!isPlaying) showControls() else scheduleHudHide()
         }
 
         override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
@@ -755,29 +947,36 @@ class PlayerScreen private constructor(
     private suspend fun finished() {
         if (closed || ended) return
         if (target is Target.Catchup) {
-            // Its own lease closes now; no next programme and no live by itself.
             ended = true
+            hud.ended = true
             viewerBeat?.cancel()
             player.stop()
             stopServerSession()
             if (closed) return
-            say("This programme finished.")
             val c = target
-            ui.chip(extras, "Play again") { activity.go { catchup(activity, c.channel, c.programme, c.view) } }.requestFocus()
+            hud.showReturnLive = false
+            sayWithActions(
+                "This programme finished.",
+                listOf(
+                    HudAction("Play again", tag = "play-again") { activity.go { catchup(activity, c.channel, c.programme, c.view) } },
+                    HudAction("Return to live", tag = "return-live") { activity.go { live(activity, c.channel) } },
+                ),
+            )
             return
         }
         val total = duration
         if (total > 0 && contentPosition() < total - 2) {
             savePartial()
-            say("The stream ended early. Choose Retry to continue from your saved position.")
-            ui.chip(extras, "Retry") { reopenHere() }
+            sayWithActions(
+                "The stream ended early. Choose Retry to continue from your saved position.",
+                listOf(HudAction("Retry", tag = "retry") { reopenHere() }),
+            )
             return
         }
         ended = true
+        hud.ended = true
+        hud.showReturnLive = false
         lastPosition = total
-        // Completion is this attempt's terminal fence: queued after any save still in
-        // flight, never overtaken by a later partial, and "saved" only when THIS
-        // body was acknowledged (bounded; it stays queued for close() otherwise).
         val completion = progressRequest(true)
         val saved = completion != null && saves.terminal(completion.first, completion.second, 10_000)
         if (closed) return
@@ -789,11 +988,19 @@ class PlayerScreen private constructor(
         if (target is Target.Vod && target.episode != null) {
             val next = nextEpisode(target.title, target.episode)
             if (next != null && next.isPlayable) {
-                say("Episode finished. $completionNote")
-                ui.chip(extras, "Next episode") { activity.go { activity.episode(target.title.id, next.id) } }
-            } else say(if (next != null) "Episode finished. $completionNote The next episode has no playable file, so Lantern stops here." else "Finished. $completionNote")
-        } else say("Finished. $completionNote")
-        (if (extras.childCount > 0) extras.getChildAt(extras.childCount - 1) else buttons.getChildAt(0))?.requestFocus()
+                sayWithActions(
+                    "Episode finished. $completionNote",
+                    listOf(HudAction("Next episode", tag = "next-episode") { activity.go { activity.episode(target.title.id, next.id) } }),
+                )
+            } else {
+                sayWithActions(
+                    if (next != null) "Episode finished. $completionNote The next episode has no playable file, so Lantern stops here." else "Finished. $completionNote",
+                    emptyList(),
+                )
+            }
+        } else {
+            sayWithActions("Finished. $completionNote", emptyList())
+        }
     }
 
     private suspend fun failed(reason: String) {
@@ -801,7 +1008,6 @@ class PlayerScreen private constructor(
         if (target is Target.Catchup) return catchupLost(reason)
         if (target is Target.Rec && target.viewer != null) return viewerLost(reason)
         if (target is Target.Vod && target.lease != null) {
-            // An errored tracked player is not kept open: save, close and offer Retry.
             val resume = if (verified) contentPosition() else startPosition
             val v = target
             val options = retainedOptions(v)
@@ -810,8 +1016,10 @@ class PlayerScreen private constructor(
         }
         player.pause()
         if (verified) savePartial()
-        say("$reason Your last verified position is kept. Retry reopens playback there.")
-        ui.chip(extras, "Retry") { reopenHere() }.requestFocus()
+        sayWithActions(
+            "$reason Your last verified position is kept. Retry reopens playback there.",
+            listOf(HudAction("Retry", tag = "retry") { reopenHere() }),
+        )
     }
 
     private fun reopenHere() {
@@ -963,6 +1171,11 @@ class PlayerScreen private constructor(
             player.release()
         }
         if (::playerView.isInitialized) playerView.player = null
+        if (::hudView.isInitialized) {
+            hud.sheet = null
+            runCatching { hudView.disposeComposition() }
+        }
+        exitImmersive()
         activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
@@ -1013,11 +1226,9 @@ class PlayerScreen private constructor(
     /** Playlist time (s) the current snapshot open aligns to. */
     private var alignTarget = 0.0
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
-    private var back30: TextView? = null
-    private var forward30: TextView? = null
-    private var liveChip: TextView? = null
-    private var recoveryBox: LinearLayout? = null
     private var recoveryShown: LiveShift.Recovery? = null
+    private var liveClockBase = 0L
+    private var lastProgrammeProgress = 0L
     /** Live track choices by type: the layout they were made in and the flat index (null = off). */
     private val trackChoices = mutableMapOf<Int, Pair<List<TrackKey>, Int?>>()
 
@@ -1073,11 +1284,13 @@ class PlayerScreen private constructor(
     }
 
     private fun liveControls() {
-        playPause = ui.chip(buttons, "Pause") { shift?.toggle() ?: liveUnavailable() }
-        back30 = ui.chip(buttons, "−30s") { shift?.move(-Shift.STEP) ?: liveUnavailable() }
-        forward30 = ui.chip(buttons, "+30s") { shift?.move(Shift.STEP) ?: liveUnavailable() }
-        // First on the next row: four transport chips fit a phone's width without scrolling.
-        liveChip = ui.chip(options, "Live") { shift?.live() ?: liveUnavailable() }
+        hud.isLive = true
+        hud.showAudio = true
+        hud.showCaptions = true
+        hud.showQuality = false
+        hud.showVersion = false
+        hud.showMore = true
+        hud.showReturnLive = false
     }
 
     private fun liveUnavailable() {
@@ -1254,7 +1467,7 @@ class PlayerScreen private constructor(
                     holdForTracks = true
                     player.playWhenReady = false
                     say("The audio tracks changed here. Choose an audio track to continue.")
-                    page.launch { nativeTrackDialog(C.TRACK_TYPE_AUDIO) }
+                    page.launch { openNativeTrackSheet(C.TRACK_TYPE_AUDIO) }
                 } else {
                     player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
                     trackChoices[C.TRACK_TYPE_TEXT] = keys to null
@@ -1437,46 +1650,40 @@ class PlayerScreen private constructor(
     }
 
     private fun renderShift() {
-        if (closed || !::controls.isInitialized) return
+        if (closed || !::hudView.isInitialized) return
         val s = shift
         val cap = s?.capability
         val ready = cap?.available == true && cap.window != null && s?.recovery == null
-        playPause?.isEnabled = s != null && s.recovery == null && (cap?.available == true || s.paused)
-        back30?.isEnabled = ready
-        forward30?.isEnabled = ready && s?.shifted == true
-        liveChip?.isEnabled = s?.shifted == true && s.recovery == null
-        playPause?.update(if (s?.paused == true) "Play" else "Pause")
-        positionView.update(liveLabel())
-        statusView.update(
-            when {
-                s == null -> "Live · demo channels play live only"
-                cap?.available != true -> "Live only · " + (cap?.message ?: "Pause and rewind are unavailable.")
-                cap.window == null -> Shift.STARTING
-                else -> "Pause and rewind available"
-            },
-        )
-        if (s != null && s.message != (if (messageView.visibility == View.VISIBLE) messageView.text.toString() else "")) say(s.message)
+        hud.liveCanPlayPause = s != null && s.recovery == null && (cap?.available == true || s.paused)
+        hud.liveCanBack30 = ready
+        hud.liveCanForward30 = ready && s?.shifted == true
+        hud.livePaused = s?.paused == true
+        hud.statusText = when {
+            s == null -> "Live · demo channels play live only"
+            cap?.available != true -> "Live only · " + (cap?.message ?: "Pause and rewind are unavailable.")
+            cap.window == null -> Shift.STARTING
+            else -> "Pause and rewind available"
+        }
+        hud.showReturnLive = target is Target.Live && s != null && s.recovery == null && s.shifted && !hud.ended
+        updateLiveDynamic()
+        val message = s?.message.orEmpty()
+        if (message != hud.messageText) say(message)
         val recovery = s?.recovery
         if (recovery != recoveryShown) {
             recoveryShown = recovery
-            recoveryBox?.let { controls.removeView(it) }
-            recoveryBox = null
             if (recovery != null) {
-                val box = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; tag = "recovery" }
-                controls.addView(box, controls.indexOfChild(buttons.parent as View))
-                ui.text(box, recovery.text, color = ui.accent)
-                val row = ui.row(box)
-                val first = if (recovery.oldest) ui.chip(row, "Oldest available") { shift?.oldest() } else null
-                val live = ui.chip(row, "Return to live") { shift?.live() }
-                recoveryBox = box
+                hud.sheet = null
+                hud.recoveryText = recovery.text
+                hud.recoveryActions = buildList {
+                    if (recovery.oldest) add(HudAction("Oldest available", tag = "oldest-available") { shift?.oldest() })
+                    add(HudAction("Return to live", tag = "return-live") { shift?.live() })
+                }
                 showControls()
-                (first ?: live).requestFocus()
+                if (ui.tv) requestHudFocus(HudFocus.Recovery)
+            } else {
+                hud.recoveryText = null
+                hud.recoveryActions = emptyList()
             }
-        }
-        // Keep remote focus on something usable when a control becomes disabled.
-        val focused = activity.currentFocus
-        if (recovery == null && (focused == null || !focused.isEnabled || focused.parent == null)) {
-            (playPause?.takeIf { it.isEnabled } ?: buttons.getChildAt(0))?.requestFocus()
         }
     }
 
@@ -1572,142 +1779,318 @@ class PlayerScreen private constructor(
         }
     }
 
-    private fun dialog(title: String, labels: List<String>, checked: Int, choose: (Int) -> Unit) {
-        AlertDialog.Builder(activity, android.R.style.Theme_Material_Dialog_Alert)
-            .setTitle(title)
-            .setSingleChoiceItems(labels.toTypedArray(), checked) { d, which -> d.dismiss(); choose(which) }
-            .setNegativeButton("Cancel", null)
-            .show()
+    private fun openSheet(sheet: HudSheetState) {
+        if (closed) return
+        hud.sheet = sheet
+        hud.visible = true
+        hideControls?.cancel()
     }
 
-    private fun captionDialog(v: Target.Vod) {
+    private fun captionSheet(v: Target.Vod) {
         val s = v.session
-        data class Choice(val label: String, val run: () -> Unit, val selected: Boolean)
-        val choices = mutableListOf<Choice>()
         val burning = v.options.burnIn != null
-        choices += Choice("Off", {
+        val entries = mutableListOf<HudSheetEntry>()
+        entries += HudSheetText(
+            "Text captions are drawn by this app without reopening the stream. Burned-in captions are drawn by the server and reopen playback at the same place.",
+            HudTextKind.Meta,
+        )
+        entries += HudSheetRow("Off", selected = !burning && captionId == null, onClick = {
+            closeSheet()
             if (burning) reopen(v, v.options.copy(burnIn = null, burnInMode = "all", subtitle = "off"))
             else ProcessScope.launch { selectCaption(v, null) }
-        }, !burning && captionId == null)
-        for ((id, info) in textTracks(v)) choices += Choice(info.first, {
-            if (burning) reopen(v, v.options.copy(burnIn = null, burnInMode = "all", subtitle = id))
-            else ProcessScope.launch { selectCaption(v, id) }
-        }, !burning && captionId == id)
-        // Exactly the server's current capability for this file or reviewed range.
-        for (c in BurnInMenu.choices(s, v.options.burnIn, v.options.burnInMode)) choices += Choice(c.label, {
-            if (c.mode == null) say(c.reason ?: "This caption track cannot be shown.")
-            else reopen(v, v.options.copy(burnIn = c.track, burnInMode = c.mode, direct = false))
-        }, c.selected)
-        dialog("Captions", choices.map { it.label }, choices.indexOfFirst { it.selected }) { choices[it].run() }
+        })
+        for ((id, info) in textTracks(v)) {
+            entries += HudSheetRow(info.first, selected = !burning && captionId == id, onClick = {
+                closeSheet()
+                if (burning) reopen(v, v.options.copy(burnIn = null, burnInMode = "all", subtitle = id))
+                else ProcessScope.launch { selectCaption(v, id) }
+            })
+        }
+        for (c in BurnInMenu.choices(s, v.options.burnIn, v.options.burnInMode)) {
+            entries += HudSheetRow(
+                label = c.label,
+                selected = c.selected,
+                enabled = true,
+                detail = c.reason,
+                onClick = {
+                    closeSheet()
+                    if (c.mode == null) say(c.reason ?: "This caption track cannot be shown.")
+                    else reopen(v, v.options.copy(burnIn = c.track, burnInMode = c.mode, direct = false))
+                },
+            )
+        }
+        val buttons = mutableListOf<HudSheetButton>()
+        if (burning) {
+            if (v.options.burnInMode == "forced-only") {
+                buttons += HudSheetButton("Show all captions", tag = "show-all-captions") {
+                    closeSheet()
+                    reopen(v, v.options.copy(burnInMode = "all"))
+                }
+            }
+            buttons += HudSheetButton("Turn off captions", tag = "turn-off-captions") {
+                closeSheet()
+                reopen(v, v.options.copy(burnIn = null, burnInMode = "all", subtitle = "off"))
+            }
+        }
+        openSheet(HudSheetState("Captions", entries, buttons))
     }
 
-    private fun audioDialog(v: Target.Vod) {
+    private fun audioSheet(v: Target.Vod) {
         val s = v.session
         if (s.mode == "direct") return say("Original plays the file’s own default audio. Choose Use Auto to pick an audio track.")
         if (s.audio.isEmpty()) return say("This file has no selectable audio tracks.")
-        val labels = s.audio.map { t -> listOf(t.label.ifEmpty { t.language.ifEmpty { "Track ${t.index}" } }, t.role.takeIf { it != "main" }).filterNotNull().joinToString(" · ") }
-        dialog("Audio", labels, s.audio.indexOfFirst { it.index == s.selectedAudio }) { which ->
-            val track: TrackInfo = s.audio[which]
-            if (track.index == s.selectedAudio) return@dialog
-            ProcessScope.launch {
-                // Saved for this profile across clients, as on web and Samsung.
-                try {
-                    val body = JSONObject().put("audioRole", track.role.takeIf { it in listOf("main", "commentary", "description") } ?: "main")
-                    if (Regex("^(?:off|original|[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*)$").matches(track.language)) body.put("audioLanguage", track.language)
-                    api.obj("preferences", "POST", body, profileId)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    // The choice still applies to this playback.
-                }
-                if (!closed) reopen(v, v.options.copy(audio = track.index))
-            }
-        }
-    }
-
-    private fun qualityDialog(v: Target.Vod) {
-        val caps = listOf<Int?>(null, 2160, 1080, 720, 480, 360, 240)
-        val labels = caps.map { if (it == null) "Best available (no cap)" else "Up to ${it}p" }
-        dialog("Film and series quality", labels, caps.indexOf(v.request.cap).coerceAtLeast(0)) { which ->
-            val cap = caps[which]
-            if (cap == v.request.cap) return@dialog
-            ProcessScope.launch {
-                var stored = false
-                try {
-                    val reply = api.obj("preferences", "POST", JSONObject().put("qualityCap", cap ?: JSONObject.NULL), profileId)
-                    stored = reply.has("qualityCap")
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                }
-                val previous = activity.app.preferences
-                if (previous != null && activity.app.profile?.id == profileId)
-                    activity.app.preferences = previous.copy(qualityCap = cap, qualityCapStored = stored)
-                if (!closed) reopen(v, v.options)
-            }
-        }
-    }
-
-    private fun versionDialog(v: Target.Vod) {
-        val versions = v.list.versions
-        dialog("Version", versions.map { it.summary() }, versions.indexOfFirst { it.versionKey == v.version.versionKey }) { which ->
-            val next = versions[which]
-            if (next.versionKey == v.version.versionKey) return@dialog
-            val here = if (verified) contentPosition() else startPosition
-            val resume = next.resumePoint()
-            // Timelines never carry across editions: resume the target's own position or start it.
-            val labels = listOfNotNull(
-                if (resume > 0) "Resume ${next.displayName} at ${clock(resume)}" else null,
-                "Start ${next.displayName} from the beginning",
-                "Keep watching ${v.version.displayName} at ${clock(here)}",
-            )
-            dialog("Switch version?", labels, -1) { choice ->
-                when (labels[choice]) {
-                    labels.last() -> Unit
-                    else -> activity.go {
-                        vod(activity, v.title, v.episode, next, if (labels[choice].startsWith("Resume")) resume else 0.0, v.list, VodOptions())
+        val entries = s.audio.map { track ->
+            val label = listOf(
+                track.label.ifEmpty { track.language.ifEmpty { "Track ${track.index}" } },
+                track.role.takeIf { it != "main" },
+            ).filterNotNull().joinToString(" · ")
+            HudSheetRow(
+                label = label,
+                selected = track.index == s.selectedAudio,
+                onClick = {
+                    closeSheet()
+                    if (track.index == s.selectedAudio) return@HudSheetRow
+                    ProcessScope.launch {
+                        try {
+                            val body = JSONObject().put("audioRole", track.role.takeIf { it in listOf("main", "commentary", "description") } ?: "main")
+                            if (Regex("^(?:off|original|[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*)$").matches(track.language)) body.put("audioLanguage", track.language)
+                            api.obj("preferences", "POST", body, profileId)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                        }
+                        if (!closed) reopen(v, v.options.copy(audio = track.index))
                     }
-                }
+                },
+            )
+        }
+        openSheet(HudSheetState("Audio", entries))
+    }
+
+    private fun applyQualityCap(v: Target.Vod, cap: Int?) {
+        ProcessScope.launch {
+            var stored = false
+            try {
+                val reply = api.obj("preferences", "POST", JSONObject().put("qualityCap", cap ?: JSONObject.NULL), profileId)
+                stored = reply.has("qualityCap")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
             }
+            val previous = activity.app.preferences
+            if (previous != null && activity.app.profile?.id == profileId)
+                activity.app.preferences = previous.copy(qualityCap = cap, qualityCapStored = stored)
+            if (!closed) reopen(v, v.options)
         }
     }
 
-    private fun nativeTrackDialog(type: Int) {
+    private fun qualitySheet(v: Target.Vod) {
+        val caps = listOf<Int?>(null, 2160, 1080, 720, 480, 360, 240)
+        val entries = mutableListOf<HudSheetEntry>()
+        entries += HudSheetText(Capabilities.notice(v.session.capabilities), HudTextKind.Notice)
+        if (v.version.isRange) entries += HudSheetText(SessionCheck.SEGMENT_MODE_REASON, HudTextKind.Meta)
+        if (v.version.isParts) entries += HudSheetText(SessionCheck.PARTS_MODE_REASON, HudTextKind.Meta)
+        if (v.version.isRange || v.version.isParts) {
+            entries += HudSheetText("Playback mode: Auto (fixed for this version)", HudTextKind.Body)
+        } else {
+            val locked = v.options.burnIn != null
+            entries += HudSheetText("Playback mode", HudTextKind.Body)
+            entries += HudSheetRow(
+                label = "Use Auto",
+                selected = !v.options.direct,
+                enabled = !locked,
+                detail = if (locked) SessionCheck.BURN_IN_MODE_NOTICE else "Adaptive stream with selectable audio and quality.",
+                onClick = {
+                    closeSheet()
+                    if (v.options.direct) reopen(v, v.options.copy(direct = false, audio = null))
+                },
+            )
+            entries += HudSheetRow(
+                label = "Use Original",
+                selected = v.options.direct,
+                enabled = !locked,
+                detail = if (locked) SessionCheck.BURN_IN_MODE_NOTICE else "Plays the file as stored; its audio and quality cannot be changed here.",
+                onClick = {
+                    closeSheet()
+                    if (!v.options.direct) reopen(v, v.options.copy(direct = true, audio = null))
+                },
+            )
+        }
+        entries += HudSheetText("Quality", HudTextKind.Body)
+        val capLocked = v.session.mode == "direct"
+        for (cap in caps) {
+            val label = if (cap == null) "Best available (no cap)" else "Up to ${cap}p"
+            entries += HudSheetRow(
+                label = label,
+                selected = v.request.cap == cap,
+                enabled = !capLocked,
+                detail = if (capLocked) "Original plays the file as stored; its quality cannot be changed here." else null,
+                onClick = {
+                    if (capLocked) {
+                        closeSheet()
+                        say("Original plays the file as stored; its audio and quality cannot be changed here.")
+                    } else if (cap == v.request.cap) {
+                        closeSheet()
+                    } else {
+                        closeSheet()
+                        applyQualityCap(v, cap)
+                    }
+                },
+            )
+        }
+        openSheet(HudSheetState("Film and series quality", entries))
+    }
+
+    private fun versionSheet(v: Target.Vod) {
+        val versions = v.list.versions
+        val entries = versions.map { version ->
+            HudSheetRow(
+                label = version.summary(),
+                selected = version.versionKey == v.version.versionKey,
+                onClick = {
+                    if (version.versionKey == v.version.versionKey) {
+                        closeSheet()
+                        return@HudSheetRow
+                    }
+                    val here = if (verified) contentPosition() else startPosition
+                    val resume = version.resumePoint()
+                    val labels = listOfNotNull(
+                        if (resume > 0) "Resume ${version.displayName} at ${clock(resume)}" else null,
+                        "Start ${version.displayName} from the beginning",
+                        "Keep watching ${v.version.displayName} at ${clock(here)}",
+                    )
+                    val switchEntries = labels.map { label ->
+                        HudSheetRow(label = label, selected = false, onClick = {
+                            closeSheet()
+                            when (label) {
+                                labels.last() -> Unit
+                                else -> activity.go {
+                                    vod(activity, v.title, v.episode, version, if (label.startsWith("Resume")) resume else 0.0, v.list, VodOptions())
+                                }
+                            }
+                        })
+                    }
+                    openSheet(HudSheetState("Switch version?", switchEntries))
+                },
+            )
+        }
+        openSheet(HudSheetState("Version", entries))
+    }
+
+    private fun openNativeTrackSheet(type: Int) {
         val groups = player.currentTracks.groups.filter { it.type == type && it.isSupported }
-        val labels = mutableListOf<String>()
-        val actions = mutableListOf<() -> Unit>()
+        val entries = mutableListOf<HudSheetEntry>()
+        var flat = 0
         if (type == C.TRACK_TYPE_TEXT) {
-            labels += "Off"
-            actions += {
+            entries += HudSheetRow("Off", selected = groups.none { g -> (0 until g.length).any { g.isTrackSelected(it) } }, onClick = {
+                closeSheet()
                 player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
                 rememberTrack(type, null)
+            })
+        }
+        for (group in groups) {
+            for (i in 0 until group.length) {
+                val format = group.getTrackFormat(i)
+                val label = listOfNotNull(format.label, format.language, "Track ${entries.size + 1}").first()
+                val index = flat++
+                entries += HudSheetRow(label, selected = group.isTrackSelected(i), onClick = {
+                    closeSheet()
+                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                        .setTrackTypeDisabled(type, false)
+                        .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, i)).build()
+                    rememberTrack(type, index)
+                })
             }
         }
-        for (group in groups) for (i in 0 until group.length) {
-            val format = group.getTrackFormat(i)
-            val flat = actions.size - if (type == C.TRACK_TYPE_TEXT) 1 else 0
-            labels += listOfNotNull(format.label, format.language, "Track ${labels.size + 1}").first()
-            actions += {
-                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                    .setTrackTypeDisabled(type, false)
-                    .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, i)).build()
-                rememberTrack(type, flat)
-            }
-        }
-        if (labels.isEmpty() || (type == C.TRACK_TYPE_TEXT && labels.size == 1))
+        if (entries.isEmpty() || (type == C.TRACK_TYPE_TEXT && entries.size == 1))
             return say(if (type == C.TRACK_TYPE_AUDIO) "This stream reports no selectable audio tracks." else "This stream has no captions.")
-        val selected = groups.flatMapIndexed { _, g -> (0 until g.length).map { g.isTrackSelected(it) } }
-        val current = selected.indexOf(true).let { if (it < 0) (if (type == C.TRACK_TYPE_TEXT) 0 else -1) else it + if (type == C.TRACK_TYPE_TEXT) 1 else 0 }
-        dialog(if (type == C.TRACK_TYPE_AUDIO) "Audio (this playback)" else "Captions (this playback)", labels, current) { actions[it]() }
+        openSheet(HudSheetState(if (type == C.TRACK_TYPE_AUDIO) "Audio (this playback)" else "Captions (this playback)", entries))
     }
 
-    /** Reopens the same version at this instance's verified position (or its requested start). */
-    private fun reopen(v: Target.Vod, options: VodOptions) {
-        val position = if (verified) contentPosition() else startPosition
+    private fun selectedTrackLabel(type: Int): String {
+        val group = player.currentTracks.groups.firstOrNull { it.type == type && it.isSelected } ?: return if (type == C.TRACK_TYPE_TEXT) "Off" else "Default"
+        val i = (0 until group.length).firstOrNull { group.isTrackSelected(it) } ?: return if (type == C.TRACK_TYPE_TEXT) "Off" else "Default"
+        val format = group.getTrackFormat(i)
+        return listOfNotNull(format.label, format.language, "Track ${i + 1}").first()
+    }
+
+    private fun openMoreSheet() {
+        val entries = mutableListOf<HudSheetEntry>()
+        fun line(label: String, value: String) {
+            entries += HudSheetText("$label: $value", HudTextKind.Meta)
+        }
+        when (val current = target) {
+            is Target.Vod -> {
+                line("Playback mode", if (current.session.mode == "adaptive") "Auto" else "Original")
+                line("Version", current.version.summary())
+                val audio = current.session.audio.firstOrNull { it.index == current.session.selectedAudio }
+                line("Audio", audio?.let { listOf(it.label.ifEmpty { it.language }, it.role.takeIf { role -> role != "main" }).filterNotNull().joinToString(" · ") } ?: if (current.session.mode == "direct") "File default" else "Default")
+                val captions = when {
+                    current.session.burnInSubtitleTrack != null -> {
+                        val mode = if (current.session.burnInSubtitleMode == "forced-only") "forced only" else "all captions"
+                        "Burned-in ($mode)"
+                    }
+                    captionId != null -> textTracks(current).firstOrNull { it.first == captionId }?.second?.first ?: "Embedded"
+                    else -> "Off"
+                }
+                line("Captions", captions)
+                line("Quality", current.request.cap?.let { "Up to ${it}p" } ?: "Best available")
+                line("Resolution", shownSize ?: current.version.resolution ?: "Unknown")
+                line("Duration", if (current.session.duration > 0) clock(current.session.duration) else "Unknown")
+                if (current.version.isRange) line("Range", "Reviewed episode range")
+                if (current.version.isParts) line("Parts", current.version.partsCount?.let { "Joined from $it files" } ?: "Joined episode")
+                line("Decoder", decoderName ?: "Not reported yet")
+                line("Frames shown", framesShown.toString())
+                line("Device check", Capabilities.notice(current.session.capabilities))
+            }
+            is Target.Live -> {
+                line("Playback mode", "Live")
+                line("Channel", current.channel.name)
+                if (current.channel.group.isNotBlank()) line("Group", current.channel.group)
+                line("Audio", selectedTrackLabel(C.TRACK_TYPE_AUDIO))
+                line("Captions", selectedTrackLabel(C.TRACK_TYPE_TEXT))
+                line("Decoder", decoderName ?: "Not reported yet")
+                line("Resolution", shownSize ?: "Unknown")
+                line("Frames shown", framesShown.toString())
+                if (hud.statusText.isNotBlank()) line("Status", hud.statusText)
+            }
+            is Target.Rec -> {
+                line("Playback mode", "Recording")
+                line("Recording", if (current.recording.restricted) "Restricted recording" else current.recording.title)
+                if (current.recording.channelName.isNotBlank()) line("Channel", current.recording.channelName)
+                line("Audio", selectedTrackLabel(C.TRACK_TYPE_AUDIO))
+                line("Captions", selectedTrackLabel(C.TRACK_TYPE_TEXT))
+                line("Decoder", decoderName ?: "Not reported yet")
+                line("Resolution", shownSize ?: "Unknown")
+                line("Frames shown", framesShown.toString())
+            }
+            is Target.Catchup -> {
+                line("Playback mode", "Catch-up")
+                line("Channel", current.channel.name)
+                line("Programme", if (current.programme.restricted) "Restricted programme" else current.programme.title)
+                line("Aired", catchupTime(current.programme.start))
+                line("Alignment", if (current.visit.lease.alignment == "provider") "Provider declared" else "Verified")
+                line("Audio", selectedTrackLabel(C.TRACK_TYPE_AUDIO))
+                line("Captions", selectedTrackLabel(C.TRACK_TYPE_TEXT))
+                line("Decoder", decoderName ?: "Not reported yet")
+                line("Resolution", shownSize ?: "Unknown")
+                line("Frames shown", framesShown.toString())
+            }
+        }
+        openSheet(HudSheetState("Playback info", entries))
+    }
+
+    private fun reopenAt(v: Target.Vod, position: Double, options: VodOptions) {
         activity.go { vod(activity, v.title, v.episode, v.version, position, v.list, options) }
     }
 
+    private fun reopen(v: Target.Vod, options: VodOptions) {
+        val position = if (verified) contentPosition() else startPosition
+        reopenAt(v, position, options)
+    }
+
     companion object {
+        private const val HUD_HIDE_MILLIS = 3000L
         const val TUNER_PREEMPTED = "tuner-preempted"
         const val TUNER_PREEMPTED_MESSAGE =
             "A scheduled recording needed this channel’s tuner, so live TV stopped. Choose Retry when you want to try again; it may still be busy."
