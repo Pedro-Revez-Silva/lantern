@@ -1,13 +1,25 @@
 package local.lantern.client
 
+import android.view.KeyEvent
 import local.lantern.client.playback.SeekTarget
+import local.lantern.client.playback.keyRevealsControls
 import local.lantern.client.playback.planSeek
 import local.lantern.client.ui.GuideClock
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlayerSeekTest {
+    @Test fun backLeavesHiddenControlsHiddenSoOnePressClosesPlayback() {
+        assertFalse(keyRevealsControls(KeyEvent.KEYCODE_BACK))
+        assertFalse(keyRevealsControls(KeyEvent.KEYCODE_ESCAPE))
+        assertTrue(keyRevealsControls(KeyEvent.KEYCODE_DPAD_CENTER))
+        assertTrue(keyRevealsControls(KeyEvent.KEYCODE_DPAD_UP))
+        assertTrue(keyRevealsControls(KeyEvent.KEYCODE_MENU))
+    }
+
     @Test fun seekInsideTheSessionClampsToContentBounds() {
         assertEquals(SeekTarget.Local(0L), planSeek(-50.0, 120.0, 0.0))
         assertEquals(SeekTarget.Local(119_000L), planSeek(500.0, 120.0, 0.0))

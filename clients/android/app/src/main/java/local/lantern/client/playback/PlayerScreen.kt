@@ -114,6 +114,9 @@ internal fun planSeek(targetSeconds: Double, duration: Double, mediaClockOffset:
     return SeekTarget.Local((playerSeconds * 1000.0).toLong())
 }
 
+internal fun keyRevealsControls(keyCode: Int): Boolean =
+    keyCode != KeyEvent.KEYCODE_BACK && keyCode != KeyEvent.KEYCODE_ESCAPE
+
 /** Choices that a reopen of the same movie/episode version keeps or changes. */
 data class VodOptions(
     val direct: Boolean = false,
@@ -610,6 +613,7 @@ class PlayerScreen private constructor(
             KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD -> { seekBy(-10.0); return true }
             KeyEvent.KEYCODE_MEDIA_STOP -> { leave(); return true }
         }
+        if (!keyRevealsControls(event.keyCode)) return false
         if (!hud.visible) {
             showControls()
             if (ui.tv) requestHudFocus(HudFocus.PlayPause)
