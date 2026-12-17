@@ -14,6 +14,7 @@ to logs or reports. Pairing codes are redacted from saved output.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -76,6 +77,7 @@ class Journey:
         self.checks: list[dict] = []
         self.tv = kind == 'tv'
         self.after_instance = 0
+        self.credential = ''
 
     # ------------------------------------------------------------- helpers
     def check(self, name: str, ok: bool, detail=None):
@@ -92,6 +94,9 @@ class Journey:
 
     def shot(self, name: str):
         self.lab.screenshot(self.report / f'{self.kind}-{name}.png')
+
+    def sealed(self) -> list[str]:
+        return sorted(self.lab.shell('run-as', PACKAGE, 'find', 'no_backup', '-type', 'f', check=False).split())
 
     def wait(self, pattern: str, timeout=60, desc=False):
         return self.lab.wait(pattern, timeout, desc=desc)
@@ -327,6 +332,7 @@ class Journey:
         self.wait('Connect to Lantern', 60)
         self.shot('01-connect')
         address = f"http://10.0.2.2:{fx.ready['port']}"
+        self.credential = f'no_backup/servers/{hashlib.sha256(address.encode()).hexdigest()}.bin'
         self.type_into('lantern.example.net', address)
         self.activate('^Continue$')
         self.check('plain HTTP refused without explicit local choice', self.lab.find('only if this server is on your own local network') is not None)
@@ -341,9 +347,9 @@ class Journey:
         names = self.texts()
         self.check('only the approving household’s enabled profiles', any(t.startswith('Kids · PIN') for t in names) and 'Partner' in names and not any('Guest' in t for t in names) and not any('Dormant' in t for t in names), names[:10])
         self.shot('02-profiles')
-        stored = lab.shell('run-as', PACKAGE, 'ls', 'no_backup', check=False)
-        self.check('device credential sealed in no-backup storage', 'device-credential.bin' in stored)
-        prefs = lab.shell('run-as', PACKAGE, 'cat', 'shared_prefs/lantern.settings.xml', check=False)
+        stored = self.sealed()
+        self.check('device credential sealed in no-backup storage', stored == [self.credential], [CODE.sub('[code]', f) for f in stored])
+        prefs = lab.shell('run-as', PACKAGE, 'cat', 'shared_prefs/lantern.settings.xml', check=False).replace('\\/', '/')
         self.check('settings hold the origin only, no token', address in prefs and not re.search(r'[a-f0-9]{64}', prefs))
         # PIN profile: wrong PIN refused, right PIN accepted.
         self.activate('^Kids · PIN')
@@ -645,8 +651,7 @@ class Journey:
         fx.send({'cmd': 'revoke-native'})
         self.activate('^Partner$')
         self.wait('Connect this device', 60)
-        stored = lab.shell('run-as', PACKAGE, 'ls', 'no_backup', check=False)
-        self.check('revoked grant fails closed: credential removed, pairing shown', 'device-credential.bin' not in stored)
+        self.check('revoked grant fails closed: credential removed, pairing shown', self.sealed() == [])
         # Server outage keeps a credential: re-pair, stop the server's reachability by using a bad port.
         node = self.wait('^Connection code', 60, desc=True)
         approved = fx.send({'cmd': 'approve', 'code': node.get('content-desc').replace('Connection code ', '').replace(' ', '')})
@@ -659,8 +664,7 @@ class Journey:
         self.activate('^Disconnect$')
         self.wait('Connect this device', 60)
         after = fx.snapshot()
-        stored = lab.shell('run-as', PACKAGE, 'ls', 'no_backup', check=False)
-        self.check('Disconnect revokes the server grant and the local credential', after['nativeLive'] == before - 1 and 'device-credential.bin' not in stored, {'before': before, 'after': after['nativeLive']})
+        self.check('Disconnect revokes the server grant and the local credential', after['nativeLive'] == before - 1 and self.sealed() == [], {'before': before, 'after': after['nativeLive']})
         sessions = fx.send({'cmd': 'sessions'})
         self.check('every started playback session, live lease and recording viewer was closed', sessions['vodOpen'] == 0 and sessions['leasesOpen'] == 0 and sessions['viewersOpen'] == 0 and sessions['vodStarted'] >= 6, sessions)
         audit = self.vod()['sessions']
