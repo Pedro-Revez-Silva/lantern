@@ -355,6 +355,45 @@ func TestWriteRollsBackWhenTheWorkFails(t *testing.T) {
 	}
 }
 
+func TestAfterCommitRunsOnlyOnceTheTransactionIsDurable(t *testing.T) {
+	s, raw := openTest(t)
+	ctx := context.Background()
+	failure := errors.New("refused")
+	var calls []string
+	err := s.Write(ctx, func(tx *Tx) error {
+		if _, err := tx.Exec(ctx, "INSERT INTO settings (key, value) VALUES ('after-commit-refused', '1')"); err != nil {
+			return err
+		}
+		tx.AfterCommit(func() { calls = append(calls, "refused") })
+		return failure
+	})
+	if !errors.Is(err, failure) || len(calls) != 0 {
+		t.Fatalf("a rolled back write ran its commit work: %v %v", err, calls)
+	}
+	err = s.Write(ctx, func(tx *Tx) error {
+		if _, err := tx.Exec(ctx, "INSERT INTO settings (key, value) VALUES ('after-commit-kept', '1')"); err != nil {
+			return err
+		}
+		tx.AfterCommit(nil)
+		tx.AfterCommit(func() {
+			var count int
+			if err := raw.QueryRow("SELECT COUNT(*) FROM settings WHERE key='after-commit-kept'").Scan(&count); err != nil || count != 1 {
+				calls = append(calls, "uncommitted")
+				return
+			}
+			calls = append(calls, "first")
+		})
+		tx.AfterCommit(func() { calls = append(calls, "second") })
+		if len(calls) != 0 {
+			t.Fatalf("commit work ran inside the transaction: %v", calls)
+		}
+		return nil
+	})
+	if err != nil || len(calls) != 2 || calls[0] != "first" || calls[1] != "second" {
+		t.Fatalf("committed write: %v %v", err, calls)
+	}
+}
+
 func TestExecEphemeralWithoutWaitingNeverWaitsForAnotherWriter(t *testing.T) {
 	s, raw := openTest(t)
 	ctx := context.Background()

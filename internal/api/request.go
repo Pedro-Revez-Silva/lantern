@@ -191,6 +191,10 @@ func (w *Writing) Exec(query string, args ...any) (sql.Result, error) {
 	return w.tx.Exec(w.ctx, query, args...)
 }
 
+func (w *Writing) SelectionChanged(change SelectionChange) {
+	w.kernel.selectionChanged(w.tx, change)
+}
+
 func (r *Request) Read(work func(*Scope) error) error {
 	ctx := r.Context()
 	return r.kernel.store.Read(ctx, func(tx *store.ReadTx) error {
@@ -290,6 +294,10 @@ func (s *Session) Exec(query string, args ...any) (sql.Result, error) {
 		return nil, errReadOnly
 	}
 	return s.tx.Exec(s.ctx, query, args...)
+}
+
+func (s *Session) SelectionChanged(change SelectionChange) {
+	s.kernel.selectionChanged(s.tx, change)
 }
 
 func (s *Session) Profiles(device string) ([]Profile, error) {

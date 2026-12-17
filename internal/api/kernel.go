@@ -62,6 +62,41 @@ type Kernel struct {
 	closeDone               chan struct{}
 	pending                 sync.WaitGroup
 	claims                  map[*Claim]bool
+	selections              sync.RWMutex
+	selectionListeners      []func(SelectionChange)
+}
+
+type SelectionChange struct {
+	Device  string
+	Profile string
+	Account string
+}
+
+func (k *Kernel) Standalone() bool {
+	return k.standalone
+}
+
+func (k *Kernel) OnSelectionChange(listener func(SelectionChange)) {
+	if listener == nil {
+		return
+	}
+	k.selections.Lock()
+	k.selectionListeners = append(k.selectionListeners, listener)
+	k.selections.Unlock()
+}
+
+func (k *Kernel) selectionChanged(tx *store.Tx, change SelectionChange) {
+	if tx == nil || change == (SelectionChange{}) {
+		return
+	}
+	tx.AfterCommit(func() {
+		k.selections.RLock()
+		listeners := k.selectionListeners
+		k.selections.RUnlock()
+		for _, listener := range listeners {
+			listener(change)
+		}
+	})
 }
 
 func (k *Kernel) startTask() bool {
