@@ -7,7 +7,7 @@ import local.lantern.client.model.MediaVersionList
 import local.lantern.client.model.PlaceIdentity
 import local.lantern.client.model.Title
 
-internal data class PlayVisit(val page: Int, val place: PlaceIdentity)
+internal data class PlayVisit(val page: Int, val place: PlaceIdentity, val visibility: Int = 0)
 
 internal sealed interface PlayPlan {
     data class Details(val titleId: String) : PlayPlan
@@ -39,28 +39,33 @@ internal class HomePlay(
     private val visit: () -> PlayVisit?,
     private val launch: (suspend () -> Unit) -> Unit,
     private val versions: suspend (PlayVisit, String) -> MediaVersionList,
-    private val open: (PlayStep) -> Unit,
+    private val open: (PlayStep, () -> Boolean) -> Unit,
     private val fail: (Throwable) -> Unit,
 ) {
     private var playIntentSeq = 0
+
+    fun invalidate() {
+        playIntentSeq += 1
+    }
 
     fun play(title: Title) {
         val at = visit() ?: return
         playIntentSeq += 1
         val intent = playIntentSeq
+        val stillValid = { owns(intent, at) }
         when (val plan = quickPlayPlan(title)) {
-            is PlayPlan.Details -> open(PlayStep.Details(plan.titleId))
+            is PlayPlan.Details -> open(PlayStep.Details(plan.titleId), stillValid)
             is PlayPlan.Lookup -> launch {
-                if (!owns(intent, at)) return@launch
+                if (!stillValid()) return@launch
                 val step = try {
                     quickPlayStep(title, plan.episode, versions(at, plan.path))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    if (owns(intent, at)) fail(e)
+                    if (stillValid()) fail(e)
                     return@launch
                 }
-                if (owns(intent, at)) open(step)
+                if (stillValid()) open(step, stillValid)
             }
         }
     }

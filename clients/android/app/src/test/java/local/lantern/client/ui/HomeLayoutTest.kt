@@ -158,4 +158,51 @@ class HomeLayoutTest {
         assertTrue(recordingCaption(open).startsWith("Channel Nine · "))
         assertFalse(recordingCaption(restricted).contains("Channel Nine"))
     }
+
+    @Test
+    fun heroActionsDropRemainingDetailBeforeSqueezingBookmarkOn360dpPhoneAndExpandedTvRail() {
+        val phonePlain = 40 + 26 + 58
+        val phoneWithDetail = phonePlain + 8 + 80
+        val phoneDetails = 40 + 2 + 50
+        val phoneBookmark = 48
+        val phoneNarrow = planHeroActions(328, phoneWithDetail, phonePlain, phoneDetails, phoneBookmark, 10)
+        assertFalse(phoneNarrow.includeDetail)
+        assertFalse(phoneNarrow.wrapped)
+        assertTrue(phoneNarrow.primaryMaxWidth >= phonePlain)
+        assertTrue(phonePlain + 10 + phoneDetails + 10 + phoneBookmark <= 328)
+
+        val phoneWide = planHeroActions(460, phoneWithDetail, phonePlain, phoneDetails, phoneBookmark, 10)
+        assertTrue(phoneWide.includeDetail)
+        assertFalse(phoneWide.wrapped)
+
+        val tvPlain = 40 + 26 + 76
+        val tvWithDetail = tvPlain + 8 + 104
+        val tvDetails = 40 + 2 + 66
+        val tvBookmark = 52
+        val tvExpandedRail = planHeroActions(350, tvWithDetail, tvPlain, tvDetails, tvBookmark, 10)
+        assertFalse(tvExpandedRail.includeDetail)
+        assertFalse(tvExpandedRail.wrapped)
+        assertTrue(tvPlain + 10 + tvDetails + 10 + tvBookmark <= 350)
+
+        val tvCollapsedRail = planHeroActions(480, tvWithDetail, tvPlain, tvDetails, tvBookmark, 10)
+        assertTrue(tvCollapsedRail.includeDetail)
+        assertFalse(tvCollapsedRail.wrapped)
+    }
+
+    @Test
+    fun heroActionsWrapCleanlyAtLargeTypeAndReserveTwoRowHeight() {
+        val largePlain = 40 + 26 + 116
+        val largeWithDetail = largePlain + 8 + 160
+        val largeDetails = 40 + 2 + 100
+        val bookmark = 48
+        val wrapped = planHeroActions(288, largeWithDetail, largePlain, largeDetails, bookmark, 10)
+        assertTrue(wrapped.wrapped)
+        assertEquals(288, wrapped.primaryMaxWidth)
+        val singleMetrics = heroMetrics(PhoneTypography, PhoneDimens, tv = false, fontScale = 2f, wrappedActions = false)
+        val wrappedMetrics = heroMetrics(PhoneTypography, PhoneDimens, tv = false, fontScale = 2f, wrappedActions = true)
+        assertTrue(wrappedMetrics.actions > singleMetrics.actions * 2f)
+        val plan = heroPlan(360f, wrappedMetrics, titleLines = 2, hasMeta = true, overviewLines = 2, hasProgress = true)
+        assertTrue(plan.height <= 360f)
+        assertTrue(plan.height >= plan.padding * 2 + wrappedMetrics.actions)
+    }
 }

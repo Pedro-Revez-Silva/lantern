@@ -69,7 +69,11 @@ internal sealed interface UpdateCheck {
     data object Unauthorized : UpdateCheck
 }
 
-internal class UpdateException(message: String) : IOException(message)
+internal open class UpdateException(message: String) : IOException(message)
+
+internal class UpdateUnauthorizedException(
+    message: String = "This device’s sign-in ended or was revoked. Connect it again.",
+) : UpdateException(message)
 
 internal class AndroidReleaseSource(private val api: LanternApi, private val token: String) {
     private val http = api.http.newBuilder().callTimeout(10, TimeUnit.MINUTES).build()
@@ -99,6 +103,7 @@ internal class AndroidReleaseSource(private val api: LanternApi, private val tok
         try {
             request(release.apkPath, AndroidRelease.APK_TYPE) { response ->
                 val body = response.body
+                if (response.code == 401) throw UpdateUnauthorizedException()
                 if (response.code == 404) throw UpdateException("This update is no longer available. Go back and check again.")
                 if (response.code != 200 || body == null || body.contentType()?.toString() != AndroidRelease.APK_TYPE) {
                     throw UpdateException("Lantern could not provide the Android package. Try again.")

@@ -48,6 +48,7 @@ internal class TitleModel(
     private val inFlight = HashSet<String>()
     private val dropped = HashSet<String>()
     private var epoch = 0
+    private var writing = false
 
     private val ready: Title? get() = (title as? LoadState.Ready<Title>)?.value
 
@@ -167,19 +168,23 @@ internal class TitleModel(
         if (pending != null || !live()) return
         pending = token
         epoch += 1
+        writing = true
         optimistic()
         launch {
             var reload = emptySet<String>()
             try {
                 write()
+                writing = false
                 epoch += 1
                 if (!live()) return@launch
                 say(done)
                 invalidate()
                 if (watched) reload = watchedResources()
             } catch (e: CancellationException) {
+                writing = false
                 throw e
             } catch (e: Exception) {
+                writing = false
                 epoch += 1
                 if (!live()) return@launch
                 revert()
@@ -231,6 +236,7 @@ internal class TitleModel(
         val ticket = (tickets[resource] ?: 0) + 1
         tickets[resource] = ticket
         val started = epoch
+        val startedDuringWrite = writing
         inFlight += resource
         val result = try {
             Result.success(fetch())
@@ -242,7 +248,7 @@ internal class TitleModel(
         if (tickets[resource] != ticket) return
         inFlight -= resource
         if (!live()) return
-        if (started != epoch) {
+        if (startedDuringWrite || writing || started != epoch) {
             dropped += resource
             return
         }

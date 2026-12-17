@@ -1,5 +1,9 @@
 package local.lantern.client.update
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import local.lantern.client.net.ServerOrigin
 import local.lantern.client.ui.TvSegment
 import org.junit.Assert.assertEquals
@@ -94,5 +98,80 @@ class UpdateOffersTest {
     @Test fun viewingRecordingsPausesUpdateChecksAndTheGuideDoesNot() {
         assertTrue(TvSegment.Guide.allowsUpdates)
         assertFalse(TvSegment.Recordings.allowsUpdates)
+    }
+
+    @Test fun activeRevocationFiresImmediatelyBeforeSlowPeerOrCancellation() = runBlocking {
+        val owner = OfferParty(home, tokenA)
+        val peer = OfferParty(friend, tokenB)
+        for (order in listOf(listOf("home" to owner, "friend" to peer), listOf("friend" to peer, "home" to owner))) {
+            val revoked = ArrayList<Pair<String, OfferParty>>()
+            val notified = CompletableDeferred<Unit>()
+            val peerGate = CompletableDeferred<UpdateCheck>()
+            val job = launch {
+                pollServers(
+                    owner = owner,
+                    sources = order,
+                    check = { name, _ ->
+                        if (name == "home") UpdateCheck.Unauthorized else peerGate.await()
+                    },
+                    onUnauthorized = { name, party ->
+                        revoked += name to party
+                        notified.complete(Unit)
+                    },
+                )
+            }
+            notified.await()
+            assertEquals(listOf("home" to owner), revoked)
+            job.cancelAndJoin()
+            assertEquals(listOf("home" to owner), revoked)
+        }
+    }
+
+    @Test fun peerRevocationFiresImmediatelyWhileActivePeerIsSlowAndCancelled() = runBlocking {
+        val owner = OfferParty(home, tokenA)
+        val peer = OfferParty(friend, tokenB)
+        val revoked = ArrayList<Pair<String, OfferParty>>()
+        val notified = CompletableDeferred<Unit>()
+        val homeGate = CompletableDeferred<UpdateCheck>()
+        val job = launch {
+            pollServers(
+                owner = owner,
+                sources = listOf("home" to owner, "friend" to peer),
+                check = { name, _ ->
+                    if (name == "friend") UpdateCheck.Unauthorized else homeGate.await()
+                },
+                onUnauthorized = { name, party ->
+                    revoked += name to party
+                    notified.complete(Unit)
+                },
+            )
+        }
+        notified.await()
+        assertEquals(listOf("friend" to peer), revoked)
+        job.cancelAndJoin()
+        assertEquals(listOf("friend" to peer), revoked)
+    }
+
+    @Test fun revocationDecisionScopesActivePeerAndReplacedCredentials() {
+        val owner = OfferParty(home, tokenA)
+        val peer = OfferParty(friend, tokenB)
+        val replaced = OfferParty(home, tokenB)
+
+        assertEquals(
+            RevocationDecision(clearPrefetch = true, clearManual = true, dropOffersForSource = true, recoverActiveSession = true),
+            decideRevocation(currentActive = owner, owner = owner, source = owner, manualSource = peer),
+        )
+        assertEquals(
+            RevocationDecision(clearPrefetch = true, clearManual = true, dropOffersForSource = true, recoverActiveSession = false),
+            decideRevocation(currentActive = owner, owner = owner, source = peer, manualSource = peer),
+        )
+        assertEquals(
+            RevocationDecision(clearPrefetch = true, clearManual = false, dropOffersForSource = true, recoverActiveSession = false),
+            decideRevocation(currentActive = owner, owner = owner, source = peer, manualSource = owner),
+        )
+        assertEquals(
+            RevocationDecision(clearPrefetch = false, clearManual = false, dropOffersForSource = true, recoverActiveSession = false),
+            decideRevocation(currentActive = replaced, owner = owner, source = owner, manualSource = replaced),
+        )
     }
 }

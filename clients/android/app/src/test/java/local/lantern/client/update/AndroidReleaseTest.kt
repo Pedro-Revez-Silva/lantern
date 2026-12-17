@@ -139,6 +139,24 @@ class AndroidReleaseTest {
         assertNull(suggestedServer("lantern://connect?server=https%3A%2F%2Flantern.example.net&server=anything"))
     }
 
+    @Test fun packageDownloadDistinguishesRevoked401FromTransient503() = runBlocking {
+        MockWebServer().use { server ->
+            val source = source(server)
+            val revokedFile = files.newFile("revoked.apk")
+            server.enqueue(MockResponse().setResponseCode(401))
+            val revokedError = runCatching { source.download(release, revokedFile) }.exceptionOrNull()
+            assertTrue(revokedError is UpdateUnauthorizedException)
+            assertFalse(revokedFile.exists())
+
+            val transientFile = files.newFile("transient.apk")
+            server.enqueue(MockResponse().setResponseCode(503))
+            val transientError = runCatching { source.download(release, transientFile) }.exceptionOrNull()
+            assertTrue(transientError is UpdateException)
+            assertFalse(transientError is UpdateUnauthorizedException)
+            assertFalse(transientFile.exists())
+        }
+    }
+
     private fun source(server: MockWebServer): AndroidReleaseSource {
         val origin = ServerOrigin.parse(server.url("/").toString(), allowLocalCleartext = true).origin!!
         return AndroidReleaseSource(LanternApi(origin), "paired")

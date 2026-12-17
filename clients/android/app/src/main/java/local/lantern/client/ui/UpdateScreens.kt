@@ -32,10 +32,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -52,8 +49,8 @@ import local.lantern.client.update.AndroidDefaultNetwork
 import local.lantern.client.update.MonitoredConnectivity
 import local.lantern.client.update.OfferKey
 import local.lantern.client.update.OfferParty
-import local.lantern.client.update.PollResult
-import local.lantern.client.update.pollOutcome
+import local.lantern.client.update.decideRevocation
+import local.lantern.client.update.pollServers
 import local.lantern.client.update.sameOffer
 import local.lantern.client.update.AndroidReleaseSourceAdapter
 import local.lantern.client.update.AndroidUpdateInstaller
@@ -66,6 +63,7 @@ import local.lantern.client.update.trustedHomeOrigin
 import local.lantern.client.update.UpdateCheck
 import local.lantern.client.update.UpdateException
 import local.lantern.client.update.UpdateInstallReceiver
+import local.lantern.client.update.UpdateUnauthorizedException
 import java.io.File
 
 internal data class Connection(val api: LanternApi, val token: String)
@@ -247,6 +245,27 @@ internal class UpdateScreens(private val activity: MainActivity) {
         prefetch.forceCheck()
     }
 
+    private fun handleUnauthorized(owner: Connection, source: Connection) {
+        val current = connection()?.let { OfferParty(it.api.origin, it.token) }
+        val ownerParty = OfferParty(owner.api.origin, owner.token)
+        val sourceParty = OfferParty(source.api.origin, source.token)
+        val manualParty = manual?.offer?.source?.let { OfferParty(it.api.origin, it.token) }
+        val decision = decideRevocation(current, ownerParty, sourceParty, manualParty)
+        if (decision.dropOffersForSource) {
+            offers = offers.filterNot { it.source.api.origin == source.api.origin && it.source.token == source.token }
+        }
+        if (decision.clearPrefetch) {
+            prefetch.unauthorized(source.api.origin, source.token)
+        }
+        if (decision.clearManual) {
+            discardManual()
+        }
+        if (decision.recoverActiveSession) {
+            cancelPrefetchInstall()
+            activity.accessEnded(owner.api, owner.token)
+        }
+    }
+
     private fun startWatching() {
         if (!enabled || !resumed || !eligible || watchJob?.isActive == true) return
         val owner = connection() ?: run {
@@ -269,7 +288,7 @@ internal class UpdateScreens(private val activity: MainActivity) {
                 if (wait > 0) delay(wait)
                 if (!resumed || !eligible || connection() != owner) break
                 checking = true
-                val results = try {
+                val outcome = try {
                     checkServers(owner, origins)
                 } catch (e: CancellationException) {
                     checking = false
@@ -278,39 +297,32 @@ internal class UpdateScreens(private val activity: MainActivity) {
                     checking = false
                 }
                 if (!resumed || !eligible || connection() != owner) break
-                val outcome = pollOutcome(
-                    OfferParty(owner.api.origin, owner.token),
-                    results.map { (source, result) -> PollResult(source, OfferParty(source.api.origin, source.token), result) },
-                )
                 offers = outcome.offers.map { UpdateOffer(it.source.api.origin, it.key.release, it.source, owner) }
                 nextCheck = SystemClock.elapsedRealtime() + outcome.retryMinutes * 60_000L
-                manual?.takeIf { it.offer.origin in outcome.revoked }?.let { discardManual() }
-                outcome.revoked.forEach { prefetch.unauthorized(it) }
-                if (outcome.activeUnauthorized) {
-                    prefetch.unauthorized(owner.api.origin)
-                    activity.accessEnded(owner.api, owner.token)
-                } else if (prefetchEnabled && enabled) {
+                if (!outcome.activeUnauthorized && prefetchEnabled && enabled) {
                     prefetch.forceCheck()
                 }
             }
         }
     }
 
-    private suspend fun checkServers(owner: Connection, origins: List<ServerOrigin>) = coroutineScope {
-        val installed = installer.installedCode()
-        origins.map { origin ->
-            async {
+    private suspend fun checkServers(owner: Connection, origins: List<ServerOrigin>) =
+        pollServers(
+            owner = OfferParty(owner.api.origin, owner.token),
+            sources = origins.mapNotNull { origin ->
                 val source = if (origin == owner.api.origin) owner else {
-                    val saved = activity.app.readCredential(origin) ?: return@async null
+                    val saved = activity.app.readCredential(origin) ?: return@mapNotNull null
                     Connection(LanternApi(origin), saved.token)
                 }
-                val result = withTimeoutOrNull(12_000) {
-                    AndroidReleaseSource(source.api, source.token).check(installed, Build.VERSION.SDK_INT)
+                source to OfferParty(source.api.origin, source.token)
+            },
+            check = { source, _ ->
+                withTimeoutOrNull(12_000) {
+                    AndroidReleaseSource(source.api, source.token).check(installer.installedCode(), Build.VERSION.SDK_INT)
                 } ?: UpdateCheck.Unreachable
-                source to result
-            }
-        }.awaitAll().filterNotNull()
-    }
+            },
+            onUnauthorized = { source, _ -> handleUnauthorized(owner, source) },
+        )
 
     fun manualFor(offer: UpdateOffer): ManualUpdate? = sameOffer(manual, offer.key) { it.offer.key }
 
@@ -346,6 +358,13 @@ internal class UpdateScreens(private val activity: MainActivity) {
                 op.file?.delete()
                 if (manual === op) manual = null
                 throw e
+            } catch (e: UpdateUnauthorizedException) {
+                op.file?.delete()
+                op.file = null
+                op.ready = false
+                op.phase = ManualPhase.Idle
+                op.message = e.message ?: "This device’s sign-in ended or was revoked. Connect it again."
+                handleUnauthorized(offer.owner, offer.source)
             } catch (e: Exception) {
                 op.file?.delete()
                 op.file = null
@@ -663,7 +682,10 @@ internal fun MainActivity.UpdateSection(modifier: Modifier = Modifier) {
                 LanternText(message, Modifier.testTag("prefetch-message"), style = type.meta, color = colors.amber, maxLines = 4)
             }
         }
-        for (offer in offers) {
+        val visibleOffers = if (prefetchReady == null) offers else offers.filterNot {
+            it.origin == prefetchReady.origin && it.release == prefetchReady.release
+        }
+        for (offer in visibleOffers) {
             val active = controller.manualFor(offer)
             Column(
                 Modifier

@@ -192,4 +192,31 @@ class PlacesTest {
         assertNull(catchupAnchor(emptyList(), focus = 0, headers = 1, tv = true, grew = false))
         assertNull(catchupAnchor(null, focus = 0, headers = 1, tv = true, grew = false))
     }
+
+    @Test
+    fun explicitSearchEntrySuppressesPageThreeRestoreSoHeaderStaysVisible() {
+        val cache = PlaceCache()
+        cache.activate(visit)
+        val anchor = PlaceAnchor("t-120", 121, 37, "t-125", 125)
+        cache.saveAnchor(visit, "library:grid", anchor)
+        val searchAnchor = prepareLibraryEntry(cache, visit, openAsNewest = false, focusSearch = true)
+        assertNull(searchAnchor)
+        assertEquals(AnchorPlan.None, planAnchor(searchAnchor, catalogue.take(48), canLoadMore = true, headers = 1, margin = page))
+        val backAnchor = prepareLibraryEntry(cache, visit, openAsNewest = false, focusSearch = false)
+        assertEquals(anchor, backAnchor)
+        assertEquals(AnchorPlan.LoadMore, planAnchor(backAnchor, catalogue.take(48), canLoadMore = true, headers = 1, margin = page))
+    }
+
+    @Test
+    fun openingLibraryAsNewestClearsThePriorSortAnchor() {
+        val cache = PlaceCache()
+        cache.activate(visit)
+        cache.saveCatalogue(visit, local.lantern.client.model.CatalogueCriteria(sort = local.lantern.client.model.CatalogueCriteria.SORT_NAME))
+        cache.saveAnchor(visit, "library:grid", PlaceAnchor("t-120", 121, 37, "t-125", 125))
+        val newestAnchor = prepareLibraryEntry(cache, visit, openAsNewest = true, focusSearch = false)
+        assertNull(newestAnchor)
+        assertEquals(local.lantern.client.model.CatalogueCriteria.SORT_NEWEST, cache.catalogue(visit)?.sort)
+        assertNull(cache.anchor(visit, "library:grid"))
+        assertEquals(AnchorPlan.None, planAnchor(newestAnchor, catalogue.take(48), canLoadMore = true, headers = 1, margin = page))
+    }
 }

@@ -52,7 +52,8 @@ private fun versions(titleId: String, episodeId: String? = null, unavailable: Bo
     )
 
 private class HomeWorld {
-    val adult = PlayVisit(7, PlaceIdentity("https://home.example", "device-a", "adult"))
+    var deferOpen: CompletableDeferred<Unit>? = null
+    val adult = PlayVisit(7, PlaceIdentity("https://home.example", "device-a", "adult"), visibility = 1)
     var visit: PlayVisit? = adult
     val gates = LinkedHashMap<String, CompletableDeferred<MediaVersionList>>()
     val lookups = ArrayList<Pair<PlayVisit, String>>()
@@ -69,15 +70,28 @@ private class HomeWorld {
             lookups += at to path
             gates.getOrPut(path) { CompletableDeferred() }.await()
         },
-        open = { step ->
-            opened += step
-            if (step is PlayStep.Play) {
-                prepared += step.title.name
-                posts += "media-versions/${step.title.id}/playback"
+        open = { step, stillValid ->
+            val gate = deferOpen
+            if (gate != null) {
+                scope.launch {
+                    gate.await()
+                    if (!stillValid()) return@launch
+                    record(step)
+                }
+            } else if (stillValid()) {
+                record(step)
             }
         },
         fail = { notices += it.message.orEmpty() },
     )
+
+    private fun record(step: PlayStep) {
+        opened += step
+        if (step is PlayStep.Play) {
+            prepared += step.title.name
+            posts += "media-versions/${step.title.id}/playback"
+        }
+    }
 
     fun gate(path: String): CompletableDeferred<MediaVersionList> = gates.getValue(path)
 
@@ -248,5 +262,49 @@ class HomePlayTest {
         world.play.play(a.copy(playbackAction = "choose"))
         world.assertSilent()
         assertTrue(world.lookups.isEmpty())
+    }
+
+    @Test
+    fun stoppingWhileALookupIsInFlightDropsSuccessAndFailure() {
+        for (failing in listOf(false, true)) {
+            val world = HomeWorld()
+            world.play.play(a)
+            world.visit = null
+            if (failing) world.gate("media-versions/a").completeExceptionally(IllegalStateException("Alpha failed"))
+            else world.gate("media-versions/a").complete(versions("a"))
+            world.assertSilent()
+        }
+    }
+
+    @Test
+    fun aRapidStopAndStartInvalidatesAnEarlierLookup() {
+        for (failing in listOf(false, true)) {
+            val world = HomeWorld()
+            world.play.play(a)
+            world.visit = null
+            world.visit = world.adult.copy(visibility = world.adult.visibility + 2)
+            if (failing) world.gate("media-versions/a").completeExceptionally(IllegalStateException("Alpha failed"))
+            else world.gate("media-versions/a").complete(versions("a"))
+            world.assertSilent()
+        }
+    }
+
+    @Test
+    fun queuedNavigationRechecksOwnershipAfterSuspending() {
+        for (reason in listOf("stop", "stopStart", "newerTap")) {
+            val world = HomeWorld()
+            val navGate = CompletableDeferred<Unit>()
+            world.deferOpen = navGate
+            world.play.play(a)
+            world.gate("media-versions/a").complete(versions("a"))
+            world.assertSilent()
+            when (reason) {
+                "stop" -> world.visit = null
+                "stopStart" -> world.visit = world.adult.copy(visibility = world.adult.visibility + 2)
+                "newerTap" -> world.play.invalidate()
+            }
+            navGate.complete(Unit)
+            world.assertSilent()
+        }
     }
 }

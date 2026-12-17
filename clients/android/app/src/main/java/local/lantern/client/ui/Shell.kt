@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -173,6 +175,7 @@ fun MainActivity.Shell(
                 }
             }
         } else {
+            val horizontalSafe = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
             Column(Modifier.fillMaxSize()) {
                 TopBar(
                     active = active,
@@ -183,9 +186,11 @@ fun MainActivity.Shell(
                     onBack = onBack,
                     onProfile = { profileMenu = true },
                 )
-                UnsavedBanner(page, false)
-                NoticeStack(page)
-                Box(Modifier.weight(1f).fillMaxWidth()) { content() }
+                Column(Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(horizontalSafe)) {
+                    UnsavedBanner(page, false)
+                    NoticeStack(page)
+                    Box(Modifier.weight(1f).fillMaxWidth()) { content() }
+                }
                 BottomBar(active = active) { navigateTo(it) }
             }
         }
@@ -359,6 +364,7 @@ private fun TopBar(
             .fillMaxWidth()
             .background(colors.bg)
             .statusBarsPadding()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
             .height(48.dp)
             .padding(horizontal = dimens.gutter),
         verticalAlignment = Alignment.CenterVertically,
@@ -489,7 +495,8 @@ private fun BottomBar(active: ShellTab, onSelect: (ShellTab) -> Unit) {
         Modifier
             .fillMaxWidth()
             .background(colors.surface1)
-            .navigationBarsPadding(),
+            .navigationBarsPadding()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
     ) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(colors.lineStrong))
         Row(

@@ -55,6 +55,9 @@ import local.lantern.client.model.CatalogueCriteria
 import local.lantern.client.model.CatalogueFacets
 import local.lantern.client.model.CatalogueOutcome
 import local.lantern.client.model.CataloguePager
+import local.lantern.client.model.PlaceAnchor
+import local.lantern.client.model.PlaceCache
+import local.lantern.client.model.PlaceIdentity
 import local.lantern.client.ui.components.LanternChip
 import local.lantern.client.ui.components.LanternIcon
 import local.lantern.client.ui.components.LanternIconImage
@@ -79,19 +82,32 @@ private const val LIBRARY_PLACE = "library:grid"
 internal const val BROWSE_HEADERS = 1
 private const val PREFETCH_DISTANCE = 6
 
+internal fun prepareLibraryEntry(
+    places: PlaceCache,
+    key: PlaceIdentity,
+    openAsNewest: Boolean,
+    focusSearch: Boolean,
+): PlaceAnchor? {
+    places.activate(key)
+    val previous = places.catalogue(key)
+    if (openAsNewest) {
+        val newest = CatalogueCriteria(sort = CatalogueCriteria.SORT_NEWEST)
+        places.clearAnchor(key, LIBRARY_PLACE)
+        places.saveCatalogue(key, newest)
+    } else if (previous == null) {
+        places.saveCatalogue(key, CatalogueCriteria())
+    }
+    return if (focusSearch) null else places.anchor(key, LIBRARY_PLACE)
+}
+
 fun MainActivity.library(openAsNewest: Boolean = false, focusSearch: Boolean = false) {
     if (app.profile == null) return profiles()
     clearTitleHistory()
     lastTab = ShellTab.Library
-    placeIdentity()?.let { key ->
-        app.places.activate(key)
-        if (openAsNewest) {
-            app.places.saveCatalogue(key, CatalogueCriteria(sort = CatalogueCriteria.SORT_NEWEST))
-        } else if (app.places.catalogue(key) == null) {
-            app.places.saveCatalogue(key, CatalogueCriteria())
-        }
+    val entryAnchor = placeIdentity()?.let { key ->
+        prepareLibraryEntry(app.places, key, openAsNewest = openAsNewest, focusSearch = focusSearch)
     }
-    val restoresFocus = !focusSearch && placeAnchor(LIBRARY_PLACE)?.focusId != null
+    val restoresFocus = !focusSearch && entryAnchor?.focusId != null
     screen(back = { go { home() } }) { page ->
         Shell(page, ShellTab.Library, "Library", restoresFocus = restoresFocus) {
             LibraryScreen(page, focusSearch)
@@ -129,7 +145,7 @@ fun MainActivity.LibraryScreen(page: MainActivity.Page, focusSearch: Boolean = f
     var sheetOpen by remember(page.gen) { mutableStateOf(false) }
     var facets by remember(page.gen) { mutableStateOf<LoadState<CatalogueFacets>>(LoadState.Loading) }
     val scope = rememberCoroutineScope()
-    val savedAnchor = remember(page.gen) { placeAnchor(LIBRARY_PLACE) }
+    val savedAnchor = remember(page.gen, focusSearch) { if (focusSearch) null else placeAnchor(LIBRARY_PLACE) }
     val gridState = rememberLazyGridState()
 
     fun loadFacets() {
@@ -216,7 +232,10 @@ fun MainActivity.LibraryScreen(page: MainActivity.Page, focusSearch: Boolean = f
     var browsed by remember(page.gen) { mutableStateOf(false) }
 
     fun updateCriteria(next: CatalogueCriteria, scrollTop: Boolean = true) {
-        if (next != criteria) browsed = true
+        if (next != criteria) {
+            browsed = true
+            identity?.let { app.places.clearAnchor(it, LIBRARY_PLACE) }
+        }
         criteria = next
         identity?.let { app.places.saveCatalogue(it, next) }
         if (scrollTop) scope.launch { gridState.scrollToItem(0) }

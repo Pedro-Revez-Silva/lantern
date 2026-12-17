@@ -172,13 +172,14 @@ internal class UpdatePrefetch(
         onConditionsChanged()
     }
 
-    fun unauthorized(origin: ServerOrigin) {
-        val active = activeConnection()?.api?.origin == origin
-        val held = ready?.origin == origin
+    fun unauthorized(origin: ServerOrigin, token: String? = null) {
+        val current = activeConnection()
+        val tokenMatchesActive = current?.api?.origin != origin || token == null || current.token == token
+        val active = current?.api?.origin == origin && (token == null || current.token == token)
+        val held = ready?.origin == origin && tokenMatchesActive && (token == null || boundSession == null || boundSession?.token == token)
         if (!active && !held) return
         if (active) cancelActive()
         if (held) clearReady()
-        lastMetadataAt = nowMillis()
         stateFlow.value = ready ?: PrefetchState.Idle
     }
 
@@ -415,6 +416,16 @@ internal class UpdatePrefetch(
                         if (activeTemp === temp) activeTemp = null
                         show(id, ready ?: PrefetchState.Idle)
                         throw e
+                    } catch (_: UpdateUnauthorizedException) {
+                        temp.delete()
+                        if (activeTemp === temp) activeTemp = null
+                        val current = activeConnection()
+                        if (current == conn || id == run) {
+                            clearReady()
+                            cleanupStray(dir, null)
+                            show(id, PrefetchState.Idle)
+                        }
+                        if (current == conn) onUnauthorized(conn)
                     } catch (e: Exception) {
                         temp.delete()
                         if (activeTemp === temp) activeTemp = null

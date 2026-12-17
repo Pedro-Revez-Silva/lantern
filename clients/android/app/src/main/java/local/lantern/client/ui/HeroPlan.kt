@@ -27,8 +27,45 @@ internal data class HeroPlan(
     val height: Float = 0f,
 )
 
-internal fun heroMetrics(type: LanternTypography, dimens: LanternDimens, tv: Boolean, fontScale: Float): HeroMetrics {
+internal data class HeroActionLayout(
+    val includeDetail: Boolean,
+    val wrapped: Boolean,
+    val primaryMaxWidth: Int,
+)
+
+internal fun planHeroActions(
+    availableWidth: Int,
+    primaryWithDetail: Int,
+    primaryWithoutDetail: Int,
+    detailsWidth: Int,
+    bookmarkWidth: Int,
+    gap: Int,
+): HeroActionLayout {
+    val trailing = (if (detailsWidth > 0) detailsWidth + gap else 0) + bookmarkWidth
+    val primaryBudget = availableWidth - trailing - gap
+    if (primaryWithDetail > 0 && primaryWithDetail <= primaryBudget) {
+        return HeroActionLayout(includeDetail = true, wrapped = false, primaryMaxWidth = primaryBudget)
+    }
+    if (primaryWithoutDetail <= primaryBudget) {
+        return HeroActionLayout(includeDetail = false, wrapped = false, primaryMaxWidth = maxOf(0, primaryBudget))
+    }
+    return HeroActionLayout(
+        includeDetail = primaryWithDetail in 1..availableWidth,
+        wrapped = true,
+        primaryMaxWidth = maxOf(0, availableWidth),
+    )
+}
+
+internal fun heroMetrics(
+    type: LanternTypography,
+    dimens: LanternDimens,
+    tv: Boolean,
+    fontScale: Float,
+    wrappedActions: Boolean = false,
+): HeroMetrics {
     val label = type.label.lineHeight.value * fontScale + 20f
+    val rowHeight = maxOf(dimens.buttonHeight.value, dimens.circularButton.value, label)
+    val actionsHeight = if (wrappedActions) rowHeight * 2f + 10f else rowHeight
     return HeroMetrics(
         padding = if (tv) 12f else 20f,
         compactPadding = 8f,
@@ -37,7 +74,7 @@ internal fun heroMetrics(type: LanternTypography, dimens: LanternDimens, tv: Boo
         titleLine = type.display.lineHeight.value * fontScale,
         meta = type.meta.lineHeight.value * fontScale,
         bodyLine = type.body.lineHeight.value * fontScale,
-        actions = maxOf(dimens.buttonHeight.value, dimens.circularButton.value, label),
+        actions = actionsHeight,
         progress = dimens.progressHeight.value,
     )
 }

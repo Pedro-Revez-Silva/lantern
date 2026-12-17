@@ -437,4 +437,50 @@ class TitleModelTest {
         bench.model.toggleWatchLater()
         assertTrue(bench.watchLaterWrites.isEmpty())
     }
+
+    @Test
+    fun aRetryWhollyInsideABookmarkWriteDoesNotUndoTheSavedBookmark() {
+        val bench = TitleBench().series()
+        assertFalse(bench.shown.inList)
+        bench.model.toggleWatchLater()
+        assertTrue(bench.shown.inList)
+        bench.model.refresh()
+        bench.model.refreshSeason()
+        bench.titles[1].complete(seriesTitle("Stale").copy(inList = false))
+        bench.seasonReads[1].second.complete(SeasonPresentation("ready", emptyList()))
+        assertTrue(bench.shown.inList)
+        assertEquals("Saga", bench.shown.name)
+        bench.watchLaterWrites.single().second.complete(Unit)
+        assertEquals(3, bench.titles.size)
+        assertEquals(3, bench.seasonReads.size)
+        assertEquals("watch-later", bench.model.pending)
+        bench.titles[2].complete(seriesTitle("Reconciled").copy(inList = true))
+        bench.seasonReads[2].second.complete(SeasonPresentation("ready", emptyList()))
+        assertTrue(bench.shown.inList)
+        assertEquals("Reconciled", bench.shown.name)
+        assertNull(bench.model.pending)
+        bench.model.toggleWatchLater()
+        assertEquals(listOf(true, false), bench.watchLaterWrites.map { it.first })
+    }
+
+    @Test
+    fun aStaleRetryFailureWhollyInsideABookmarkWriteIsDroppedAndReconciled() {
+        val bench = TitleBench().series()
+        bench.model.toggleWatchLater()
+        bench.model.refresh()
+        bench.model.refreshSeason()
+        bench.titles[1].completeExceptionally(IllegalStateException("Stale timeout"))
+        bench.seasonReads[1].second.completeExceptionally(IllegalStateException("Stale season timeout"))
+        assertTrue(bench.notices.isEmpty())
+        assertTrue(bench.shown.inList)
+        bench.watchLaterWrites.single().second.complete(Unit)
+        assertEquals(listOf("Saved to Watch later."), bench.notices)
+        assertEquals(3, bench.titles.size)
+        assertEquals(3, bench.seasonReads.size)
+        bench.titles[2].complete(seriesTitle("Recovered").copy(inList = true))
+        bench.seasonReads[2].second.complete(SeasonPresentation("ready", emptyList()))
+        assertTrue(bench.shown.inList)
+        assertEquals("Recovered", bench.shown.name)
+        assertNull(bench.model.pending)
+    }
 }

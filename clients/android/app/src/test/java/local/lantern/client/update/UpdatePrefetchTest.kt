@@ -862,4 +862,56 @@ class UpdatePrefetchTest {
         assertEquals(listOf(UpdatePrefetch.fileNameFor(release), "prefetch.json").sorted(), h.filesNow())
         h.close()
     }
+
+    @Test fun aRevokedPackageDownloadClearsPriorReadyFileAndNotifiesWithoutThrottling() = runBlocking {
+        val v1 = AndroidRelease(12, "2026.12.2", payload.size.toLong(), sha256(payload), 26)
+        val v2 = AndroidRelease(13, "2026.12.3", payload.size.toLong(), sha256(payload), 26)
+        var currentRelease = v1
+        var failDownloadWith: Exception? = null
+        val custom = object : ReleaseSource {
+            var checks = 0
+            override suspend fun check(installed: Long, sdk: Int): UpdateCheck {
+                checks += 1
+                return UpdateCheck.Available(currentRelease)
+            }
+            override suspend fun download(release: AndroidRelease, target: File) {
+                failDownloadWith?.let { throw it }
+                target.writeBytes(payload)
+            }
+        }
+        val h = Harness(custom = custom)
+        h.foreground = true
+        h.eligible = true
+        h.startPrefetch()
+        awaitState(h.prefetch) { it is PrefetchState.Ready }
+        val prior = h.prefetch.state.value as PrefetchState.Ready
+        assertTrue(prior.file.isFile)
+
+        currentRelease = v2
+        failDownloadWith = UpdateUnauthorizedException()
+        h.prefetch.forceCheck()
+        assertEquals(PrefetchState.Idle, h.prefetch.state.value)
+        assertFalse(prior.file.exists())
+        assertTrue(h.filesNow().isEmpty())
+        assertEquals(listOf(PrefetchConnection(h.api, tokenA)), h.unauthorized)
+
+        failDownloadWith = UpdateException("Lantern could not provide the Android package. Try again.")
+        h.prefetch.forceCheck()
+        assertTrue(h.prefetch.state.value is PrefetchState.Failed)
+        assertEquals(1, h.unauthorized.size)
+        h.close()
+    }
+
+    @Test fun aStaleCredentialRevocationDoesNotClearAReplacedActiveCredentialsReadyFile() = runBlocking {
+        val h = Harness()
+        val ready = h.ready()
+        assertTrue(ready.file.isFile)
+        h.prefetch.unauthorized(httpsOrigin, tokenB)
+        assertEquals(ready, h.prefetch.state.value)
+        assertTrue(ready.file.isFile)
+        h.prefetch.unauthorized(httpsOrigin, tokenA)
+        assertEquals(PrefetchState.Idle, h.prefetch.state.value)
+        assertTrue(h.filesNow().isEmpty())
+        h.close()
+    }
 }

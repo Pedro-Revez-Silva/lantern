@@ -173,7 +173,13 @@ class MainActivity : ComponentActivity() {
     fun goBack() {
         val p = current
         if (player?.handleBack() == true) return
-        p?.back?.invoke() ?: finish()
+        p?.back?.invoke() ?: exitApp()
+    }
+
+    private fun exitApp() {
+        leaving = true
+        current?.job?.cancel()
+        finish()
     }
 
     @SuppressLint("RestrictedApi")
@@ -185,9 +191,12 @@ class MainActivity : ComponentActivity() {
     /** False between onStop and onStart: tracked VOD never attaches media while hidden. */
     var visible = false
         private set
+    private var visibleEpoch = 0
+    private var leaving = false
 
     override fun onStop() {
         visible = false
+        visibleEpoch += 1
         clearSensitiveInput?.invoke()
         super.onStop()
         // Hiding pauses and saves VOD and releases a live lease; nothing resumes by itself.
@@ -196,6 +205,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         visible = true
+        leaving = false
+        visibleEpoch += 1
         super.onStart()
         if (started) player?.onShown()
     }
@@ -262,7 +273,7 @@ class MainActivity : ComponentActivity() {
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         legacy.removeAllViews()
         legacy.visibility = View.GONE
-        val page = Page(generation, LinearLayout(this), TextView(this).apply { visibility = View.GONE }, back ?: { finish() })
+        val page = Page(generation, LinearLayout(this), TextView(this).apply { visibility = View.GONE }, back ?: { exitApp() })
         current = page
         shown = Screen(page, ArtworkScope(app.artwork, app.profile?.id), content)
         composed.visibility = View.VISIBLE
@@ -289,7 +300,7 @@ class MainActivity : ComponentActivity() {
         legacy.addView(scroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         ui.heading(column, title)
         val message = ui.text(column, "", color = ui.accent).apply { visibility = View.GONE; tag = "message" }
-        val page = Page(generation, column, message, back ?: { finish() })
+        val page = Page(generation, column, message, back ?: { exitApp() })
         current = page
         updates.onScreen(false)
         return page
@@ -447,7 +458,7 @@ class MainActivity : ComponentActivity() {
         clearTitleHistory()
         val origin = app.origin
         if (origin == null) return connect()
-        screen(back = { finish() }, allowUpdates = false) { page ->
+        screen(back = { exitApp() }, allowUpdates = false) { page ->
             ConnectingScreen(page, origin)
         }
     }
@@ -455,7 +466,7 @@ class MainActivity : ComponentActivity() {
     internal fun connect(suggestion: String? = null, back: (() -> Unit)? = null) {
         clearTitleHistory()
         val returnTo = back ?: app.origin?.let { { serverLanding() } }
-        screen(back = returnTo ?: { finish() }, allowUpdates = false) { page ->
+        screen(back = returnTo ?: { exitApp() }, allowUpdates = false) { page ->
             ConnectScreen(page, suggestion)
         }
     }
@@ -479,7 +490,7 @@ class MainActivity : ComponentActivity() {
     fun pairing(notice: String? = null) {
         clearTitleHistory()
         val origin = app.origin ?: return connect()
-        screen(back = { finish() }, allowUpdates = false) { page ->
+        screen(back = { exitApp() }, allowUpdates = false) { page ->
             if (notice != null) page.say(notice)
             PairingScreen(page, origin)
         }
@@ -487,7 +498,7 @@ class MainActivity : ComponentActivity() {
 
     fun profiles(notice: String? = null) {
         clearTitleHistory()
-        screen(back = { finish() }, allowUpdates = true) { page ->
+        screen(back = { exitApp() }, allowUpdates = true) { page ->
             if (notice != null) page.say(notice)
             ProfilesScreen(page)
         }
@@ -569,8 +580,8 @@ class MainActivity : ComponentActivity() {
     }
 
     internal fun playVisit(page: Page): PlayVisit? {
-        if (!page.live) return null
-        return placeIdentity()?.let { PlayVisit(page.gen, it) }
+        if (!page.live || !visible || leaving || isFinishing) return null
+        return placeIdentity()?.let { PlayVisit(page.gen, it, visibleEpoch) }
     }
 
     fun home() {
@@ -579,7 +590,7 @@ class MainActivity : ComponentActivity() {
         lastTab = ShellTab.Home
         placeIdentity()?.let { app.places.activate(it) }
         val restoresFocus = placeAnchor(HOME_PLACE)?.focusId != null
-        screen(back = { finish() }) { page ->
+        screen(back = { exitApp() }) { page ->
             Shell(page, ShellTab.Home, "Home", onSearch = { go { library(focusSearch = true) } }, restoresFocus = restoresFocus) {
                 HomeScreen(page)
             }
