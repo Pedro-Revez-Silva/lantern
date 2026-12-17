@@ -1,6 +1,6 @@
 package local.lantern.client.ui
 
-import android.app.Activity
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -13,7 +13,23 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.window.OnBackInvokedDispatcher
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +41,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import local.lantern.client.BuildConfig
 import local.lantern.client.LanternApp
 import local.lantern.client.model.Bootstrap
 import local.lantern.client.model.Preferences
@@ -36,6 +53,12 @@ import local.lantern.client.net.ServerOrigin
 import local.lantern.client.net.firstLaunchHome
 import local.lantern.client.net.suggestedServer
 import local.lantern.client.playback.PlayerScreen
+import local.lantern.client.ui.components.ArtworkScope
+import local.lantern.client.ui.components.LocalArtwork
+import local.lantern.client.ui.gallery.openDesignGallery
+import local.lantern.client.ui.gallery.showDesignGallery
+import local.lantern.client.ui.theme.FormFactor
+import local.lantern.client.ui.theme.LanternTheme
 import org.json.JSONObject
 
 /**
@@ -44,11 +67,14 @@ import org.json.JSONObject
  * late reply that still arrives is dropped by the generation/profile check,
  * so it can never repaint another page or adopt another profile's data.
  */
-class MainActivity : Activity() {
+class MainActivity : ComponentActivity() {
     lateinit var app: LanternApp
     lateinit var ui: Ui
     val scope = MainScope()
     private lateinit var frame: FrameLayout
+    private lateinit var legacy: FrameLayout
+    private lateinit var composed: ComposeView
+    private var shown by mutableStateOf<Screen?>(null)
     var generation = 0
         private set
     private var current: Page? = null
@@ -60,8 +86,12 @@ class MainActivity : Activity() {
         val job = SupervisorJob()
         val pageScope = CoroutineScope(Dispatchers.Main + job)
         val live get() = gen == generation && !job.isCancelled
+        var notice by mutableStateOf("")
+            private set
+
         fun say(text: String) {
             if (!live) return
+            notice = text
             message.text = text
             message.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
             if (text.isNotEmpty()) message.announceForAccessibility(text)
@@ -70,33 +100,48 @@ class MainActivity : Activity() {
         fun launch(block: suspend CoroutineScope.() -> Unit): Job = pageScope.launch(block = block)
     }
 
+    private class Screen(val page: Page, val artwork: ArtworkScope, val content: @Composable (Page) -> Unit)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         app = application as LanternApp
         ui = Ui(this, app.leanback)
         updates = UpdateScreens(this)
         frame = FrameLayout(this).apply { setBackgroundColor(ui.background) }
+        legacy = FrameLayout(this)
+        composed = ComposeView(this).apply {
+            visibility = View.GONE
+            setContent { ScreenHost() }
+        }
+        frame.addView(composed, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        frame.addView(legacy, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         // targetSdk 36 is edge-to-edge: keep text and controls clear of system bars and cutouts.
-        if (Build.VERSION.SDK_INT >= 35) frame.setOnApplyWindowInsetsListener { view, insets ->
+        if (Build.VERSION.SDK_INT >= 35) legacy.setOnApplyWindowInsetsListener { view, insets ->
             val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
             val ime = insets.getInsets(android.view.WindowInsets.Type.ime())
             view.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
             insets
         }
         setContentView(frame)
-        if (Build.VERSION.SDK_INT >= 33)
-            onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { goBack() }
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() = goBack()
+        })
         // A recreated activity in a living process continues the same visit;
         // a new process always restarts at pairing/profile choice.
         val suggestion = connectionSuggestion(intent)
         val home = app.homeServer?.takeIf { it in app.servers.origins }
         firstLaunchHome(app.origin, suggestion, home?.value.orEmpty())?.let(app::useOrigin)
-        if (suggestion != null) connect(suggestion = suggestion) else serverLanding()
+        when {
+            BuildConfig.DESIGN_GALLERY && intent.action == DESIGN_GALLERY_ACTION -> showDesignGallery()
+            suggestion != null -> connect(suggestion = suggestion)
+            else -> serverLanding()
+        }
         started = true
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (BuildConfig.DESIGN_GALLERY && intent.action == DESIGN_GALLERY_ACTION) return openDesignGallery()
         val suggestion = connectionSuggestion(intent) ?: return
         go { connect(suggestion = suggestion) }
     }
@@ -122,12 +167,9 @@ class MainActivity : Activity() {
         p?.back?.invoke() ?: finish()
     }
 
+    @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (player?.handleKey(event) == true) return true
-        if (event.keyCode == KeyEvent.KEYCODE_BACK && Build.VERSION.SDK_INT < 33) {
-            if (event.action == KeyEvent.ACTION_UP) goBack()
-            return true
-        }
         return super.dispatchKeyEvent(event)
     }
 
@@ -159,6 +201,44 @@ class MainActivity : Activity() {
 
     // ------------------------------------------------------------------ pages
 
+    private fun showLegacy() {
+        shown = null
+        legacy.removeAllViews()
+        composed.visibility = View.GONE
+        legacy.visibility = View.VISIBLE
+    }
+
+    @Composable
+    private fun ScreenHost() {
+        val widthDp = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
+        val formFactor = FormFactor.of(app.leanback, widthDp.value.toInt())
+        LanternTheme(formFactor) {
+            val colors = LanternTheme.colors
+            Box(Modifier.fillMaxSize().background(colors.bg).semantics { testTagsAsResourceId = true }) {
+                shown?.let { active ->
+                    key(active.page.gen) {
+                        CompositionLocalProvider(LocalArtwork provides active.artwork) { active.content(active.page) }
+                    }
+                }
+            }
+        }
+    }
+
+    fun screen(back: (() -> Unit)? = null, content: @Composable (Page) -> Unit): Page {
+        updates.leave()
+        releaseOrphan()
+        generation++
+        current?.job?.cancel()
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        legacy.removeAllViews()
+        legacy.visibility = View.GONE
+        val page = Page(generation, LinearLayout(this), TextView(this).apply { visibility = View.GONE }, back ?: { finish() })
+        current = page
+        shown = Screen(page, ArtworkScope(app.artwork, app.profile?.id), content)
+        composed.visibility = View.VISIBLE
+        return page
+    }
+
     /** Opens a new screen: invalidates the previous one and every pending reply it owns. */
     fun page(title: String, back: (() -> Unit)? = null, menu: Boolean = false): Page {
         updates.leave()
@@ -166,7 +246,7 @@ class MainActivity : Activity() {
         generation++
         current?.job?.cancel()
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        frame.removeAllViews()
+        showLegacy()
         val scroll = ScrollView(this).apply { isFillViewport = true; isFocusable = false }
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -174,7 +254,7 @@ class MainActivity : Activity() {
             setPadding(side, ui.dp(if (ui.tv) 27f else 16f), side, ui.dp(24f))
         }
         scroll.addView(column, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        frame.addView(scroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        legacy.addView(scroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         ui.heading(column, title)
         val message = ui.text(column, "", color = ui.accent).apply { visibility = View.GONE; tag = "message" }
         val page = Page(generation, column, message, back ?: { finish() })
@@ -192,9 +272,9 @@ class MainActivity : Activity() {
         releaseOrphan()
         generation++
         current?.job?.cancel()
-        frame.removeAllViews()
+        showLegacy()
         val holder = FrameLayout(this).apply { setBackgroundColor(android.graphics.Color.BLACK) }
-        frame.addView(holder, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        legacy.addView(holder, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         val message = TextView(this).apply { visibility = View.GONE }
         val page = Page(generation, LinearLayout(this), message, back)
         current = page
@@ -735,5 +815,9 @@ class MainActivity : Activity() {
     fun home() {
         if (app.profile == null) return profiles()
         library()
+    }
+
+    companion object {
+        const val DESIGN_GALLERY_ACTION = "local.lantern.client.DESIGN_GALLERY"
     }
 }
