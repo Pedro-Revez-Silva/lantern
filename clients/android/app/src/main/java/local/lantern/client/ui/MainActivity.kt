@@ -200,7 +200,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        updates.leave()
+        updates.destroy()
         player?.closeNow()
         player = null
         current?.job?.cancel()
@@ -255,6 +255,7 @@ class MainActivity : ComponentActivity() {
     fun screen(back: (() -> Unit)? = null, allowUpdates: Boolean = true, content: @Composable (Page) -> Unit): Page {
         updates.leave()
         releaseOrphan()
+        updates.onPlayback(false)
         generation++
         current?.job?.cancel()
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -272,6 +273,7 @@ class MainActivity : ComponentActivity() {
     fun page(title: String, back: (() -> Unit)? = null): Page {
         updates.leave()
         releaseOrphan()
+        updates.onPlayback(false)
         generation++
         current?.job?.cancel()
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -307,6 +309,7 @@ class MainActivity : ComponentActivity() {
         val page = Page(generation, LinearLayout(this), message, back)
         current = page
         updates.onScreen(false)
+        updates.onPlayback(true)
         return page to holder
     }
 
@@ -361,9 +364,17 @@ class MainActivity : ComponentActivity() {
     }
 
     suspend fun closePlayback() {
-        val p = player ?: return
+        val p = player
+        if (p == null) {
+            updates.onPlayback(false)
+            return
+        }
         player = null
-        p.close()
+        try {
+            p.close()
+        } finally {
+            updates.onPlayback(false)
+        }
     }
 
     fun messageOf(e: Throwable): String = when (e) {

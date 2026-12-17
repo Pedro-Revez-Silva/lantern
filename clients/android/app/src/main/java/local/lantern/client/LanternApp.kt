@@ -49,6 +49,7 @@ class LanternApp : Application() {
             }
         }
     var preferences: Preferences? = null
+    internal var onSessionCleared: (() -> Unit)? = null
     val places = PlaceCache()
     val artwork: ArtworkImages by lazy { ArtworkImages(this, ::artworkSession) }
 
@@ -70,6 +71,12 @@ class LanternApp : Application() {
     }
 
     private fun settings() = getSharedPreferences("lantern.settings", Context.MODE_PRIVATE)
+
+    fun updatePrefetchEnabled(): Boolean = settings().getBoolean(PREFETCH_UNMETERED, false)
+
+    fun setUpdatePrefetchEnabled(enabled: Boolean) {
+        settings().edit().putBoolean(PREFETCH_UNMETERED, enabled).apply()
+    }
 
     fun useOrigin(next: ServerOrigin) {
         servers = servers.select(next)
@@ -133,10 +140,12 @@ class LanternApp : Application() {
         preferences = null
         places.clear()
         artwork.clear()
+        onSessionCleared?.invoke()
     }
 
     companion object {
         private const val ORIGIN = "origin"
         private const val SERVERS = "servers"
+        private const val PREFETCH_UNMETERED = "update-prefetch-unmetered"
     }
 }

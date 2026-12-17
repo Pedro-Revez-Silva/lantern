@@ -97,6 +97,27 @@ class AndroidReleaseTest {
         }
     }
 
+    @Test fun shortAndOversizedDownloadsAreDeletedAndRefused() = runBlocking {
+        MockWebServer().use { server ->
+            val source = source(server)
+            val short = files.newFile("short.apk")
+            server.enqueue(apk("sign"))
+            val shortFailure = runCatching { source.download(release, short) }.exceptionOrNull()
+            assertTrue(shortFailure is UpdateException)
+            assertFalse(short.exists())
+
+            val chunkedShort = files.newFile("chunked-short.apk")
+            server.enqueue(MockResponse().addHeader("Content-Type", AndroidRelease.APK_TYPE).setChunkedBody("sign", 2))
+            assertTrue(runCatching { source.download(release, chunkedShort) }.isFailure)
+            assertFalse(chunkedShort.exists())
+
+            val chunkedExtra = files.newFile("chunked-extra.apk")
+            server.enqueue(MockResponse().addHeader("Content-Type", AndroidRelease.APK_TYPE).setChunkedBody(payload + "EXTRA", 3))
+            assertTrue(runCatching { source.download(release, chunkedExtra) }.isFailure)
+            assertFalse(chunkedExtra.exists())
+        }
+    }
+
     @Test fun aConnectionLinkCanSuggestOnlyACleanHttpsOrigin() {
         assertEquals("https://lantern.example.net", suggestedServer("lantern://connect?server=https%3A%2F%2Flantern.example.net"))
         assertNull(suggestedServer("lantern://connect?server=http%3A%2F%2F127.0.0.1"))
