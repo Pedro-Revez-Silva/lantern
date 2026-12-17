@@ -234,13 +234,7 @@ class Journey:
         self.type_rid('pin', value, secret=True)
         time.sleep(0.5)
         if self.tv:
-            for _ in range(18):
-                if self.focused_rid() == 'pin-confirm':
-                    break
-                self.lab.key('KEYCODE_DPAD_DOWN')
-                time.sleep(0.25)
-            else:
-                self.focus_rid('pin-confirm')
+            self.focus_rid('pin-confirm')
             self.lab.key('KEYCODE_DPAD_CENTER')
         else:
             self.lab.tap_id('pin-confirm')
@@ -482,15 +476,8 @@ class Journey:
         time.sleep(1)
 
     def dialog_choose(self, pattern: str):
-        self.wait(pattern, 20)
-        if self.tv:
-            self.focus_to(pattern)
-            self.lab.key('KEYCODE_DPAD_CENTER')
-        else:
-            n = self.lab.find(pattern)
-            x, y = self.lab.center(n)
-            self.lab.shell('input', 'tap', str(x), str(y))
-        time.sleep(1)
+        self.activate(pattern, timeout=20)
+        time.sleep(0.2)
 
     # -------------------------------------------------------------- journey
     def run(self):
@@ -499,7 +486,7 @@ class Journey:
         self.check('emulator API 36 and expected form factor', facts['api'] == 36 and facts['leanback'] == self.tv, facts)
         baseline = fx.snapshot()
         lab.shell('am', 'start', '-n', f'{PACKAGE}/.ui.MainActivity')
-        self.wait('Connect to Lantern', 60)
+        self.wait('Connect to your Lantern', 60)
         self.shot('01-connect')
         address = f"http://10.0.2.2:{fx.ready['port']}"
         self.credential = f'no_backup/servers/{hashlib.sha256(address.encode()).hexdigest()}.bin'

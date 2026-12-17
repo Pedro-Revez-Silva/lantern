@@ -284,7 +284,7 @@ class Gallery:
 def smoke(kind: str, lab: L.Lab, fx, report: Path, pin: str) -> list[dict]:
     journey = ACCEPTANCE.Journey(kind, lab, fx, report, pin)
     lab.shell('am', 'start', '-n', ACTIVITY)
-    journey.wait('Connect to Lantern', 60)
+    journey.wait('Connect to your Lantern', 60)
     journey.type_rid('server-address', f"http://10.0.2.2:{fx.ready['port']}")
     journey.activate('^Allow unencrypted')
     journey.activate('^Continue$')

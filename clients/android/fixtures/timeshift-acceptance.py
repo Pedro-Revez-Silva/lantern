@@ -470,7 +470,7 @@ class Journey(EA.Journey):
         facts = lab.facts()
         self.check('emulator API 36 and expected form factor', facts['api'] == 36 and facts['leanback'] == self.tv, facts)
         lab.shell('am', 'start', '-n', f'{PACKAGE}/.ui.MainActivity')
-        self.wait('Connect to Lantern', 60)
+        self.wait('Connect to your Lantern', 60)
         self.type_rid('server-address', f"http://10.0.2.2:{fx.ready['port']}")
         self.activate('^Allow unencrypted')
         self.activate('^Continue$')
