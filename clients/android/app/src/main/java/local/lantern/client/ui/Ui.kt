@@ -2,7 +2,6 @@ package local.lantern.client.ui
 
 import android.content.Context
 import android.content.res.ColorStateList
-import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
@@ -17,16 +16,18 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import local.lantern.client.R
+import local.lantern.client.ui.theme.LanternTokens
 
 /** Brand styling and remote-friendly widgets shared by every screen. */
 class Ui(private val context: Context, val tv: Boolean) {
-    val background = Color.parseColor("#101213")
-    val surface = Color.parseColor("#242929")
-    val outline = Color.parseColor("#626969")
-    val text = Color.parseColor("#F6F2E9")
-    val muted = Color.parseColor("#BBC6C6")
-    val accent = Color.parseColor("#E7B577")
-    val danger = Color.parseColor("#F2A39A")
+    val background = LanternTokens.BG
+    val surface = LanternTokens.SURFACE3
+    val outline = LanternTokens.LINE_STRONG
+    val text = LanternTokens.TEXT
+    val muted = LanternTokens.MUTED
+    val faint = LanternTokens.FAINT
+    val accent = LanternTokens.AMBER
+    val danger = LanternTokens.DANGER
 
     /** Larger type for 10-foot viewing; phones keep ordinary sizes. */
     val bodySp = if (tv) 20f else 16f
@@ -69,15 +70,15 @@ class Ui(private val context: Context, val tv: Boolean) {
 
     fun buttonBackground(): StateListDrawable {
         fun shape(fill: Int, stroke: Int, width: Float) = GradientDrawable().apply {
-            cornerRadius = dp(12f).toFloat()
+            cornerRadius = dp(10f).toFloat()
             setColor(fill)
             setStroke(dp(width), stroke)
         }
         return StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_focused), shape(Color.parseColor("#3A3328"), accent, 3f))
-            addState(intArrayOf(android.R.attr.state_pressed), shape(Color.parseColor("#3A3F3F"), accent, 2f))
-            addState(intArrayOf(-android.R.attr.state_enabled), shape(Color.parseColor("#1A1D1D"), Color.parseColor("#3A3F3F"), 2f))
-            addState(intArrayOf(), shape(surface, outline, 2f))
+            addState(intArrayOf(android.R.attr.state_focused), shape(LanternTokens.AMBER_TINT, accent, 3f))
+            addState(intArrayOf(android.R.attr.state_pressed), shape(LanternTokens.SURFACE4, accent, 2f))
+            addState(intArrayOf(-android.R.attr.state_enabled), shape(LanternTokens.SURFACE1, LanternTokens.LINE, 2f))
+            addState(intArrayOf(), shape(surface, outline, 1f))
         }
     }
 
@@ -85,7 +86,7 @@ class Ui(private val context: Context, val tv: Boolean) {
         b.text = label
         b.isAllCaps = false
         styleText(b, bodySp, 600)
-        b.setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()), intArrayOf(outline, text)))
+        b.setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()), intArrayOf(faint, text)))
         b.background = buttonBackground()
         b.stateListAnimator = null
         b.gravity = Gravity.CENTER_VERTICAL or Gravity.START

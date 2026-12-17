@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="lantern_background">#101213</color>
-    <color name="lantern_text">#F6F2E9</color>
-    <color name="lantern_accent">#E7B577</color>
+    <color name="lantern_background">#101113</color>
+    <color name="lantern_text">#EEEFF1</color>
+    <color name="lantern_accent">#EDBC75</color>
     <color name="lantern_icon_background">#191A1C</color>
 </resources>

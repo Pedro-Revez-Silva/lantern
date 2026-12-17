@@ -1,0 +1,81 @@
+package local.lantern.client.ui.theme
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+
+const val FOCUS_MILLIS = 140
+const val PRESS_SCALE = 0.98f
+val FocusRingWidth = 3.dp
+val FocusRingGap = 3.dp
+
+private fun DrawScope.ring(color: Color, alpha: Float, cornerRadius: Float, outset: Float, width: Float) {
+    val radius = minOf(cornerRadius, size.minDimension / 2) + outset
+    drawRoundRect(
+        color = color,
+        topLeft = Offset(-outset, -outset),
+        size = Size(size.width + outset * 2, size.height + outset * 2),
+        cornerRadius = CornerRadius(radius, radius),
+        style = Stroke(width),
+        alpha = alpha,
+    )
+}
+
+@Composable
+fun Modifier.lanternFocus(
+    interactionSource: InteractionSource,
+    cornerRadius: Dp = LanternTheme.dimens.cardRadius,
+    ring: Boolean = true,
+    focusedScale: Float = LanternTheme.dimens.focusScale,
+    pressedScale: Float = PRESS_SCALE,
+): Modifier {
+    val focused by interactionSource.collectIsFocusedAsState()
+    val pressed by interactionSource.collectIsPressedAsState()
+    val colors = LanternTheme.colors
+    val scale = animateFloatAsState(
+        targetValue = when {
+            pressed -> pressedScale
+            focused -> focusedScale
+            else -> 1f
+        },
+        animationSpec = tween(FOCUS_MILLIS),
+        label = "lanternFocusScale",
+    )
+    val glow = animateFloatAsState(
+        targetValue = if (focused && ring) 1f else 0f,
+        animationSpec = tween(FOCUS_MILLIS),
+        label = "lanternFocusRing",
+    )
+    return this
+        .zIndex(if (focused) 1f else 0f)
+        .graphicsLayer {
+            scaleX = scale.value
+            scaleY = scale.value
+        }
+        .drawWithContent {
+            drawContent()
+            val alpha = glow.value
+            if (alpha > 0f) {
+                val gap = FocusRingGap.toPx()
+                val width = FocusRingWidth.toPx()
+                ring(colors.bg, alpha, cornerRadius.toPx(), gap / 2, gap)
+                ring(colors.amber, alpha, cornerRadius.toPx(), gap + width / 2, width)
+            }
+        }
+}
