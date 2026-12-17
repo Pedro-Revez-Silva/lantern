@@ -267,6 +267,9 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 		}
 	}
 	if slices.Contains(chosen.Groups, routes.AppleAppGroup) {
+		if !appleApp.OwnSelections(kernel) {
+			logger.Info("Apple over-the-air installs are off while Node can change profile selections; downloads and store sources stay available")
+		}
 		if err := appleApp.Load(cfg.AppleReleaseDir); err != nil {
 			logger.Warn("Apple package unavailable", "error", err)
 		}

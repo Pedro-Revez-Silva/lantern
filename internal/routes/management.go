@@ -281,14 +281,11 @@ func exceedsCeiling(account householdRow, requested any) bool {
 }
 
 func detachGrant(s executor, device, accountID string) error {
-	result, err := s.Exec("UPDATE devices SET active_profile_id=NULL WHERE token=? AND active_profile_id IN (SELECT id FROM profiles WHERE account_id=?)", device, accountID)
-	if err != nil {
+	if _, err := s.Exec("UPDATE devices SET active_profile_id=NULL WHERE token=? AND active_profile_id IN (SELECT id FROM profiles WHERE account_id=?)", device, accountID); err != nil {
 		return err
 	}
-	if affected, err := result.RowsAffected(); err == nil && affected > 0 {
-		appleSelections.advance(device)
-	}
-	_, err = s.Exec("DELETE FROM device_accounts WHERE device_token=? AND account_id=?", device, accountID)
+	s.SelectionChanged(api.SelectionChange{Device: device})
+	_, err := s.Exec("DELETE FROM device_accounts WHERE device_token=? AND account_id=?", device, accountID)
 	return err
 }
 
@@ -323,14 +320,10 @@ func revokeHousehold(s grantWriter, accountID string, except any) error {
 }
 
 func clearHousehold(s *api.Session, accountID string) error {
-	devices, err := appleSelectionDevices(s, "SELECT token FROM devices WHERE active_profile_id IN (SELECT id FROM profiles WHERE account_id=?)", accountID)
-	if err != nil {
-		return err
-	}
 	if _, err := s.Exec("UPDATE devices SET active_profile_id=NULL WHERE active_profile_id IN (SELECT id FROM profiles WHERE account_id=?)", accountID); err != nil {
 		return err
 	}
-	appleAdvanceSelections(devices...)
+	s.SelectionChanged(api.SelectionChange{Account: accountID})
 	return nil
 }
 
@@ -509,14 +502,10 @@ func (h sessions) protectProfile(r *api.Request) (api.Response, error) {
 		if _, err := s.Exec("UPDATE profiles SET pin=? WHERE id=?", encoded, target.ID); err != nil {
 			return err
 		}
-		devices, err := appleSelectionDevices(s, "SELECT token FROM devices WHERE active_profile_id=?", target.ID)
-		if err != nil {
-			return err
-		}
 		if _, err := s.Exec("UPDATE devices SET active_profile_id=NULL WHERE active_profile_id=?", target.ID); err != nil {
 			return err
 		}
-		appleAdvanceSelections(devices...)
+		s.SelectionChanged(api.SelectionChange{Profile: target.ID})
 		return identityEvent(s, target.AccountID, actor, "profile-pin-changed", target.ID, emptyDetail{})
 	})
 }
@@ -607,14 +596,10 @@ func (h sessions) editProfile(r *api.Request) (api.Response, error) {
 		}
 		ageChanged := !reflect.DeepEqual(jsNumber(row.AgeLimit.JS()), jsNumber(input.value("ageLimit")))
 		if disabled || pinChanged || ageChanged || row.CanRequest.Truthy() != input.flag("canRequest") || (canRecord != nil && row.CanRecord.Truthy() != *canRecord) {
-			devices, err := appleSelectionDevices(s, "SELECT token FROM devices WHERE active_profile_id=?", id)
-			if err != nil {
-				return err
-			}
 			if _, err := s.Exec("UPDATE devices SET active_profile_id=NULL WHERE active_profile_id=?", id); err != nil {
 				return err
 			}
-			appleAdvanceSelections(devices...)
+			s.SelectionChanged(api.SelectionChange{Profile: id})
 		}
 		return identityEvent(s, account.id, actor, "profile-updated", id, profileUpdated{
 			Name: input.text("name"), Disabled: disabled, AgeLimit: input.value("ageLimit"), CanRequest: input.flag("canRequest"), CanRecord: recordAfter, PinChanged: pinChanged,
@@ -678,7 +663,7 @@ func (h sessions) changePassword(r *api.Request) (api.Response, error) {
 		if _, err := s.Exec("UPDATE devices SET active_profile_id=? WHERE token=?", r.Profile.ID, next); err != nil {
 			return err
 		}
-		appleSelections.advance(next)
+		s.SelectionChanged(api.SelectionChange{Device: next})
 		return identityEvent(s, r.Profile.AccountID, r.Profile.ID, "password-changed", nil, emptyDetail{})
 	})
 	if err != nil {

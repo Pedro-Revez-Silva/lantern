@@ -145,3 +145,25 @@ func TestAppleNamespaceIsLocalAndNeverReachesTheUpstream(t *testing.T) {
 		})
 	}
 }
+
+func TestAppleOverTheAirInstallsFollowSelectionOwnership(t *testing.T) {
+	const notice = "Apple over-the-air installs are off while Node can change profile selections"
+	for name, proxied := range map[string]bool{"Node upstream": true, "no upstream": false} {
+		t.Run(name, func(t *testing.T) {
+			cfg := backgroundTVConfig(t, routes.AppleAppGroup)
+			cfg.PublicOrigin = origin.Origin{Scheme: "https", Host: "lantern.example.net"}
+			if proxied {
+				cfg.Upstream = &url.URL{Scheme: "http", Host: "127.0.0.1:9"}
+			}
+			var logs bytes.Buffer
+			_, closeRoutes, err := nativeRoutes(t.Context(), cfg, slog.New(slog.NewTextHandler(&logs, nil)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer closeRoutes()
+			if strings.Contains(logs.String(), notice) != proxied {
+				t.Fatalf("over-the-air notice with a Node upstream=%v: %s", proxied, logs.String())
+			}
+		})
+	}
+}

@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -126,6 +127,7 @@ type AppleApp struct {
 	identity syscall.Stat_t
 	tickets  *ticketStore
 	sources  *sourceRegistry
+	owned    atomic.Bool
 }
 
 func NewAppleApp(options AppleOptions) *AppleApp {
@@ -145,6 +147,20 @@ func NewAppleApp(options AppleOptions) *AppleApp {
 		tickets: newTicketStore(random, now),
 		sources: newSourceRegistry(options.SourceStateDir, random, now),
 	}
+}
+
+func (a *AppleApp) OwnSelections(kernel *api.Kernel) bool {
+	if kernel == nil || !kernel.Standalone() {
+		return false
+	}
+	if a.owned.CompareAndSwap(false, true) {
+		kernel.OnSelectionChange(a.tickets.invalidate)
+	}
+	return true
+}
+
+func (a *AppleApp) otaAvailable() bool {
+	return a.owned.Load()
 }
 
 func (a *AppleApp) Routes() []api.Route {
@@ -260,10 +276,15 @@ func (a *AppleApp) Load(directory string) error {
 		return err
 	}
 	hash := sha256.New()
-	var verified syscall.Stat_t
 	n, err := io.Copy(hash, io.LimitReader(ipa, release.SizeBytes+1))
-	if err != nil || n != release.SizeBytes || hex.EncodeToString(hash.Sum(nil)) != release.SHA256 ||
-		syscall.Fstat(int(ipa.Fd()), &verified) != nil || !sameReadIdentity(info, verified) || info.Ctim != verified.Ctim {
+	if err != nil || n != release.SizeBytes || hex.EncodeToString(hash.Sum(nil)) != release.SHA256 {
+		return errors.New("Apple package could not be verified against the release description")
+	}
+	if err := inspectAppleIPA(ipa, release.SizeBytes, release); err != nil {
+		return err
+	}
+	var verified syscall.Stat_t
+	if syscall.Fstat(int(ipa.Fd()), &verified) != nil || !sameReadIdentity(info, verified) || info.Ctim != verified.Ctim {
 		return errors.New("Apple package could not be verified against the release description")
 	}
 	a.mu.Lock()
@@ -313,8 +334,11 @@ func (a *AppleApp) altstoreAvailable() bool {
 }
 
 func appleOriginValid(originValue origin.Origin) bool {
-	return !originValue.IsZero() && originValue.Secure() && origin.StrictHost(originValue.Host) &&
-		originValue.String() == "https://"+originValue.Host
+	if originValue.IsZero() || !originValue.Secure() || !origin.StrictAuthority(originValue.Host) {
+		return false
+	}
+	canonical, err := origin.Canonical("https", originValue.Host)
+	return err == nil && canonical == originValue
 }
 
 func appleHomeServerValid(value string) bool {
@@ -327,7 +351,7 @@ func appleHomeServerValid(value string) bool {
 		return false
 	}
 	canonical, err := origin.Canonical("https", parsed.Host)
-	if err != nil || !origin.StrictHost(canonical.Host) {
+	if err != nil || !origin.StrictAuthority(canonical.Host) {
 		return false
 	}
 	return canonical.String() == value
@@ -772,8 +796,11 @@ func (a *AppleApp) describe(r *api.Request) (api.Response, error) {
 			dto.AltstoreSourcePath = nil
 		}
 	} else {
-		template := appleManifestTemplate
-		dto.ManifestPath = &template
+		dto.ManifestPath = nil
+		if a.otaAvailable() {
+			template := appleManifestTemplate
+			dto.ManifestPath = &template
+		}
 		dto.AltstoreSourcePath = nil
 	}
 	response := api.JSON(dto)

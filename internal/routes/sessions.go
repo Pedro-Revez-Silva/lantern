@@ -108,13 +108,10 @@ func (h sessions) selectProfile(r *api.Request) (api.Response, error) {
 		if !visible || errors.Is(err, sql.ErrNoRows) || !sameValue(live, stored) {
 			return api.Fail(403, messageProfileMoved)
 		}
-		result, err := s.Exec("UPDATE devices SET active_profile_id=? WHERE token=?", profileID, r.Device)
-		if err != nil {
+		if _, err := s.Exec("UPDATE devices SET active_profile_id=? WHERE token=?", profileID, r.Device); err != nil {
 			return err
 		}
-		if affected, err := result.RowsAffected(); err == nil && affected > 0 {
-			appleSelections.advance(r.Device)
-		}
+		s.SelectionChanged(api.SelectionChange{Device: r.Device})
 		return nil
 	})
 }
@@ -146,13 +143,10 @@ func (h sessions) clearProfile(r *api.Request) (api.Response, error) {
 		if s.Device != r.Device {
 			return api.Fail(401, api.MessageSignIn)
 		}
-		result, err := s.Exec("UPDATE devices SET active_profile_id=NULL WHERE token=?", r.Device)
-		if err != nil {
+		if _, err := s.Exec("UPDATE devices SET active_profile_id=NULL WHERE token=?", r.Device); err != nil {
 			return err
 		}
-		if affected, err := result.RowsAffected(); err == nil && affected > 0 {
-			appleSelections.advance(r.Device)
-		}
+		s.SelectionChanged(api.SelectionChange{Device: r.Device})
 		return nil
 	})
 }
@@ -181,13 +175,10 @@ func (h sessions) logout(r *api.Request) (api.Response, error) {
 			return err
 		}
 		if err == nil {
-			result, err := s.Exec("UPDATE devices SET active_profile_id=NULL WHERE token=? AND active_profile_id IN (SELECT id FROM profiles WHERE account_id=?)", r.Device, accountID)
-			if err != nil {
+			if _, err := s.Exec("UPDATE devices SET active_profile_id=NULL WHERE token=? AND active_profile_id IN (SELECT id FROM profiles WHERE account_id=?)", r.Device, accountID); err != nil {
 				return err
 			}
-			if affected, err := result.RowsAffected(); err == nil && affected > 0 {
-				appleSelections.advance(r.Device)
-			}
+			s.SelectionChanged(api.SelectionChange{Device: r.Device})
 			if _, err := s.Exec("DELETE FROM device_accounts WHERE device_token=? AND account_id=?", r.Device, accountID); err != nil {
 				return err
 			}

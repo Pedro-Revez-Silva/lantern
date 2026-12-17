@@ -23,12 +23,13 @@ import (
 )
 
 const (
-	appleTicketTTL          = 5 * time.Minute
-	appleTicketTokenBytes   = 32
-	appleTicketMaxPerDevice = 4
-	appleTicketMaxTotal     = 256
-	appleInstallBodyLimit   = 512
-	appleInstallRateLimit   = 6
+	appleTicketTTL           = 5 * time.Minute
+	appleTicketTokenBytes    = 32
+	appleTicketMaxPerDevice  = 4
+	appleTicketMaxTotal      = 256
+	appleInstallBodyLimit    = 512
+	appleInstallRateLimit    = 6
+	appleTicketIssueAttempts = 3
 )
 
 var appleSessionTables = []store.Table{
@@ -36,70 +37,16 @@ var appleSessionTables = []store.Table{
 }
 
 type installBinding struct {
-	Device              string
-	AccountID           string
-	ProfileID           string
-	Native              bool
-	SessionID           string
-	Origin              string
-	Mode                string
-	BuildNumber         int
-	SHA256              string
-	GrantExpiresAtMs    int64
-	SelectionGeneration uint64
-	CheckSelection      bool
-}
-
-type appleSelectionTracker struct {
-	mu          sync.Mutex
-	generations map[string]uint64
-}
-
-func newAppleSelectionTracker() *appleSelectionTracker {
-	return &appleSelectionTracker{generations: map[string]uint64{}}
-}
-
-func (t *appleSelectionTracker) advance(device string) {
-	if device == "" {
-		return
-	}
-	t.mu.Lock()
-	t.generations[device]++
-	t.mu.Unlock()
-}
-
-func (t *appleSelectionTracker) current(device string) uint64 {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.generations[device]
-}
-
-var appleSelections = newAppleSelectionTracker()
-
-func appleSelectionDevices(s *api.Session, query string, args ...any) ([]string, error) {
-	rows, err := s.Query(query, args...)
-	if err != nil {
-		return nil, err
-	}
-	var devices []string
-	for rows.Next() {
-		var device string
-		if err := rows.Scan(&device); err != nil {
-			_ = rows.Close()
-			return nil, err
-		}
-		devices = append(devices, device)
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return nil, err
-	}
-	return devices, nil
-}
-
-func appleAdvanceSelections(devices ...string) {
-	for _, device := range devices {
-		appleSelections.advance(device)
-	}
+	Device           string
+	AccountID        string
+	ProfileID        string
+	Native           bool
+	SessionID        string
+	Origin           string
+	Mode             string
+	BuildNumber      int
+	SHA256           string
+	GrantExpiresAtMs int64
 }
 
 type appleInstallTicketResponse struct {
@@ -125,9 +72,12 @@ func (e ticketEntry) expired(now time.Time) bool {
 type ticketStore struct {
 	mu      sync.Mutex
 	entries map[[32]byte]ticketEntry
+	epoch   uint64
 	random  *appleRandom
 	now     func() time.Time
 }
+
+var errAppleSelectionMoved = errors.New("apple selection moved")
 
 func newTicketStore(random *appleRandom, now func() time.Time) *ticketStore {
 	if now == nil {
@@ -139,7 +89,31 @@ func newTicketStore(random *appleRandom, now func() time.Time) *ticketStore {
 func (s *ticketStore) clear() {
 	s.mu.Lock()
 	s.entries = map[[32]byte]ticketEntry{}
+	s.epoch++
 	s.mu.Unlock()
+}
+
+func (s *ticketStore) selectionEpoch() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.epoch
+}
+
+func (s *ticketStore) invalidate(change api.SelectionChange) {
+	if change == (api.SelectionChange{}) {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.epoch++
+	for key, entry := range s.entries {
+		binding := entry.binding
+		if (change.Device != "" && binding.Device == change.Device) ||
+			(change.Profile != "" && binding.ProfileID == change.Profile) ||
+			(change.Account != "" && binding.AccountID == change.Account) {
+			delete(s.entries, key)
+		}
+	}
 }
 
 func (s *ticketStore) pruneLocked(now time.Time) {
@@ -150,9 +124,12 @@ func (s *ticketStore) pruneLocked(now time.Time) {
 	}
 }
 
-func (s *ticketStore) issue(binding installBinding) (string, int64, error) {
+func (s *ticketStore) issue(binding installBinding, epoch uint64) (string, int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.epoch != epoch {
+		return "", 0, errAppleSelectionMoved
+	}
 	now := s.now()
 	if s.entries == nil {
 		s.entries = map[[32]byte]ticketEntry{}
@@ -329,7 +306,7 @@ func readAppleIssuer(r *api.Request, headerProfile string) (appleIssuer, error) 
 }
 
 func (a *AppleApp) issueTicket(r *api.Request) (api.Response, error) {
-	if !a.validOrigin(r) || !appleExactPath(r, "/api/apple-app/install-ticket") {
+	if !a.otaAvailable() || !a.validOrigin(r) || !appleExactPath(r, "/api/apple-app/install-ticket") {
 		return api.Response{}, appleNotFound()
 	}
 	if err := r.RateLimit("apple-install-ticket:"+r.Device, appleInstallRateLimit); err != nil {
@@ -346,57 +323,58 @@ func (a *AppleApp) issueTicket(r *api.Request) (api.Response, error) {
 	if err != nil {
 		return api.Response{}, err
 	}
-	issuer, err := readAppleIssuer(r, headerProfile)
-	if err != nil {
-		return api.Response{}, err
-	}
-	release, _, _, ok := a.snapshot()
-	if !ok || (release.DistributionKind != "adhoc" && release.DistributionKind != "enterprise") ||
-		release.BuildNumber != input.BuildNumber || release.SHA256 != input.SHA256 || release.ProvisioningExpiresAt == nil {
-		return api.Response{}, appleReleaseChanged()
-	}
-	now := a.now()
-	grantExpires := min(issuer.SessionExpiresAt, issuer.DeviceExpiresAt, release.ProvisioningExpiresAt.UnixMilli())
-	if grantExpires <= now.UnixMilli() {
-		return api.Response{}, appleReleaseChanged()
-	}
-	binding := installBinding{
-		Device:              issuer.Device,
-		AccountID:           issuer.AccountID,
-		ProfileID:           issuer.ProfileID,
-		Native:              issuer.Native,
-		SessionID:           issuer.SessionID,
-		Origin:              a.options.PublicOrigin.String(),
-		Mode:                release.DistributionKind,
-		BuildNumber:         release.BuildNumber,
-		SHA256:              release.SHA256,
-		GrantExpiresAtMs:    grantExpires,
-		SelectionGeneration: appleSelections.current(issuer.Device),
-		CheckSelection:      true,
-	}
-	token, expiresAt, err := a.tickets.issue(binding)
-	if err != nil {
-		var known *api.Error
-		if errors.As(err, &known) {
+	for attempt := 0; attempt < appleTicketIssueAttempts; attempt++ {
+		epoch := a.tickets.selectionEpoch()
+		issuer, err := readAppleIssuer(r, headerProfile)
+		if err != nil {
 			return api.Response{}, err
 		}
-		return api.Response{}, appleBusy()
+		release, _, _, ok := a.snapshot()
+		if !ok || (release.DistributionKind != "adhoc" && release.DistributionKind != "enterprise") ||
+			release.BuildNumber != input.BuildNumber || release.SHA256 != input.SHA256 || release.ProvisioningExpiresAt == nil {
+			return api.Response{}, appleReleaseChanged()
+		}
+		now := a.now()
+		grantExpires := min(issuer.SessionExpiresAt, issuer.DeviceExpiresAt, release.ProvisioningExpiresAt.UnixMilli())
+		if grantExpires <= now.UnixMilli() {
+			return api.Response{}, appleReleaseChanged()
+		}
+		binding := installBinding{
+			Device:           issuer.Device,
+			AccountID:        issuer.AccountID,
+			ProfileID:        issuer.ProfileID,
+			Native:           issuer.Native,
+			SessionID:        issuer.SessionID,
+			Origin:           a.options.PublicOrigin.String(),
+			Mode:             release.DistributionKind,
+			BuildNumber:      release.BuildNumber,
+			SHA256:           release.SHA256,
+			GrantExpiresAtMs: grantExpires,
+		}
+		token, expiresAt, err := a.tickets.issue(binding, epoch)
+		if errors.Is(err, errAppleSelectionMoved) {
+			continue
+		}
+		if err != nil {
+			var known *api.Error
+			if errors.As(err, &known) {
+				return api.Response{}, err
+			}
+			return api.Response{}, appleBusy()
+		}
+		return api.Response{
+			Status:       http.StatusOK,
+			Body:         appleInstallTicketResponse{BuildNumber: release.BuildNumber, SHA256: release.SHA256, ManifestPath: appleAppPath + "manifest/" + token + ".plist", ExpiresAt: expiresAt},
+			CacheControl: appleAppCache,
+		}, nil
 	}
-	response := api.Response{
-		Status:       http.StatusOK,
-		Body:         appleInstallTicketResponse{BuildNumber: release.BuildNumber, SHA256: release.SHA256, ManifestPath: appleAppPath + "manifest/" + token + ".plist", ExpiresAt: expiresAt},
-		CacheControl: appleAppCache,
-	}
-	return response, nil
+	return api.Response{}, appleBusy()
 }
 
 var errAppleBindingInvalid = errors.New("apple binding invalid")
 
 func (a *AppleApp) checkAppleBinding(s *api.Session, binding installBinding, requireActive bool) error {
 	if !appleOriginValid(a.options.PublicOrigin) || binding.Origin != a.options.PublicOrigin.String() {
-		return errAppleBindingInvalid
-	}
-	if binding.CheckSelection && appleSelections.current(binding.Device) != binding.SelectionGeneration {
 		return errAppleBindingInvalid
 	}
 	var sessionExpires, deviceExpires int64
@@ -447,6 +425,9 @@ func (a *AppleApp) checkAppleBinding(s *api.Session, binding installBinding, req
 }
 
 func (a *AppleApp) validateAppleTicket(r *api.Request, token string) (installBinding, error) {
+	if !a.otaAvailable() {
+		return installBinding{}, appleNotFound()
+	}
 	entry, ok := a.tickets.lookup(token)
 	if !ok {
 		return installBinding{}, appleNotFound()

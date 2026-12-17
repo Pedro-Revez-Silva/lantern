@@ -25,6 +25,7 @@ type executor interface {
 	QueryRow(query string, args ...any) store.Row
 	Exec(query string, args ...any) (sql.Result, error)
 	Now() int64
+	SelectionChanged(api.SelectionChange)
 }
 
 func randomHex(bytes int) string {
@@ -86,13 +87,10 @@ func attachAccount(x executor, lister profileLister, device, accountID string) e
 	if len(available) == 1 && !available[0].Locked {
 		selected = available[0].ID
 	}
-	result, err := x.Exec("UPDATE devices SET active_profile_id=? WHERE token=?", selected, device)
-	if err != nil {
+	if _, err := x.Exec("UPDATE devices SET active_profile_id=? WHERE token=?", selected, device); err != nil {
 		return err
 	}
-	if affected, err := result.RowsAffected(); err == nil && affected > 0 {
-		appleSelections.advance(device)
-	}
+	x.SelectionChanged(api.SelectionChange{Device: device})
 	return nil
 }
 

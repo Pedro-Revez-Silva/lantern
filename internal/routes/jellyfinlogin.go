@@ -299,7 +299,7 @@ func jellyfinIssueDevice(s *api.Session, device, accountID, profileID string, cl
 	if _, err := s.Exec("UPDATE devices SET active_profile_id=? WHERE token=?", profileID, device); err != nil {
 		return err
 	}
-	appleSelections.advance(device)
+	s.SelectionChanged(api.SelectionChange{Device: device})
 	if _, err := s.ActiveScope(device); err != nil {
 		return err
 	}

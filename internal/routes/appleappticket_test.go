@@ -149,20 +149,20 @@ func TestAppleInstallRoundTrip(t *testing.T) {
 	full := cookieFreeAppleRequest(t, f.router, http.MethodGet, downloadPath, appleTestOrigin.Host)
 	if full.Code != http.StatusOK || full.Body.String() != appleTestData || full.Header().Get("Content-Type") != appleIPAType ||
 		full.Header().Get("Content-Disposition") != "inline" || full.Header().Get("ETag") != etag ||
-		full.Header().Get("Accept-Ranges") != "bytes" || full.Header().Get("Content-Length") != "15" ||
+		full.Header().Get("Accept-Ranges") != "bytes" || full.Header().Get("Content-Length") != appleTestSize ||
 		full.Header().Get("Cache-Control") != appleAppCache || full.Header().Get("Referrer-Policy") != "no-referrer" {
 		t.Fatalf("download full: %d %v %q", full.Code, full.Header(), full.Body)
 	}
 	head := cookieFreeAppleRequest(t, f.router, http.MethodHead, downloadPath, appleTestOrigin.Host)
-	if head.Code != http.StatusOK || head.Body.Len() != 0 || head.Header().Get("Content-Length") != "15" ||
+	if head.Code != http.StatusOK || head.Body.Len() != 0 || head.Header().Get("Content-Length") != appleTestSize ||
 		head.Header().Get("ETag") != etag || head.Header().Get("Content-Type") != appleIPAType ||
 		head.Header().Get("Content-Disposition") != "inline" {
 		t.Fatalf("download HEAD: %d %v %q", head.Code, head.Header(), head.Body)
 	}
 	ranged := cookieFreeAppleRequest(t, f.router, http.MethodGet, downloadPath, appleTestOrigin.Host,
 		[2]string{"Range", "bytes=4-6"}, [2]string{"If-Range", etag})
-	if ranged.Code != http.StatusPartialContent || ranged.Body.String() != "e-i" ||
-		ranged.Header().Get("Content-Range") != "bytes 4-6/15" || ranged.Header().Get("Content-Length") != "3" {
+	if ranged.Code != http.StatusPartialContent || ranged.Body.String() != appleTestData[4:7] ||
+		ranged.Header().Get("Content-Range") != "bytes 4-6/"+appleTestSize || ranged.Header().Get("Content-Length") != "3" {
 		t.Fatalf("download range: %d %v %q", ranged.Code, ranged.Header(), ranged.Body)
 	}
 	replay := cookieFreeAppleRequest(t, f.router, http.MethodGet, downloadPath, appleTestOrigin.Host)
@@ -174,8 +174,8 @@ func TestAppleInstallRoundTrip(t *testing.T) {
 		notModified.Header().Get("Cache-Control") != appleAppCache || notModified.Header().Get("Referrer-Policy") != "no-referrer" {
 		t.Fatalf("not modified: %d %v %q", notModified.Code, notModified.Header(), notModified.Body)
 	}
-	invalidRange := cookieFreeAppleRequest(t, f.router, http.MethodGet, downloadPath, appleTestOrigin.Host, [2]string{"Range", "bytes=15-"})
-	if invalidRange.Code != http.StatusRequestedRangeNotSatisfiable || invalidRange.Header().Get("Content-Range") != "bytes */15" ||
+	invalidRange := cookieFreeAppleRequest(t, f.router, http.MethodGet, downloadPath, appleTestOrigin.Host, [2]string{"Range", "bytes=" + appleTestSize + "-"})
+	if invalidRange.Code != http.StatusRequestedRangeNotSatisfiable || invalidRange.Header().Get("Content-Range") != "bytes */"+appleTestSize ||
 		invalidRange.Header().Get("Accept-Ranges") != "bytes" || invalidRange.Body.Len() != 0 {
 		t.Fatalf("invalid range: %d %v %q", invalidRange.Code, invalidRange.Header(), invalidRange.Body)
 	}
@@ -238,7 +238,7 @@ func TestAppleTicketExpiresAtThreeHundredSeconds(t *testing.T) {
 	if w := cookieFreeAppleRequest(t, f.router, http.MethodGet, ticket.ManifestPath, appleTestOrigin.Host); w.Code != http.StatusOK {
 		t.Fatalf("manifest at 299 s: %d %s", w.Code, w.Body)
 	}
-	if w := cookieFreeAppleRequest(t, f.router, http.MethodGet, downloadPath, appleTestOrigin.Host, [2]string{"Range", "bytes=0-4"}); w.Code != http.StatusPartialContent || w.Body.String() != "apple" {
+	if w := cookieFreeAppleRequest(t, f.router, http.MethodGet, downloadPath, appleTestOrigin.Host, [2]string{"Range", "bytes=0-4"}); w.Code != http.StatusPartialContent || w.Body.String() != appleTestData[:5] {
 		t.Fatalf("download at 299 s: %d %q", w.Code, w.Body)
 	}
 	if w := cookieFreeAppleRequest(t, f.router, http.MethodGet, ticket.ManifestPath, appleTestOrigin.Host); w.Code != http.StatusOK {
@@ -487,10 +487,8 @@ func TestAppleInstallRateLimitAndStaleRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	ticket := decodeAppleTicket(t, replyAppleTicket(t, f2, ownerToken, "owner", appleTicketRequestBody(9, digest)))
-	nextFields := appleReleaseFields(appleTestData)
-	nextFields["buildNumber"] = 10
-	nextFields["versionName"] = "2026.12.10"
-	if err := f2.app.Load(writeAppleRelease(t, nextFields, appleTestData)); err != nil {
+	nextFields, nextData := appleBuild("adhoc", 10, "2026.12.10")
+	if err := f2.app.Load(writeAppleRelease(t, nextFields, nextData)); err != nil {
 		t.Fatal(err)
 	}
 	for _, target := range []string{ticket.ManifestPath, appleAppPath + "download/" + strings.TrimSuffix(strings.TrimPrefix(ticket.ManifestPath, appleAppPath+"manifest/"), ".plist") + "/9-" + digest + ".ipa"} {
@@ -502,7 +500,7 @@ func TestAppleInstallRateLimitAndStaleRelease(t *testing.T) {
 	if stale.Code != http.StatusConflict || !strings.Contains(stale.Body.String(), `"code":"apple-release-changed"`) || !strings.Contains(stale.Body.String(), "apple-release-changed") {
 		t.Fatalf("stale metadata issuance: %d %s", stale.Code, stale.Body)
 	}
-	fresh := replyAppleTicket(t, f2, ownerToken, "owner", appleTicketRequestBody(10, digest))
+	fresh := replyAppleTicket(t, f2, ownerToken, "owner", appleTicketRequestBody(10, api.Digest(nextData)))
 	if fresh.Code != http.StatusOK {
 		t.Fatalf("fresh metadata issuance: %d %s", fresh.Code, fresh.Body)
 	}
@@ -551,11 +549,11 @@ func TestAppleTicketStoreCapsAndConcurrency(t *testing.T) {
 	store := newTicketStore(&appleRandom{reader: cryptorand.Reader}, clock)
 	for i := range appleTicketMaxTotal {
 		binding := installBinding{Device: fmt.Sprintf("%064x", i), GrantExpiresAtMs: clockNow.Add(time.Hour).UnixMilli()}
-		if _, _, err := store.issue(binding); err != nil {
+		if _, _, err := store.issue(binding, 0); err != nil {
 			t.Fatalf("ticket %d: %v", i, err)
 		}
 	}
-	if _, _, err := store.issue(installBinding{Device: "device-over", GrantExpiresAtMs: clockNow.Add(time.Hour).UnixMilli()}); err == nil {
+	if _, _, err := store.issue(installBinding{Device: "device-over", GrantExpiresAtMs: clockNow.Add(time.Hour).UnixMilli()}, 0); err == nil {
 		t.Fatal("total ticket cap accepted another ticket")
 	} else {
 		var known *api.Error
@@ -569,7 +567,7 @@ func TestAppleTicketStoreCapsAndConcurrency(t *testing.T) {
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
-			_, _, _ = concurrent.issue(installBinding{Device: "same-device", GrantExpiresAtMs: clockNow.Add(time.Hour).UnixMilli()})
+			_, _, _ = concurrent.issue(installBinding{Device: "same-device", GrantExpiresAtMs: clockNow.Add(time.Hour).UnixMilli()}, 0)
 		}()
 	}
 	wait.Wait()
@@ -587,12 +585,12 @@ func TestAppleTicketStoreClockOrderingDoesNotEvictLiveTicket(t *testing.T) {
 	store := newTicketStore(&appleRandom{reader: cryptorand.Reader}, func() time.Time { return current })
 	grant := clockNow.Add(time.Hour).UnixMilli()
 	current = clockNow.Add(time.Millisecond)
-	first, _, err := store.issue(installBinding{Device: "device-one", GrantExpiresAtMs: grant})
+	first, _, err := store.issue(installBinding{Device: "device-one", GrantExpiresAtMs: grant}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	current = clockNow
-	if _, _, err := store.issue(installBinding{Device: "device-two", GrantExpiresAtMs: grant}); err != nil {
+	if _, _, err := store.issue(installBinding{Device: "device-two", GrantExpiresAtMs: grant}, 0); err != nil {
 		t.Fatal(err)
 	}
 	current = clockNow.Add(2 * time.Millisecond)
@@ -720,5 +718,179 @@ func TestAppleManifestPlistParsesWithPython(t *testing.T) {
 	url, metadata := parseManifestWithPython(t, manifest)
 	if url != appleTestOriginString+appleAppPath+"download/"+token+"/9-"+release.SHA256+".ipa" || metadata != "local.lantern.apple|9" {
 		t.Fatalf("parsed manifest %s %s", url, metadata)
+	}
+}
+
+func appleTicketTargets(ticket appleTicketBody, digest string) []string {
+	token := strings.TrimSuffix(strings.TrimPrefix(ticket.ManifestPath, appleAppPath+"manifest/"), ".plist")
+	return []string{ticket.ManifestPath, appleAppPath + "download/" + token + "/9-" + digest + ".ipa"}
+}
+
+func TestAppleTicketSurvivesSelectionWritesThatDoNotCommit(t *testing.T) {
+	digest := api.Digest(appleTestData)
+	f := newAppleFixture(t, AppleOptions{})
+	if err := f.app.Load(writeAppleRelease(t, appleReleaseFields(appleTestData), appleTestData)); err != nil {
+		t.Fatal(err)
+	}
+	ticket := decodeAppleTicket(t, replyAppleTicket(t, f, ownerToken, "owner", appleTicketRequestBody(9, digest)))
+	router := appleSessionRouter(t, f)
+	device := api.Digest(ownerToken)
+	refused := errors.New("refused")
+	err := f.kernel.BackgroundWrite(t.Context(), func(b *api.Background) error {
+		for _, profile := range []any{"member", nil, "owner"} {
+			if _, err := b.Exec("UPDATE devices SET active_profile_id=? WHERE token=?", profile, device); err != nil {
+				return err
+			}
+			b.SelectionChanged(api.SelectionChange{Device: device, Profile: "owner", Account: "home"})
+		}
+		return refused
+	})
+	if !errors.Is(err, refused) {
+		t.Fatalf("rolled back write: %v", err)
+	}
+	w := f.requestWithRouter(router, http.MethodPost, "/api/profiles/select", ownerToken, `{"profileId":"missing"}`,
+		[2]string{"Content-Type", "application/json"}, [2]string{"X-Lantern-Request", "1"})
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("refused selection: %d %s", w.Code, w.Body)
+	}
+	var active string
+	if err := f.raw.QueryRow("SELECT active_profile_id FROM devices WHERE token=?", device).Scan(&active); err != nil || active != "owner" {
+		t.Fatalf("selection after refused writes: %q %v", active, err)
+	}
+	for _, target := range appleTicketTargets(ticket, digest) {
+		if w := cookieFreeAppleRequest(t, router, http.MethodGet, target, appleTestOrigin.Host); w.Code != http.StatusOK {
+			t.Fatalf("an uncommitted selection write invalidated %q: %d %s", target, w.Code, w.Body)
+		}
+	}
+	err = f.kernel.BackgroundWrite(t.Context(), func(b *api.Background) error {
+		if _, err := b.Exec("UPDATE devices SET active_profile_id=? WHERE token=?", "owner", device); err != nil {
+			return err
+		}
+		b.SelectionChanged(api.SelectionChange{Device: device})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range appleTicketTargets(ticket, digest) {
+		if w := cookieFreeAppleRequest(t, router, http.MethodGet, target, appleTestOrigin.Host); w.Code != http.StatusNotFound {
+			t.Fatalf("a committed selection write kept %q: %d %s", target, w.Code, w.Body)
+		}
+	}
+}
+
+func TestAppleTicketInvalidatedByProfileAndHouseholdChanges(t *testing.T) {
+	digest := api.Digest(appleTestData)
+	for name, change := range map[string]api.SelectionChange{
+		"profile":   {Profile: "owner"},
+		"household": {Account: "home"},
+		"device":    {Device: api.Digest(ownerToken)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newAppleFixture(t, AppleOptions{})
+			if err := f.app.Load(writeAppleRelease(t, appleReleaseFields(appleTestData), appleTestData)); err != nil {
+				t.Fatal(err)
+			}
+			ticket := decodeAppleTicket(t, replyAppleTicket(t, f, ownerToken, "owner", appleTicketRequestBody(9, digest)))
+			other := decodeAppleTicket(t, replyAppleTicket(t, f, appleOtherToken, "other-profile", appleTicketRequestBody(9, digest)))
+			if err := f.kernel.BackgroundWrite(t.Context(), func(b *api.Background) error {
+				b.SelectionChanged(change)
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if w := cookieFreeAppleRequest(t, f.router, http.MethodGet, ticket.ManifestPath, appleTestOrigin.Host); w.Code != http.StatusNotFound {
+				t.Fatalf("ticket survived a %s change: %d %s", name, w.Code, w.Body)
+			}
+			if w := cookieFreeAppleRequest(t, f.router, http.MethodGet, other.ManifestPath, appleTestOrigin.Host); w.Code != http.StatusOK {
+				t.Fatalf("an unrelated ticket was invalidated by a %s change: %d %s", name, w.Code, w.Body)
+			}
+		})
+	}
+}
+
+func TestAppleTicketStoreInvalidationKeepsNoPerDeviceState(t *testing.T) {
+	clockNow := time.UnixMilli(now)
+	store := newTicketStore(&appleRandom{reader: cryptorand.Reader}, func() time.Time { return clockNow })
+	grant := clockNow.Add(time.Hour).UnixMilli()
+	for i := range 100000 {
+		store.invalidate(api.SelectionChange{Device: fmt.Sprintf("%064x", i)})
+	}
+	store.invalidate(api.SelectionChange{})
+	if len(store.entries) != 0 || store.selectionEpoch() != 100000 {
+		t.Fatalf("invalidation kept state: %d entries at epoch %d", len(store.entries), store.selectionEpoch())
+	}
+	stale := store.selectionEpoch()
+	kept, _, err := store.issue(installBinding{Device: "device-one", ProfileID: "one", AccountID: "home", GrantExpiresAtMs: grant}, stale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dropped, _, err := store.issue(installBinding{Device: "device-two", ProfileID: "two", AccountID: "home", GrantExpiresAtMs: grant}, stale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.invalidate(api.SelectionChange{Device: "device-two"})
+	if _, ok := store.lookup(dropped); ok {
+		t.Fatal("the switching device kept its ticket")
+	}
+	if _, ok := store.lookup(kept); !ok {
+		t.Fatal("another device lost its ticket")
+	}
+	if _, _, err := store.issue(installBinding{Device: "device-two", GrantExpiresAtMs: grant}, stale); !errors.Is(err, errAppleSelectionMoved) {
+		t.Fatalf("a ticket authorized before the selection moved was issued: %v", err)
+	}
+	if _, _, err := store.issue(installBinding{Device: "device-two", GrantExpiresAtMs: grant}, store.selectionEpoch()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAppleOTAStaysOffWhileNodeCanChangeSelections(t *testing.T) {
+	digest := api.Digest(appleTestData)
+	f := newAppleFixtureOwning(t, AppleOptions{SourceStateDir: filepath.Join(t.TempDir(), "state")}, false)
+	if err := f.app.Load(writeAppleRelease(t, appleReleaseFields(appleTestData), appleTestData)); err != nil {
+		t.Fatal(err)
+	}
+	router := appleSessionRouter(t, f)
+	meta := f.requestWithRouter(router, http.MethodGet, appleAppPath+"release", ownerToken, "")
+	if meta.Code != http.StatusOK || !strings.Contains(meta.Body.String(), `"manifestPath":null`) ||
+		!strings.Contains(meta.Body.String(), `"ipaPath":"`+appleAppPath+"9-"+digest+`.ipa"`) {
+		t.Fatalf("release metadata without selection ownership: %d %s", meta.Code, meta.Body)
+	}
+	for attempt := range 2 {
+		w := f.requestWithRouter(router, http.MethodPost, appleAppPath+"install-ticket", ownerToken, appleTicketRequestBody(9, digest),
+			[2]string{"Content-Type", "application/json"}, [2]string{"X-Lantern-Request", "1"}, [2]string{"X-Lantern-Profile", "owner"})
+		if w.Code != http.StatusNotFound || w.Body.String() != `{"error":"Not found."}` {
+			t.Fatalf("install ticket %d without selection ownership: %d %s", attempt, w.Code, w.Body)
+		}
+	}
+	planted, _, err := f.app.tickets.issue(installBinding{
+		Device: api.Digest(ownerToken), AccountID: "home", ProfileID: "owner", SessionID: "session-owner",
+		Origin: appleTestOriginString, Mode: "adhoc", BuildNumber: 9, SHA256: digest, GrantExpiresAtMs: now + 60000,
+	}, f.app.tickets.selectionEpoch())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, profile := range []string{"member", "owner"} {
+		f.exec("UPDATE devices SET active_profile_id=? WHERE token=?", profile, api.Digest(ownerToken))
+	}
+	for _, target := range []string{appleAppPath + "manifest/" + planted + ".plist", appleAppPath + "download/" + planted + "/9-" + digest + ".ipa"} {
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			w := cookieFreeAppleRequest(t, router, method, target, appleTestOrigin.Host)
+			if w.Code != http.StatusNotFound || (method == http.MethodGet && w.Body.String() != `{"error":"Not found."}`) {
+				t.Fatalf("%s %s served without selection ownership: %d %s", method, target, w.Code, w.Body)
+			}
+		}
+	}
+	if w := f.requestWithRouter(router, http.MethodGet, appleAppPath+"9-"+digest+".ipa", ownerToken, ""); w.Code != http.StatusOK || w.Body.String() != appleTestData {
+		t.Fatalf("authenticated download without selection ownership: %d", w.Code)
+	}
+	if err := f.app.Load(writeAppleRelease(t, appleSideloadFields(appleSideloadData), appleSideloadData)); err != nil {
+		t.Fatal(err)
+	}
+	grant := decodeAppleGrant(t, replyAppleGrant(t, f, nil, ownerToken, "owner", appleTicketRequestBody(9, api.Digest(appleSideloadData))))
+	source := cookieFreeAppleRequest(t, router, http.MethodGet, grant.SourcePath, appleTestOrigin.Host)
+	_, _, downloadPath := parseAppleFeed(t, source)
+	if w := cookieFreeAppleRequest(t, router, http.MethodGet, downloadPath, appleTestOrigin.Host); w.Code != http.StatusOK || w.Body.String() != appleSideloadData {
+		t.Fatalf("store download without selection ownership: %d", w.Code)
 	}
 }

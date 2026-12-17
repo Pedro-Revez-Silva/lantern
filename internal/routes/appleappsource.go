@@ -179,17 +179,8 @@ func openSourceDirectory(dir string) (int, error) {
 	if !filepath.IsAbs(dir) {
 		return -1, errors.New("apple source state directory must be absolute")
 	}
-	created := false
-	if info, err := os.Lstat(dir); err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			return -1, err
-		}
-		if err := os.MkdirAll(dir, 0700); err != nil {
-			return -1, err
-		}
-		created = true
-	} else if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-		return -1, errors.New("apple source state path must be a directory")
+	if err := syscall.Mkdir(dir, 0o700); err != nil && !errors.Is(err, syscall.EEXIST) {
+		return -1, err
 	}
 	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -204,12 +195,7 @@ func openSourceDirectory(dir string) (int, error) {
 		unix.Close(fd)
 		return -1, errors.New("apple source state directory must be owned by the service user")
 	}
-	if created {
-		if err := unix.Fchmod(fd, 0700); err != nil {
-			unix.Close(fd)
-			return -1, err
-		}
-	} else if info.Mode&0o077 != 0 {
+	if info.Mode&0o077 != 0 {
 		unix.Close(fd)
 		return -1, errors.New("apple source state directory must be private")
 	}

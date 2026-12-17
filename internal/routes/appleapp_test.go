@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,12 +26,15 @@ import (
 
 const (
 	appleTestOriginString = "https://lantern.example.net"
-	appleTestData         = "apple-ipa-bytes"
 	appleTestPublishedAt  = "2026-11-17T00:00:00Z"
 	appleTestProvisioning = "2030-01-01T00:00:00Z"
 )
 
 var (
+	appleTestData        = appleIPA(appleIPAOptions{})
+	appleSideloadData    = appleIPA(appleIPAOptions{Kind: "sideload"})
+	appleTestSize        = strconv.Itoa(len(appleTestData))
+	appleSideloadSize    = strconv.Itoa(len(appleSideloadData))
 	appleTestOrigin      = origin.Origin{Scheme: "https", Host: "lantern.example.net"}
 	appleNativeToken     = strings.Repeat("1", 64)
 	appleDemoToken       = strings.Repeat("2", 64)
@@ -75,6 +79,11 @@ type appleFixture struct {
 }
 
 func newAppleFixture(t *testing.T, options AppleOptions) *appleFixture {
+	t.Helper()
+	return newAppleFixtureOwning(t, options, true)
+}
+
+func newAppleFixtureOwning(t *testing.T, options AppleOptions, standalone bool) *appleFixture {
 	t.Helper()
 	clock := newAppleClock(now)
 	if options.Now == nil {
@@ -130,13 +139,17 @@ func newAppleFixture(t *testing.T, options AppleOptions) *appleFixture {
 	}
 	t.Cleanup(func() { s.Close() })
 	kernel := api.NewKernel(api.Options{
-		Store:  s,
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Clock:  clock.Now,
-		Origin: func(r *http.Request) origin.Origin { return origin.Origin{Scheme: "https", Host: r.Host} },
+		Store:      s,
+		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Clock:      clock.Now,
+		Origin:     func(r *http.Request) origin.Origin { return origin.Origin{Scheme: "https", Host: r.Host} },
+		Standalone: standalone,
 	})
 	t.Cleanup(kernel.Close)
 	app := NewAppleApp(options)
+	if app.OwnSelections(kernel) != standalone {
+		t.Fatal("selection ownership does not follow the kernel")
+	}
 	router, disabled, err := api.NewRouter(t.Context(), kernel, app.Routes(), api.Selection{Groups: []string{AppleAppGroup}})
 	if err != nil || len(disabled) != 0 {
 		t.Fatal(err, disabled)
@@ -219,7 +232,7 @@ func appleSideloadFields(data string) map[string]any {
 	fields["appPermissions"] = map[string]any{
 		"entitlements": []any{},
 		"privacy": map[string]any{
-			"NSLocalNetworkUsageDescription": "Lantern connects to the Lantern server you enter when it is on your local network. It does not browse or scan your network.",
+			"NSLocalNetworkUsageDescription": appleTestUsage,
 		},
 	}
 	return fields
@@ -306,7 +319,7 @@ func TestAppleAppHTTP(t *testing.T) {
 			w.Header().Get("Content-Type") != "application/json" || w.Header().Get("X-Content-Type-Options") != "nosniff" {
 			t.Fatalf("%s: %d %v %s", auth.name, w.Code, w.Header(), w.Body)
 		}
-		for _, field := range []string{`"schemaVersion":1`, `"bundleId":"local.lantern.apple"`, `"buildNumber":9`, `"versionName":"2026.12.9"`, `"sizeBytes":15`, `"minOSVersion":"17.0"`, `"manifestPath":"/api/apple-app/manifest/{ticket}.plist"`, `"altstoreSourcePath":null`, `"homeServer":"https://lantern.example.net"`, `"distributionKind":"adhoc"`} {
+		for _, field := range []string{`"schemaVersion":1`, `"bundleId":"local.lantern.apple"`, `"buildNumber":9`, `"versionName":"2026.12.9"`, `"sizeBytes":` + appleTestSize, `"minOSVersion":"17.0"`, `"manifestPath":"/api/apple-app/manifest/{ticket}.plist"`, `"altstoreSourcePath":null`, `"homeServer":"https://lantern.example.net"`, `"distributionKind":"adhoc"`} {
 			if !strings.Contains(w.Body.String(), field) {
 				t.Fatalf("%s missing %s in %s", auth.name, field, w.Body)
 			}
@@ -325,20 +338,21 @@ func TestAppleAppHTTP(t *testing.T) {
 		t.Fatalf("HEAD release: %d %s", w.Code, w.Body)
 	}
 	etag := `"` + digest + `"`
+	size := len(appleTestData)
 	for _, test := range []struct {
 		name, method, rangeHeader, ifRange, ifNoneMatch string
 		status                                          int
 		text, length, contentRange                      string
 	}{
-		{name: "GET", method: "GET", status: 200, text: appleTestData, length: "15"},
-		{name: "HEAD ignores range", method: "HEAD", rangeHeader: "bytes=4-6", status: 200, length: "15"},
-		{name: "range", method: "GET", rangeHeader: "bytes=4-6", status: 206, text: "e-i", length: "3", contentRange: "bytes 4-6/15"},
-		{name: "suffix", method: "GET", rangeHeader: "bytes=-5", status: 206, text: "bytes", length: "5", contentRange: "bytes 10-14/15"},
-		{name: "valid If-Range", method: "GET", rangeHeader: "bytes=7-", ifRange: etag, status: 206, text: "pa-bytes", length: "8", contentRange: "bytes 7-14/15"},
-		{name: "stale If-Range", method: "GET", rangeHeader: "bytes=2-4", ifRange: `"old"`, status: 200, text: appleTestData, length: "15"},
-		{name: "not modified", method: "GET", rangeHeader: "bytes=100-", ifNoneMatch: `"old", W/` + etag, status: 304},
-		{name: "invalid range", method: "GET", rangeHeader: "bytes=15-", status: 416, contentRange: "bytes */15"},
-		{name: "multiple ranges", method: "GET", rangeHeader: "bytes=1-2,4-6", status: 416, contentRange: "bytes */15"},
+		{name: "GET", method: "GET", status: 200, text: appleTestData, length: appleTestSize},
+		{name: "HEAD ignores range", method: "HEAD", rangeHeader: "bytes=4-6", status: 200, length: appleTestSize},
+		{name: "range", method: "GET", rangeHeader: "bytes=4-6", status: 206, text: appleTestData[4:7], length: "3", contentRange: "bytes 4-6/" + appleTestSize},
+		{name: "suffix", method: "GET", rangeHeader: "bytes=-5", status: 206, text: appleTestData[size-5:], length: "5", contentRange: fmt.Sprintf("bytes %d-%d/%d", size-5, size-1, size)},
+		{name: "valid If-Range", method: "GET", rangeHeader: "bytes=7-", ifRange: etag, status: 206, text: appleTestData[7:], length: strconv.Itoa(size - 7), contentRange: fmt.Sprintf("bytes 7-%d/%d", size-1, size)},
+		{name: "stale If-Range", method: "GET", rangeHeader: "bytes=2-4", ifRange: `"old"`, status: 200, text: appleTestData, length: appleTestSize},
+		{name: "not modified", method: "GET", rangeHeader: "bytes=100000-", ifNoneMatch: `"old", W/` + etag, status: 304},
+		{name: "invalid range", method: "GET", rangeHeader: "bytes=" + appleTestSize + "-", status: 416, contentRange: "bytes */" + appleTestSize},
+		{name: "multiple ranges", method: "GET", rangeHeader: "bytes=1-2,4-6", status: 416, contentRange: "bytes */" + appleTestSize},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			w := f.request(test.method, path, ownerToken, "", [2]string{"Range", test.rangeHeader}, [2]string{"If-Range", test.ifRange}, [2]string{"If-None-Match", test.ifNoneMatch})
@@ -559,7 +573,7 @@ func TestAppleRejectsMalformedReleaseDescriptions(t *testing.T) {
 		"expired provisioning":     {mutate(func(fields map[string]any) { fields["provisioningExpiresAt"] = "2020-01-01T00:00:00Z" }), appleTestData},
 		"size mismatch":            {valid, "different-size"},
 		"wrong size field":         {mutate(func(fields map[string]any) { fields["sizeBytes"] = 1 }), appleTestData},
-		"zero size":                {strings.Replace(valid, `"sizeBytes":15`, `"sizeBytes":0`, 1), appleTestData},
+		"zero size":                {strings.Replace(valid, `"sizeBytes":`+appleTestSize, `"sizeBytes":0`, 1), appleTestData},
 		"enterprise disabled":      {mutate(func(fields map[string]any) { fields["distributionKind"] = "enterprise" }), appleTestData},
 		"trailing dot disk home":   {mutate(func(fields map[string]any) { fields["homeServer"] = "https://lantern.example.net." }), appleTestData},
 		"adhoc with permissions": {mutate(func(fields map[string]any) {
@@ -694,8 +708,8 @@ func TestAppleExpiredProvisioningIsRefusedOnEveryRead(t *testing.T) {
 
 func TestAppleSideloadAndEnterpriseMetadata(t *testing.T) {
 	f := newAppleFixture(t, AppleOptions{EnterpriseEnabled: true})
-	sideload := appleSideloadFields(appleTestData)
-	if err := f.app.Load(writeAppleRelease(t, sideload, appleTestData)); err != nil {
+	sideload := appleSideloadFields(appleSideloadData)
+	if err := f.app.Load(writeAppleRelease(t, sideload, appleSideloadData)); err != nil {
 		t.Fatal(err)
 	}
 	w := f.request(http.MethodGet, appleAppPath+"release", ownerToken, "")
@@ -704,10 +718,9 @@ func TestAppleSideloadAndEnterpriseMetadata(t *testing.T) {
 		release.DistributionKind != "sideload" || release.ManifestPath != nil || release.AltstoreSourcePath != nil {
 		t.Fatalf("sideload metadata: %d %s", w.Code, w.Body)
 	}
-	enterprise := appleReleaseFields(appleTestData)
-	enterprise["distributionKind"] = "enterprise"
+	enterprise, enterpriseData := appleBuild("enterprise", 9, "2026.12.9")
 	f.app.Close()
-	if err := f.app.Load(writeAppleRelease(t, enterprise, appleTestData)); err != nil {
+	if err := f.app.Load(writeAppleRelease(t, enterprise, enterpriseData)); err != nil {
 		t.Fatal(err)
 	}
 	w = f.request(http.MethodGet, appleAppPath+"release", ownerToken, "")

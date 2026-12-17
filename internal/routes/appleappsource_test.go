@@ -16,8 +16,11 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"lantern/internal/api"
 )
@@ -121,7 +124,7 @@ func parseAppleFeed(t *testing.T, w *httptest.ResponseRecorder) (appleFeedTest, 
 		t.Fatalf("feed permissions: %+v", app.AppPermissions)
 	}
 	version := app.Versions[0]
-	if version.Version == "" || version.Date == "" || version.Size != int64(len(appleTestData)) || version.MinOSVersion == "" {
+	if version.Version == "" || version.Date == "" || version.Size <= 0 || version.MinOSVersion == "" {
 		t.Fatalf("feed version: %+v", version)
 	}
 	prefix := appleTestOriginString + appleAppPath + "altstore/download/"
@@ -139,8 +142,8 @@ func parseAppleFeed(t *testing.T, w *httptest.ResponseRecorder) (appleFeedTest, 
 func TestAppleAltStoreRoundTrip(t *testing.T) {
 	stateDir := filepath.Join(t.TempDir(), "state")
 	f := newAppleFixture(t, AppleOptions{SourceStateDir: stateDir})
-	digest := api.Digest(appleTestData)
-	releaseDir := writeAppleRelease(t, appleSideloadFields(appleTestData), appleTestData)
+	digest := api.Digest(appleSideloadData)
+	releaseDir := writeAppleRelease(t, appleSideloadFields(appleSideloadData), appleSideloadData)
 	if err := f.app.Load(releaseDir); err != nil {
 		t.Fatal(err)
 	}
@@ -162,6 +165,9 @@ func TestAppleAltStoreRoundTrip(t *testing.T) {
 	secret := strings.TrimSuffix(strings.TrimPrefix(grant.SourcePath, appleAppPath+"altstore/"), ".json")
 	source := cookieFreeAppleRequest(t, f.router, http.MethodGet, grant.SourcePath, appleTestOrigin.Host)
 	feed, proof, downloadPath := parseAppleFeed(t, source)
+	if size := feed.Apps[0].Versions[0].Size; size != int64(len(appleSideloadData)) {
+		t.Fatalf("feed size: %d", size)
+	}
 	if feed.Identifier != sourceIdentifier(appleTestOriginString) || feed.Identifier != "local.lantern.source."+hex.EncodeToString(func() []byte { sum := sha256.Sum256([]byte(appleTestOriginString)); return sum[:8] }()) {
 		t.Fatalf("feed identifier: %s", feed.Identifier)
 	}
@@ -185,29 +191,29 @@ func TestAppleAltStoreRoundTrip(t *testing.T) {
 	}
 	etag := `"` + digest + `"`
 	full := cookieFreeAppleRequest(t, f.router, http.MethodGet, downloadPath, appleTestOrigin.Host)
-	if full.Code != http.StatusOK || full.Body.String() != appleTestData || full.Header().Get("Content-Type") != appleIPAType ||
-		full.Header().Get("Content-Disposition") != "inline" || full.Header().Get("ETag") != etag || full.Header().Get("Content-Length") != "15" ||
+	if full.Code != http.StatusOK || full.Body.String() != appleSideloadData || full.Header().Get("Content-Type") != appleIPAType ||
+		full.Header().Get("Content-Disposition") != "inline" || full.Header().Get("ETag") != etag || full.Header().Get("Content-Length") != appleSideloadSize ||
 		full.Header().Get("Cache-Control") != appleAppCache || full.Header().Get("Referrer-Policy") != "no-referrer" {
 		t.Fatalf("store download full: %d %v %q", full.Code, full.Header(), full.Body)
 	}
 	head := cookieFreeAppleRequest(t, f.router, http.MethodHead, downloadPath, appleTestOrigin.Host)
-	if head.Code != http.StatusOK || head.Body.Len() != 0 || head.Header().Get("Content-Length") != "15" || head.Header().Get("ETag") != etag {
+	if head.Code != http.StatusOK || head.Body.Len() != 0 || head.Header().Get("Content-Length") != appleSideloadSize || head.Header().Get("ETag") != etag {
 		t.Fatalf("store download HEAD: %d %v %q", head.Code, head.Header(), head.Body)
 	}
 	ranged := cookieFreeAppleRequest(t, f.router, http.MethodGet, downloadPath, appleTestOrigin.Host, [2]string{"Range", "bytes=4-6"}, [2]string{"If-Range", etag})
-	if ranged.Code != http.StatusPartialContent || ranged.Body.String() != "e-i" || ranged.Header().Get("Content-Range") != "bytes 4-6/15" {
+	if ranged.Code != http.StatusPartialContent || ranged.Body.String() != appleSideloadData[4:7] || ranged.Header().Get("Content-Range") != "bytes 4-6/"+appleSideloadSize {
 		t.Fatalf("store download range: %d %v %q", ranged.Code, ranged.Header(), ranged.Body)
 	}
 	notModified := cookieFreeAppleRequest(t, f.router, http.MethodGet, downloadPath, appleTestOrigin.Host, [2]string{"If-None-Match", etag})
 	if notModified.Code != http.StatusNotModified || notModified.Body.Len() != 0 {
 		t.Fatalf("store not modified: %d %q", notModified.Code, notModified.Body)
 	}
-	invalidRange := cookieFreeAppleRequest(t, f.router, http.MethodGet, downloadPath, appleTestOrigin.Host, [2]string{"Range", "bytes=15-"})
-	if invalidRange.Code != http.StatusRequestedRangeNotSatisfiable || invalidRange.Header().Get("Content-Range") != "bytes */15" {
+	invalidRange := cookieFreeAppleRequest(t, f.router, http.MethodGet, downloadPath, appleTestOrigin.Host, [2]string{"Range", "bytes=" + appleSideloadSize + "-"})
+	if invalidRange.Code != http.StatusRequestedRangeNotSatisfiable || invalidRange.Header().Get("Content-Range") != "bytes */"+appleSideloadSize {
 		t.Fatalf("store invalid range: %d %v", invalidRange.Code, invalidRange.Header())
 	}
 	staleRange := cookieFreeAppleRequest(t, f.router, http.MethodGet, downloadPath, appleTestOrigin.Host, [2]string{"Range", "bytes=0-4"}, [2]string{"If-Range", `"old"`})
-	if staleRange.Code != http.StatusOK || staleRange.Body.String() != appleTestData {
+	if staleRange.Code != http.StatusOK || staleRange.Body.String() != appleSideloadData {
 		t.Fatalf("store stale If-Range: %d %q", staleRange.Code, staleRange.Body)
 	}
 	otaToken := strings.Repeat("A", 43)
@@ -301,25 +307,26 @@ func TestAppleAltStoreRoundTrip(t *testing.T) {
 	if restartedDownload != downloadPath {
 		t.Fatalf("restart changed source proof: %s != %s", restartedDownload, downloadPath)
 	}
-	if w := cookieFreeAppleRequest(t, router2, http.MethodGet, downloadPath, appleTestOrigin.Host); w.Code != http.StatusOK || w.Body.String() != appleTestData {
+	if w := cookieFreeAppleRequest(t, router2, http.MethodGet, downloadPath, appleTestOrigin.Host); w.Code != http.StatusOK || w.Body.String() != appleSideloadData {
 		t.Fatalf("pre-restart download failed: %d %s", w.Code, w.Body)
 	}
-	nextFields := appleSideloadFields(appleTestData)
-	nextFields["buildNumber"] = 10
-	nextFields["versionName"] = "2026.12.10"
-	if err := app2.Load(writeAppleRelease(t, nextFields, appleTestData)); err != nil {
+	nextFields, nextData := appleBuild("sideload", 10, "2026.12.10")
+	if err := app2.Load(writeAppleRelease(t, nextFields, nextData)); err != nil {
 		t.Fatal(err)
 	}
 	if w := cookieFreeAppleRequest(t, router2, http.MethodGet, downloadPath, appleTestOrigin.Host); w.Code != http.StatusNotFound {
 		t.Fatalf("old child URL survived publication: %d %s", w.Code, w.Body)
 	}
 	republished := cookieFreeAppleRequest(t, router2, http.MethodGet, grant.SourcePath, appleTestOrigin.Host)
-	_, newProof, newDownloadPath := parseAppleFeed(t, republished)
-	if newDownloadPath == downloadPath || newProof == proof || !strings.Contains(newDownloadPath, "/10-"+digest+".ipa") {
+	newFeed, newProof, newDownloadPath := parseAppleFeed(t, republished)
+	if size := newFeed.Apps[0].Versions[0].Size; size != int64(len(nextData)) {
+		t.Fatalf("republished feed size: %d", size)
+	}
+	if newDownloadPath == downloadPath || newProof == proof || !strings.Contains(newDownloadPath, "/10-"+api.Digest(nextData)+".ipa") {
 		t.Fatalf("republished feed: %s", republished.Body)
 	}
-	if w := cookieFreeAppleRequest(t, router2, http.MethodGet, newDownloadPath, appleTestOrigin.Host); w.Code != http.StatusOK || w.Body.String() != appleTestData {
-		t.Fatalf("new child download: %d %s", w.Code, w.Body)
+	if w := cookieFreeAppleRequest(t, router2, http.MethodGet, newDownloadPath, appleTestOrigin.Host); w.Code != http.StatusOK || w.Body.String() != nextData {
+		t.Fatalf("new child download: %d", w.Code)
 	}
 	f.exec("UPDATE devices SET active_profile_id=NULL WHERE token=?", api.Digest(ownerToken))
 	if w := cookieFreeAppleRequest(t, router2, http.MethodGet, grant.SourcePath, appleTestOrigin.Host); w.Code != http.StatusOK {
@@ -344,7 +351,7 @@ func TestAppleAltStoreRoundTrip(t *testing.T) {
 	if w := f.requestWithRouter(router2, http.MethodDelete, appleAppPath+"altstore-grants/"+grant.ID, ownerToken, "", [2]string{"X-Lantern-Request", "1"}, [2]string{"X-Lantern-Profile", "owner"}); w.Code != http.StatusNotFound {
 		t.Fatalf("second revoke: %d %s", w.Code, w.Body)
 	}
-	replacement := decodeAppleGrant(t, replyAppleGrant(t, f, router2, extraDevice, "owner", appleTicketRequestBody(10, digest)))
+	replacement := decodeAppleGrant(t, replyAppleGrant(t, f, router2, extraDevice, "owner", appleTicketRequestBody(10, api.Digest(nextData))))
 	if replacement.ID == grant.ID {
 		t.Fatal("replacement grant reused the old id")
 	}
@@ -360,17 +367,15 @@ func TestAppleAltStoreRoundTrip(t *testing.T) {
 func TestAppleAltStoreChannelChangeKeepsManagement(t *testing.T) {
 	stateDir := filepath.Join(t.TempDir(), "state")
 	f := newAppleFixture(t, AppleOptions{SourceStateDir: stateDir})
-	digest := api.Digest(appleTestData)
-	if err := f.app.Load(writeAppleRelease(t, appleSideloadFields(appleTestData), appleTestData)); err != nil {
+	digest := api.Digest(appleSideloadData)
+	if err := f.app.Load(writeAppleRelease(t, appleSideloadFields(appleSideloadData), appleSideloadData)); err != nil {
 		t.Fatal(err)
 	}
 	grant := decodeAppleGrant(t, replyAppleGrant(t, f, nil, ownerToken, "owner", appleTicketRequestBody(9, digest)))
 	source := cookieFreeAppleRequest(t, f.router, http.MethodGet, grant.SourcePath, appleTestOrigin.Host)
 	_, _, downloadPath := parseAppleFeed(t, source)
-	next := appleReleaseFields(appleTestData)
-	next["buildNumber"] = 11
-	next["versionName"] = "2026.12.11"
-	if err := f.app.Load(writeAppleRelease(t, next, appleTestData)); err != nil {
+	next, nextData := appleBuild("adhoc", 11, "2026.12.11")
+	if err := f.app.Load(writeAppleRelease(t, next, nextData)); err != nil {
 		t.Fatal(err)
 	}
 	meta := f.request(http.MethodGet, appleAppPath+"release", ownerToken, "")
@@ -384,7 +389,7 @@ func TestAppleAltStoreChannelChangeKeepsManagement(t *testing.T) {
 			t.Fatalf("store link served for adhoc channel %q: %d %s", target, w.Code, w.Body)
 		}
 	}
-	stale := replyAppleGrant(t, f, nil, ownerToken, "owner", appleTicketRequestBody(11, digest))
+	stale := replyAppleGrant(t, f, nil, ownerToken, "owner", appleTicketRequestBody(11, api.Digest(nextData)))
 	if stale.Code != http.StatusConflict || !strings.Contains(stale.Body.String(), "apple-release-changed") {
 		t.Fatalf("ad hoc grant creation: %d %s", stale.Code, stale.Body)
 	}
@@ -404,8 +409,8 @@ func TestAppleAltStoreChannelChangeKeepsManagement(t *testing.T) {
 func TestAppleAltStoreCapsRateLimitAndReplacement(t *testing.T) {
 	stateDir := filepath.Join(t.TempDir(), "state")
 	f := newAppleFixture(t, AppleOptions{SourceStateDir: stateDir})
-	digest := api.Digest(appleTestData)
-	if err := f.app.Load(writeAppleRelease(t, appleSideloadFields(appleTestData), appleTestData)); err != nil {
+	digest := api.Digest(appleSideloadData)
+	if err := f.app.Load(writeAppleRelease(t, appleSideloadFields(appleSideloadData), appleSideloadData)); err != nil {
 		t.Fatal(err)
 	}
 	first := decodeAppleGrant(t, replyAppleGrant(t, f, nil, ownerToken, "owner", appleTicketRequestBody(9, digest)))
@@ -447,8 +452,8 @@ func TestAppleAltStoreCapsRateLimitAndReplacement(t *testing.T) {
 func TestAppleAltStoreGrantExpiry(t *testing.T) {
 	stateDir := filepath.Join(t.TempDir(), "state")
 	f := newAppleFixture(t, AppleOptions{SourceStateDir: stateDir})
-	digest := api.Digest(appleTestData)
-	if err := f.app.Load(writeAppleRelease(t, appleSideloadFields(appleTestData), appleTestData)); err != nil {
+	digest := api.Digest(appleSideloadData)
+	if err := f.app.Load(writeAppleRelease(t, appleSideloadFields(appleSideloadData), appleSideloadData)); err != nil {
 		t.Fatal(err)
 	}
 	longExpiry := now + int64(100*24*time.Hour/time.Millisecond)
@@ -514,9 +519,9 @@ func writeAppleSourceState(t *testing.T, dir string, key, registry []byte) {
 }
 
 func TestAppleAltStoreRegistryUnavailableAndCorrupt(t *testing.T) {
-	digest := api.Digest(appleTestData)
+	digest := api.Digest(appleSideloadData)
 	noState := newAppleFixture(t, AppleOptions{})
-	if err := noState.app.Load(writeAppleRelease(t, appleSideloadFields(appleTestData), appleTestData)); err != nil {
+	if err := noState.app.Load(writeAppleRelease(t, appleSideloadFields(appleSideloadData), appleSideloadData)); err != nil {
 		t.Fatal(err)
 	}
 	meta := noState.request(http.MethodGet, appleAppPath+"release", ownerToken, "")
@@ -533,7 +538,7 @@ func TestAppleAltStoreRegistryUnavailableAndCorrupt(t *testing.T) {
 	}
 	stateDir := filepath.Join(t.TempDir(), "state")
 	f := newAppleFixture(t, AppleOptions{SourceStateDir: stateDir})
-	releaseDir := writeAppleRelease(t, appleSideloadFields(appleTestData), appleTestData)
+	releaseDir := writeAppleRelease(t, appleSideloadFields(appleSideloadData), appleSideloadData)
 	if err := f.app.Load(releaseDir); err != nil {
 		t.Fatal(err)
 	}
@@ -674,7 +679,7 @@ func readSourceRegistryFileForTest(dir string) ([]byte, bool, error) {
 }
 
 func TestAppleAltStoreStatePermissionsAndParentModes(t *testing.T) {
-	digest := api.Digest(appleTestData)
+	digest := api.Digest(appleSideloadData)
 	parent := filepath.Join(t.TempDir(), "parent")
 	if err := os.Mkdir(parent, 0750); err != nil {
 		t.Fatal(err)
@@ -684,7 +689,7 @@ func TestAppleAltStoreStatePermissionsAndParentModes(t *testing.T) {
 	}
 	stateDir := filepath.Join(parent, "state")
 	f := newAppleFixture(t, AppleOptions{SourceStateDir: stateDir})
-	if err := f.app.Load(writeAppleRelease(t, appleSideloadFields(appleTestData), appleTestData)); err != nil {
+	if err := f.app.Load(writeAppleRelease(t, appleSideloadFields(appleSideloadData), appleSideloadData)); err != nil {
 		t.Fatal(err)
 	}
 	meta := f.request(http.MethodGet, appleAppPath+"release", ownerToken, "")
@@ -695,7 +700,7 @@ func TestAppleAltStoreStatePermissionsAndParentModes(t *testing.T) {
 	grant := decodeAppleGrant(t, replyAppleGrant(t, f, nil, ownerToken, "owner", appleTicketRequestBody(9, digest)))
 	source := cookieFreeAppleRequest(t, f.router, http.MethodGet, grant.SourcePath, appleTestOrigin.Host)
 	_, _, downloadPath := parseAppleFeed(t, source)
-	appleSelections.advance(api.Digest(ownerToken))
+	f.app.tickets.invalidate(api.SelectionChange{Device: api.Digest(ownerToken), Profile: "owner", Account: "home"})
 	if w := cookieFreeAppleRequest(t, f.router, http.MethodGet, grant.SourcePath, appleTestOrigin.Host); w.Code != http.StatusOK {
 		t.Fatalf("source after selection generation: %d %s", w.Code, w.Body)
 	}
@@ -749,11 +754,11 @@ func TestAppleAltStoreStatePermissionsAndParentModes(t *testing.T) {
 func TestAppleSourceFailureLeavesAuthenticatedIPAAvailable(t *testing.T) {
 	stateDir := filepath.Join(t.TempDir(), "state")
 	f := newAppleFixture(t, AppleOptions{SourceStateDir: stateDir})
-	releaseDir := writeAppleRelease(t, appleSideloadFields(appleTestData), appleTestData)
+	releaseDir := writeAppleRelease(t, appleSideloadFields(appleSideloadData), appleSideloadData)
 	if err := f.app.Load(releaseDir); err != nil {
 		t.Fatal(err)
 	}
-	digest := api.Digest(appleTestData)
+	digest := api.Digest(appleSideloadData)
 	if err := os.MkdirAll(stateDir, 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -766,7 +771,7 @@ func TestAppleSourceFailureLeavesAuthenticatedIPAAvailable(t *testing.T) {
 		t.Fatalf("failed source state metadata: %d %s", meta.Code, meta.Body)
 	}
 	download := f.request(http.MethodGet, appleAppPath+"9-"+digest+".ipa", ownerToken, "")
-	if download.Code != http.StatusOK || download.Body.String() != appleTestData {
+	if download.Code != http.StatusOK || download.Body.String() != appleSideloadData {
 		t.Fatalf("authenticated IPA after source failure: %d %q", download.Code, download.Body)
 	}
 }
@@ -774,10 +779,10 @@ func TestAppleSourceFailureLeavesAuthenticatedIPAAvailable(t *testing.T) {
 func TestAppleAltStoreManagementAdmission(t *testing.T) {
 	stateDir := filepath.Join(t.TempDir(), "state")
 	f := newAppleFixture(t, AppleOptions{SourceStateDir: stateDir})
-	if err := f.app.Load(writeAppleRelease(t, appleSideloadFields(appleTestData), appleTestData)); err != nil {
+	if err := f.app.Load(writeAppleRelease(t, appleSideloadFields(appleSideloadData), appleSideloadData)); err != nil {
 		t.Fatal(err)
 	}
-	digest := api.Digest(appleTestData)
+	digest := api.Digest(appleSideloadData)
 	grant := decodeAppleGrant(t, replyAppleGrant(t, f, nil, ownerToken, "owner", appleTicketRequestBody(9, digest)))
 	for name, tc := range map[string]struct {
 		method, path, token string
@@ -807,10 +812,10 @@ func TestAppleAltStoreManagementAdmission(t *testing.T) {
 func TestAppleSourceGrantJSONContentType(t *testing.T) {
 	stateDir := filepath.Join(t.TempDir(), "state")
 	f := newAppleFixture(t, AppleOptions{SourceStateDir: stateDir})
-	if err := f.app.Load(writeAppleRelease(t, appleSideloadFields(appleTestData), appleTestData)); err != nil {
+	if err := f.app.Load(writeAppleRelease(t, appleSideloadFields(appleSideloadData), appleSideloadData)); err != nil {
 		t.Fatal(err)
 	}
-	digest := api.Digest(appleTestData)
+	digest := api.Digest(appleSideloadData)
 	for name, contentType := range map[string]string{
 		"missing": "",
 		"wrong":   "text/plain",
@@ -894,5 +899,89 @@ func TestAppleIconAsset(t *testing.T) {
 	centerX, centerY := float64(minX+maxX)/2, float64(minY+maxY)/2
 	if centerX < 254 || centerX > 258 || centerY < 254 || centerY > 258 {
 		t.Fatalf("app icon flame is not centered: x %.1f y %.1f bounds %d..%d %d..%d", centerX, centerY, minX, maxX, minY, maxY)
+	}
+}
+
+func TestAppleSourceDirectoryIsCreatedAtomicallyAndExistingModesStayUntouched(t *testing.T) {
+	base := t.TempDir()
+	mode := func(path string) os.FileMode {
+		t.Helper()
+		info, err := os.Lstat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Mode()
+	}
+	previous := syscall.Umask(0)
+	defer syscall.Umask(previous)
+	deep := filepath.Join(base, "missing", "state")
+	if fd, err := openSourceDirectory(deep); err == nil {
+		unix.Close(fd)
+		t.Fatal("a state directory was created below a missing parent")
+	}
+	if _, err := os.Lstat(filepath.Join(base, "missing")); !os.IsNotExist(err) {
+		t.Fatalf("a missing parent was created: %v", err)
+	}
+	fresh := filepath.Join(base, "fresh")
+	for attempt := range 2 {
+		fd, err := openSourceDirectory(fresh)
+		if err != nil {
+			t.Fatalf("fresh state directory, open %d: %v", attempt, err)
+		}
+		unix.Close(fd)
+		if got := mode(fresh); got != os.ModeDir|0o700 {
+			t.Fatalf("fresh state directory mode after open %d: %v", attempt, got)
+		}
+	}
+	for _, permissions := range []os.FileMode{0o750, 0o755, 0o701, 0o770, 0o777} {
+		existing := filepath.Join(base, fmt.Sprintf("existing-%o", permissions))
+		if err := os.Mkdir(existing, permissions); err != nil {
+			t.Fatal(err)
+		}
+		if fd, err := openSourceDirectory(existing); err == nil {
+			unix.Close(fd)
+			t.Fatalf("an existing %o directory was accepted", permissions)
+		}
+		if got := mode(existing); got != os.ModeDir|permissions {
+			t.Fatalf("an existing %o directory became %v", permissions, got)
+		}
+	}
+	restricted := filepath.Join(base, "restricted")
+	if err := os.Mkdir(restricted, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	if fd, err := openSourceDirectory(restricted); err != nil {
+		t.Fatalf("an existing private directory was refused: %v", err)
+	} else {
+		unix.Close(fd)
+	}
+	if got := mode(restricted); got != os.ModeDir|0o500 {
+		t.Fatalf("an existing private directory became %v", got)
+	}
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(fresh, link); err != nil {
+		t.Fatal(err)
+	}
+	if fd, err := openSourceDirectory(link); err == nil {
+		unix.Close(fd)
+		t.Fatal("a linked state directory was accepted")
+	}
+	plain := filepath.Join(base, "plain")
+	if err := os.WriteFile(plain, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if fd, err := openSourceDirectory(plain); err == nil {
+		unix.Close(fd)
+		t.Fatal("a file was accepted as the state directory")
+	}
+	if fd, err := openSourceDirectory("relative/state"); err == nil {
+		unix.Close(fd)
+		t.Fatal("a relative state directory was accepted")
+	}
+	if got := mode(fresh); got != os.ModeDir|0o700 {
+		t.Fatalf("the linked target became %v", got)
+	}
+	if got := mode(plain); got != 0o600 {
+		t.Fatalf("the file became %v", got)
 	}
 }
