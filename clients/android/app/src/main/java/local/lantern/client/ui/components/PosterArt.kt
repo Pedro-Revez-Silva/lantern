@@ -2,6 +2,7 @@ package local.lantern.client.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -24,6 +25,7 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -44,6 +46,7 @@ private const val GLOW_X = 0.15f
 private const val GLOW_WIDTH = 1.2f
 private const val GLOW_HEIGHT = 0.8f
 private const val GLOW_FADE = 0.7f
+private const val FALLBACK_TITLE_MIN_SCALE = 0.6f
 
 private fun DrawScope.fallback(art: FallbackArt) {
     val angle = Math.toRadians(FALLBACK_DEGREES)
@@ -87,6 +90,25 @@ private fun DrawScope.hairline(color: Color, cornerRadius: Float) {
 }
 
 @Composable
+private fun FallbackTitle(name: String) {
+    val style = LanternTheme.type.title
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints {
+        val available = if (constraints.hasBoundedWidth) constraints.maxWidth else Int.MAX_VALUE
+        val fitted = remember(name, style, available) {
+            val widest = name.split(' ').maxOf { measurer.measure(it, style, softWrap = false, maxLines = 1).size.width }
+            if (widest <= available) {
+                style
+            } else {
+                val scale = (available.toFloat() / widest).coerceAtLeast(FALLBACK_TITLE_MIN_SCALE)
+                style.copy(fontSize = style.fontSize * scale, lineHeight = style.lineHeight * scale)
+            }
+        }
+        LanternText(name, style = fitted, maxLines = 3)
+    }
+}
+
+@Composable
 fun PosterArt(
     titleId: String,
     name: String,
@@ -116,7 +138,7 @@ fun PosterArt(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (eyebrow != null) LanternEyebrow(eyebrow, color = Color(art.label))
-            LanternText(name, style = LanternTheme.type.title, maxLines = 3)
+            if (name.isNotBlank()) FallbackTitle(name)
         }
         if (scope != null && target != null) {
             AsyncImage(

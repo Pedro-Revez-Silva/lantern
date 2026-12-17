@@ -52,6 +52,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -131,6 +132,7 @@ fun MainActivity.Shell(
                         .width(railWidth)
                         .fillMaxHeight()
                         .background(colors.surface1)
+                        .focusRestorer(initial)
                         .focusGroup()
                         .onFocusChanged { railFocused = it.hasFocus }
                         .padding(horizontal = 8.dp, vertical = 16.dp),

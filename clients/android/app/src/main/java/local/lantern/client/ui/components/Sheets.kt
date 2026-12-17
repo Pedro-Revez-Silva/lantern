@@ -35,7 +35,26 @@ import local.lantern.client.ui.theme.LanternTheme
 const val SHEET_TAG = "lantern-sheet"
 
 @Composable
+private fun SheetHeading(title: String) {
+    LanternText(title, Modifier.semantics { heading() }, LanternTheme.type.title)
+}
+
+@Composable
 private fun SheetBody(title: String, content: @Composable ColumnScope.() -> Unit) {
+    if (LanternTheme.formFactor == FormFactor.Tv) {
+        Column(Modifier.fillMaxWidth().padding(start = 20.dp, top = 16.dp, end = 20.dp)) {
+            SheetHeading(title)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(top = 12.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                content = content,
+            )
+        }
+        return
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -43,7 +62,7 @@ private fun SheetBody(title: String, content: @Composable ColumnScope.() -> Unit
             .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        LanternText(title, Modifier.semantics { heading() }, LanternTheme.type.title)
+        SheetHeading(title)
         content()
     }
 }

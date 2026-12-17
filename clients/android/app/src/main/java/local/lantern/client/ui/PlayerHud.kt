@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -96,6 +97,8 @@ import local.lantern.client.ui.theme.DmSans
 import local.lantern.client.ui.theme.FormFactor
 import local.lantern.client.ui.theme.LanternTheme
 import local.lantern.client.ui.theme.lanternFocus
+import local.lantern.client.ui.theme.sidewaysFocusKept
+import local.lantern.client.ui.theme.verticalFocusOnly
 
 enum class HudFocus { None, PlayPause, Scrub, FirstOption, FirstMessage, Recovery }
 
@@ -711,11 +714,15 @@ fun PlayerHud(state: PlayerHudState, callbacks: HudCallbacks) {
     val gutter = if (tv) 48.dp else 16.dp
     val vertical = if (tv) 27.dp else 12.dp
     val playPauseFocus = remember { FocusRequester() }
+    val optionsFocus = remember { FocusRequester() }
     LaunchedEffect(state.focusEvent, state.focusTarget, state.visible, state.sheet != null) {
         if (state.sheet != null) return@LaunchedEffect
         withFrameNanos { }
         when (state.focusTarget) {
-            HudFocus.PlayPause -> runCatching { playPauseFocus.requestFocus() }
+            HudFocus.PlayPause -> {
+                val reached = runCatching { playPauseFocus.requestFocus() }.getOrDefault(false)
+                if (!reached) runCatching { optionsFocus.requestFocus() }
+            }
             HudFocus.Scrub, HudFocus.FirstOption, HudFocus.FirstMessage, HudFocus.Recovery, HudFocus.None -> Unit
         }
     }
@@ -758,129 +765,155 @@ fun PlayerHud(state: PlayerHudState, callbacks: HudCallbacks) {
                             ),
                         ),
                 )
-                Row(
+                val recovery = state.recoveryText
+                val message = state.messageText
+                val choices = if (!recovery.isNullOrEmpty()) state.recoveryActions else state.messageActions
+                val modal = !recovery.isNullOrEmpty() || (message.isNotEmpty() && choices.isNotEmpty())
+                Column(
                     Modifier
                         .fillMaxWidth()
                         .align(Alignment.TopStart)
                         .windowInsetsPadding(WindowInsets.safeDrawing)
                         .padding(horizontal = gutter, vertical = vertical),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (tv) 14.dp else 8.dp),
                 ) {
-                    val backSource = remember { MutableInteractionSource() }
-                    Box(
-                        Modifier
-                            .then(if (tv) Modifier.lanternFocus(backSource, 999.dp, focusedScale = 1.04f) else Modifier)
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.35f))
-                            .clickable(backSource, ripple(color = Color.White), role = Role.Button, onClick = callbacks.back)
-                            .semantics { contentDescription = "Back" }
-                            .testTag("player-back"),
-                        contentAlignment = Alignment.Center,
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        LanternIconImage(LanternIcon.Back, tint = HudWhite, size = 24.dp)
-                    }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                        LanternText(state.title, style = LanternTheme.type.cardTitle.merge(androidx.compose.ui.text.TextStyle(fontSize = if (tv) 20.sp else 15.sp)), color = HudWhite, maxLines = 1)
-                        if (state.subtitle.isNotBlank()) {
-                            LanternText(state.subtitle, style = LanternTheme.type.meta, color = HudWhiteSecondary, maxLines = 1)
-                        }
-                    }
-                    if (!state.badge.isNullOrBlank()) {
-                        Row(
+                        val backSource = remember { MutableInteractionSource() }
+                        Box(
                             Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(Color.Black.copy(alpha = 0.45f))
-                                .border(1.dp, if (state.badge == "LIVE") colors.amber else HudButtonBorder, RoundedCornerShape(999.dp))
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                                .verticalFocusOnly()
+                                .then(if (tv) Modifier.lanternFocus(backSource, 999.dp, focusedScale = 1.04f) else Modifier)
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.35f))
+                                .clickable(backSource, ripple(color = Color.White), role = Role.Button, onClick = callbacks.back)
+                                .semantics { contentDescription = "Back" }
+                                .testTag("player-back"),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            if (state.badge == "LIVE") {
-                                Box(Modifier.size(6.dp).clip(CircleShape).background(colors.amber))
-                            }
-                            LanternText(
-                                state.badge ?: "",
-                                style = LanternTheme.type.meta,
-                                color = if (state.badge == "LIVE") colors.amber else HudWhite,
-                                maxLines = 1,
-                            )
+                            LanternIconImage(LanternIcon.Back, tint = HudWhite, size = 24.dp)
                         }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            LanternText(state.title, style = LanternTheme.type.cardTitle.merge(androidx.compose.ui.text.TextStyle(fontSize = if (tv) 20.sp else 15.sp)), color = HudWhite, maxLines = 1)
+                            if (state.subtitle.isNotBlank()) {
+                                LanternText(state.subtitle, style = LanternTheme.type.meta, color = HudWhiteSecondary, maxLines = 1)
+                            }
+                        }
+                        if (!state.badge.isNullOrBlank()) {
+                            Row(
+                                Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color.Black.copy(alpha = 0.45f))
+                                    .border(1.dp, if (state.badge == "LIVE") colors.amber else HudButtonBorder, RoundedCornerShape(999.dp))
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (state.badge == "LIVE") {
+                                    Box(Modifier.size(6.dp).clip(CircleShape).background(colors.amber))
+                                }
+                                LanternText(
+                                    state.badge ?: "",
+                                    style = LanternTheme.type.meta,
+                                    color = if (state.badge == "LIVE") colors.amber else HudWhite,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                    if (!modal && message.isNotEmpty()) {
+                        LanternText(
+                            message,
+                            Modifier
+                                .widthIn(max = if (tv) 520.dp else 360.dp)
+                                .clip(RoundedCornerShape(LanternTheme.dimens.cardRadius))
+                                .background(colors.surface1.copy(alpha = 0.94f))
+                                .border(1.dp, colors.lineStrong, RoundedCornerShape(LanternTheme.dimens.cardRadius))
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                                .testTag("player-message"),
+                            style = LanternTheme.type.body,
+                            color = colors.amber,
+                        )
                     }
                 }
-                Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = Alignment.Center) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(if (tv) 28.dp else 22.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        when {
-                            state.isLive && state.liveCapAvailable -> {
-                                HudCircleButton(
-                                    label = "−30s",
-                                    description = "−30s",
-                                    onClick = { callbacks.liveMove(-30.0) },
-                                    enabled = state.liveCanBack30,
-                                    tag = "seek-back",
-                                )
-                                HudCircleButton(
-                                    label = if (state.livePaused) "Play" else "Pause",
-                                    description = if (state.livePaused) "Play" else "Pause",
-                                    onClick = callbacks.livePause,
-                                    modifier = Modifier.focusRequester(playPauseFocus),
-                                    enabled = state.liveCanPlayPause,
-                                    tag = "play-pause",
-                                    size = if (tv) 72.dp else 64.dp,
-                                    icon = if (state.livePaused) LanternIcon.Play else LanternIcon.Pause,
-                                    primary = true,
-                                )
-                                HudCircleButton(
-                                    label = "+30s",
-                                    description = "+30s",
-                                    onClick = { callbacks.liveMove(30.0) },
-                                    enabled = state.liveCanForward30,
-                                    tag = "seek-forward",
-                                )
-                            }
-                            state.isLive -> {
-                                HudCircleButton(
-                                    label = if (state.livePaused) "Play" else "Pause",
-                                    description = if (state.livePaused) "Play" else "Pause",
-                                    onClick = callbacks.livePause,
-                                    modifier = Modifier.focusRequester(playPauseFocus),
-                                    enabled = false,
-                                    tag = "play-pause",
-                                    size = if (tv) 72.dp else 64.dp,
-                                    icon = if (state.livePaused) LanternIcon.Play else LanternIcon.Pause,
-                                    primary = false,
-                                )
-                            }
-                            else -> {
-                                HudCircleButton(
-                                    label = "−10s",
-                                    description = "−10s",
-                                    onClick = { callbacks.seekBy(-10.0) },
-                                    enabled = state.canSeek,
-                                    tag = "seek-back",
-                                )
-                                HudCircleButton(
-                                    label = if (state.playing) "Pause" else "Play",
-                                    description = if (state.playing) "Pause" else "Play",
-                                    onClick = callbacks.togglePlay,
-                                    modifier = Modifier.focusRequester(playPauseFocus),
-                                    enabled = !state.ended,
-                                    tag = "play-pause",
-                                    size = if (tv) 72.dp else 64.dp,
-                                    icon = if (state.playing) LanternIcon.Pause else LanternIcon.Play,
-                                    primary = true,
-                                )
-                                HudCircleButton(
-                                    label = "+30s",
-                                    description = "+30s",
-                                    onClick = { callbacks.seekBy(30.0) },
-                                    enabled = state.canSeek,
-                                    tag = "seek-forward",
-                                )
+                if (!modal) {
+                    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = Alignment.Center) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(if (tv) 28.dp else 22.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            when {
+                                state.isLive && state.liveCapAvailable -> {
+                                    HudCircleButton(
+                                        label = "−30s",
+                                        description = "−30s",
+                                        onClick = { callbacks.liveMove(-30.0) },
+                                        enabled = state.liveCanBack30,
+                                        tag = "seek-back",
+                                    )
+                                    HudCircleButton(
+                                        label = if (state.livePaused) "Play" else "Pause",
+                                        description = if (state.livePaused) "Play" else "Pause",
+                                        onClick = callbacks.livePause,
+                                        modifier = Modifier.focusRequester(playPauseFocus),
+                                        enabled = state.liveCanPlayPause,
+                                        tag = "play-pause",
+                                        size = if (tv) 72.dp else 64.dp,
+                                        icon = if (state.livePaused) LanternIcon.Play else LanternIcon.Pause,
+                                        primary = true,
+                                    )
+                                    HudCircleButton(
+                                        label = "+30s",
+                                        description = "+30s",
+                                        onClick = { callbacks.liveMove(30.0) },
+                                        enabled = state.liveCanForward30,
+                                        tag = "seek-forward",
+                                    )
+                                }
+                                state.isLive -> {
+                                    HudCircleButton(
+                                        label = if (state.livePaused) "Play" else "Pause",
+                                        description = if (state.livePaused) "Play" else "Pause",
+                                        onClick = callbacks.livePause,
+                                        modifier = Modifier.focusRequester(playPauseFocus),
+                                        enabled = false,
+                                        tag = "play-pause",
+                                        size = if (tv) 72.dp else 64.dp,
+                                        icon = if (state.livePaused) LanternIcon.Play else LanternIcon.Pause,
+                                        primary = false,
+                                    )
+                                }
+                                else -> {
+                                    HudCircleButton(
+                                        label = "−10s",
+                                        description = "−10s",
+                                        onClick = { callbacks.seekBy(-10.0) },
+                                        enabled = state.canSeek,
+                                        tag = "seek-back",
+                                    )
+                                    HudCircleButton(
+                                        label = if (state.playing) "Pause" else "Play",
+                                        description = if (state.playing) "Pause" else "Play",
+                                        onClick = callbacks.togglePlay,
+                                        modifier = Modifier.focusRequester(playPauseFocus),
+                                        enabled = !state.ended,
+                                        tag = "play-pause",
+                                        size = if (tv) 72.dp else 64.dp,
+                                        icon = if (state.playing) LanternIcon.Pause else LanternIcon.Play,
+                                        primary = true,
+                                    )
+                                    HudCircleButton(
+                                        label = "+30s",
+                                        description = "+30s",
+                                        onClick = { callbacks.seekBy(30.0) },
+                                        enabled = state.canSeek,
+                                        tag = "seek-forward",
+                                    )
+                                }
                             }
                         }
                     }
@@ -955,7 +988,7 @@ fun PlayerHud(state: PlayerHudState, callbacks: HudCallbacks) {
                         }
                     }
                     FlowRow(
-                        Modifier.fillMaxWidth(),
+                        Modifier.fillMaxWidth().focusRequester(optionsFocus).sidewaysFocusKept(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         itemVerticalAlignment = Alignment.CenterVertically,
@@ -999,9 +1032,7 @@ fun PlayerHud(state: PlayerHudState, callbacks: HudCallbacks) {
                         }
                     }
                 }
-                val recovery = state.recoveryText
-                val message = state.messageText
-                if (!recovery.isNullOrEmpty() || message.isNotEmpty()) {
+                if (modal) {
                     Box(
                         Modifier
                             .fillMaxSize()
@@ -1025,9 +1056,8 @@ fun PlayerHud(state: PlayerHudState, callbacks: HudCallbacks) {
                             if (message.isNotEmpty()) {
                                 LanternText(message, Modifier.testTag("player-message"), style = LanternTheme.type.body, color = if (recovery == null) colors.amber else colors.textSecondary, textAlign = TextAlign.Center)
                             }
-                            val actions = if (!recovery.isNullOrEmpty()) state.recoveryActions else state.messageActions
                             HudActionButtons(
-                                actions = actions,
+                                actions = choices,
                                 focusTarget = state.focusTarget,
                                 focusEvent = state.focusEvent,
                             )

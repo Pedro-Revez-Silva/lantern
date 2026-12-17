@@ -3,7 +3,7 @@ package local.lantern.client.ui
 import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,6 +45,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -84,12 +86,15 @@ import local.lantern.client.ui.components.LanternText
 import local.lantern.client.ui.components.LanternTextField
 import local.lantern.client.ui.components.PosterArt
 import local.lantern.client.ui.theme.LanternTheme
+import local.lantern.client.ui.theme.focusScrollLead
+import local.lantern.client.ui.theme.focusScrollRow
 import local.lantern.client.ui.theme.lanternFocus
 import java.text.DateFormat
 import java.util.Date
 
 private const val GUIDE_CLOCK_REFRESH_MS = 30_000L
 private const val SEARCH_DEBOUNCE_MILLIS = 300L
+private const val CHANNEL_ACTION_LEAD = 0.6f
 
 private fun programmeName(p: TvProgramme?): String? = p?.let {
     if (it.restricted) "Restricted for this profile" else it.title
@@ -308,7 +313,7 @@ private fun MainActivity.LiveTvScreen(page: MainActivity.Page, initialQuery: Str
                     modifier = Modifier.fillMaxWidth().focusRequester(searchFocus).testTag("tv-search"),
                 )
                 Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 4.dp),
+                    Modifier.fillMaxWidth().focusScrollRow(rememberScrollState()).padding(vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -787,6 +792,8 @@ private fun MainActivity.ChannelScreen(page: MainActivity.Page, channelId: Strin
                 val server = GuideClock.epochMillis(c.serverTime)
                 start != null && server != null && start > server && p.id != now?.id
             }
+            val windowHeight = LocalWindowInfo.current.containerSize.height
+            val actionLead = with(LocalDensity.current) { (windowHeight * CHANNEL_ACTION_LEAD).toDp() }
             LazyColumn(
                 Modifier.fillMaxSize().testTag("channel-detail"),
                 contentPadding = PaddingValues(
@@ -872,7 +879,7 @@ private fun MainActivity.ChannelScreen(page: MainActivity.Page, channelId: Strin
                                 label = "Watch live",
                                 onClick = { go { PlayerScreen.live(this@ChannelScreen, c) } },
                                 icon = LanternIcon.Play,
-                                modifier = Modifier.fillMaxWidth().testTag("watch-live"),
+                                modifier = Modifier.fillMaxWidth().focusScrollLead(top = actionLead).testTag("watch-live"),
                             )
                         }
                         val past = catchupPage
@@ -882,7 +889,7 @@ private fun MainActivity.ChannelScreen(page: MainActivity.Page, channelId: Strin
                                 LanternPrimaryButton(
                                     label = "Earlier programmes",
                                     onClick = { go { catchup(c, view) } },
-                                    modifier = Modifier.fillMaxWidth().testTag("earlier-programmes"),
+                                    modifier = Modifier.fillMaxWidth().focusScrollLead(top = actionLead).testTag("earlier-programmes"),
                                 )
                             } else {
                                 past.status.message?.let { LanternText(it, style = type.meta, color = colors.muted, maxLines = 4) }
@@ -909,8 +916,17 @@ private fun ProgrammeRow(p: TvProgramme) {
     val colors = LanternTheme.colors
     val type = LanternTheme.type
     val dimens = LanternTheme.dimens
+    val source = remember { MutableInteractionSource() }
+    val reachable = if (LanternTheme.formFactor.tv) {
+        Modifier
+            .lanternFocus(source, dimens.cardRadius, focusedScale = 1f)
+            .focusable(interactionSource = source)
+            .semantics(mergeDescendants = true) {}
+    } else {
+        Modifier
+    }
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(dimens.cardRadius)).background(colors.surface2).padding(12.dp),
+        Modifier.fillMaxWidth().then(reachable).clip(RoundedCornerShape(dimens.cardRadius)).background(colors.surface2).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         val title = if (p.restricted) "Restricted for this profile" else p.title

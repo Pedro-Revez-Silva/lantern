@@ -512,7 +512,7 @@ private fun HomeHero(
         val reference = title.backdrop.ifBlank { title.poster }
         PosterArt(
             titleId = title.id,
-            name = title.name,
+            name = "",
             reference = reference,
             modifier = Modifier.matchParentSize(),
             eyebrow = null,

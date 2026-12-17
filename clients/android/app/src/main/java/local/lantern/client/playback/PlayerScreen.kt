@@ -426,12 +426,12 @@ class PlayerScreen private constructor(
             hud.dragActive = false
             showControls()
         },
-        livePause = { shift?.toggle() ?: liveUnavailable() },
-        liveMove = { delta -> shift?.move(delta) ?: liveUnavailable() },
+        livePause = { withShift { it.toggle() } },
+        liveMove = { delta -> withShift { it.move(delta) } },
         liveReturn = {
             when (val current = target) {
                 is Target.Catchup -> activity.go { live(activity, current.channel) }
-                else -> shift?.live() ?: liveUnavailable()
+                else -> withShift { it.live() }
             }
         },
         audio = {
@@ -454,7 +454,7 @@ class PlayerScreen private constructor(
 
     private fun hudTogglePlay() {
         when (target) {
-            is Target.Live -> shift?.toggle() ?: liveUnavailable()
+            is Target.Live -> withShift { it.toggle() }
             else -> toggle()
         }
     }
@@ -1299,6 +1299,11 @@ class PlayerScreen private constructor(
 
     private fun liveUnavailable() {
         say(shift?.capability?.message ?: "Demo channels play live only.")
+    }
+
+    private fun withShift(action: (LiveShift) -> Unit) {
+        val current = shift
+        if (current == null) liveUnavailable() else action(current)
     }
 
     /** Called once after [build] for a live visit. */

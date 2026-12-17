@@ -2,7 +2,6 @@ package local.lantern.client.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -68,6 +67,7 @@ import local.lantern.client.ui.components.LanternTextField
 import local.lantern.client.ui.components.PosterCard
 import local.lantern.client.ui.theme.FormFactor
 import local.lantern.client.ui.theme.LanternTheme
+import local.lantern.client.ui.theme.focusScrollRow
 
 internal fun posterColumnCount(formFactor: FormFactor, width: Dp): Int = when (formFactor) {
     FormFactor.Tv -> 6
@@ -293,7 +293,7 @@ fun MainActivity.LibraryScreen(page: MainActivity.Page, focusSearch: Boolean = f
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(
-                        Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 4.dp),
+                        Modifier.weight(1f).focusScrollRow(rememberScrollState()).padding(vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         for ((kind, label) in listOf(
@@ -320,7 +320,7 @@ fun MainActivity.LibraryScreen(page: MainActivity.Page, focusSearch: Boolean = f
                     criteria.liked || criteria.sourceLibrary.isNotBlank() ||
                     criteria.watched != CatalogueCriteria.WATCHED_ALL || criteria.sort != CatalogueCriteria.SORT_NEWEST
                 if (hasChips) {
-                    Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 6.dp)) {
+                    Box(Modifier.fillMaxWidth().focusScrollRow(rememberScrollState()).padding(vertical = 6.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             if (criteria.available) {
                                 LanternChip("Available", true, { updateCriteria(criteria.copy(available = false)) }, icon = LanternIcon.Close, modifier = Modifier.testTag("filter-chip-available"))
@@ -491,12 +491,12 @@ private fun FilterSheet(
     val type = LanternTheme.type
     var draft by remember(initial) { mutableStateOf(initial) }
     LanternSheet("Filters", onDismiss = onDismiss) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().focusScrollRow(rememberScrollState()).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             LanternChip("Available only", draft.available, { draft = draft.copy(available = !draft.available) }, modifier = Modifier.testTag("filter-available"))
             LanternChip("Liked", draft.liked, { draft = draft.copy(liked = !draft.liked) }, modifier = Modifier.testTag("filter-liked"))
         }
         LanternText("Watch status", style = type.meta, color = colors.muted)
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().focusScrollRow(rememberScrollState()).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for ((value, label) in listOf(
                 CatalogueCriteria.WATCHED_ALL to "All",
                 CatalogueCriteria.WATCHED_UNWATCHED to "Unwatched",
@@ -516,7 +516,7 @@ private fun FilterSheet(
                 val data = facets.value
                 if (data.genres.isNotEmpty()) {
                     LanternText("Genre", style = type.meta, color = colors.muted)
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth().focusScrollRow(rememberScrollState()).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         LanternChip("Any", draft.genre.isEmpty(), { draft = draft.copy(genre = "") })
                         for (genre in data.genres) {
                             LanternChip(genre, draft.genre == genre, { draft = draft.copy(genre = genre) }, modifier = Modifier.testTag("filter-genre-$genre"))
@@ -525,7 +525,7 @@ private fun FilterSheet(
                 }
                 if (data.years.isNotEmpty()) {
                     LanternText("Year", style = type.meta, color = colors.muted)
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth().focusScrollRow(rememberScrollState()).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         LanternChip("Any", draft.year == null, { draft = draft.copy(year = null) })
                         for (year in data.years.sortedDescending()) {
                             LanternChip(year.toString(), draft.year == year, { draft = draft.copy(year = year) }, modifier = Modifier.testTag("filter-year-$year"))
@@ -534,7 +534,7 @@ private fun FilterSheet(
                 }
                 if (data.libraries.isNotEmpty()) {
                     LanternText("Source library", style = type.meta, color = colors.muted)
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth().focusScrollRow(rememberScrollState()).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         LanternChip("Any", draft.sourceLibrary.isEmpty(), { draft = draft.copy(sourceLibrary = "") })
                         for (library in data.libraries) {
                             val label = library.name.ifBlank { library.id } + if (!library.available) " · Offline" else ""
@@ -550,7 +550,7 @@ private fun FilterSheet(
             }
         }
         LanternText("Sort", style = type.meta, color = colors.muted)
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().focusScrollRow(rememberScrollState()).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for ((value, label) in listOf(
                 CatalogueCriteria.SORT_NEWEST to "Newest",
                 CatalogueCriteria.SORT_OLDEST to "Oldest",

@@ -3,7 +3,6 @@ package local.lantern.client.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,6 +11,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,9 +20,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -90,7 +93,9 @@ import local.lantern.client.ui.components.PosterArt
 import local.lantern.client.ui.components.PosterCard
 import local.lantern.client.ui.theme.LanternTheme
 import local.lantern.client.ui.theme.focusScrollLead
+import local.lantern.client.ui.theme.focusScrollRow
 import local.lantern.client.ui.theme.lanternFocus
+import local.lantern.client.ui.theme.verticalFocusOnly
 import kotlin.math.roundToInt
 
 private data class SeriesConfirm(val watched: Boolean, val episodeIds: List<String>)
@@ -465,7 +470,7 @@ fun MainActivity.TitleDetailScreen(page: MainActivity.Page, titleId: String, ope
                         Box(Modifier.fillMaxWidth().height(heroHeight).background(colors.surface1)) {
                             PosterArt(
                                 titleId = current.id,
-                                name = current.name,
+                                name = "",
                                 reference = heroRef,
                                 modifier = Modifier.matchParentSize(),
                                 eyebrow = null,
@@ -477,14 +482,36 @@ fun MainActivity.TitleDetailScreen(page: MainActivity.Page, titleId: String, ope
                                     .matchParentSize()
                                     .drawBehind {
                                         drawRect(
-                                            Brush.verticalGradient(
-                                                0.0f to Color.Black.copy(alpha = 0.68f),
-                                                0.24f to Color.Transparent,
-                                                0.56f to Color.Transparent,
-                                                0.82f to colors.bg.copy(alpha = 0.78f),
-                                                1.0f to colors.bg,
-                                            ),
+                                            if (tv) {
+                                                Brush.verticalGradient(
+                                                    0.0f to Color.Black.copy(alpha = 0.68f),
+                                                    0.24f to Color.Transparent,
+                                                    0.56f to Color.Transparent,
+                                                    0.82f to colors.bg.copy(alpha = 0.78f),
+                                                    1.0f to colors.bg,
+                                                )
+                                            } else {
+                                                Brush.verticalGradient(
+                                                    0.0f to Color.Black.copy(alpha = 0.68f),
+                                                    0.22f to Color.Transparent,
+                                                    0.38f to Color.Transparent,
+                                                    0.6f to colors.bg.copy(alpha = 0.66f),
+                                                    0.8f to colors.bg.copy(alpha = 0.88f),
+                                                    1.0f to colors.bg,
+                                                )
+                                            },
                                         )
+                                        if (tv) {
+                                            drawRect(
+                                                Brush.horizontalGradient(
+                                                    0.0f to colors.bg.copy(alpha = 0.92f),
+                                                    0.38f to colors.bg.copy(alpha = 0.74f),
+                                                    0.72f to Color.Transparent,
+                                                    startX = 0f,
+                                                    endX = size.width,
+                                                ),
+                                            )
+                                        }
                                     },
                             )
                             TitleBackButton(Modifier.align(Alignment.TopStart)) { goBack() }
@@ -622,7 +649,7 @@ fun MainActivity.TitleDetailScreen(page: MainActivity.Page, titleId: String, ope
                                 }
                             }
                             Row(
-                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 6.dp),
+                                Modifier.fillMaxWidth().focusScrollRow(rememberScrollState()).padding(vertical = 6.dp),
                                 horizontalArrangement = Arrangement.spacedBy(18.dp),
                                 verticalAlignment = Alignment.Top,
                             ) {
@@ -730,7 +757,7 @@ fun MainActivity.TitleDetailScreen(page: MainActivity.Page, titleId: String, ope
                                     LanternText("No seasons are known for this series yet.", style = type.meta, color = colors.muted)
                                 } else {
                                     Row(
-                                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 4.dp),
+                                        Modifier.fillMaxWidth().focusScrollRow(rememberScrollState()).padding(vertical = 4.dp),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         for (season in seasons) {
@@ -815,7 +842,7 @@ fun MainActivity.TitleDetailScreen(page: MainActivity.Page, titleId: String, ope
                             ) {
                                 LanternText("Cast & crew", Modifier.semantics { heading() }, type.title)
                                 Row(
-                                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 6.dp),
+                                    Modifier.fillMaxWidth().focusScrollRow(rememberScrollState()).padding(vertical = 6.dp),
                                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                                 ) {
                                     for (person in people.take(20)) PersonPortrait(person)
@@ -925,6 +952,20 @@ fun MainActivity.TitleDetailScreen(page: MainActivity.Page, titleId: String, ope
                 }
             }
         }
+        if (!tv) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .windowInsetsTopHeight(WindowInsets.statusBars.add(WindowInsets(top = 20.dp)))
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to colors.bg.copy(alpha = 0.88f),
+                            0.55f to colors.bg.copy(alpha = 0.7f),
+                            1.0f to Color.Transparent,
+                        ),
+                    ),
+            )
+        }
     }
 }
 
@@ -933,7 +974,8 @@ private fun TitleBackButton(modifier: Modifier = Modifier, onClick: () -> Unit) 
     Box(
         modifier
             .statusBarsPadding()
-            .padding(start = LanternTheme.dimens.gutter, top = 10.dp),
+            .padding(start = LanternTheme.dimens.gutter, top = 10.dp)
+            .verticalFocusOnly(),
     ) {
         LanternCircularButton(
             icon = LanternIcon.Back,
@@ -973,6 +1015,7 @@ private fun EpisodeRow(
     val dimens = LanternTheme.dimens
     val source = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(dimens.cardRadius)
+    val tv = LanternTheme.formFactor.tv
     val playable = episode.isPlayable
     val name = episodeDisplayName(episode, reviewed)
     val runtime = episodeRuntime(episode, reviewed)
@@ -983,7 +1026,7 @@ private fun EpisodeRow(
         .lanternFocus(source, dimens.cardRadius, focusedScale = 1f)
         .clip(shape)
         .background(colors.surface2)
-        .then(if (next) Modifier.border(2.dp, colors.amber, shape) else Modifier)
+        .then(if (next && !tv) Modifier.border(2.dp, colors.amber, shape) else Modifier)
         .clickable(source, ripple(color = Color.White), role = Role.Button, onClick = onClick)
         .testTag("episode-${episode.id}")
         .padding(8.dp)
@@ -994,7 +1037,7 @@ private fun EpisodeRow(
     ) {
         Box(
             Modifier
-                .width(if (LanternTheme.formFactor.tv) 168.dp else 120.dp)
+                .width(if (tv) 168.dp else 120.dp)
                 .aspectRatio(16f / 9f)
                 .alpha(if (playable) 1f else 0.55f),
         ) {
@@ -1004,14 +1047,15 @@ private fun EpisodeRow(
                 name = "E${episode.number}",
                 reference = still,
                 modifier = Modifier.matchParentSize(),
-                eyebrow = if (still.isBlank()) "E${episode.number}" else null,
-                artWidth = if (LanternTheme.formFactor.tv) 168.dp else 120.dp,
+                eyebrow = null,
+                artWidth = if (tv) 168.dp else 120.dp,
             )
             Box(Modifier.matchParentSize().clip(RoundedCornerShape(dimens.cardRadius))) {
                 if (!playable) LanternBadge("Unavailable", Modifier.align(Alignment.TopStart).padding(6.dp), colors.danger)
                 if (episode.completed) {
                     LanternIconImage(LanternIcon.Check, Modifier.align(Alignment.TopEnd).padding(6.dp), colors.sage, 18.dp)
                 }
+                if (next && tv) LanternBadge("Next", Modifier.align(Alignment.BottomEnd).padding(6.dp), colors.amber)
                 episodeProgress(episode)?.let { LanternProgressBar(it, Modifier.align(Alignment.BottomStart)) }
             }
         }
