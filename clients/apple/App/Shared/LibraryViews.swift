@@ -367,6 +367,7 @@ private struct SearchIdentity: Equatable {
     let origin: String?
     let profileId: String?
 
+    @MainActor
     func matches(_ model: AppModel) -> Bool {
         model.visitID == visitID && model.origin?.value == origin && model.profile?.id == profileId
             && model.isCurrent(ticket)
@@ -753,7 +754,7 @@ struct LibraryView: View {
             criteria = next
             return
         }
-        searchTask = Task {
+        searchTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled, identity.matches(model) else { return }
             applySearch(value, identity: identity)

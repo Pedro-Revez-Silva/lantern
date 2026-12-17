@@ -34,7 +34,8 @@ struct LanternApp: App {
             let registry = ServerRegistry(storage: defaults, vaults: factory)
             let preference = OriginPreference(defaults: defaults)
             let legacy = factory.vault(account: ServerRegistry.legacyAccount)
-            let testModel = AppModel(registry: registry, originPreference: preference, legacyVault: legacy, device: device)
+            let testModel = AppModel(registry: registry, originPreference: preference, legacyVault: legacy,
+                                     isolatedForUITests: true, device: device)
             testModel.resetForUITest()
             defaults.removePersistentDomain(forName: suite)
             _model = State(initialValue: testModel)

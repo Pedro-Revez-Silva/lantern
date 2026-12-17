@@ -187,6 +187,7 @@ final class AppModel {
     @ObservationIgnored private let artworkGate = ArtworkLiveGate()
     @ObservationIgnored private var artworkToken = 0
     @ObservationIgnored private let legacyVault: SecretVault?
+    @ObservationIgnored private let isolatedForUITests: Bool
     @ObservationIgnored private var profileClearNonce = 0
     @ObservationIgnored private var profileClearTask: Task<Void, Never>?
     @ObservationIgnored private var disconnectNonce = 0
@@ -215,11 +216,13 @@ final class AppModel {
     init(registry: ServerRegistry = ServerRegistry(storage: UserDefaults.standard, vaults: LanternVaultFactory()),
          originPreference: OriginPreference = OriginPreference(),
          legacyVault: SecretVault? = nil,
+         isolatedForUITests: Bool = false,
          device: DeviceKind)
     {
         self.registry = registry
         self.originPreference = originPreference
         self.legacyVault = legacyVault
+        self.isolatedForUITests = isolatedForUITests
         self.device = device
         origin = registry.selected
         #if os(iOS)
@@ -326,14 +329,20 @@ final class AppModel {
     }
 
     #if DEBUG
-    func resetForUITest() {
+    @discardableResult
+    func resetForUITest() -> Bool {
+        guard isolatedForUITests else { return false }
         profileClearTask?.cancel()
         profileClearTask = nil
         profileClearNonce += 1
         disconnectNonce += 1
-        for saved in registry.origins { _ = registry.remove(saved) }
-        _ = legacyVault?.forget()
+        var cleared = true
+        for saved in registry.origins {
+            if !registry.remove(saved) { cleared = false }
+        }
+        if let legacyVault, !(legacyVault.remove() && legacyVault.readResult() == .missing) { cleared = false }
         originPreference.origin = nil
+        if originPreference.origin != nil { cleared = false }
         closePlayer()
         clearConnection()
         origin = nil
@@ -351,10 +360,11 @@ final class AppModel {
         recordingsCursor = nil
         connectingForcePairing = nil
         pendingTitleMutations = []
-        route = .connect(problem: nil)
+        route = .connect(problem: cleared ? nil : "Lantern could not clear the isolated UI test storage.")
         #if os(iOS)
         update?.clear()
         #endif
+        return cleared
     }
     #endif
 
