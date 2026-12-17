@@ -373,3 +373,28 @@ class HudFlowTest {
         assertTrue(remote.hud.visible)
     }
 }
+
+class HudSheetFocusTest {
+    private fun row(label: String, enabled: Boolean) = local.lantern.client.ui.HudSheetRow(label, enabled = enabled) {}
+
+    @Test
+    fun aQualitySheetLockedByBurnInFocusesTheFirstRowThatCanBeChosen() {
+        val locked = HudSheetState(
+            "Quality",
+            entries = listOf(
+                local.lantern.client.ui.HudSheetText("Burned-in captions keep playback on Auto."),
+                row("Original", enabled = false),
+                row("1080p", enabled = false),
+                row("Auto", enabled = true),
+            ),
+        )
+        assertEquals(2, local.lantern.client.ui.hudSheetFocusRow(locked))
+    }
+
+    @Test
+    fun aSheetWithNoEnabledRowLeavesFocusForItsButtons() {
+        val sheet = HudSheetState("Quality", entries = listOf(row("Original", false), row("1080p", false)))
+        assertEquals(-1, local.lantern.client.ui.hudSheetFocusRow(sheet))
+        assertEquals(0, local.lantern.client.ui.hudSheetFocusRow(HudSheetState("Audio", entries = listOf(row("English", true)))))
+    }
+}

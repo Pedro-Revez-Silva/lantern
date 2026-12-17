@@ -607,9 +607,10 @@ private fun HudSheetView(
         withFrameNanos { }
         runCatching { first.requestFocus() }
     }
+    val focusRow = hudSheetFocusRow(sheet)
     LanternSheet(sheet.title, onDismiss = dismiss) {
         var rowIndex = 0
-        var focusAttached = false
+        var focusAttached = focusRow >= 0
         for (entry in sheet.entries) {
             when (entry) {
                 is HudSheetText -> {
@@ -632,6 +633,7 @@ private fun HudSheetView(
                     Column(
                         Modifier
                             .fillMaxWidth()
+                            .then(if (index == focusRow) Modifier.focusRequester(first) else Modifier)
                             .alpha(if (entry.enabled) 1f else 0.48f)
                             .semantics { if (!entry.enabled) disabled() }
                             .lanternFocus(source, LanternTheme.dimens.cardRadius, focusedScale = 1f)
@@ -640,7 +642,6 @@ private fun HudSheetView(
                             .clickable(source, ripple(color = Color.White), entry.enabled, role = Role.Button) {
                                 entry.onClick()
                             }
-                            .then(if (!focusAttached) Modifier.focusRequester(first) else Modifier)
                             .testTag("sheet-option-$index")
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -653,7 +654,6 @@ private fun HudSheetView(
                             LanternText(entry.detail, style = type.meta, color = colors.muted, maxLines = 3)
                         }
                     }
-                    focusAttached = true
                 }
             }
         }
@@ -1080,6 +1080,9 @@ fun PlayerHud(state: PlayerHudState, callbacks: HudCallbacks) {
         }
     }
 }
+
+internal fun hudSheetFocusRow(sheet: HudSheetState): Int =
+    sheet.entries.filterIsInstance<HudSheetRow>().indexOfFirst { it.enabled }
 
 internal fun hudNoticeShown(state: PlayerHudState): Boolean =
     state.messageText.isNotEmpty() && state.messageActions.isEmpty() && state.recoveryText.isNullOrEmpty()
