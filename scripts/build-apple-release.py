@@ -30,6 +30,12 @@ APP_TARGET = "Lantern iOS"
 CORE_TARGET = "LanternCore-iOS"
 MAX_IPA_BYTES = 268435456
 MAX_MEMBERS = 16384
+MAX_CENTRAL_DIR_BYTES = 8 * 1024 * 1024
+MAX_MEMBER_PATH_LEN = 512
+MAX_MEMBER_DEPTH = 32
+MAX_PLIST_BYTES = 1024 * 1024
+MAX_PLIST_DEPTH = 16
+MAX_PLIST_OBJECTS = 16384
 MAX_MEMBER_BYTES = 128 * 1024 * 1024
 MAX_TOTAL_UNCOMPRESSED = 512 * 1024 * 1024
 MAX_RELEASE_BYTES = 4096
@@ -707,6 +713,95 @@ def result_parts(result):
     return code, stdout or "", stderr or ""
 
 
+def inspect_zip_budget(ipa_path):
+    with Path(ipa_path).open("rb") as handle:
+        handle.seek(0, os.SEEK_END)
+        size = handle.tell()
+        if size < 22 or size > MAX_IPA_BYTES:
+            raise ValueError("The IPA is not a valid zip archive.")
+        tail_size = min(size, 22 + 65535 + 20)
+        handle.seek(size - tail_size)
+        tail = handle.read(tail_size)
+        eocd_pos = -1
+        for index in range(len(tail) - 22, -1, -1):
+            if tail[index:index + 4] == b"PK\x05\x06":
+                comment_len = struct.unpack_from("<H", tail, index + 20)[0]
+                if index + 22 + comment_len == len(tail):
+                    eocd_pos = index
+                    break
+        if eocd_pos < 0:
+            raise ValueError("The IPA is not a valid zip archive.")
+        disk, cd_disk, disk_entries, total_entries, cd_size, cd_offset = struct.unpack_from(
+            "<HHHHII", tail, eocd_pos + 4
+        )
+        if (disk == 0xFFFF or cd_disk == 0xFFFF or disk_entries == 0xFFFF or
+                total_entries == 0xFFFF or cd_size == 0xFFFFFFFF or cd_offset == 0xFFFFFFFF):
+            if eocd_pos < 20 or tail[eocd_pos - 20:eocd_pos - 16] != b"PK\x06\x07":
+                raise ValueError("The IPA is not a valid zip archive.")
+            locator_disk, z64_offset, total_disks = struct.unpack_from("<IQI", tail, eocd_pos - 16)
+            if locator_disk != 0 or total_disks > 1 or z64_offset > size - 56:
+                raise ValueError("The IPA is not a valid zip archive.")
+            handle.seek(z64_offset)
+            header = handle.read(56)
+            if len(header) != 56 or header[:4] != b"PK\x06\x06":
+                raise ValueError("The IPA is not a valid zip archive.")
+            disk, cd_disk, disk_entries, total_entries, cd_size, cd_offset = struct.unpack_from(
+                "<IIQQQQ", header, 16
+            )
+        if disk != 0 or cd_disk != 0:
+            raise ValueError("The IPA is not a valid zip archive.")
+        if total_entries == 0 or total_entries > MAX_MEMBERS or disk_entries != total_entries:
+            raise ValueError("The IPA contains too many members.")
+        if cd_size == 0 or cd_size > MAX_CENTRAL_DIR_BYTES or cd_offset > size or cd_size > size - cd_offset:
+            raise ValueError("The IPA central directory exceeds supported limits.")
+
+
+def validate_plist_limits(value):
+    count = 0
+
+    def walk(node, depth):
+        nonlocal count
+        count += 1
+        if count > MAX_PLIST_OBJECTS:
+            raise ValueError("The property list exceeds object limits.")
+        if isinstance(node, dict):
+            if depth >= MAX_PLIST_DEPTH:
+                raise ValueError("The property list exceeds nesting depth limits.")
+            for key, item in node.items():
+                if not isinstance(key, str):
+                    raise ValueError("The property list is malformed.")
+                walk(item, depth + 1)
+        elif isinstance(node, list):
+            if depth >= MAX_PLIST_DEPTH:
+                raise ValueError("The property list exceeds nesting depth limits.")
+            for item in node:
+                walk(item, depth + 1)
+
+    walk(value, 0)
+
+
+def read_bounded_plist(zf, member, error_message):
+    info = zf.getinfo(member)
+    if info.file_size <= 0 or info.file_size > MAX_PLIST_BYTES:
+        raise ValueError("A property list member exceeds the 1 MiB size limit.")
+    with zf.open(info, "r") as stream:
+        raw = stream.read(MAX_PLIST_BYTES + 1)
+    if not raw or len(raw) > MAX_PLIST_BYTES:
+        raise ValueError("A property list member exceeds the 1 MiB size limit.")
+    try:
+        parsed = plistlib.loads(raw)
+        validate_plist_limits(parsed)
+    except ValueError as error:
+        if "limits" in str(error):
+            raise
+        raise ValueError(error_message) from None
+    except Exception:
+        raise ValueError(error_message) from None
+    if not isinstance(parsed, dict):
+        raise ValueError(error_message)
+    return parsed
+
+
 def inspect_zip_members(zf):
     infos = zf.infolist()
     if not infos:
@@ -735,13 +830,14 @@ def inspect_zip_members(zf):
 
     for info in infos:
         name = info.filename
-        if (not name or info.orig_filename != name or name.startswith("/") or "\\" in name or
+        if (not name or len(name) > MAX_MEMBER_PATH_LEN or info.orig_filename != name or
+                name.startswith("/") or "\\" in name or
                 any(not 0x20 <= ord(character) <= 0x7E for character in name)):
             raise ValueError("The IPA contains an unsafe member path.")
         is_directory = name.endswith("/")
         trimmed = name[:-1] if is_directory else name
         parts = trimmed.split("/")
-        if any(part in ("", ".", "..") for part in parts):
+        if len(parts) > MAX_MEMBER_DEPTH or any(part in ("", ".", "..") for part in parts):
             raise ValueError("The IPA contains an unsafe member path.")
         mode = (info.external_attr >> 16) & 0xFFFF
         file_type = mode & 0o170000
@@ -1160,6 +1256,7 @@ def verify_ipa_snapshot(snapshot, kind, version, build, home_server, signing=Non
         now = now.replace(tzinfo=timezone.utc)
     now = now.astimezone(timezone.utc)
 
+    inspect_zip_budget(ipa_path)
     try:
         zf = zipfile.ZipFile(ipa_path)
     except zipfile.BadZipFile:
@@ -1169,12 +1266,7 @@ def verify_ipa_snapshot(snapshot, kind, version, build, home_server, signing=Non
         info_path = f"{app_root}Info.plist"
         if info_path not in names:
             raise ValueError("The app bundle is missing its Info.plist.")
-        try:
-            info = plistlib.loads(zf.read(info_path))
-        except Exception:
-            raise ValueError("The app Info.plist is malformed.") from None
-        if not isinstance(info, dict):
-            raise ValueError("The app Info.plist is malformed.")
+        info = read_bounded_plist(zf, info_path, "The app Info.plist is malformed.")
         platforms = info.get("CFBundleSupportedPlatforms")
         if not isinstance(platforms, list) or platforms != ["iPhoneOS"]:
             raise ValueError("The IPA is not built for the iPhoneOS device platform.")
@@ -1208,13 +1300,7 @@ def verify_ipa_snapshot(snapshot, kind, version, build, home_server, signing=Non
         all_infos = {info_path: info}
         for member in names:
             if member.rsplit("/", 1)[-1] == "Info.plist" and member not in all_infos:
-                try:
-                    plist_data = plistlib.loads(zf.read(member))
-                except Exception:
-                    raise ValueError("A nested Info.plist is malformed.") from None
-                if not isinstance(plist_data, dict):
-                    raise ValueError("A nested Info.plist is malformed.")
-                all_infos[member] = plist_data
+                all_infos[member] = read_bounded_plist(zf, member, "A nested Info.plist is malformed.")
         privacy = validate_usage_descriptions(info, all_infos, app_root)
         validate_icon_declaration(info, names, app_root)
         framework_member = f"{app_root}Frameworks/LanternCore.framework/LanternCore"

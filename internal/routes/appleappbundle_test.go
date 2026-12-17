@@ -704,3 +704,32 @@ func TestApplePlistSizeLimitIsExact(t *testing.T) {
 		t.Fatalf("property list past the limit parsed as %v", parsed)
 	}
 }
+
+func TestAppleZIPBudgetRejectsOversizedIndexAndDeepPaths(t *testing.T) {
+	eocd := func(entries uint16, cdSize uint32, cdOffset uint32) []byte {
+		buf := make([]byte, 22)
+		binary.LittleEndian.PutUint32(buf[0:4], 0x06054b50)
+		binary.LittleEndian.PutUint16(buf[8:10], entries)
+		binary.LittleEndian.PutUint16(buf[10:12], entries)
+		binary.LittleEndian.PutUint32(buf[12:16], cdSize)
+		binary.LittleEndian.PutUint32(buf[16:20], cdOffset)
+		return buf
+	}
+	tooMany := eocd(appleBundleEntries+1, 100, 0)
+	if err := inspectAppleZIPBudget(bytes.NewReader(tooMany), int64(len(tooMany))); err == nil || !strings.Contains(err.Error(), "members") {
+		t.Fatalf("expected member cap error, got %v", err)
+	}
+	hugeCD := make([]byte, appleBundleCentralDirMax+1+22)
+	copy(hugeCD[len(hugeCD)-22:], eocd(1, appleBundleCentralDirMax+1, 0))
+	if err := inspectAppleZIPBudget(bytes.NewReader(hugeCD), int64(len(hugeCD))); err == nil || !strings.Contains(err.Error(), "central directory") {
+		t.Fatalf("expected central directory cap error, got %v", err)
+	}
+	longName := "Payload/Lantern.app/" + strings.Repeat("a", appleBundleMemberPathMax)
+	if _, _, ok := appleBundleName(longName); ok {
+		t.Fatalf("accepted overlong member path (%d bytes)", len(longName))
+	}
+	deepName := "Payload/Lantern.app/" + strings.Repeat("d/", appleBundleMemberDepthMax) + "f"
+	if _, _, ok := appleBundleName(deepName); ok {
+		t.Fatalf("accepted over-deep member path")
+	}
+}

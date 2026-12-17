@@ -1798,3 +1798,65 @@ test('packager accepts a canonical IPv4 home server and refuses malformed ones a
   assert.equal(verified.status, 0, verified.stderr)
   assert.equal(JSON.parse(verified.stdout).homeServer, server)
 })
+
+test('packager enforces 1 MiB plist bounds and pre-reader ZIP limits before publishing', { timeout: 120_000 }, async (t) => {
+  const probe = await sideloadFixture(t, { infoOverrides: { Padding: '' } })
+  const sizeProbe = spawnSync(
+    'python3',
+    ['-c', 'import sys, zipfile; print(zipfile.ZipFile(sys.argv[1]).getinfo("Payload/Lantern.app/Info.plist").file_size)', probe.ipa],
+    { encoding: 'utf8' },
+  )
+  assert.equal(sizeProbe.status, 0, sizeProbe.stderr)
+  const baseBytes = Number(sizeProbe.stdout.trim())
+  const padExact = 1024 * 1024 - baseBytes
+  const atLimit = await sideloadFixture(t, { infoOverrides: { Padding: 'a'.repeat(padExact) } })
+  const stateExact = join(atLimit.root, 'state-exact')
+  const outExact = join(atLimit.root, 'out-exact')
+  let result = runCli(atLimit.root, atLimit.bin, [
+    'publish',
+    ...commonArgs('sideload', atLimit.version, atLimit.build),
+    '--ipa',
+    atLimit.ipa,
+    '--output',
+    outExact,
+    '--state-dir',
+    stateExact,
+  ])
+  assert.equal(result.status, 0, result.stderr)
+
+  const overLimit = await sideloadFixture(t, { infoOverrides: { Padding: 'a'.repeat(padExact + 1) } })
+  const stateOver = join(overLimit.root, 'state-over')
+  const outOver = join(overLimit.root, 'out-over')
+  result = runCli(overLimit.root, overLimit.bin, [
+    'publish',
+    ...commonArgs('sideload', overLimit.version, overLimit.build),
+    '--ipa',
+    overLimit.ipa,
+    '--output',
+    outOver,
+    '--state-dir',
+    stateOver,
+  ])
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /1 MiB/)
+  await assert.rejects(access(outOver))
+  await assert.rejects(access(join(stateOver, 'versions-local.lantern.apple.json')))
+
+  const eocdRoot = await makeRoot(t)
+  const fakeTooMany = join(eocdRoot, 'too-many.ipa')
+  const buf = Buffer.alloc(22)
+  buf.writeUInt32LE(0x06054b50, 0)
+  buf.writeUInt16LE(16385, 8)
+  buf.writeUInt16LE(16385, 10)
+  buf.writeUInt32LE(100, 12)
+  buf.writeUInt32LE(0, 16)
+  await writeFile(fakeTooMany, buf)
+  result = runCli(eocdRoot, overLimit.bin, [
+    'verify',
+    ...commonArgs('sideload', '2026.12.9', 9),
+    '--ipa',
+    fakeTooMany,
+  ])
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /too many members/)
+})

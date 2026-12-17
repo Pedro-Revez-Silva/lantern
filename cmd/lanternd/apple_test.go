@@ -98,6 +98,8 @@ func TestAppleNamespaceIsLocalAndNeverReachesTheUpstream(t *testing.T) {
 				{http.MethodGet, "/api/apple-app/unknown/extra", http.StatusNotFound},
 				{http.MethodPost, "/api/apple-app/release", http.StatusNotFound},
 				{http.MethodGet, "/api/apple-app/manifest/S3CR3TSENTINEL0123456789abcdefghijklmnopq.plist", http.StatusNotFound},
+				{http.MethodGet, "//api/apple-app/manifest/S3CR3TSENTINEL0123456789abcdefghijklmnopq.plist", http.StatusNotFound},
+				{http.MethodGet, "/api//apple-app/manifest/S3CR3TSENTINEL0123456789abcdefghijklmnopq.plist", http.StatusNotFound},
 				{http.MethodGet, "/api/x/../apple-app/altstore/S3CR3TSENTINEL0123456789abcdefghijklmnopq.json", http.StatusNotFound},
 				{http.MethodOptions, "/api/apple-app/release", http.StatusNotFound},
 				{http.MethodGet, "/api/apple-app/release", test.status["GET /api/apple-app/release"]},

@@ -74,10 +74,13 @@ func TestExtMatchesNodePOSIXNames(t *testing.T) {
 
 func TestAppleAppMatchesOnlyTheReservedNamespace(t *testing.T) {
 	for pathname, want := range map[string]bool{
-		"/api/apple-app":           true,
-		"/api/apple-app/release":   true,
-		"/API/Apple-App/release":   true,
-		"/%61pi/%61pple-app/x":     true,
+		"/api/apple-app":              true,
+		"/api/apple-app/release":      true,
+		"/API/Apple-App/release":      true,
+		"/%61pi/%61pple-app/x":        true,
+		"//api/apple-app/release":     true,
+		"/api//apple-app/release":     true,
+		"///api///apple-app/manifest": true,
 		"":                         false,
 		"/":                        false,
 		"/api":                     false,

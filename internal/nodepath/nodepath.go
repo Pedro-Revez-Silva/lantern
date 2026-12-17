@@ -68,8 +68,19 @@ func InAPI(pathname string) bool {
 }
 
 func AppleApp(pathname string) bool {
-	parts := strings.Split(strings.TrimPrefix(pathname, "/"), "/")
-	if len(parts) < 2 {
+	var parts [2]string
+	count := 0
+	for part := range strings.SplitSeq(pathname, "/") {
+		if part == "" {
+			continue
+		}
+		parts[count] = part
+		count++
+		if count == 2 {
+			break
+		}
+	}
+	if count < 2 {
 		return false
 	}
 	first, err := url.PathUnescape(parts[0])

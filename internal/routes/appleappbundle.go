@@ -14,8 +14,11 @@ import (
 )
 
 const (
-	appleBundleEntries     = 16384
-	appleBundleMemberBytes = 128 << 20
+	appleBundleEntries        = 16384
+	appleBundleCentralDirMax  = 8 << 20
+	appleBundleMemberPathMax  = 512
+	appleBundleMemberDepthMax = 32
+	appleBundleMemberBytes    = 128 << 20
 	appleBundleTotalBytes  = 512 << 20
 	appleMachOCommandBytes = 1 << 20
 	appleMachOSlices       = 16
@@ -72,7 +75,7 @@ func appleBundleFailure(reason string) error {
 }
 
 func appleBundleName(name string) (string, bool, bool) {
-	if name == "" || name[0] == '/' {
+	if name == "" || name[0] == '/' || len(name) > appleBundleMemberPathMax {
 		return "", false, false
 	}
 	for i := 0; i < len(name); i++ {
@@ -82,12 +85,82 @@ func appleBundleName(name string) (string, bool, bool) {
 	}
 	directory := strings.HasSuffix(name, "/")
 	trimmed := strings.TrimSuffix(name, "/")
+	depth := 0
 	for part := range strings.SplitSeq(trimmed, "/") {
 		if part == "" || part == "." || part == ".." {
 			return "", false, false
 		}
+		depth++
+		if depth > appleBundleMemberDepthMax {
+			return "", false, false
+		}
 	}
 	return trimmed, directory, true
+}
+
+func inspectAppleZIPBudget(source io.ReaderAt, size int64) error {
+	if size < 22 || size > appleIPALimit {
+		return appleBundleFailure("is not a valid archive")
+	}
+	tailSize := min(size, int64(22+65535+20))
+	tail := make([]byte, tailSize)
+	if _, err := source.ReadAt(tail, size-tailSize); err != nil {
+		return appleBundleFailure("is not a valid archive")
+	}
+	eocdPos := -1
+	for i := len(tail) - 22; i >= 0; i-- {
+		if binary.LittleEndian.Uint32(tail[i:i+4]) == 0x06054b50 {
+			commentLen := int(binary.LittleEndian.Uint16(tail[i+20 : i+22]))
+			if i+22+commentLen == len(tail) {
+				eocdPos = i
+				break
+			}
+		}
+	}
+	if eocdPos < 0 {
+		return appleBundleFailure("is not a valid archive")
+	}
+	disk := uint32(binary.LittleEndian.Uint16(tail[eocdPos+4 : eocdPos+6]))
+	cdDisk := uint32(binary.LittleEndian.Uint16(tail[eocdPos+6 : eocdPos+8]))
+	diskEntries := uint64(binary.LittleEndian.Uint16(tail[eocdPos+8 : eocdPos+10]))
+	totalEntries := uint64(binary.LittleEndian.Uint16(tail[eocdPos+10 : eocdPos+12]))
+	cdSize := uint64(binary.LittleEndian.Uint32(tail[eocdPos+12 : eocdPos+16]))
+	cdOffset := uint64(binary.LittleEndian.Uint32(tail[eocdPos+16 : eocdPos+20]))
+	zip64 := disk == 0xffff || cdDisk == 0xffff || diskEntries == 0xffff || totalEntries == 0xffff || cdSize == 0xffffffff || cdOffset == 0xffffffff
+	if zip64 {
+		if eocdPos < 20 || binary.LittleEndian.Uint32(tail[eocdPos-20:eocdPos-16]) != 0x07064b50 {
+			return appleBundleFailure("is not a valid archive")
+		}
+		locatorDisk := binary.LittleEndian.Uint32(tail[eocdPos-16 : eocdPos-12])
+		z64Offset := binary.LittleEndian.Uint64(tail[eocdPos-12 : eocdPos-4])
+		totalDisks := binary.LittleEndian.Uint32(tail[eocdPos-4 : eocdPos])
+		if locatorDisk != 0 || totalDisks > 1 || z64Offset > uint64(size)-56 {
+			return appleBundleFailure("is not a valid archive")
+		}
+		var header [56]byte
+		if _, err := source.ReadAt(header[:], int64(z64Offset)); err != nil {
+			return appleBundleFailure("is not a valid archive")
+		}
+		if binary.LittleEndian.Uint32(header[0:4]) != 0x06064b50 {
+			return appleBundleFailure("is not a valid archive")
+		}
+		disk = binary.LittleEndian.Uint32(header[16:20])
+		cdDisk = binary.LittleEndian.Uint32(header[20:24])
+		diskEntries = binary.LittleEndian.Uint64(header[24:32])
+		totalEntries = binary.LittleEndian.Uint64(header[32:40])
+		cdSize = binary.LittleEndian.Uint64(header[40:48])
+		cdOffset = binary.LittleEndian.Uint64(header[48:56])
+	}
+	if disk != 0 || cdDisk != 0 {
+		return appleBundleFailure("is not a valid archive")
+	}
+	if totalEntries == 0 || totalEntries > appleBundleEntries || diskEntries != totalEntries {
+		return appleBundleFailure("has an unsupported number of members")
+	}
+	if cdSize == 0 || cdSize > appleBundleCentralDirMax || cdOffset > uint64(size) || cdSize > uint64(size)-cdOffset {
+		return appleBundleFailure("has an unsupported central directory")
+	}
+	return nil
 }
 
 func readAppleBundle(reader *zip.Reader) (appleBundle, error) {
@@ -459,6 +532,9 @@ func appleSigningMaterial(relative string) bool {
 }
 
 func inspectAppleIPA(source io.ReaderAt, size int64, release appleRelease) error {
+	if err := inspectAppleZIPBudget(source, size); err != nil {
+		return err
+	}
 	reader, err := zip.NewReader(source, size)
 	if err != nil {
 		return appleBundleFailure("is not a valid archive")
