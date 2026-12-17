@@ -344,10 +344,15 @@ public final class UpdateCoordinator {
         checkTask?.cancel()
         let sleeper = self.sleeper
         checkTask = Task { [weak self] in
+            guard !Task.isCancelled else { return }
+            guard let self, self.schedule.inFlight?.token == token,
+                  self.matches(capture, requireGeneration: false),
+                  let current = self.connectionProvider(),
+                  self.accessPolicy(current).allows(.check) else { return }
             let result = await Self.fetchWithTimeout(http: capture.http, originValue: capture.origin.value,
                                                      profileId: capture.profileId, timeout: timeout, sleeper: sleeper)
             guard !Task.isCancelled else { return }
-            self?.finishCheck(token: token, result: result, capture: capture)
+            self.finishCheck(token: token, result: result, capture: capture)
         }
     }
 
@@ -827,9 +832,11 @@ public final class UpdateCoordinator {
     private nonisolated static func fetchWithTimeout(http: DistributionTransport, originValue: String, profileId: String?,
                                                     timeout: Double, sleeper: @escaping @Sendable (Double) async -> Void) async -> FetchResult
     {
-        await withTaskGroup(of: FetchResult.self) { group in
+        guard !Task.isCancelled else { return .failure("Checking for updates was cancelled.") }
+        return await withTaskGroup(of: FetchResult.self) { group in
             group.addTask {
-                await fetchRelease(http: http, originValue: originValue, profileId: profileId)
+                guard !Task.isCancelled else { return .failure("Checking for updates was cancelled.") }
+                return await fetchRelease(http: http, originValue: originValue, profileId: profileId)
             }
             group.addTask {
                 await sleeper(timeout)
@@ -842,6 +849,7 @@ public final class UpdateCoordinator {
     }
 
     private nonisolated static func fetchRelease(http: DistributionTransport, originValue: String, profileId: String?) async -> FetchResult {
+        guard !Task.isCancelled else { return .failure("Checking for updates was cancelled.") }
         guard let origin = ServerOrigin.restore(originValue) else { return .failure("This server address is no longer valid.") }
         do {
             let value = try await http.distributionJSON(path: "apple-app/release", method: "GET", body: nil, profile: profileId)

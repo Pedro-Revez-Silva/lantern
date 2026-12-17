@@ -366,12 +366,18 @@ public final class ServerRegistry: @unchecked Sendable {
             _warning = Self.migrationWarning
             return
         }
-        guard legacyVault.remove(), legacyVault.readResult() == .missing else {
+        let legacyRemoved = legacyVault.remove()
+        switch legacyVault.readResult() {
+        case .missing where legacyRemoved:
+            _ = OriginCredentialVault.storeMarker(in: retired)
+            _warning = nil
+        case .unavailable where legacyRemoved:
+            _ = OriginCredentialVault.storeMarker(in: retired)
+            _warning = Self.migrationWarning
+        default:
             _ = v2Vault.remove()
             _warning = Self.migrationWarning
-            return
         }
-        _warning = nil
     }
 
     private func forgetCredentialLocked(_ origin: ServerOrigin) -> Bool {
@@ -381,7 +387,7 @@ public final class ServerRegistry: @unchecked Sendable {
     }
 }
 
-private final class OriginCredentialVault: SecretVault {
+private final class OriginCredentialVault: RetirableSecretVault {
     private struct CredentialFields: Equatable {
         let version: Int
         let origin: String
@@ -482,6 +488,40 @@ private final class OriginCredentialVault: SecretVault {
         let legacyRemoved = removeLegacyLocked()
         let forgottenStored = v2Removed || Self.storeMarker(in: forgotten)
         return Erasure(erased: v2Removed && legacyRemoved, markersStored: retiredStored && forgottenStored)
+    }
+
+    func retireRecord(origin targetOrigin: String, token targetToken: String) -> LocalErasure {
+        lock.lock()
+        defer { lock.unlock() }
+        guard targetOrigin == origin.value else { return .notSaved }
+        switch v2.readResult() {
+        case .unavailable:
+            return .failed
+        case let .value(data):
+            if let existing = fields(data), existing.origin == targetOrigin {
+                guard existing.token == targetToken else { return .superseded }
+                let v2Removed = v2.remove() && v2.readResult() == .missing
+                _ = Self.storeMarker(in: retired)
+                let legacyRemoved = removeLegacyLocked()
+                if !v2Removed { _ = Self.storeMarker(in: forgotten) }
+                return (v2Removed && legacyRemoved) ? .erased : .failed
+            }
+        case .missing:
+            break
+        }
+        guard let legacy else { return .notSaved }
+        switch legacy.readResult() {
+        case .unavailable:
+            return .failed
+        case .missing:
+            return .notSaved
+        case let .value(data):
+            guard let existing = fields(data), existing.origin == targetOrigin else { return .notSaved }
+            guard existing.token == targetToken else { return .superseded }
+            _ = Self.storeMarker(in: retired)
+            let legacyRemoved = legacy.remove() && legacy.readResult() == .missing
+            return legacyRemoved ? .erased : .failed
+        }
     }
 
     private func retireLegacyLocked() -> Bool {

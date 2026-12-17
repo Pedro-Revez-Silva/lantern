@@ -7,6 +7,8 @@ private final class TestVault: SecretVault {
     var failWrite = false
     var failRemove = false
     var failRead = false
+    var failReadAfterRemove = false
+    var removeAttempts = 0
     var corruptWrite: Data?
 
     init(data: Data? = nil) { self.data = data }
@@ -25,8 +27,10 @@ private final class TestVault: SecretVault {
 
     @discardableResult
     func remove() -> Bool {
+        removeAttempts += 1
         if failRemove { return false }
         data = nil
+        if failReadAfterRemove { failRead = true }
         return true
     }
 }
@@ -540,5 +544,52 @@ final class ServerRegistryTests: XCTestCase {
         XCTAssertEqual(complete.message, "This device was disconnected. Its sign-in was revoked and removed.")
         XCTAssertEqual(DisconnectReport(remote: .alreadyEnded, local: .notSaved).message,
                        "This device’s sign-in had already ended. Its saved sign-in was removed.")
+    }
+
+    func testRepeatedDisconnectRetryInspectsHiddenV2RecordUntilDeleted() throws {
+        let storage = MemoryKeyValueStorage()
+        let factory = TestVaultFactory()
+        let registry = ServerRegistry(storage: storage, vaults: factory, now: now)
+        XCTAssertTrue(registry.add(originA))
+        let store = registry.credentials(for: originA)
+        let v2 = factory[ServerRegistry.credentialAccount(for: originA)]
+        XCTAssertTrue(store.remember(origin: originA.value, token: tokenA, expiresAt: expires))
+
+        v2.failRemove = true
+        let first = store.retire(origin: originA.value, token: tokenA)
+        XCTAssertEqual(first, .failed)
+        XCTAssertNil(store.read(origin: originA.value))
+        XCTAssertNotNil(v2.data)
+        let attemptsAfterFirst = v2.removeAttempts
+
+        let second = store.retire(origin: originA.value, token: tokenA)
+        XCTAssertEqual(second, .failed)
+        XCTAssertGreaterThan(v2.removeAttempts, attemptsAfterFirst)
+        XCTAssertNotNil(v2.data)
+        XCTAssertFalse(DisconnectReport(remote: .revoked, local: second).localErasureConfirmed)
+
+        v2.failRemove = false
+        let third = store.retire(origin: originA.value, token: tokenA)
+        XCTAssertEqual(third, .erased)
+        XCTAssertNil(v2.data)
+        XCTAssertEqual(store.retire(origin: originA.value, token: tokenA), .notSaved)
+    }
+
+    func testMigrationKeepsVerifiedV2WhenLegacyVerificationReadIsUnavailable() throws {
+        let storage = MemoryKeyValueStorage([ServerRegistry.legacyOriginKey: originA.value])
+        let factory = TestVaultFactory()
+        let legacy = factory[ServerRegistry.legacyAccount]
+        let v2 = factory[ServerRegistry.credentialAccount(for: originA)]
+        legacy.data = record(origin: originA.value, token: tokenA)
+        legacy.failReadAfterRemove = true
+
+        let registry = ServerRegistry(storage: storage, vaults: factory, now: now)
+        XCTAssertNotNil(registry.storageWarning)
+        XCTAssertEqual(v2.data, record(origin: originA.value, token: tokenA))
+        XCTAssertNil(legacy.data)
+
+        legacy.failRead = false
+        let reloaded = ServerRegistry(storage: storage, vaults: factory, now: now)
+        XCTAssertEqual(reloaded.credentials(for: originA).read(origin: originA.value)?.token, tokenA)
     }
 }

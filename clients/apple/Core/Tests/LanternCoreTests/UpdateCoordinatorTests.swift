@@ -547,6 +547,28 @@ final class UpdateCoordinatorTests: XCTestCase {
         XCTAssertEqual(AccessRecovery.resolve(current: open, refreshed: signedOut, activeProfileId: "p1"), .signedOut)
         XCTAssertEqual(AccessRecovery.resolve(current: open, refreshed: signedOut, activeProfileId: nil), .signedOut)
     }
+
+    @MainActor
+    func testCancelledQueuedCheckBeforeYieldSendsZeroTransportRequests() async throws {
+        for (name, demo) in [
+            ("true", Optional(JSONValue.bool(true))),
+            ("absent", nil),
+            ("string", Optional(JSONValue.string("false"))),
+            ("number", Optional(JSONValue.number(0))),
+        ] {
+            let session = UpdateSession(sideload: false)
+            let reply = UpdateSession.release(sideload: false)
+            session.transport.on("GET", UpdateSession.releasePath) { reply }
+            session.coordinator.refresh()
+            let recovery = session.adoptRecovery(UpdateSession.bootstrap(demo: demo))
+            guard case .keepProfile(_, true) = recovery else { return XCTFail(name) }
+            session.coordinator.clear()
+            session.coordinator.refresh()
+            await session.quiesce()
+            XCTAssertEqual(session.transport.requests.count, 0, name)
+            XCTAssertEqual(session.coordinator.state, .idle, name)
+        }
+    }
 }
 
 private enum UpdateSessionFixtures {

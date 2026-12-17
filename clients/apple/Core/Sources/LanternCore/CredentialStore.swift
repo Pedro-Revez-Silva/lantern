@@ -12,10 +12,12 @@ public enum VaultReadResult: Equatable, Sendable {
 /// One small secret record, keyed by a fixed account. Implementations never log values.
 public protocol SecretVault: AnyObject {
     func readResult() -> VaultReadResult
-    /// False when secure storage is unavailable.
     func write(_ data: Data) -> Bool
-    /// True when nothing remains afterwards.
     @discardableResult func remove() -> Bool
+}
+
+public protocol RetirableSecretVault: SecretVault {
+    func retireRecord(origin: String, token: String) -> LocalErasure
 }
 
 public extension SecretVault {
@@ -186,6 +188,9 @@ public final class CredentialStore: @unchecked Sendable {
 
     public func retire(origin: String, token: String?) -> LocalErasure {
         guard let token else { return .notSaved }
+        if let retirable = vault as? RetirableSecretVault {
+            return retirable.retireRecord(origin: origin, token: token)
+        }
         switch readOutcome(origin: origin) {
         case .unavailable:
             return .failed

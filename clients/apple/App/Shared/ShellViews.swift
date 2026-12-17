@@ -255,6 +255,7 @@ struct ShellView<Content: View>: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
                     .background(LanternTheme.navigation)
+                    .disabled(model.sidePanelPresented)
             }
             content()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

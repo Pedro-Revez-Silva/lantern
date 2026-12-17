@@ -241,7 +241,8 @@ final class LanternTVUITests: XCTestCase {
     }
 
     private var shellControls: [XCUIElement] {
-        ["tab-home", "tab-library", "tab-tv", "tab-saved", "profile-menu"].map { app.buttons[$0] }
+        ["tab-home", "tab-library", "tab-tv", "tab-saved", "profile-menu",
+         "Retry saving position", "Discard unsaved position"].map { app.buttons[$0] }
     }
 
     private func focusSignature() -> String {
