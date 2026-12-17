@@ -190,6 +190,7 @@ final class AppModel {
     @ObservationIgnored private var profileClearNonce = 0
     @ObservationIgnored private var profileClearTask: Task<Void, Never>?
     @ObservationIgnored private var disconnectNonce = 0
+    @ObservationIgnored private var remotelyRevokedToken: String?
 
     let registry: ServerRegistry
     let originPreference: OriginPreference
@@ -496,6 +497,7 @@ final class AppModel {
         _ = registry.select(origin)
         originPreference.origin = origin
         http = LanternHTTP(origin: origin)
+        remotelyRevokedToken = nil
         clearProfile()
         rebuildArtwork()
         bootstrap = nil
@@ -556,7 +558,12 @@ final class AppModel {
         let originValue = origin.value
         let store = registry.credentials(for: origin)
         Task {
-            if !forcePairing, let saved = store.read(origin: originValue) {
+            var notice: String?
+            let outcome: CredentialStore.ReadOutcome = forcePairing ? .missing : store.readOutcome(origin: originValue)
+            if outcome == .unavailable {
+                notice = "Lantern could not read this device’s saved sign-in from secure storage. Connect it again, or try later."
+            }
+            if case let .saved(saved) = outcome {
                 http.deviceToken = saved.token
                 rebuildArtwork()
                 do {
@@ -582,7 +589,7 @@ final class AppModel {
             }
             guard self.http === http, isCurrent(ticket), visitID == visit else { return }
             history.removeAll()
-            go(.pairing(notice: nil), remember: false)
+            go(.pairing(notice: notice), remember: false)
         }
     }
 
@@ -638,6 +645,7 @@ final class AppModel {
         profileClearTask = nil
         profileClearNonce += 1
         disconnectNonce += 1
+        remotelyRevokedToken = nil
         closePlayer()
         http?.deviceToken = nil
         clearProfile()
@@ -790,13 +798,6 @@ final class AppModel {
         }
     }
 
-    private func retireCredential(origin: ServerOrigin, token: String?) {
-        guard let token else { return }
-        let store = registry.credentials(for: origin)
-        guard let saved = store.read(origin: origin.value), saved.token == token else { return }
-        _ = store.forget()
-    }
-
     private func isActiveDisconnect(nonce: Int, http: LanternHTTP, token: String?, originValue: String, visit: Int) -> Bool {
         let onDisconnectRoute: Bool
         switch route {
@@ -807,6 +808,22 @@ final class AppModel {
             && self.http?.deviceToken == token && visitID == visit && onDisconnectRoute
     }
 
+    private func finishDisconnect(_ remote: DisconnectReport.Remote, nonce: Int, http: LanternHTTP, token: String?,
+                                  origin: ServerOrigin, visit: Int)
+    {
+        let local = registry.credentials(for: origin).retire(origin: origin.value, token: token)
+        let report = DisconnectReport(remote: remote, local: local)
+        guard isActiveDisconnect(nonce: nonce, http: http, token: token, originValue: origin.value, visit: visit) else { return }
+        guard report.localErasureConfirmed else {
+            remotelyRevokedToken = token
+            replace(.disconnectFailed(message: report.message))
+            return
+        }
+        clearConnection()
+        history.removeAll()
+        go(.pairing(notice: report.message), remember: false)
+    }
+
     func confirmDisconnect() async {
         guard let http, let origin else { return }
         let token = http.deviceToken
@@ -815,19 +832,15 @@ final class AppModel {
         disconnectNonce += 1
         let nonce = disconnectNonce
         closePlayer()
+        if let token, remotelyRevokedToken == token {
+            finishDisconnect(.revoked, nonce: nonce, http: http, token: token, origin: origin, visit: visit)
+            return
+        }
         do {
             _ = try await http.call("tv-devices/disconnect", method: "POST", body: .object(JSONObject()), profile: nil)
-            retireCredential(origin: origin, token: token)
-            guard isActiveDisconnect(nonce: nonce, http: http, token: token, originValue: originValue, visit: visit) else { return }
-            clearConnection()
-            history.removeAll()
-            go(.pairing(notice: "This device was disconnected. Its sign-in was revoked and removed."), remember: false)
+            finishDisconnect(.revoked, nonce: nonce, http: http, token: token, origin: origin, visit: visit)
         } catch let error as LanternError where error.status == 401 {
-            retireCredential(origin: origin, token: token)
-            guard isActiveDisconnect(nonce: nonce, http: http, token: token, originValue: originValue, visit: visit) else { return }
-            clearConnection()
-            history.removeAll()
-            go(.pairing(notice: "This device’s sign-in had already ended. Its saved sign-in was removed."), remember: false)
+            finishDisconnect(.alreadyEnded, nonce: nonce, http: http, token: token, origin: origin, visit: visit)
         } catch {
             guard isActiveDisconnect(nonce: nonce, http: http, token: token, originValue: originValue, visit: visit) else { return }
             replace(.disconnectFailed(message: "\((error as? LanternError)?.message ?? LanternError.connection.message) The server sign-in was not revoked."))
@@ -841,9 +854,12 @@ final class AppModel {
                 return
             }
         }
+        let revoked = remotelyRevokedToken != nil && remotelyRevokedToken == http?.deviceToken
         clearConnection()
         history.removeAll()
-        go(.pairing(notice: "The saved sign-in was removed from this device. The server grant was not revoked."), remember: false)
+        go(.pairing(notice: revoked ? "The saved sign-in was removed from this device. Its server sign-in was already revoked."
+                                    : "The saved sign-in was removed from this device. The server grant was not revoked."),
+           remember: false)
     }
 
 
