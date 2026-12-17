@@ -167,3 +167,18 @@ func TestAppleOverTheAirInstallsFollowSelectionOwnership(t *testing.T) {
 		})
 	}
 }
+
+func TestAnUnreadableAppleReleaseIsReportedAtStartup(t *testing.T) {
+	cfg := backgroundTVConfig(t, routes.AppleAppGroup)
+	cfg.PublicOrigin = origin.Origin{Scheme: "https", Host: "lantern.example.net"}
+	cfg.AppleReleaseDir = t.TempDir()
+	var logs bytes.Buffer
+	_, closeRoutes, err := nativeRoutes(t.Context(), cfg, slog.New(slog.NewTextHandler(&logs, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeRoutes()
+	if !strings.Contains(logs.String(), "Apple package unavailable") {
+		t.Fatalf("an empty release directory was not reported: %s", logs.String())
+	}
+}

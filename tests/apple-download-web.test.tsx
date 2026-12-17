@@ -5,6 +5,8 @@ import { QueryClient } from '@tanstack/react-query'
 import type { Window } from 'happy-dom'
 import { AppleDownloadSection } from '../src/components/apple-download.tsx'
 import { AndroidDownloadSection } from '../src/components/android-download.tsx'
+import { LibraryPage } from '../src/components/pages.tsx'
+import { Route as RootRoute } from '../src/routes/__root.tsx'
 import {
   isAppleMobileBrowser,
   makeConnectUrl,
@@ -705,7 +707,10 @@ test('sideload mode creates, discloses, lists, copies and revokes store grants e
     },
   })
   try {
-    await b.settle(() => !!b.query('a[download]') && !!b.buttonNamed('Add to AltStore'), 'sideload section')
+    await b.settle(
+      () => !!b.query('a[download]') && !!b.buttonNamed('Add to AltStore') && !!b.buttonNamed('Revoke'),
+      'sideload section with its grant list',
+    )
     assert.match(
       b.container.textContent ?? '',
       /Anyone with this private link can download future Lantern builds until it expires or you revoke it\./,
@@ -1291,4 +1296,90 @@ test('Android download section continues to render its existing copy', async () 
     await instance.cleanup()
     client.clear()
   }
+})
+
+const pause = (milliseconds: number) =>
+  act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, milliseconds))
+  })
+
+test('strict IPv4 home servers accept the highest octet and refuse the next value', () => {
+  for (const accepted of ['https://192.0.2.255', 'https://192.0.2.255:8443']) {
+    assert.ok(validateAppleRelease({ ...baseRelease, homeServer: accepted }, accepted), accepted)
+  }
+  for (const rejected of ['https://192.0.2.256', 'https://192.0.2.256:8443']) {
+    assert.equal(validateAppleRelease({ ...baseRelease, homeServer: rejected }, rejected), null, rejected)
+  }
+})
+
+test('a signed-in profile on plain HTTP still requests no release once bootstrap has settled', async () => {
+  const b = await mount({
+    url: 'http://lantern.local/',
+    release: () => {
+      assert.fail('requested the Apple release over plain HTTP')
+    },
+  })
+  try {
+    await b.settle(() => b.sent.some((request) => request.path === '/api/bootstrap'), 'bootstrap request')
+    await pause(250)
+    assert.equal(b.counts.release, 0)
+    assert.doesNotMatch(b.container.textContent ?? '', /Get Lantern for iPhone & iPad/)
+  } finally {
+    await b.cleanup()
+  }
+})
+
+test('the manual install anchor stays available after the handoff while the ticket is live', async () => {
+  const b = await mount({
+    setup: iphoneSetup,
+    ticket: () => Response.json(ticketResponse()),
+  })
+  try {
+    await b.settle(() => !!b.buttonNamed('Install on iPhone / iPad'), 'install button')
+    interceptHandoff(b)
+    await b.fire(b.buttonNamed('Install on iPhone / iPad')!, 'click')
+    await b.settle(() => !!b.query('a[href^="itms-services://"]'), 'manual install anchor')
+    await pause(250)
+    assert.ok(b.query('a[href^="itms-services://"]'))
+  } finally {
+    await b.cleanup()
+  }
+})
+
+test('the settings page offers the Apple app beside the Android one', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const instance = await browser({ raw: '' } as never, () => <LibraryPage />, {
+    queryClient: client,
+    url: 'https://lantern.local/settings',
+    before: (path) => {
+      if (path === '/api/bootstrap')
+        return Response.json({
+          accounts: [{ id: 'home', name: 'Home', username: 'home', isAdmin: false }],
+          profiles: [member],
+          activeProfile: member,
+          demo: false,
+          acquisition: false,
+          jellyfinMigration: false,
+          recordingsConfigured: false,
+          allowSignup: false,
+        })
+      if (path === '/api/apple-app/release') return Response.json(baseRelease)
+      if (path === '/api/apple-app/altstore-grants') return Response.json({ items: [] })
+      return Response.json({ error: 'Not found.' }, { status: 404 })
+    },
+  })
+  try {
+    await instance.settle(
+      () => /Get Lantern for iPhone & iPad/.test(instance.container.textContent ?? ''),
+      'Apple section on the settings page',
+    )
+  } finally {
+    await instance.cleanup()
+    client.clear()
+  }
+})
+
+test('the document asks browsers to send no referrer', () => {
+  const head = (RootRoute.options.head as () => { meta: Array<Record<string, string>> })()
+  assert.ok(head.meta.some((entry) => entry.name === 'referrer' && entry.content === 'no-referrer'))
 })

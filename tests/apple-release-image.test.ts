@@ -1753,3 +1753,48 @@ test('one case-insensitive namespace covers files and explicit or implied direct
     assert.notEqual(run.verified.status, 0, JSON.stringify(entries))
   }
 })
+
+test('packager accepts a canonical IPv4 home server and refuses malformed ones as arguments', { timeout: 120_000 }, async (t) => {
+  const f = await sideloadFixture(t)
+  for (const server of [
+    'https://127.1',
+    'https://192.0.2',
+    'https://192.0.2.256',
+    'https://192.0.02.1',
+    'https://192.0.2.1000',
+    'https://192.0.2.1.5',
+  ]) {
+    const result = runCli(f.root, f.bin, [
+      'verify',
+      '--kind',
+      'sideload',
+      '--version',
+      f.version,
+      '--build',
+      String(f.build),
+      '--home-server',
+      server,
+      '--ipa',
+      f.ipa,
+    ])
+    assert.equal(result.status, 2, `${server} ${result.stderr}`)
+    assert.match(result.stderr, /argument --home-server/, server)
+  }
+  const server = 'https://192.0.2.255'
+  const numbered = await sideloadFixture(t, { infoOverrides: { LanternHomeServer: server } })
+  const verified = runCli(numbered.root, numbered.bin, [
+    'verify',
+    '--kind',
+    'sideload',
+    '--version',
+    numbered.version,
+    '--build',
+    String(numbered.build),
+    '--home-server',
+    server,
+    '--ipa',
+    numbered.ipa,
+  ])
+  assert.equal(verified.status, 0, verified.stderr)
+  assert.equal(JSON.parse(verified.stdout).homeServer, server)
+})

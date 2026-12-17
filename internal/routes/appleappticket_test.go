@@ -894,3 +894,42 @@ func TestAppleOTAStaysOffWhileNodeCanChangeSelections(t *testing.T) {
 		t.Fatalf("store download without selection ownership: %d", w.Code)
 	}
 }
+
+func TestAppleTicketEntriesExpireAtTheGrantAndWithoutOne(t *testing.T) {
+	issued := time.UnixMilli(now)
+	if (ticketEntry{issued: issued, grantExpiresAtMs: now + 1}).expired(issued) {
+		t.Fatal("a ticket expired before its grant")
+	}
+	if !(ticketEntry{issued: issued, grantExpiresAtMs: now + 1}).expired(issued.Add(time.Millisecond)) {
+		t.Fatal("a ticket outlived its grant")
+	}
+	if !(ticketEntry{issued: time.UnixMilli(-5), grantExpiresAtMs: 0}).expired(time.UnixMilli(-5)) {
+		t.Fatal("a ticket without a grant was live")
+	}
+	if !(ticketEntry{issued: issued, grantExpiresAtMs: now + appleTicketTTL.Milliseconds()*2}).expired(issued.Add(appleTicketTTL)) {
+		t.Fatal("a ticket outlived its own lifetime")
+	}
+}
+
+func TestSelectionListenersAreNotCalledForAnEmptyChange(t *testing.T) {
+	f := newAppleFixture(t, AppleOptions{})
+	recorder := recordSelections(f.kernel)
+	if err := f.kernel.BackgroundWrite(t.Context(), func(b *api.Background) error {
+		b.SelectionChanged(api.SelectionChange{})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if seen := recorder.seen(); len(seen) != 0 {
+		t.Fatalf("an empty change notified %+v", seen)
+	}
+	if err := f.kernel.BackgroundWrite(t.Context(), func(b *api.Background) error {
+		b.SelectionChanged(api.SelectionChange{Profile: "owner"})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if seen := recorder.seen(); len(seen) != 1 || seen[0] != (api.SelectionChange{Profile: "owner"}) {
+		t.Fatalf("a profile change notified %+v", seen)
+	}
+}

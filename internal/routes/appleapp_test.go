@@ -803,3 +803,47 @@ func containsString(values []string, target string) bool {
 	}
 	return false
 }
+
+func TestAppleReleaseDescriptionSizeLimitsAreExact(t *testing.T) {
+	valid := appleJSON(t, appleReleaseFields(appleTestData))
+	const sizeFailure = "invalid Apple release description size"
+	load := func(raw string) error {
+		app := NewAppleApp(AppleOptions{PublicOrigin: appleTestOrigin})
+		t.Cleanup(app.Close)
+		return app.Load(writeAppleReleaseRaw(t, raw, appleTestData))
+	}
+	if err := load(""); err == nil || err.Error() != sizeFailure {
+		t.Fatalf("empty description: %v", err)
+	}
+	if err := load("{"); err == nil || err.Error() == sizeFailure {
+		t.Fatalf("one-byte description was refused before it was read: %v", err)
+	}
+	if err := load(valid + strings.Repeat(" ", appleReleaseBytes-len(valid))); err != nil {
+		t.Fatalf("description at the limit: %v", err)
+	}
+	if err := load(valid + strings.Repeat(" ", appleReleaseBytes-len(valid)+1)); err == nil || err.Error() != sizeFailure {
+		t.Fatalf("description past the limit: %v", err)
+	}
+}
+
+func TestAppleUndecodablePathsAreNeverMatchedAgainstRoutes(t *testing.T) {
+	digest := api.Digest(appleTestData)
+	f := newAppleFixture(t, AppleOptions{})
+	if err := f.app.Load(writeAppleRelease(t, appleReleaseFields(appleTestData), appleTestData)); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{
+		"/api/apple-app/%ff",
+		"/api/apple-app/release%ff",
+		"/api/apple-app/9-" + digest + ".ipa%ff",
+		"/api/apple-app/manifest/%ff.plist",
+	} {
+		w := cookieFreeAppleRequest(t, f.router, http.MethodGet, path, appleTestOrigin.Host)
+		if w.Code != http.StatusNotFound || w.Body.String() != `{"error":"Not found."}` || w.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("%s: %d %s", path, w.Code, w.Body)
+		}
+	}
+	if w := cookieFreeAppleRequest(t, f.router, http.MethodGet, "/api/apple-app/release", appleTestOrigin.Host); w.Code != http.StatusUnauthorized {
+		t.Fatalf("a decodable path was not matched: %d %s", w.Code, w.Body)
+	}
+}

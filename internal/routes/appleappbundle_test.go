@@ -668,3 +668,39 @@ func TestAppleLoadAndServeCanonicalAuthoritiesWithPorts(t *testing.T) {
 		})
 	}
 }
+
+func TestAppleBundleNamesAcceptOnlySafePrintableASCII(t *testing.T) {
+	for name, want := range map[string]struct {
+		trimmed   string
+		directory bool
+		ok        bool
+	}{
+		"":                           {},
+		"/Payload/Lantern.app":       {},
+		"Payload/Lantern.app/a\x1fb": {},
+		"Payload/Lantern.app/a\x7fb": {},
+		"Payload/Lantern.app/a\\b":   {},
+		"Payload//Lantern.app":       {},
+		"Payload/./Lantern.app":      {},
+		"Payload/../Lantern.app":     {},
+		"Payload/Lantern.app/a b~":   {trimmed: "Payload/Lantern.app/a b~", ok: true},
+		"Payload/Lantern.app/":       {trimmed: "Payload/Lantern.app", directory: true, ok: true},
+	} {
+		trimmed, directory, ok := appleBundleName(name)
+		if trimmed != want.trimmed || directory != want.directory || ok != want.ok {
+			t.Errorf("%q: got %q %v %v", name, trimmed, directory, ok)
+		}
+	}
+}
+
+func TestApplePlistSizeLimitIsExact(t *testing.T) {
+	document := appleTestPlistXML(map[string]any{"CFBundleExecutable": "Lantern"})
+	atLimit := append(append([]byte(nil), document...), bytes.Repeat([]byte(" "), applePlistBytes-len(document))...)
+	parsed, err := parseApplePlist(atLimit)
+	if err != nil || parsed["CFBundleExecutable"] != "Lantern" {
+		t.Fatalf("property list at the limit: %v %v", parsed, err)
+	}
+	if parsed, err := parseApplePlist(append(atLimit, ' ')); err == nil {
+		t.Fatalf("property list past the limit parsed as %v", parsed)
+	}
+}

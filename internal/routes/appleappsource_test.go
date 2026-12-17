@@ -985,3 +985,39 @@ func TestAppleSourceDirectoryIsCreatedAtomicallyAndExistingModesStayUntouched(t 
 		t.Fatalf("the file became %v", got)
 	}
 }
+
+func TestAppleSourceFilesAreReadWithinExactSizeLimits(t *testing.T) {
+	dir := t.TempDir()
+	dirfd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(dirfd)
+	for name, size := range map[string]int{"empty": 0, "full": 8, "over": 9} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(strings.Repeat("a", size)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if raw, exists, err := readSourceFileAt(dirfd, "empty", 8); err != nil || !exists || len(raw) != 0 {
+		t.Fatalf("empty file: %q %v %v", raw, exists, err)
+	}
+	if raw, exists, err := readSourceFileAt(dirfd, "full", 8); err != nil || !exists || string(raw) != "aaaaaaaa" {
+		t.Fatalf("file at the limit: %q %v %v", raw, exists, err)
+	}
+	if _, _, err := readSourceFileAt(dirfd, "over", 8); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("file past the limit: %v", err)
+	}
+	if raw, exists, err := readSourceFileAt(dirfd, "absent", 8); err != nil || exists || raw != nil {
+		t.Fatalf("absent file: %q %v %v", raw, exists, err)
+	}
+}
+
+func TestAppleSourceRegistryWithoutStateIsUnhealthy(t *testing.T) {
+	var absent *sourceRegistry
+	if absent.healthy() {
+		t.Fatal("a missing registry reported healthy")
+	}
+	if newSourceRegistry("", nil, time.Now).healthy() {
+		t.Fatal("a registry without a state directory reported healthy")
+	}
+}

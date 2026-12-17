@@ -99,3 +99,22 @@ func TestStrictAuthorityValidatesTheHostnameSeparatelyFromThePort(t *testing.T) 
 		}
 	}
 }
+
+func TestSplitAuthorityRefusesMalformedAuthorities(t *testing.T) {
+	for _, authority := range []string{
+		"",
+		":8443",
+		"lantern.example.net:",
+		"lantern.example.net:8443:1",
+		"lantern.example.net:0",
+		"lantern.example.net:65536",
+		"lantern.example.net:08443",
+		"[2001:db8::1",
+		"[2001:db8::1]:",
+		"[2001:db8::1]8443",
+	} {
+		if host, port, ok := SplitAuthority(authority); ok || host != "" || port != "" {
+			t.Errorf("SplitAuthority(%q) = %q, %q, %v", authority, host, port, ok)
+		}
+	}
+}

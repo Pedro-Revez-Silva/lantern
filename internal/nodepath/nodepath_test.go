@@ -71,3 +71,24 @@ func TestExtMatchesNodePOSIXNames(t *testing.T) {
 		}
 	}
 }
+
+func TestAppleAppMatchesOnlyTheReservedNamespace(t *testing.T) {
+	for pathname, want := range map[string]bool{
+		"/api/apple-app":           true,
+		"/api/apple-app/release":   true,
+		"/API/Apple-App/release":   true,
+		"/%61pi/%61pple-app/x":     true,
+		"":                         false,
+		"/":                        false,
+		"/api":                     false,
+		"/apple-app":               false,
+		"/other/apple-app/release": false,
+		"/api/android-app/release": false,
+		"/%zz/apple-app/release":   false,
+		"/api/%zz/release":         false,
+	} {
+		if got := AppleApp(pathname); got != want {
+			t.Errorf("AppleApp(%q) = %v, want %v", pathname, got, want)
+		}
+	}
+}
