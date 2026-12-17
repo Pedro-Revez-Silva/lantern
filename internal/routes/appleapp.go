@@ -123,6 +123,7 @@ type AppleApp struct {
 	file     *os.File
 	identity syscall.Stat_t
 	tickets  *ticketStore
+	sources  *sourceRegistry
 }
 
 func NewAppleApp(options AppleOptions) *AppleApp {
@@ -135,7 +136,13 @@ func NewAppleApp(options AppleOptions) *AppleApp {
 		reader = rand.Reader
 	}
 	random := &appleRandom{reader: reader}
-	return &AppleApp{options: options, random: random, now: now, tickets: newTicketStore(random)}
+	return &AppleApp{
+		options: options,
+		random:  random,
+		now:     now,
+		tickets: newTicketStore(random),
+		sources: newSourceRegistry(options.SourceStateDir, random, now),
+	}
 }
 
 func (a *AppleApp) Routes() []api.Route {
@@ -148,8 +155,21 @@ func (a *AppleApp) Routes() []api.Route {
 		routes = append(routes,
 			api.Route{Group: AppleAppGroup, Method: method, Path: "apple-app/manifest/:manifest", Access: api.OpenAccess, Tables: appleSessionTables, Handle: a.manifest},
 			api.Route{Group: AppleAppGroup, Method: method, Path: "apple-app/download/:ticket/:ipa", Access: api.OpenAccess, Tables: appleSessionTables, Handle: a.ticketDownload},
-			api.Route{Group: AppleAppGroup, Method: method, Path: "apple-app/:ipa", Except: appleReserved, Access: api.DeviceAccess, Handle: a.download},
 		)
+	}
+	routes = append(routes,
+		api.Route{Group: AppleAppGroup, Method: http.MethodPost, Path: "apple-app/altstore-grants", Access: api.ProfileAccess, Tables: appleSessionTables, Handle: a.createSource},
+		api.Route{Group: AppleAppGroup, Method: http.MethodGet, Path: "apple-app/altstore-grants", Access: api.ProfileAccess, Tables: appleSessionTables, Handle: a.listSources},
+		api.Route{Group: AppleAppGroup, Method: http.MethodDelete, Path: "apple-app/altstore-grants/:id", Access: api.ProfileAccess, Tables: appleSessionTables, Handle: a.revokeSource},
+	)
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		routes = append(routes,
+			api.Route{Group: AppleAppGroup, Method: method, Path: "apple-app/altstore/download/:proof/:ipa", Access: api.OpenAccess, Tables: appleSessionTables, Handle: a.sourceDownload},
+			api.Route{Group: AppleAppGroup, Method: method, Path: "apple-app/altstore/:source", Access: api.OpenAccess, Tables: appleSessionTables, Handle: a.sourceJSON},
+		)
+	}
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		routes = append(routes, api.Route{Group: AppleAppGroup, Method: method, Path: "apple-app/:ipa", Except: appleReserved, Access: api.DeviceAccess, Handle: a.download})
 	}
 	for i := range routes {
 		routes[i].NotReady = "Apple distribution is pending review"
@@ -287,7 +307,7 @@ func (a *AppleApp) snapshot() (appleRelease, *os.File, syscall.Stat_t, bool) {
 }
 
 func (a *AppleApp) altstoreAvailable() bool {
-	return false
+	return a.sources != nil && a.sources.healthy()
 }
 
 func (a *AppleApp) validOrigin(r *api.Request) bool {
