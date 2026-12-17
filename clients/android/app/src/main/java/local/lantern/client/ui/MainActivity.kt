@@ -270,7 +270,6 @@ class MainActivity : ComponentActivity() {
         return page
     }
 
-    /** Opens a new screen: invalidates the previous one and every pending reply it owns. */
     fun page(title: String, back: (() -> Unit)? = null): Page {
         updates.leave()
         releaseOrphan()

@@ -350,7 +350,6 @@ class Journey(EA.Journey):
         self.lab.shell('input', 'keyevent', 'KEYCODE_DPAD_CENTER')
 
     def chip(self, label: str):
-        """Touch on the phone; D-pad focus and centre on TV."""
         if self.tv:
             with self.controls_held():
                 self.steer(label)
@@ -366,7 +365,6 @@ class Journey(EA.Journey):
         time.sleep(0.6)
 
     def dialog_pick(self, index: int):
-        """Choose the index-th Compose sheet row (touch, or D-pad on TV)."""
         deadline = time.monotonic() + 30
         node = None
         rid = f'sheet-option-{index}'
