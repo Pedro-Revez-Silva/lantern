@@ -415,22 +415,6 @@ struct TitleView: View {
                     .padding(.bottom, metrics.sectionGap)
                 }
                 .background(LanternTheme.canvas)
-                .overlay {
-                    #if os(tvOS)
-                    if let episode = selectedEpisode {
-                        ZStack(alignment: .trailing) {
-                            LanternTheme.scrim.ignoresSafeArea()
-                                .onTapGesture { closeEpisodePanel() }
-                            EpisodeView(titleId: titleId, episodeId: episode.id, onClose: { closeEpisodePanel() })
-                                .frame(width: 480)
-                                .frame(maxHeight: .infinity)
-                                .background(LanternTheme.navigation)
-                                .focusSection()
-                                .onExitCommand { closeEpisodePanel() }
-                        }
-                    }
-                    #endif
-                }
                 .onChange(of: scrollToEpisodesToken) { _, _ in
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
                         proxy.scrollTo("episodes-section", anchor: .top)
@@ -454,19 +438,23 @@ struct TitleView: View {
                 .presentationBackground(LanternTheme.panel)
                 .presentationCornerRadius(20)
         }
+        #else
+        .lanternSidePanel(isPresented: selectedEpisode != nil, width: 480, onDismiss: { closeEpisodePanel() },
+                          onExit: { model.back() }) {
+            if let episode = selectedEpisode {
+                EpisodeView(titleId: titleId, episodeId: episode.id, onClose: { closeEpisodePanel() })
+            }
+        }
         #endif
     }
 
     private func closeEpisodePanel() {
         let trigger = selectedEpisode?.id ?? focusedEpisodeId
         selectedEpisode = nil
-        #if os(tvOS)
-        focusedEpisodeId = nil
+        guard let trigger else { return }
         Task { @MainActor in
-            await Task.yield()
-            focusedEpisodeId = trigger
+            await FocusRestore.settle(trigger, in: $focusedEpisodeId)
         }
-        #endif
     }
 
     private var backdropRaw: String {
@@ -1196,6 +1184,7 @@ struct EpisodeRow: View {
         }
         .buttonStyle(.plain)
         .optionalEpisodeFocus(focus, equals: episode.id)
+        .accessibilityIdentifier("episode-\(episode.id)")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([displayName, caption, overview].filter { !$0.isEmpty }.joined(separator: ". "))
         .accessibilityAddTraits(.isButton)

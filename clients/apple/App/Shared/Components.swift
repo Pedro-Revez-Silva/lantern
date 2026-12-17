@@ -56,6 +56,93 @@ extension View {
     }
 }
 
+extension View {
+    @ViewBuilder
+    func restorableFocus(_ binding: FocusState<String?>.Binding?, equals id: String) -> some View {
+        #if os(tvOS)
+        if let binding {
+            focused(binding, equals: id)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+}
+
+@MainActor
+enum FocusRestore {
+    static func settle<Value: Hashable>(_ value: Value, in binding: FocusState<Value>.Binding, attempts: Int = 8,
+                                        reveal: (() -> Void)? = nil) async
+    {
+        #if os(tvOS)
+        for _ in 0 ..< attempts {
+            await Task.yield()
+            if Task.isCancelled || binding.wrappedValue == value { return }
+            reveal?()
+            binding.wrappedValue = value
+            try? await Task.sleep(for: .milliseconds(60))
+        }
+        #endif
+    }
+}
+
+#if os(tvOS)
+struct SidePanelPresenter<Panel: View>: ViewModifier {
+    let isPresented: Bool
+    let width: CGFloat
+    let onDismiss: () -> Void
+    let onExit: (() -> Void)?
+    @ViewBuilder let panel: () -> Panel
+    @Namespace private var scope
+    @Environment(\.resetFocus) private var resetFocus
+    @Environment(AppModel.self) private var model
+
+    func body(content: Content) -> some View {
+        content
+            .disabled(isPresented)
+            .overlay {
+                if isPresented {
+                    ZStack(alignment: .trailing) {
+                        LanternTheme.scrim.ignoresSafeArea()
+                            .onTapGesture { onDismiss() }
+                        panel()
+                            .frame(width: width)
+                            .frame(maxHeight: .infinity)
+                            .background(LanternTheme.navigation)
+                            .focusSection()
+                            .focusScope(scope)
+                            .onExitCommand(perform: onDismiss)
+                            .task {
+                                await Task.yield()
+                                guard !Task.isCancelled else { return }
+                                resetFocus(in: scope)
+                            }
+                    }
+                }
+            }
+            .onExitCommand(perform: isPresented ? onDismiss : onExit)
+            .onChange(of: isPresented) { _, presented in
+                model.setSidePanelPresented(presented)
+            }
+            .onDisappear {
+                if isPresented { model.setSidePanelPresented(false) }
+            }
+    }
+}
+
+extension View {
+    func lanternSidePanel<Panel: View>(isPresented: Bool, width: CGFloat, onDismiss: @escaping () -> Void,
+                                       onExit: (() -> Void)? = nil,
+                                       @ViewBuilder panel: @escaping () -> Panel) -> some View
+    {
+        modifier(SidePanelPresenter(isPresented: isPresented, width: width, onDismiss: onDismiss, onExit: onExit,
+                                    panel: panel))
+    }
+}
+#endif
+
 struct Page<Content: View>: View {
     @Environment(AppModel.self) private var model
     let title: String

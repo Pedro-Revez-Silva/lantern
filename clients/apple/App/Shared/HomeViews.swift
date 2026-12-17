@@ -102,10 +102,19 @@ struct HomeView: View {
                     }
                 }
                 .onChange(of: scrollRestoreToken) { _, _ in
-                    guard let anchor = model.scrollAnchor("home") else { return }
+                    guard let position = model.position(.home) else { return }
+                    guard position.anchor == "home-top" || restorableAnchors.contains(position.anchor) else {
+                        if loadedFeed != nil { model.forgetPosition(.home) }
+                        return
+                    }
                     Task { @MainActor in
                         await Task.yield()
-                        proxy.scrollTo(anchor, anchor: .center)
+                        guard !Task.isCancelled else { return }
+                        proxy.scrollTo(position.anchor, anchor: .center)
+                        guard let focus = position.focus, restorableAnchors.contains(focus) else { return }
+                        await FocusRestore.settle(focus, in: $focusedCard) {
+                            proxy.scrollTo(position.anchor, anchor: .center)
+                        }
                     }
                 }
             }
@@ -170,9 +179,10 @@ struct HomeView: View {
                     ForEach(recordings) { recording in
                         let anchor = "home-recording-\(recording.id)"
                         RecordingContinueCard(recording: recording, width: metrics.continueWidth) {
-                            model.setScrollAnchor(anchor, key: "home")
+                            model.rememberPosition(.home, anchor: anchor, focus: anchor)
                             model.go(.recording(recordingId: recording.id))
                         }
+                        .homeCardFocus($focusedCard, equals: anchor)
                         .id(anchor)
                     }
                 }
@@ -237,7 +247,7 @@ struct HomeView: View {
                                poster: title.poster, kind: title.kind, year: title.year,
                                width: metrics.posterWidth)
                     {
-                        model.setScrollAnchor(anchor, key: "home")
+                        model.rememberPosition(.home, anchor: anchor, focus: anchor)
                         if let episode {
                             model.go(.episode(titleId: title.id, episodeId: episode.id))
                         } else {
@@ -254,9 +264,10 @@ struct HomeView: View {
                 ForEach(recordings) { recording in
                     let anchor = "home-recording-\(recording.id)"
                     RecordingContinueCard(recording: recording, width: metrics.continueWidth) {
-                        model.setScrollAnchor(anchor, key: "home")
+                        model.rememberPosition(.home, anchor: anchor, focus: anchor)
                         model.go(.recording(recordingId: recording.id))
                     }
+                    .homeCardFocus($focusedCard, equals: anchor)
                     .id(anchor)
                 }
             }
@@ -423,12 +434,12 @@ struct HomeView: View {
     }
 
     private func openTitle(_ title: Title, anchor: String) {
-        model.setScrollAnchor(anchor, key: "home")
+        model.rememberPosition(.home, anchor: anchor, focus: anchor)
         model.go(.title(titleId: title.id))
     }
 
-    private func playTitle(_ title: Title, anchor: String = "home-top") {
-        model.setScrollAnchor(anchor, key: "home")
+    private func playTitle(_ title: Title, anchor: String? = nil) {
+        model.rememberPosition(.home, anchor: anchor ?? "home-top", focus: anchor)
         let ticket = model.ticket
         let titleId = title.id
         mutationMessage = nil
@@ -497,6 +508,12 @@ struct HomeView: View {
         for title in feed.recent { map[focusKey("recent", title.id)] = title }
         for title in readyTitles(feed) { map[focusKey("ready", title.id)] = title }
         return map
+    }
+
+    private var restorableAnchors: Set<String> {
+        var anchors = Set(focusTitles.keys)
+        for recording in recordings { anchors.insert("home-recording-\(recording.id)") }
+        return anchors
     }
 
     private func handleCardFocus(_ newValue: String?) {

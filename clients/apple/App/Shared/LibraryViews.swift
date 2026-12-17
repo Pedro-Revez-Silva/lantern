@@ -54,6 +54,7 @@ struct CatalogueGrid: View {
     var onNearEnd: (() -> Void)? = nil
     var onRemove: ((CatalogueGridItem) -> Void)? = nil
     var pendingRemoval: Set<String> = []
+    var focus: FocusState<String?>.Binding? = nil
 
     var body: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0, maximum: .infinity), spacing: cardGap, alignment: .top),
@@ -64,6 +65,7 @@ struct CatalogueGrid: View {
                     CatalogueTile(item: item, width: tileWidth) {
                         onOpen(item)
                     }
+                    .restorableFocus(focus, equals: item.id)
                     if let onRemove {
                         if pendingRemoval.contains(item.id) {
                             ProgressView()
@@ -163,6 +165,7 @@ struct CatalogueTile: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
         .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("title-\(item.id)")
     }
 }
 
@@ -392,6 +395,7 @@ struct LibraryView: View {
     @State private var scrollResetToken = 0
     @State private var pagesLoaded = 0
     @FocusState private var filterTriggerFocused: Bool
+    @FocusState private var focusedItem: String?
 
     private var taskKey: String {
         "\(model.generation)-\(model.visitID)-\(model.contentRevision)"
@@ -434,10 +438,16 @@ struct LibraryView: View {
                 }
                 .onChange(of: pager.items.count) { _, _ in
                     guard let anchor = restoreAnchor, pager.items.contains(where: { $0.id == anchor }) else { return }
+                    restoreAnchor = nil
+                    let focus = model.position(.library)?.focus
                     Task { @MainActor in
                         await Task.yield()
+                        guard !Task.isCancelled else { return }
                         proxy.scrollTo(anchor, anchor: .center)
-                        restoreAnchor = nil
+                        guard let focus, focus == anchor else { return }
+                        await FocusRestore.settle(focus, in: $focusedItem) {
+                            proxy.scrollTo(anchor, anchor: .center)
+                        }
                     }
                 }
             }
@@ -453,7 +463,7 @@ struct LibraryView: View {
         .task(id: taskKey) {
             criteria = model.catalogueCriteria
             queryText = criteria.search
-            restoreAnchor = model.scrollAnchor("library")
+            restoreAnchor = model.position(.library)?.anchor
             let targetPages = max(1, model.cataloguePagesLoaded)
             pagesLoaded = 0
             let ticket = model.ticket
@@ -465,33 +475,27 @@ struct LibraryView: View {
             {
                 await fetch(request: next, ticket: ticket)
             }
+            guard !Task.isCancelled, model.isCurrent(ticket) else { return }
+            if let anchor = restoreAnchor, !pager.items.contains(where: { $0.id == anchor }) {
+                restoreAnchor = nil
+                model.forgetPosition(.library)
+            }
         }
         .task(id: "facets-\(model.visitID)") {
             await loadFacets()
         }
         #if os(tvOS)
-        .overlay {
-            if showFilters {
-                ZStack(alignment: .trailing) {
-                    LanternTheme.scrim.ignoresSafeArea()
-                        .onTapGesture { closeFilters() }
-                    CatalogueFiltersSheet(criteria: criteria, facets: facets, facetsError: facetsError,
-                                          onApply: { next in
-                                              closeFilters()
-                                              applyCriteria(next)
-                                          },
-                                          onClear: {
-                                              closeFilters()
-                                              clearAllFilters()
-                                          },
-                                          onCancel: { closeFilters() })
-                        .frame(width: 460)
-                        .frame(maxHeight: .infinity)
-                        .background(LanternTheme.navigation)
-                        .focusSection()
-                        .onExitCommand { closeFilters() }
-                }
-            }
+        .lanternSidePanel(isPresented: showFilters, width: 460, onDismiss: { closeFilters() }) {
+            CatalogueFiltersSheet(criteria: criteria, facets: facets, facetsError: facetsError,
+                                  onApply: { next in
+                                      closeFilters()
+                                      applyCriteria(next)
+                                  },
+                                  onClear: {
+                                      closeFilters()
+                                      clearAllFilters()
+                                  },
+                                  onCancel: { closeFilters() })
         }
         #else
         .sheet(isPresented: $showFilters) {
@@ -516,8 +520,7 @@ struct LibraryView: View {
     private func closeFilters() {
         showFilters = false
         Task { @MainActor in
-            await Task.yield()
-            filterTriggerFocused = true
+            await FocusRestore.settle(true, in: $filterTriggerFocused)
         }
     }
 
@@ -659,10 +662,11 @@ struct LibraryView: View {
                               columns: metrics.gridColumns, tileWidth: tileWidth,
                               cardGap: metrics.cardGap, rowGap: metrics.sectionGap,
                               onOpen: { item in
-                                  model.setScrollAnchor(item.id, key: "library")
+                                  model.rememberPosition(.library, anchor: item.id, focus: item.id)
                                   model.go(.title(titleId: item.id))
                               },
-                              onNearEnd: { loadMoreIfNeeded() })
+                              onNearEnd: { loadMoreIfNeeded() },
+                              focus: $focusedItem)
                 if let appendFailure {
                     InlineFailure(message: appendFailure) {
                         retryMore()
@@ -923,6 +927,7 @@ struct SavedView: View {
     @State private var mutationError: String?
     @State private var pending: Set<String> = []
     @State private var restoreAnchor: String?
+    @FocusState private var focusedItem: String?
 
     private var taskKey: String {
         "\(model.generation)-\(model.visitID)-\(model.contentRevision)"
@@ -968,11 +973,12 @@ struct SavedView: View {
                                           columns: metrics.gridColumns, tileWidth: tileWidth,
                                           cardGap: metrics.cardGap, rowGap: metrics.sectionGap,
                                           onOpen: { item in
-                                              model.setScrollAnchor(item.id, key: "saved")
+                                              model.rememberPosition(.saved, anchor: item.id, focus: item.id)
                                               model.go(.title(titleId: item.id))
                                           },
                                           onRemove: { item in remove(item) },
-                                          pendingRemoval: pending)
+                                          pendingRemoval: pending,
+                                          focus: $focusedItem)
                         }
                     } else if let failure {
                         FailureView(message: failure) {
@@ -989,17 +995,27 @@ struct SavedView: View {
             }
             .background(LanternTheme.canvas)
             .onChange(of: titles?.count) { _, _ in
-                guard let anchor = restoreAnchor, let items = titles, items.contains(where: { $0.id == anchor }) else { return }
+                guard let anchor = restoreAnchor, let items = titles else { return }
+                restoreAnchor = nil
+                guard items.contains(where: { $0.id == anchor }) else {
+                    model.forgetPosition(.saved)
+                    return
+                }
+                let focus = model.position(.saved)?.focus
                 Task { @MainActor in
                     await Task.yield()
+                    guard !Task.isCancelled else { return }
                     proxy.scrollTo(anchor, anchor: .center)
-                    restoreAnchor = nil
+                    guard let focus, focus == anchor else { return }
+                    await FocusRestore.settle(focus, in: $focusedItem) {
+                        proxy.scrollTo(anchor, anchor: .center)
+                    }
                 }
             }
             }
         }
         .task(id: taskKey) {
-            if restoreAnchor == nil { restoreAnchor = model.scrollAnchor("saved") }
+            if restoreAnchor == nil, titles == nil { restoreAnchor = model.position(.saved)?.anchor }
             await load(initial: titles == nil)
         }
     }

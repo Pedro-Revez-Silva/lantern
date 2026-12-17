@@ -46,9 +46,6 @@ struct ChannelsView: View {
     @Environment(\.dynamicTypeSize) private var dynamicType
     @Environment(\.scenePhase) private var scenePhase
     @State private var queryText = ""
-    @State private var appliedQuery = ""
-    @State private var group = ""
-    @State private var favoritesOnly = false
     @State private var guideState: Load<TvGuide> = .loading
     @State private var guide: TvGuide?
     @State private var refreshError: String?
@@ -58,13 +55,29 @@ struct ChannelsView: View {
     @State private var searchTask: Task<Void, Never>?
     @State private var boundaryTask: Task<Void, Never>?
     @State private var activeLoadID = UUID()
+    @State private var restoreChannel: String?
+    @State private var channelRestoreToken = 0
+    @FocusState private var focusedChannel: String?
 
     private var segment: LiveSegment {
         model.liveSegment
     }
 
+    private var filters: GuideFilters {
+        model.guideFilters
+    }
+
     private var filterKey: String {
-        "\(model.generation)-\(model.visitID)-\(model.contentRevision)-\(appliedQuery)-\(group)-\(favoritesOnly)"
+        "\(model.generation)-\(model.visitID)-\(model.contentRevision)-\(filters.query)-\(filters.group)-\(filters.favoritesOnly)"
+    }
+
+    private func channelAnchor(_ id: String) -> String {
+        "channel-\(id)"
+    }
+
+    private func applyFilters(_ next: GuideFilters, ticket: Ticket? = nil) {
+        guard model.isCurrent(ticket ?? model.ticket) else { return }
+        model.setGuideFilters(next)
     }
 
     var body: some View {
@@ -83,7 +96,13 @@ struct ChannelsView: View {
         }
         .task(id: filterKey) {
             guide = nil
+            restoreChannel = channelRestoreToken == 0 ? model.position(.channels)?.anchor : nil
             await loadGuide(initial: true)
+            guard !Task.isCancelled else { return }
+            channelRestoreToken += 1
+        }
+        .onAppear {
+            queryText = model.guideFilters.query
         }
         .task(id: "guide-ticker-\(model.visitID)") {
             while !Task.isCancelled {
@@ -136,6 +155,31 @@ struct ChannelsView: View {
     }
 
     private func guideBody(metrics: LanternMetrics) -> some View {
+        ScrollViewReader { proxy in
+            guideScroll(metrics: metrics)
+                .onChange(of: channelRestoreToken) { _, _ in
+                    guard let anchor = restoreChannel else { return }
+                    restoreChannel = nil
+                    guard let channels = guide?.channels else { return }
+                    guard channels.contains(where: { channelAnchor($0.id) == anchor }) else {
+                        model.forgetPosition(.channels)
+                        return
+                    }
+                    let focus = model.position(.channels)?.focus
+                    Task { @MainActor in
+                        await Task.yield()
+                        guard !Task.isCancelled else { return }
+                        proxy.scrollTo(anchor, anchor: .center)
+                        guard let focus, focus == anchor else { return }
+                        await FocusRestore.settle(focus, in: $focusedChannel) {
+                            proxy.scrollTo(anchor, anchor: .center)
+                        }
+                    }
+                }
+        }
+    }
+
+    private func guideScroll(metrics: LanternMetrics) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .center, spacing: 12) {
@@ -185,7 +229,7 @@ struct ChannelsView: View {
                 .textFieldStyle(.plain)
                 .onSubmit {
                     searchTask?.cancel()
-                    appliedQuery = queryText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    applyFilters(filters.with(query: queryText))
                 }
                 .accessibilityLabel("Search channels")
                 .accessibilityIdentifier("guide-search")
@@ -193,7 +237,7 @@ struct ChannelsView: View {
                 Button {
                     searchTask?.cancel()
                     queryText = ""
-                    appliedQuery = ""
+                    applyFilters(filters.with(query: ""))
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(LanternTheme.muted)
@@ -213,16 +257,15 @@ struct ChannelsView: View {
     private var chips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                FilterPill(title: "All", selected: group.isEmpty && !favoritesOnly) {
-                    favoritesOnly = false
-                    group = ""
+                FilterPill(title: "All", selected: filters.group.isEmpty && !filters.favoritesOnly) {
+                    applyFilters(GuideFilters(query: filters.query))
                 }
-                FilterPill(title: "Favorites", selected: favoritesOnly) {
-                    favoritesOnly.toggle()
+                FilterPill(title: "Favorites", selected: filters.favoritesOnly) {
+                    applyFilters(filters.with(favoritesOnly: !filters.favoritesOnly))
                 }
                 ForEach(guide?.groups ?? [], id: \.self) { item in
-                    FilterPill(title: item, selected: group == item) {
-                        group = group == item ? "" : item
+                    FilterPill(title: item, selected: filters.group == item) {
+                        applyFilters(filters.with(group: filters.group == item ? "" : item))
                     }
                 }
             }
@@ -250,9 +293,14 @@ struct ChannelsView: View {
                 let wide = metrics.isTV || metrics.isRegular
                 LazyVStack(alignment: .leading, spacing: 10) {
                     ForEach(guide.channels) { channel in
+                        let anchor = channelAnchor(channel.id)
                         ChannelTile(channel: channel, receivedAt: receivedAt, elapsed: elapsed, wide: wide) {
+                            model.rememberPosition(.channels, anchor: anchor, focus: anchor)
                             model.go(.channel(channelId: channel.id, notice: nil))
                         }
+                        .restorableFocus($focusedChannel, equals: anchor)
+                        .accessibilityIdentifier(anchor)
+                        .id(anchor)
                     }
                 }
                 if guide.more {
@@ -290,11 +338,12 @@ struct ChannelsView: View {
     private func scheduleSearch(_ value: String) {
         searchTask?.cancel()
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed == appliedQuery { return }
-        searchTask = Task {
+        if trimmed == filters.query { return }
+        let ticket = model.ticket
+        searchTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(300))
-            guard !Task.isCancelled else { return }
-            appliedQuery = trimmed
+            guard !Task.isCancelled, model.isCurrent(ticket) else { return }
+            applyFilters(model.guideFilters.with(query: trimmed), ticket: ticket)
         }
     }
 
@@ -338,9 +387,9 @@ struct ChannelsView: View {
 
     private func guidePath(limit: Int) -> String {
         var parts = ["limit=\(limit)"]
-        if !appliedQuery.isEmpty { parts.append("q=\(URIEncoding.component(appliedQuery))") }
-        if !group.isEmpty { parts.append("group=\(URIEncoding.component(group))") }
-        if favoritesOnly { parts.append("favorite=true") }
+        if !filters.query.isEmpty { parts.append("q=\(URIEncoding.component(filters.query))") }
+        if !filters.group.isEmpty { parts.append("group=\(URIEncoding.component(filters.group))") }
+        if filters.favoritesOnly { parts.append("favorite=true") }
         return "tv?" + parts.joined(separator: "&")
     }
 
@@ -505,6 +554,7 @@ struct GuideTimeline: View {
                     .foregroundStyle(now.restricted ? LanternTheme.muted : LanternTheme.primary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
+                    .accessibilityIdentifier("programme-now")
                 if let progress = clock?.progress(for: now, at: elapsed) {
                     ProgressLine(progress: progress, label: "\(channel.name) programme progress")
                 }
@@ -657,6 +707,7 @@ struct ChannelView: View {
                                             : "This channel is not available for this profile right now.")
                         .font(LanternType.body)
                         .foregroundStyle(LanternTheme.secondary)
+                        .accessibilityIdentifier("live-unavailable")
                 }
                 if !channel.available, !channel.playbackAllowed {
                     Text("This channel is not available for this profile right now.")
@@ -947,6 +998,7 @@ struct RecordingsView: View {
     @State private var loadingOlder = false
     @State private var pagesLoaded = 0
     @State private var restoreAnchor: String?
+    @FocusState private var focusedRecording: String?
 
     var body: some View {
         GeometryReader { geometry in
@@ -976,9 +1028,11 @@ struct RecordingsView: View {
                                     ForEach(items) { recording in
                                         let anchor = "recording-\(recording.id)"
                                         RecordingCard(recording: recording) {
-                                            model.setScrollAnchor(anchor, key: "recordings")
+                                            model.rememberPosition(.recordings, anchor: anchor, focus: anchor)
                                             model.go(.recording(recordingId: recording.id))
                                         }
+                                        .restorableFocus($focusedRecording, equals: anchor)
+                                        .accessibilityIdentifier(anchor)
                                         .id(anchor)
                                     }
                                 }
@@ -1008,18 +1062,31 @@ struct RecordingsView: View {
                 .background(LanternTheme.canvas)
                 .onChange(of: items.count) { _, _ in
                     guard let anchor = restoreAnchor, items.contains(where: { "recording-\($0.id)" == anchor }) else { return }
+                    restoreAnchor = nil
+                    let focus = model.position(.recordings)?.focus
                     Task { @MainActor in
                         await Task.yield()
+                        guard !Task.isCancelled else { return }
                         proxy.scrollTo(anchor, anchor: .center)
-                        restoreAnchor = nil
+                        guard let focus, focus == anchor else { return }
+                        await FocusRestore.settle(focus, in: $focusedRecording) {
+                            proxy.scrollTo(anchor, anchor: .center)
+                        }
                     }
                 }
             }
         }
         .task(id: "\(model.generation)-\(model.visitID)-\(model.contentRevision)") {
-            restoreAnchor = model.scrollAnchor("recordings")
+            restoreAnchor = model.position(.recordings)?.anchor
+            let ticket = model.ticket
             await load(nil)
+            guard !Task.isCancelled, model.isCurrent(ticket), loaded else { return }
+            if let anchor = restoreAnchor, !items.contains(where: { "recording-\($0.id)" == anchor }) {
+                restoreAnchor = nil
+                model.forgetPosition(.recordings)
+            }
         }
+        .modifier(BackCommand(enabled: !embedded && !model.route.isRoot) { model.back() })
     }
 
     private func header(metrics: LanternMetrics) -> some View {

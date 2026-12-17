@@ -41,15 +41,13 @@ struct ShellView<Content: View>: View {
             }
             .background(LanternTheme.canvas.ignoresSafeArea())
         }
-        .lanternProfileSheet(isPresented: $showProfile, onClose: { showProfile = false })
+        .lanternProfileSheet(isPresented: $showProfile, onClose: { showProfile = false },
+                             onExit: model.route.isRoot ? nil : { model.back() })
         .onChange(of: showProfile) { _, shown in
             if !shown {
-                #if os(tvOS)
                 Task { @MainActor in
-                    await Task.yield()
-                    profileMenuFocused = true
+                    await FocusRestore.settle(true, in: $profileMenuFocused)
                 }
-                #endif
             }
         }
         .onChange(of: model.generation) { _, _ in showProfile = false }
@@ -191,6 +189,7 @@ struct ShellView<Content: View>: View {
             .frame(height: metrics.tvTabHeight)
             .background(LanternTheme.canvas)
             .modifier(ShellFocusSection())
+            .disabled(model.sidePanelPresented)
             contentWithBanner()
         }
     }
@@ -275,7 +274,9 @@ struct ShellFocusSection: ViewModifier {
 
 extension View {
     @ViewBuilder
-    func lanternProfileSheet(isPresented: Binding<Bool>, onClose: @escaping () -> Void) -> some View {
+    func lanternProfileSheet(isPresented: Binding<Bool>, onClose: @escaping () -> Void,
+                             onExit: (() -> Void)?) -> some View
+    {
         #if os(iOS)
         self.sheet(isPresented: isPresented) {
             ProfileSheet(onClose: onClose)
@@ -285,19 +286,9 @@ extension View {
                 .presentationCornerRadius(20)
         }
         #else
-        self.overlay {
-            if isPresented.wrappedValue {
-                ZStack(alignment: .trailing) {
-                    LanternTheme.scrim.ignoresSafeArea()
-                        .onTapGesture { isPresented.wrappedValue = false }
-                    ProfileSheet(onClose: onClose)
-                        .frame(width: 460)
-                        .frame(maxHeight: .infinity)
-                        .background(LanternTheme.navigation)
-                        .focusSection()
-                        .onExitCommand { isPresented.wrappedValue = false }
-                }
-            }
+        self.lanternSidePanel(isPresented: isPresented.wrappedValue, width: 460,
+                              onDismiss: { isPresented.wrappedValue = false }, onExit: onExit) {
+            ProfileSheet(onClose: onClose)
         }
         #endif
     }

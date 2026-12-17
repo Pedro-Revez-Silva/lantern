@@ -81,6 +81,15 @@ enum RootDestination: String, CaseIterable, Identifiable, Hashable {
         }
     }
 
+    var visitRoot: VisitRoot {
+        switch self {
+        case .home: return .home
+        case .library: return .library
+        case .channels: return .channels
+        case .saved: return .saved
+        }
+    }
+
     var route: Route {
         switch self {
         case .home: return .home
@@ -177,7 +186,8 @@ final class AppModel {
     private(set) var pendingConnectLink: ServerOrigin?
     private(set) var contentRevision = 0
     private(set) var selectedSeasons: [String: Int] = [:]
-    private(set) var scrollAnchors: [String: String] = [:]
+    private(set) var visitMemory = VisitMemory()
+    private(set) var sidePanelPresented = false
     var liveSegment: LiveSegment = .channels
     private(set) var cataloguePagesLoaded = 0
     private(set) var recordingsPagesLoaded = 0
@@ -362,7 +372,7 @@ final class AppModel {
         generation = 0
         catalogueCriteria = CatalogueCriteria()
         selectedSeasons = [:]
-        scrollAnchors = [:]
+        visitMemory = VisitMemory()
         liveSegment = .channels
         cataloguePagesLoaded = 0
         recordingsPagesLoaded = 0
@@ -413,6 +423,7 @@ final class AppModel {
         if remember, route != next, !Self.transient(route) { history.append(route) }
         if history.count > 40 { history.removeFirst(history.count - 40) }
         generation += 1
+        sidePanelPresented = false
         route = next
         refreshUpdate()
         presentPendingConnectLinkIfPossible()
@@ -439,11 +450,7 @@ final class AppModel {
         guard profile != nil else { return }
         if route.rootDestination == destination {
             rootResetToken += 1
-            switch destination {
-            case .library: scrollAnchors.removeValue(forKey: "library")
-            case .saved: scrollAnchors.removeValue(forKey: "saved")
-            default: break
-            }
+            visitMemory.resetRoot(destination.visitRoot)
         }
         history.removeAll()
         replace(destination.route)
@@ -683,7 +690,7 @@ final class AppModel {
         unsaved = nil
         catalogueCriteria = CatalogueCriteria()
         selectedSeasons = [:]
-        scrollAnchors = [:]
+        visitMemory = VisitMemory()
         liveSegment = .channels
         cataloguePagesLoaded = 0
         recordingsPagesLoaded = 0
@@ -715,16 +722,28 @@ final class AppModel {
         selectedSeasons[titleId]
     }
 
-    func setScrollAnchor(_ anchor: String?, key: String) {
-        if let anchor, !anchor.isEmpty {
-            scrollAnchors[key] = anchor
-        } else {
-            scrollAnchors.removeValue(forKey: key)
-        }
+    func setSidePanelPresented(_ presented: Bool) {
+        if sidePanelPresented != presented { sidePanelPresented = presented }
     }
 
-    func scrollAnchor(_ key: String) -> String? {
-        scrollAnchors[key]
+    func rememberPosition(_ surface: VisitSurface, anchor: String, focus: String?) {
+        visitMemory.remember(surface, anchor: anchor, focus: focus)
+    }
+
+    func position(_ surface: VisitSurface) -> VisitPosition? {
+        visitMemory.position(surface)
+    }
+
+    func forgetPosition(_ surface: VisitSurface) {
+        visitMemory.forget(surface)
+    }
+
+    var guideFilters: GuideFilters {
+        visitMemory.guideFilters
+    }
+
+    func setGuideFilters(_ next: GuideFilters) {
+        visitMemory.setGuideFilters(next)
     }
 
     func contentChanged() {
