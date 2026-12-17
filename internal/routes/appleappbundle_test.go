@@ -732,4 +732,10 @@ func TestAppleZIPBudgetRejectsOversizedIndexAndDeepPaths(t *testing.T) {
 	if _, _, ok := appleBundleName(deepName); ok {
 		t.Fatalf("accepted over-deep member path")
 	}
+	cdHeader := make([]byte, 46)
+	binary.LittleEndian.PutUint32(cdHeader[0:4], 0x02014b50)
+	lied := append(append(append([]byte(nil), cdHeader...), cdHeader...), eocd(1, uint32(len(cdHeader)*2), 0)...)
+	if err := inspectAppleZIPBudget(bytes.NewReader(lied), int64(len(lied))); err == nil || !strings.Contains(err.Error(), "central directory") {
+		t.Fatalf("expected lied central-directory count error, got %v", err)
+	}
 }

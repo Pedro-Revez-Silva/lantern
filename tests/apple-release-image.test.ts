@@ -1859,4 +1859,23 @@ test('packager enforces 1 MiB plist bounds and pre-reader ZIP limits before publ
   ])
   assert.notEqual(result.status, 0)
   assert.match(result.stderr, /too many members/)
+
+  const cdHeader = Buffer.alloc(46)
+  cdHeader.writeUInt32LE(0x02014b50, 0)
+  const liedEocd = Buffer.alloc(22)
+  liedEocd.writeUInt32LE(0x06054b50, 0)
+  liedEocd.writeUInt16LE(1, 8)
+  liedEocd.writeUInt16LE(1, 10)
+  liedEocd.writeUInt32LE(cdHeader.length * 2, 12)
+  liedEocd.writeUInt32LE(0, 16)
+  const fakeLied = join(eocdRoot, 'lied-cd.ipa')
+  await writeFile(fakeLied, Buffer.concat([cdHeader, cdHeader, liedEocd]))
+  result = runCli(eocdRoot, overLimit.bin, [
+    'verify',
+    ...commonArgs('sideload', '2026.12.9', 9),
+    '--ipa',
+    fakeLied,
+  ])
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /central directory/)
 })

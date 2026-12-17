@@ -734,25 +734,60 @@ def inspect_zip_budget(ipa_path):
         disk, cd_disk, disk_entries, total_entries, cd_size, cd_offset = struct.unpack_from(
             "<HHHHII", tail, eocd_pos + 4
         )
-        if (disk == 0xFFFF or cd_disk == 0xFFFF or disk_entries == 0xFFFF or
-                total_entries == 0xFFFF or cd_size == 0xFFFFFFFF or cd_offset == 0xFFFFFFFF):
-            if eocd_pos < 20 or tail[eocd_pos - 20:eocd_pos - 16] != b"PK\x06\x07":
+        eocd_abs = size - tail_size + eocd_pos
+        end_record_start = eocd_abs
+        has_locator = eocd_pos >= 20 and tail[eocd_pos - 20:eocd_pos - 16] == b"PK\x06\x07"
+        needs_zip64 = (disk == 0xFFFF or cd_disk == 0xFFFF or disk_entries == 0xFFFF or
+                       total_entries == 0xFFFF or cd_size == 0xFFFFFFFF or cd_offset == 0xFFFFFFFF)
+        if has_locator or needs_zip64:
+            if not has_locator:
                 raise ValueError("The IPA is not a valid zip archive.")
             locator_disk, z64_offset, total_disks = struct.unpack_from("<IQI", tail, eocd_pos - 16)
-            if locator_disk != 0 or total_disks > 1 or z64_offset > size - 56:
+            locator_abs = eocd_abs - 20
+            if locator_disk != 0 or total_disks != 1 or z64_offset + 56 > locator_abs:
                 raise ValueError("The IPA is not a valid zip archive.")
             handle.seek(z64_offset)
             header = handle.read(56)
             if len(header) != 56 or header[:4] != b"PK\x06\x06":
                 raise ValueError("The IPA is not a valid zip archive.")
-            disk, cd_disk, disk_entries, total_entries, cd_size, cd_offset = struct.unpack_from(
+            z_disk, z_cd_disk, z_disk_entries, z_total_entries, z_cd_size, z_cd_offset = struct.unpack_from(
                 "<IIQQQQ", header, 16
             )
+            if ((disk != 0xFFFF and disk != z_disk) or
+                    (cd_disk != 0xFFFF and cd_disk != z_cd_disk) or
+                    (disk_entries != 0xFFFF and disk_entries != z_disk_entries) or
+                    (total_entries != 0xFFFF and total_entries != z_total_entries) or
+                    (cd_size != 0xFFFFFFFF and cd_size != z_cd_size) or
+                    (cd_offset != 0xFFFFFFFF and cd_offset != z_cd_offset)):
+                raise ValueError("The IPA is not a valid zip archive.")
+            disk, cd_disk, disk_entries, total_entries, cd_size, cd_offset = (
+                z_disk, z_cd_disk, z_disk_entries, z_total_entries, z_cd_size, z_cd_offset
+            )
+            end_record_start = z64_offset
         if disk != 0 or cd_disk != 0:
             raise ValueError("The IPA is not a valid zip archive.")
         if total_entries == 0 or total_entries > MAX_MEMBERS or disk_entries != total_entries:
             raise ValueError("The IPA contains too many members.")
-        if cd_size == 0 or cd_size > MAX_CENTRAL_DIR_BYTES or cd_offset > size or cd_size > size - cd_offset:
+        if cd_size == 0 or cd_size > MAX_CENTRAL_DIR_BYTES or cd_offset > end_record_start or cd_size > end_record_start - cd_offset:
+            raise ValueError("The IPA central directory exceeds supported limits.")
+        handle.seek(cd_offset)
+        directory = handle.read(cd_size)
+        if len(directory) != cd_size:
+            raise ValueError("The IPA is not a valid zip archive.")
+        pos = 0
+        actual = 0
+        while pos < cd_size:
+            if cd_size - pos < 46 or directory[pos:pos + 4] != b"PK\x01\x02":
+                raise ValueError("The IPA central directory exceeds supported limits.")
+            name_len, extra_len, comment_len = struct.unpack_from("<HHH", directory, pos + 28)
+            record_len = 46 + name_len + extra_len + comment_len
+            if record_len > cd_size - pos:
+                raise ValueError("The IPA central directory exceeds supported limits.")
+            pos += record_len
+            actual += 1
+            if actual > MAX_MEMBERS:
+                raise ValueError("The IPA contains too many members.")
+        if actual != total_entries:
             raise ValueError("The IPA central directory exceeds supported limits.")
 
 
