@@ -148,6 +148,7 @@ class PlayerHudState {
     var captionText by mutableStateOf("")
     var messageText by mutableStateOf("")
     var messageActions by mutableStateOf<List<HudAction>>(emptyList())
+    var messageTransient by mutableStateOf(false)
     var recoveryText by mutableStateOf<String?>(null)
     var recoveryActions by mutableStateOf<List<HudAction>>(emptyList())
     var sheet by mutableStateOf<HudSheetState?>(null)
@@ -825,20 +826,6 @@ fun PlayerHud(state: PlayerHudState, callbacks: HudCallbacks) {
                             }
                         }
                     }
-                    if (!modal && message.isNotEmpty()) {
-                        LanternText(
-                            message,
-                            Modifier
-                                .widthIn(max = if (tv) 520.dp else 360.dp)
-                                .clip(RoundedCornerShape(LanternTheme.dimens.cardRadius))
-                                .background(colors.surface1.copy(alpha = 0.94f))
-                                .border(1.dp, colors.lineStrong, RoundedCornerShape(LanternTheme.dimens.cardRadius))
-                                .padding(horizontal = 16.dp, vertical = 12.dp)
-                                .testTag("player-message"),
-                            style = LanternTheme.type.body,
-                            color = colors.amber,
-                        )
-                    }
                 }
                 if (!modal) {
                     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = Alignment.Center) {
@@ -1066,9 +1053,33 @@ fun PlayerHud(state: PlayerHudState, callbacks: HudCallbacks) {
                 }
             }
         }
+        if (hudNoticeShown(state)) {
+            Box(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(start = gutter, end = gutter, top = vertical + 44.dp + if (tv) 14.dp else 8.dp),
+            ) {
+                LanternText(
+                    state.messageText,
+                    Modifier
+                        .widthIn(max = if (tv) 520.dp else 360.dp)
+                        .clip(RoundedCornerShape(LanternTheme.dimens.cardRadius))
+                        .background(colors.surface1.copy(alpha = 0.94f))
+                        .border(1.dp, colors.lineStrong, RoundedCornerShape(LanternTheme.dimens.cardRadius))
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .testTag("player-message"),
+                    style = LanternTheme.type.body,
+                    color = colors.amber,
+                )
+            }
+        }
         val sheet = state.sheet
         if (sheet != null) {
             HudSheetView(sheet, callbacks, tv)
         }
     }
 }
+
+internal fun hudNoticeShown(state: PlayerHudState): Boolean =
+    state.messageText.isNotEmpty() && state.messageActions.isEmpty() && state.recoveryText.isNullOrEmpty()

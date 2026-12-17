@@ -114,9 +114,6 @@ internal fun planSeek(targetSeconds: Double, duration: Double, mediaClockOffset:
     return SeekTarget.Local((playerSeconds * 1000.0).toLong())
 }
 
-internal fun keyRevealsControls(keyCode: Int): Boolean =
-    keyCode != KeyEvent.KEYCODE_BACK && keyCode != KeyEvent.KEYCODE_ESCAPE
-
 /** Choices that a reopen of the same movie/episode version keeps or changes. */
 data class VodOptions(
     val direct: Boolean = false,
@@ -186,7 +183,21 @@ class PlayerScreen private constructor(
     private var viewerBeat: Job? = null
     private var ticker: Job? = null
     private var boundary: Job? = null
-    private var hideControls: Job? = null
+    private val flow = HudFlow(
+        hud = hud,
+        tv = ui.tv,
+        clock = { millis, action ->
+            val pending = page.launch {
+                delay(millis)
+                action()
+            }
+            HudTimer { pending.cancel() }
+        },
+        ready = { !closed && ::hudView.isInitialized },
+        playing = { ::player.isInitialized && player.isPlaying },
+    )
+    private val input = PlayerInput(flow, { closed }, ::mediaKey, ::leave)
+    private var shiftNotice = ""
     /** This attempt's only progress-save stream: one save in flight, terminal fences (ProgressSaves.kt). */
     private val saves = ProgressSaves(ProcessScope) { save ->
         try {
@@ -470,22 +481,16 @@ class PlayerScreen private constructor(
         if (text.isNotBlank()) hud.notes = hud.notes + text
     }
 
-    private fun say(text: String) {
+    private fun say(text: String, kind: NoticeKind = NoticeKind.Transient) {
         if (closed) return
-        hud.messageText = text
-        hud.messageActions = emptyList()
         if (text.isNotEmpty()) runCatching { holder.announceForAccessibility(text) }
-        showControls()
+        flow.notice(text, kind)
     }
 
     private fun sayWithActions(text: String, actions: List<HudAction>) {
         if (closed) return
-        hud.messageText = text
-        hud.messageActions = actions
-        hud.visible = true
-        hideControls?.cancel()
         if (text.isNotEmpty()) runCatching { holder.announceForAccessibility(text) }
-        if (ui.tv && actions.isNotEmpty()) requestHudFocus(HudFocus.FirstMessage)
+        flow.prompt(text, actions)
     }
 
     private fun toggle() {
@@ -522,54 +527,17 @@ class PlayerScreen private constructor(
         hud.livePaused = shift?.paused == true
     }
 
-    private fun showControls() {
-        if (closed || !::hudView.isInitialized) return
-        val wasHidden = !hud.visible
-        hud.visible = true
-        if (ui.tv && wasHidden) requestHudFocus(HudFocus.PlayPause)
-        hideControls?.cancel()
-        scheduleHudHide()
-    }
+    private fun showControls() = flow.show()
 
-    private fun scheduleHudHide() {
-        hideControls?.cancel()
-        if (closed || !::hudView.isInitialized || !hud.visible || !::player.isInitialized) return
-        if (!player.isPlaying || hud.sheet != null || hud.messageText.isNotEmpty() || !hud.recoveryText.isNullOrEmpty() || hud.ended || hud.dragActive) return
-        hideControls = page.launch {
-            delay(HUD_HIDE_MILLIS)
-            if (!closed && ::player.isInitialized && player.isPlaying && hud.visible && hud.sheet == null &&
-                hud.messageText.isEmpty() && hud.recoveryText.isNullOrEmpty() && !hud.ended && !hud.dragActive) {
-                hud.visible = false
-            }
-        }
-    }
+    private fun scheduleHudHide() = flow.scheduleHide()
 
     private fun toggleControls() {
-        if (closed) return
-        if (hud.sheet != null || hud.messageText.isNotEmpty() || !hud.recoveryText.isNullOrEmpty() || hud.dragActive) {
-            showControls()
-            return
-        }
-        if (hud.visible && ::player.isInitialized && player.isPlaying) {
-            hud.visible = false
-            hideControls?.cancel()
-        } else {
-            showControls()
-        }
+        if (!closed) flow.tap()
     }
 
-    private fun requestHudFocus(target: HudFocus) {
-        if (!ui.tv) return
-        hud.focusTarget = target
-        hud.focusEvent += 1
-    }
+    private fun requestHudFocus(target: HudFocus) = flow.focus(target)
 
-    private fun closeSheet() {
-        if (hud.sheet == null) return
-        hud.sheet = null
-        showControls()
-        if (ui.tv) requestHudFocus(HudFocus.PlayPause)
-    }
+    private fun closeSheet() = flow.closeSheet()
 
     private fun enterImmersive() {
         val window = activity.window
@@ -598,53 +566,21 @@ class PlayerScreen private constructor(
     }
 
     /** Remote/media keys while playing. Returns true when consumed. */
-    fun handleKey(event: KeyEvent): Boolean {
-        if (closed) return false
-        if (event.action != KeyEvent.ACTION_DOWN) {
-            return event.keyCode in MEDIA_KEYS
+    fun handleKey(event: KeyEvent): Boolean = input.key(event.action, event.keyCode)
+
+    private fun mediaKey(code: Int) {
+        if (target is Target.Live && liveKey(code)) return
+        when (code) {
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> toggle()
+            KeyEvent.KEYCODE_MEDIA_PLAY -> if (!player.isPlaying) toggle()
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> if (player.isPlaying) toggle()
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD -> seekBy(30.0)
+            KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD -> seekBy(-10.0)
+            KeyEvent.KEYCODE_MEDIA_STOP -> leave()
         }
-        // Live media keys drive the same pause/rewind state machine as the on-screen controls.
-        if (target is Target.Live && liveKey(event.keyCode)) return true
-        when (event.keyCode) {
-            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> { toggle(); return true }
-            KeyEvent.KEYCODE_MEDIA_PLAY -> { if (!player.isPlaying) toggle(); return true }
-            KeyEvent.KEYCODE_MEDIA_PAUSE -> { if (player.isPlaying) toggle(); return true }
-            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD -> { seekBy(30.0); return true }
-            KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD -> { seekBy(-10.0); return true }
-            KeyEvent.KEYCODE_MEDIA_STOP -> { leave(); return true }
-        }
-        if (!keyRevealsControls(event.keyCode)) return false
-        if (!hud.visible) {
-            showControls()
-            if (ui.tv) requestHudFocus(HudFocus.PlayPause)
-            return event.keyCode in listOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN)
-        }
-        showControls()
-        return false
     }
 
-    /** Back closes playback (saving its own verified position) and returns to the item. */
-    fun handleBack(): Boolean {
-        if (closed) return false
-        if (hud.sheet != null) {
-            closeSheet()
-            return true
-        }
-        if (hud.dragActive) {
-            hud.cancelScrubToken += 1
-            hud.dragActive = false
-            showControls()
-            return true
-        }
-        if (hud.visible && ::player.isInitialized && player.isPlaying && !hud.ended &&
-            hud.messageText.isEmpty() && hud.recoveryText.isNullOrEmpty()) {
-            hud.visible = false
-            hideControls?.cancel()
-            return true
-        }
-        leave()
-        return true
-    }
+    fun handleBack(): Boolean = input.back()
 
     private fun leave() {
         leaving = true
@@ -1166,7 +1102,7 @@ class PlayerScreen private constructor(
         viewerBeat?.cancel()
         ticker?.cancel()
         boundary?.cancel()
-        hideControls?.cancel()
+        flow.release()
         captionGeneration++
         if (target is Target.Live) endLiveRuns()
         if (::player.isInitialized) {
@@ -1475,7 +1411,7 @@ class PlayerScreen private constructor(
                     // A changed audio layout is never resolved silently: hold and ask.
                     holdForTracks = true
                     player.playWhenReady = false
-                    say("The audio tracks changed here. Choose an audio track to continue.")
+                    say("The audio tracks changed here. Choose an audio track to continue.", NoticeKind.Sticky)
                     page.launch { openNativeTrackSheet(C.TRACK_TYPE_AUDIO) }
                 } else {
                     player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
@@ -1676,7 +1612,11 @@ class PlayerScreen private constructor(
         hud.showReturnLive = target is Target.Live && s != null && s.recovery == null && s.shifted && !hud.ended
         updateLiveDynamic()
         val message = s?.message.orEmpty()
-        if (message != hud.messageText) say(message)
+        if (message != shiftNotice) {
+            val replaces = message.isNotEmpty() || hud.messageText == shiftNotice
+            shiftNotice = message
+            if (replaces) say(message)
+        }
         val recovery = s?.recovery
         if (recovery != recoveryShown) {
             recoveryShown = recovery
@@ -1790,9 +1730,7 @@ class PlayerScreen private constructor(
 
     private fun openSheet(sheet: HudSheetState) {
         if (closed) return
-        hud.sheet = sheet
-        hud.visible = true
-        hideControls?.cancel()
+        flow.openSheet(sheet)
     }
 
     private fun captionSheet(v: Target.Vod) {
@@ -2099,15 +2037,9 @@ class PlayerScreen private constructor(
     }
 
     companion object {
-        private const val HUD_HIDE_MILLIS = 3000L
         const val TUNER_PREEMPTED = "tuner-preempted"
         const val TUNER_PREEMPTED_MESSAGE =
             "A scheduled recording needed this channel’s tuner, so live TV stopped. Choose Retry when you want to try again; it may still be busy."
-        private val MEDIA_KEYS = setOf(
-            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE,
-            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_STOP,
-            KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD, KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD, KeyEvent.KEYCODE_HEADSETHOOK,
-        )
         private val random = SecureRandom()
         /** Snapshot clock contract this app implements (docs/provider-bframes.md). */
         const val LiveTimeshiftClock = 1
