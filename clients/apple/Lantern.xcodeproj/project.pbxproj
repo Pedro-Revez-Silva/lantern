@@ -105,6 +105,10 @@
 			fileRef = B79C397DA5A5418619655C3B;
 			isa = PBXBuildFile;
 		};
+		2FE1FC0C83DBB572B4AB9F2B = {
+			fileRef = 409F6C3E8BA195197761CD53;
+			isa = PBXBuildFile;
+		};
 		32C2514B4E3F2219ABFA4EFB = {
 			fileRef = 6F1BB32DB093169F7B56B89D;
 			isa = PBXBuildFile;
@@ -269,6 +273,14 @@
 			fileRef = 5F4C586B0D7DDD4784AFDEE5;
 			isa = PBXBuildFile;
 		};
+		88FFF4E81A5C7B16D678CF0F = {
+			fileRef = 409F6C3E8BA195197761CD53;
+			isa = PBXBuildFile;
+		};
+		89D4B245C184D7FEA1A6F273 = {
+			fileRef = 4C21CEA619B569884D8B36D6;
+			isa = PBXBuildFile;
+		};
 		8B29C2C686DEDF2C38B99F02 = {
 			fileRef = 196FF0959B1E957813AFFFFC;
 			isa = PBXBuildFile;
@@ -343,6 +355,10 @@
 		};
 		A53BC526791FEAB89F932232 = {
 			fileRef = E4C4287754DF068A4B7DB14D;
+			isa = PBXBuildFile;
+		};
+		A5C027216199D70A721CCBD5 = {
+			fileRef = 3FF95936C8713B436AAA8838;
 			isa = PBXBuildFile;
 		};
 		A602894D4C9061B16DF5D82E = {
@@ -433,6 +449,10 @@
 			fileRef = 92124E132AFFA52F1AFA2730;
 			isa = PBXBuildFile;
 		};
+		D8592BA139FDE3B2C322FD3A = {
+			fileRef = 3FF95936C8713B436AAA8838;
+			isa = PBXBuildFile;
+		};
 		DD7676830F38C1B6AA2157DE = {
 			fileRef = D05E16658C607FA665039A3F;
 			isa = PBXBuildFile;
@@ -487,6 +507,10 @@
 		};
 		EE7A8812919D645E5628F0EF = {
 			fileRef = 28DB8764986EB92ACFA01A27;
+			isa = PBXBuildFile;
+		};
+		EF811D7956B58768FE974C54 = {
+			fileRef = 4C21CEA619B569884D8B36D6;
 			isa = PBXBuildFile;
 		};
 		F0803C8BEEA6583C701055D3 = {
@@ -773,6 +797,20 @@
 			path = Core/Sources/LanternCore/BoundedTime.swift;
 			sourceTree = SOURCE_ROOT;
 		};
+		3FF95936C8713B436AAA8838 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			name = UpdateCoordinator.swift;
+			path = App/Shared/UpdateCoordinator.swift;
+			sourceTree = SOURCE_ROOT;
+		};
+		409F6C3E8BA195197761CD53 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			name = ShellViews.swift;
+			path = App/Shared/ShellViews.swift;
+			sourceTree = SOURCE_ROOT;
+		};
 		42BABC0CC5E046172BB8E73B = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
@@ -792,6 +830,13 @@
 			lastKnownFileType = sourcecode.swift;
 			name = ContractVectorTests.swift;
 			path = Core/Tests/LanternCoreTests/ContractVectorTests.swift;
+			sourceTree = SOURCE_ROOT;
+		};
+		4C21CEA619B569884D8B36D6 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			name = ProfileViews.swift;
+			path = App/Shared/ProfileViews.swift;
 			sourceTree = SOURCE_ROOT;
 		};
 		4D13FE4F7E575FE2EC26DBC8 = {
@@ -1283,7 +1328,10 @@
 				16652D582CF5AFB9091DFF5A,
 				D05E16658C607FA665039A3F,
 				8F4F226D779134B5926C3C8D,
+				4C21CEA619B569884D8B36D6,
+				409F6C3E8BA195197761CD53,
 				FA51215DDEFE1537F90ECAD1,
+				3FF95936C8713B436AAA8838,
 				BE3F5CDE810DC106A6FD0957,
 				76A3C6905D60C4DCF50FD781,
 				C37A80DAEFE017E0928174A8,
@@ -1603,7 +1651,10 @@
 				B6A6BC35AC74B4A46F7AF4C4,
 				0AD548F4920DA8D2937D2416,
 				1E9EE4A067B1AEB380CA1279,
+				89D4B245C184D7FEA1A6F273,
+				2FE1FC0C83DBB572B4AB9F2B,
 				2249C1A8220003E070A04486,
+				D8592BA139FDE3B2C322FD3A,
 			);
 			isa = PBXSourcesBuildPhase;
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1718,7 +1769,10 @@
 				274F87C5839ADD4971BE320C,
 				DD7676830F38C1B6AA2157DE,
 				5D9DD60D2233B2A8F1543CD8,
+				EF811D7956B58768FE974C54,
+				88FFF4E81A5C7B16D678CF0F,
 				EDE78C1C8101BA09194CABF9,
+				A5C027216199D70A721CCBD5,
 			);
 			isa = PBXSourcesBuildPhase;
 			runOnlyForDeploymentPostprocessing = 0;

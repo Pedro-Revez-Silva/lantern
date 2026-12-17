@@ -16,6 +16,7 @@ struct LibraryView: View {
                 #endif
                 .onSubmit { search() }
                 .accessibilityLabel("Search the library")
+                .accessibilityIdentifier("library-search")
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: Layout.spacing) {
                     ForEach(["all", "movie", "series"], id: \.self) { kind in

@@ -3,11 +3,6 @@ import Foundation
 import LanternCore
 import Observation
 
-/// One playback on screen: a movie/episode version, a live lease, a catch-up
-/// lease or a recording. Each instance is one immutable attempt with its own
-/// captured profile, relay, AVPlayer and lifetimes. Positions are saved only
-/// after this instance's own item reached ready at the requested point, so
-/// opening, reopening or switching never writes a zero or stale clock.
 @MainActor
 @Observable
 final class PlayerController {
@@ -22,6 +17,8 @@ final class PlayerController {
     let request: PlayRequest
     let ticket: Ticket
     let profileId: String
+    let visitID: Int
+    let originValue: String
     let heading: String
     let player = AVPlayer()
     private(set) var verified = false
@@ -50,11 +47,11 @@ final class PlayerController {
     @ObservationIgnored private var notifications: [NSObjectProtocol] = []
     @ObservationIgnored private var saver: Task<Void, Never>?
     @ObservationIgnored private var boundary: Task<Void, Never>?
-    /// This attempt's ordered progress writes (movies, episodes, recordings); nil for live and catch-up.
+
     private let progress: ProgressCoordinator?
-    /// The original session/lease/viewer is closed exactly once per attempt.
+
     @ObservationIgnored private var lifetimesClosed = false
-    /// A natural completion owns this attempt's final drain, close and unsaved report.
+
     @ObservationIgnored private var completionStarted = false
 
     init(model: AppModel, http: LanternHTTP, relay: LoopbackRelay, target: Target, request: PlayRequest, ticket: Ticket,
@@ -67,6 +64,8 @@ final class PlayerController {
         self.request = request
         self.ticket = ticket
         self.profileId = profileId
+        self.visitID = ticket.visitID
+        self.originValue = http.origin.value
         startPosition = max(0, start)
         lastPosition = max(0, start)
         heading = request.label
@@ -99,15 +98,11 @@ final class PlayerController {
         return 0
     }
 
-    /// Content position on the item's own clock (episode-relative for reviewed ranges).
     private func contentPosition() -> Double {
         let seconds = player.currentTime().seconds
         return seconds.isFinite ? max(0, seconds - mediaClockOffset) : 0
     }
 
-    // MARK: building
-
-    /// Attaches the relay URL for the verified root resource and starts renewals.
     func attach(local: URL) {
         let asset = AVURLAsset(url: local)
         let item = AVPlayerItem(asset: asset)
@@ -184,7 +179,6 @@ final class PlayerController {
         }
     }
 
-    /// The first ready-at-start of this instance: from now on its clock is trusted.
     private func markVerified() {
         verified = true
         lastPosition = contentPosition()
@@ -208,8 +202,6 @@ final class PlayerController {
             }
         }
     }
-
-    // MARK: transport controls
 
     func togglePlay() {
         guard !closed, verified else { return }
@@ -239,8 +231,6 @@ final class PlayerController {
         player.seek(to: CMTime(seconds: target + mediaClockOffset, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
-    // MARK: progress
-
     private func progressSave(completed: Bool) -> ProgressPlan.Save? {
         guard verified else { return nil }
         switch target {
@@ -250,24 +240,19 @@ final class PlayerController {
         case let .recording(recording, _):
             return ProgressPlan.recording(recording, position: lastPosition, completed: completed)
         case .live, .catchup:
-            return nil // Live and catch-up write no progress or history.
+            return nil
         }
     }
 
-    /// Queues this playback's own verified position behind any write already on
-    /// the wire; a newer position replaces an older unsent one. Refused after the
-    /// terminal fence (completion or teardown).
     private func submitProgress() {
         guard !closed, let save = progressSave(completed: false) else { return }
         progress?.submit(save)
     }
 
-    // MARK: endings
-
     private func playedToEnd() {
         guard !closed, !ended else { return }
         if isCatchup {
-            // Its own lease closes now; no next programme and no live by itself.
+
             ended = true
             let closer: (@Sendable () async -> Void)? = lifetimesClosed ? nil : lifetimeCloser()
             lifetimesClosed = true
@@ -288,9 +273,7 @@ final class PlayerController {
         }
         ended = true
         lastPosition = total
-        // The completion is the terminal body: renewal stops and the player is
-        // released now, earlier positions drain first, the completion goes last,
-        // then the original session/viewer is closed once.
+
         let completion = progressSave(completed: true)
         completionStarted = true
         let closer: (@Sendable () async -> Void)? = lifetimesClosed ? nil : lifetimeCloser()
@@ -303,9 +286,8 @@ final class PlayerController {
         }
     }
 
-    /// Reports a completion's real outcome. Never navigates and never reopens media.
     private func completionFinished(_ result: AttemptTeardown.Result) {
-        if let unsaved = result.unsaved { model?.recordUnsaved(UnsavedProgress(profileId: profileId, save: unsaved)) }
+        if let unsaved = result.unsaved { model?.recordUnsaved(UnsavedProgress(profileId: profileId, visitID: visitID, origin: originValue, save: unsaved)) }
         guard !closed else { return }
         let saved: Bool
         if case .saved = result.progress { saved = true } else { saved = false }
@@ -351,10 +333,9 @@ final class PlayerController {
         }
     }
 
-    /// Programme access can change at a boundary: stop before it; reopening re-checks access.
     private func watchBoundary(_ channel: TvChannel) {
         guard let change = channel.accessChangeAt, let at = ISO8601.parse(change), let now = ISO8601.parse(channel.serverTime) else { return }
-        // Both instants come from the server clock; the device clock only measures the interval.
+
         let delay = max(0, at.timeIntervalSince(now) - 1)
         boundary = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
@@ -363,7 +344,6 @@ final class PlayerController {
         }
     }
 
-    /// Stops the picture now and hands the screen to an explicit Retry/Back page.
     private func stop(with message: String) {
         guard !closed else { return }
         let resume = verified ? lastPosition : startPosition
@@ -372,7 +352,6 @@ final class PlayerController {
         model?.playerStopped(self, stopped: stopped)
     }
 
-    /// The same version, audio, bitmap mode and current text caption at the last verified point.
     func retryRequest(at position: Double) -> PlayRequest {
         switch target {
         case let .vod(t, _, _, _):
@@ -397,15 +376,11 @@ final class PlayerController {
         }
     }
 
-    // MARK: closing
-
-    /// Viewer-initiated close (Back, profile switch, disconnect): release now, then save and stop.
     func close() {
         guard !closed else { return }
         teardown()
     }
 
-    /// App hidden: tracked lifetimes close before suspension; the return path is an explicit Retry.
     func hideStop() -> Stopped {
         let resume = verified ? lastPosition : startPosition
         let stopped = Stopped(request: retryRequest(at: resume), message: "Playback stopped when Lantern was hidden. Your last verified position is kept.",
@@ -414,12 +389,6 @@ final class PlayerController {
         return stopped
     }
 
-    /// Owns this attempt's teardown through `AttemptTeardown`: renewal stops and
-    /// the player and relay are released now; the verified position is queued
-    /// behind earlier writes as the terminal body and drained (bounded); nothing
-    /// unsent starts afterwards; the original session/lease/viewer close is then
-    /// ALWAYS sent for the original profile (bounded), even when the save failed.
-    /// Nothing here navigates.
     private func teardown() {
         if verified, !ended { lastPosition = contentPosition() }
         closed = true
@@ -427,17 +396,16 @@ final class PlayerController {
         let closer: (@Sendable () async -> Void)? = lifetimesClosed ? nil : lifetimeCloser()
         lifetimesClosed = true
         releasePlayer()
-        // A running completion already owns the drain, the close and the unsaved report.
+
         guard !completionStarted else { return }
-        let progress = self.progress, profileId = self.profileId
+        let progress = self.progress, profileId = self.profileId, visitID = self.visitID, originValue = self.originValue
         let model = self.model
         Task { @MainActor in
             let result = await AttemptTeardown.run(progress: progress, final: final, close: closer)
-            if let unsaved = result.unsaved { model?.recordUnsaved(UnsavedProgress(profileId: profileId, save: unsaved)) }
+            if let unsaved = result.unsaved { model?.recordUnsaved(UnsavedProgress(profileId: profileId, visitID: visitID, origin: originValue, save: unsaved)) }
         }
     }
 
-    /// The bounded close of this attempt's ORIGINAL session, lease or viewer, for its original profile.
     private func lifetimeCloser() -> @Sendable () async -> Void {
         let http = self.http, profileId = self.profileId
         switch target {
@@ -462,7 +430,6 @@ final class PlayerController {
         }
     }
 
-    /// Releases AVPlayer, observers, timers and the relay. Idempotent.
     private func releasePlayer() {
         saver?.cancel()
         saver = nil
@@ -477,7 +444,7 @@ final class PlayerController {
         timeObserver = nil
         player.pause()
         player.replaceCurrentItem(with: nil)
-        // Renewals stop before any save or network close is sent (the close itself follows later).
+
         switch target {
         case let .vod(_, _, _, lease?): Task { await lease.close() }
         case let .recording(_, viewer?): Task { await viewer.stopRenewal() }
@@ -487,8 +454,6 @@ final class PlayerController {
         }
         relay.stop()
     }
-
-    // MARK: captions (VOD text tracks drawn on the item's own clock)
 
     struct TextTrack: Equatable, Identifiable {
         let id: String
@@ -549,7 +514,6 @@ final class PlayerController {
 
     func say(_ text: String) { message = text }
 
-    /// A reopen of the same item with changed choices: this player is released first.
     func reopen(_ options: VodOptions) {
         guard case let .vod(t, _, _, _) = target, let model else { return }
         var next = t
@@ -560,7 +524,7 @@ final class PlayerController {
 
     func switchVersion(_ version: MediaVersion) {
         guard case let .vod(t, _, _, _) = target, let model, version.versionKey != t.version.versionKey else { return }
-        // Timelines never carry across editions: the target's own position or its start.
+
         var next = t
         next.version = version
         next.start = version.resumePoint

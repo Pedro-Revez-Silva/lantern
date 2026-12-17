@@ -120,7 +120,7 @@ struct MainMenu: View {
                         .buttonStyle(LanternButtonStyle(kind: .destructive))
                 }
             }
-            if let unsaved = model.unsaved, unsaved.profileId == model.profile?.id {
+            if let unsaved = model.unsaved, unsaved.matches(visitID: model.visitID, origin: model.origin, profileId: model.profile?.id) {
                 UnsavedNotice(unsaved: unsaved)
             }
         }
@@ -141,21 +141,15 @@ struct UnsavedNotice: View {
             HStack(spacing: 10) {
                 Button("Retry saving position") {
                     busy = true
-                    let ticket = model.ticket
+                    let current = unsaved
                     Task {
-                        do {
-                            _ = try await model.call(unsaved.save.path, method: "POST", body: unsaved.save.body, ticket: ticket)
-                            if model.unsaved == unsaved { model.unsaved = nil }
-                            result = "Position saved."
-                        } catch {
-                            result = LanternError.text(error)
-                        }
+                        result = await model.retryUnsaved(current)
                         busy = false
                     }
                 }
                 .disabled(busy)
                 .buttonStyle(LanternButtonStyle(kind: .primary))
-                Button("Discard unsaved position") { model.unsaved = nil }
+                Button("Discard unsaved position") { model.discardUnsaved(unsaved) }
                     .buttonStyle(LanternButtonStyle(kind: .secondary))
             }
             if !result.isEmpty {

@@ -3,7 +3,6 @@ import LanternCore
 import Observation
 import SwiftUI
 
-/// Every screen this app can show. A route carries only identities; each screen loads its own data.
 enum Route: Equatable {
     case launching
     case connect(problem: String?)
@@ -11,6 +10,7 @@ enum Route: Equatable {
     case pairing(notice: String?)
     case profiles(notice: String?)
     case pin(Profile)
+    case home
     case library
     case title(titleId: String)
     case episode(titleId: String, episodeId: String)
@@ -19,6 +19,9 @@ enum Route: Equatable {
     case channel(channelId: String, notice: String?)
     case recordings
     case recording(recordingId: String)
+    case saved
+    case servers
+    case connectLink(ServerOrigin)
     case preparing(PlayRequest)
     case player
     case stopped(Stopped)
@@ -26,16 +29,60 @@ enum Route: Equatable {
     case disconnectFailed(message: String)
     case savedOutage(message: String)
 
-    /// Routes reached from the main menu; Menu/Back on tvOS leaves the app from these.
+    var rootDestination: RootDestination? {
+        switch self {
+        case .home: return .home
+        case .library, .title, .episode, .versions: return .library
+        case .channels, .channel, .recordings, .recording: return .channels
+        case .saved: return .saved
+        default: return nil
+        }
+    }
+
     var isRoot: Bool {
         switch self {
-        case .library, .channels, .recordings, .profiles, .connect, .launching: return true
+        case .home, .library, .channels, .saved, .profiles, .connect, .launching: return true
         default: return false
         }
     }
 }
 
-/// One explicit playback request; a fresh attempt is built from it each time.
+enum RootDestination: String, CaseIterable, Identifiable, Hashable {
+    case home
+    case library
+    case channels
+    case saved
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .home: return "Home"
+        case .library: return "Library"
+        case .channels: return "Live TV"
+        case .saved: return "Saved"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .home: return "house"
+        case .library: return "rectangle.stack"
+        case .channels: return "tv"
+        case .saved: return "bookmark"
+        }
+    }
+
+    var route: Route {
+        switch self {
+        case .home: return .home
+        case .library: return .library
+        case .channels: return .channels
+        case .saved: return .saved
+        }
+    }
+}
+
 enum PlayRequest: Equatable {
     case vod(VodTarget)
     case live(channel: TvChannel)
@@ -52,7 +99,6 @@ enum PlayRequest: Equatable {
     }
 }
 
-/// A movie/episode version and the choices a reopen keeps or changes.
 struct VodTarget: Equatable {
     var title: Title
     var episode: Episode?
@@ -71,27 +117,30 @@ struct VodOptions: Equatable {
     var audio: Int?
     var burnIn: Int?
     var burnInMode: VodRequest.BurnInMode = .all
-    /// `off`, a caption id, or nil to follow the saved subtitle language.
     var subtitle: String?
 }
 
-/// Playback ended without the viewer asking: explicit Retry at a verified point, or Back.
 struct Stopped: Equatable {
     var request: PlayRequest
     var message: String
     var back: Route
 }
 
-/// A final position save that failed; offered once with an exact retry on the next screen.
 struct UnsavedProgress: Equatable {
     let profileId: String
+    let visitID: Int
+    let origin: String
     let save: ProgressPlan.Save
+
+    func matches(visitID: Int, origin: ServerOrigin?, profileId: String?) -> Bool {
+        self.visitID == visitID && self.origin == origin?.value && self.profileId == profileId
+    }
 }
 
-/// Captured identity of one screen visit: late replies for an older ticket are discarded.
 struct Ticket: Equatable, Sendable {
     let generation: Int
     let profileId: String?
+    let visitID: Int
 }
 
 @MainActor
@@ -108,15 +157,20 @@ final class AppModel {
     var preferences: Preferences?
     private(set) var remembered = false
     var unsaved: UnsavedProgress?
-    /// The one player that may be on screen. Replaced only after the previous one was released.
     private(set) var player: PlayerController?
-    /// Kept per profile visit for Back to the same search.
     var libraryCriteria = LibraryCriteria()
     var visible = true
+    private(set) var visitID = 0
+    private(set) var rootResetToken = 0
+    private(set) var pendingConnectLink: ServerOrigin?
 
-    let credentials: CredentialStore
+    let registry: ServerRegistry
     let originPreference: OriginPreference
     let device: DeviceKind
+
+    #if os(iOS)
+    private(set) var update: UpdateCoordinator?
+    #endif
 
     enum DeviceKind {
         case phone, pad, tv
@@ -130,33 +184,121 @@ final class AppModel {
         }
     }
 
-    init(credentials: CredentialStore = CredentialStore(vault: KeychainVault()), originPreference: OriginPreference = OriginPreference(),
+    init(registry: ServerRegistry = ServerRegistry(storage: UserDefaults.standard, vaults: LanternVaultFactory()),
+         originPreference: OriginPreference = OriginPreference(),
          device: DeviceKind)
     {
-        self.credentials = credentials
+        self.registry = registry
         self.originPreference = originPreference
         self.device = device
-        origin = originPreference.origin
+        origin = registry.selected
+        #if os(iOS)
+        update = nil
+        update = makeUpdateCoordinator()
+        #endif
     }
 
-    // MARK: navigation
+    #if os(iOS)
+    private func makeUpdateCoordinator() -> UpdateCoordinator {
+        UpdateCoordinator(context: UpdateBuildContext.live(),
+                          connection: { [weak self] in self?.updateConnection() },
+                          eligibility: { [weak self] in self?.updateEligibility() ?? false },
+                          authFailure: { [weak self] http, token, visitID, generation, profileId, originValue in
+                              await self?.recoverDistributionAccess(http: http, token: token, visitID: visitID,
+                                                                    generation: generation, profileId: profileId,
+                                                                    originValue: originValue)
+                          })
+    }
 
-    var ticket: Ticket { Ticket(generation: generation, profileId: profile?.id) }
+    private func updateConnection() -> UpdateConnection? {
+        guard let http, let origin, let token = http.deviceToken, CredentialStore.validToken(token) else { return nil }
+        return UpdateConnection(http: http, origin: origin, token: token, profileId: profile?.id, visitID: visitID,
+                                generation: generation, isDemo: false)
+    }
+
+    private func updateEligibility() -> Bool {
+        guard visible else { return false }
+        if case .profiles = route { return true }
+        guard profile != nil else { return false }
+        switch route {
+        case .launching, .connect, .connecting, .pairing, .pin, .preparing, .player, .disconnect, .disconnectFailed,
+             .savedOutage, .connectLink:
+            return false
+        default:
+            return true
+        }
+    }
+
+    private func recoverDistributionAccess(http: LanternHTTP, token: String, visitID: Int, generation: Int,
+                                           profileId: String?, originValue: String) async
+    {
+        guard self.http === http, http.deviceToken == token, self.visitID == visitID,
+              self.generation == generation, origin?.value == originValue, visible else { return }
+        let ticket = Ticket(generation: generation, profileId: profileId, visitID: visitID)
+        await recoverAccess(http: http, token: token, ticket: ticket)
+    }
+    #endif
+
+    private func refreshUpdate() {
+        #if os(iOS)
+        update?.refresh()
+        #endif
+    }
+
+    static func configuredHomeServer() -> ServerOrigin? {
+        guard let raw = Bundle.main.object(forInfoDictionaryKey: "LanternHomeServer") as? String else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains("$("),
+              case let .success(origin) = ServerOrigin.parse(trimmed, allowLocalCleartext: false),
+              !origin.isCleartext, origin.value == trimmed else { return nil }
+        return origin
+    }
+
+    var suggestedHome: ServerOrigin? { Self.configuredHomeServer() }
+    var storageWarning: String? { registry.storageWarning }
+    var currentCredentials: CredentialStore? {
+        guard let origin else { return nil }
+        return registry.credentials(for: origin)
+    }
+
+    func resetForUITest() {
+        for saved in registry.origins { _ = registry.remove(saved) }
+        _ = CredentialStore(vault: KeychainVault(account: ServerRegistry.legacyAccount)).forget()
+        originPreference.origin = nil
+        closePlayer()
+        clearConnection()
+        origin = nil
+        http = nil
+        artwork = nil
+        pendingConnectLink = nil
+        history.removeAll()
+        generation = 0
+        route = .connect(problem: nil)
+        #if os(iOS)
+        update?.clear()
+        #endif
+    }
+
+    var ticket: Ticket { Ticket(generation: generation, profileId: profile?.id, visitID: visitID) }
 
     func isCurrent(_ ticket: Ticket) -> Bool {
-        ticket.generation == generation && ticket.profileId == profile?.id && visible
+        ticket.generation == generation && ticket.profileId == profile?.id && ticket.visitID == visitID && visible
     }
 
-    /// Shows `next`. A player on screen is released first, so a page can never replace a live player.
+    private func rotateVisit() {
+        visitID += 1
+    }
+
     func go(_ next: Route, remember: Bool = true) {
         if route == .player, next != .player { closePlayer() }
         if remember, route != next, !Self.transient(route) { history.append(route) }
         if history.count > 40 { history.removeFirst(history.count - 40) }
         generation += 1
         route = next
+        refreshUpdate()
+        presentPendingConnectLinkIfPossible()
     }
 
-    /// Replaces the current route without keeping it in history (Retry pages, stops).
     func replace(_ next: Route) { go(next, remember: false) }
 
     func back() {
@@ -166,63 +308,70 @@ final class AppModel {
                 return
             }
         }
-        go(profile == nil ? .profiles(notice: nil) : .library, remember: false)
+        go(profile == nil ? .profiles(notice: nil) : .home, remember: false)
     }
 
     func home() {
         history.removeAll()
-        go(profile == nil ? .profiles(notice: nil) : .library, remember: false)
+        go(profile == nil ? .profiles(notice: nil) : .home, remember: false)
+    }
+
+    func selectTab(_ destination: RootDestination) {
+        guard profile != nil else { return }
+        if route.rootDestination == destination {
+            rootResetToken += 1
+        }
+        history.removeAll()
+        replace(destination.route)
     }
 
     private static func transient(_ route: Route) -> Bool {
         switch route {
-        case .launching, .connecting, .preparing, .player, .stopped, .pin, .disconnectFailed: return true
+        case .launching, .connecting, .preparing, .player, .stopped, .pin, .disconnectFailed, .connectLink: return true
         default: return false
         }
     }
-
-    // MARK: requests
 
     func api() throws -> LanternHTTP {
         guard let http else { throw LanternError.refused("Choose your Lantern server first.") }
         return http
     }
 
-    /// One private request for the captured profile. 401/403/409 re-read the bootstrap:
-    /// a revoked grant returns to pairing and another active profile returns to the picker.
     func call(_ path: String, method: String = "GET", body: JSONValue? = nil, ticket: Ticket) async throws -> JSONValue {
         let http = try api()
         let token = http.deviceToken
         do {
             return try await http.call(path, method: method, body: body, profile: ticket.profileId)
         } catch let error as LanternError {
-            if let status = error.status, [401, 403, 409].contains(status), token != nil, http.deviceToken == token, isCurrent(ticket) {
-                await recoverAccess(http: http, token: token!, profileId: ticket.profileId)
+            if let status = error.status, [401, 403, 409].contains(status), token != nil, self.http === http,
+               http.deviceToken == token, isCurrent(ticket) {
+                await recoverAccess(http: http, token: token!, ticket: ticket)
             }
             throw error
         }
     }
 
-    private func recoverAccess(http: LanternHTTP, token: String, profileId: String?) async {
+    private func recoverAccess(http: LanternHTTP, token: String, ticket: Ticket) async {
         let next: Bootstrap
         do { next = try Bootstrap.read(try await http.call("bootstrap", method: "GET", body: nil, profile: nil)) } catch { return }
-        guard http.deviceToken == token else { return }
-        if !next.profiles.isEmpty, next.activeProfile?.id == profileId { return }
+        guard self.http === http, http.deviceToken == token, ticket.visitID == visitID,
+              ticket.generation == generation, visible else { return }
+        if !next.profiles.isEmpty, next.activeProfile?.id == ticket.profileId { return }
         closePlayer()
+        let origin = self.origin
         clearProfile()
         if !next.profiles.isEmpty {
             bootstrap = next
             history.removeAll()
             go(.profiles(notice: "Your profile changed on the server. Choose your profile again."), remember: false)
         } else {
-            credentials.forget()
+            if let origin { _ = registry.credentials(for: origin).forget() }
             clearConnection()
             history.removeAll()
             go(.pairing(notice: "This device’s sign-in ended or was revoked. Connect it again."), remember: false)
         }
     }
 
-    // MARK: connection
 
     func launch() {
         guard let origin else { return go(.connect(problem: nil), remember: false) }
@@ -233,11 +382,16 @@ final class AppModel {
     func useOrigin(_ origin: ServerOrigin) {
         closePlayer()
         self.origin = origin
+        _ = registry.add(origin)
+        _ = registry.select(origin)
         originPreference.origin = origin
         http = LanternHTTP(origin: origin)
-        artwork = ArtworkLoader(origin: origin)
         clearProfile()
+        artwork = ArtworkLoader(origin: origin)
         bootstrap = nil
+        remembered = false
+        history.removeAll()
+        refreshUpdate()
     }
 
     func connect(address: String, allowCleartext: Bool) {
@@ -245,50 +399,79 @@ final class AppModel {
         case let .failure(problem):
             replace(.connect(problem: problem.message))
         case let .success(origin):
+            if !registry.origins.contains(where: { $0.value == origin.value }), registry.origins.count >= ServerRegistry.maxOrigins {
+                replace(.connect(problem: "This device can remember up to \(ServerRegistry.maxOrigins) servers. Remove one before adding another."))
+                return
+            }
             useOrigin(origin)
             start(forcePairing: true)
         }
     }
 
-    /// Validates a remembered credential; never re-selects a profile silently.
+    func switchServer(_ origin: ServerOrigin) {
+        closePlayer()
+        useOrigin(origin)
+        start(forcePairing: false)
+    }
+
+    func removeServer(_ origin: ServerOrigin) {
+        if self.origin?.value == origin.value {
+            closePlayer()
+            _ = registry.remove(origin)
+            clearConnection()
+            self.origin = nil
+            http = nil
+            artwork = nil
+            originPreference.origin = nil
+            history.removeAll()
+            pendingConnectLink = nil
+            replace(.connect(problem: nil))
+            #if os(iOS)
+            update?.clear()
+            #endif
+        } else {
+            _ = registry.remove(origin)
+        }
+    }
+
     func start(forcePairing: Bool) {
         guard let origin, let http else { return replace(.connect(problem: nil)) }
         replace(.connecting)
         let ticket = self.ticket
+        let visit = visitID
+        let originValue = origin.value
+        let store = registry.credentials(for: origin)
         Task {
-            if !forcePairing, let saved = credentials.read(origin: origin.value) {
+            if !forcePairing, let saved = store.read(origin: originValue) {
                 http.deviceToken = saved.token
                 do {
-                    let next = try Bootstrap.read(try await http.call("bootstrap", method: "GET", body: nil, profile: nil))
-                    guard isCurrent(ticket) else { return }
+                    let next = Bootstrap.read(try await http.call("bootstrap", method: "GET", body: nil, profile: nil))
+                    guard self.http === http, http.deviceToken == saved.token, isCurrent(ticket), visitID == visit else { return }
                     if !next.profiles.isEmpty {
                         let cleared = try Bootstrap.read(try await http.call("profiles/clear", method: "POST", body: .object(JSONObject()), profile: nil))
-                        guard isCurrent(ticket) else { return }
+                        guard self.http === http, http.deviceToken == saved.token, isCurrent(ticket), visitID == visit else { return }
                         bootstrap = cleared
                         remembered = true
                         history.removeAll()
                         go(.profiles(notice: nil), remember: false)
                         return
                     }
-                    // Revoked or expired: the saved credential is removed and the device pairs again.
-                    credentials.forget()
+                    store.forget()
                     http.deviceToken = nil
                 } catch {
-                    guard isCurrent(ticket) else { return }
-                    // A timeout or outage never proves the credential invalid; ask before forgetting.
+                    guard self.http === http, http.deviceToken == saved.token, isCurrent(ticket), visitID == visit else { return }
                     replace(.savedOutage(message: "Cannot reach Lantern. Your saved sign-in is kept on this device. Retry when the server is available."))
                     return
                 }
             }
-            guard isCurrent(ticket) else { return }
+            guard self.http === http, isCurrent(ticket), visitID == visit else { return }
             history.removeAll()
             go(.pairing(notice: nil), remember: false)
         }
     }
 
-    /// Explicit removal of a remembered credential after an outage (server grant not revoked).
     func forgetSavedAfterOutage() {
-        credentials.forget()
+        if let origin { _ = registry.credentials(for: origin).forget() }
         clearConnection()
         replace(.pairing(notice: "The saved sign-in was removed from this device. The server grant was not revoked."))
     }
@@ -296,13 +479,23 @@ final class AppModel {
     func completePairing(token: String, grantExpiry: Double, remember: Bool, ticket: Ticket) async throws -> String? {
         guard let http, let origin else { throw LanternError.refused("Choose your Lantern server first.") }
         http.deviceToken = token
-        let next = try Bootstrap.read(try await http.call("bootstrap", method: "GET", body: nil, profile: nil))
-        guard isCurrent(ticket) else { return nil }
+        let next: Bootstrap
+        do {
+            next = try Bootstrap.read(try await http.call("bootstrap", method: "GET", body: nil, profile: nil))
+        } catch {
+            if self.http === http, http.deviceToken == token { http.deviceToken = nil }
+            throw error
+        }
+        guard self.http === http, isCurrent(ticket) else {
+            if self.http === http, http.deviceToken == token { http.deviceToken = nil }
+            return nil
+        }
         bootstrap = next
+        let store = registry.credentials(for: origin)
         if remember {
-            remembered = credentials.remember(origin: origin.value, token: token, expiresAt: grantExpiry)
+            remembered = store.remember(origin: origin.value, token: token, expiresAt: grantExpiry)
         } else {
-            credentials.forget()
+            store.forget()
             remembered = false
         }
         history.removeAll()
@@ -319,78 +512,122 @@ final class AppModel {
         remembered = false
     }
 
-    /// Clears every profile-scoped state before another account can be rendered.
     func clearProfile() {
         profile = nil
         preferences = nil
         unsaved = nil
         libraryCriteria = LibraryCriteria()
+        rotateVisit()
+        refreshUpdate()
     }
 
     func selectProfile(_ chosen: Profile, pin: String?, ticket: Ticket) async throws {
+        guard let http = self.http, let token = http.deviceToken else { throw LanternError.refused("Choose your Lantern server first.") }
         var body = JSONObject([("profileId", .string(chosen.id))])
         if let pin { body["pin"] = .string(pin) }
         let next = try Bootstrap.read(try await call("profiles/select", method: "POST", body: .object(body), ticket: ticket))
-        guard isCurrent(ticket) else { return }
+        guard self.http === http, http.deviceToken == token, isCurrent(ticket) else { return }
         guard let active = next.activeProfile, active.id == chosen.id else { throw LanternError.refused("Choose a valid profile.") }
-        let prefs = try Preferences.read(try await api().call("preferences", method: "GET", body: nil, profile: active.id))
-        guard isCurrent(ticket) else { return }
+        let prefs = try Preferences.read(try await http.call("preferences", method: "GET", body: nil, profile: active.id))
+        guard self.http === http, http.deviceToken == token, isCurrent(ticket) else { return }
         clearProfile()
         bootstrap = next
         profile = active
         preferences = prefs
         history.removeAll()
-        go(.library, remember: false)
+        go(.home, remember: false)
     }
 
     func switchProfile() {
+        guard let http = self.http, let token = http.deviceToken else { return }
         let ticket = self.ticket
+        let visit = visitID
         closePlayer()
         Task {
             do {
-                let cleared = try Bootstrap.read(try await api().call("profiles/clear", method: "POST", body: .object(JSONObject()), profile: nil))
-                guard ticket.generation == generation else { return }
+                let cleared = try Bootstrap.read(try await http.call("profiles/clear", method: "POST", body: .object(JSONObject()), profile: nil))
+                guard self.http === http, http.deviceToken == token, ticket.generation == generation, visitID == visit else { return }
                 clearProfile()
                 bootstrap = cleared
                 history.removeAll()
                 go(.profiles(notice: nil), remember: false)
             } catch {
-                guard ticket.generation == generation else { return }
+                guard self.http === http, http.deviceToken == token, ticket.generation == generation, visitID == visit else { return }
                 replace(.profiles(notice: (error as? LanternError)?.message ?? LanternError.connection.message))
             }
         }
     }
 
-    /// Revokes the server grant while the original credential is still available.
     func confirmDisconnect() async {
-        guard let http else { return }
+        guard let http, let origin else { return }
+        let store = registry.credentials(for: origin)
+        let token = http.deviceToken
         closePlayer()
         do {
             _ = try await http.call("tv-devices/disconnect", method: "POST", body: .object(JSONObject()), profile: nil)
-            credentials.forget()
+            store.forget()
             clearConnection()
             history.removeAll()
             go(.pairing(notice: "This device was disconnected. Its sign-in was revoked and removed."), remember: false)
         } catch let error as LanternError where error.status == 401 {
-            credentials.forget()
+            store.forget()
             clearConnection()
             history.removeAll()
             go(.pairing(notice: "This device’s sign-in had already ended. Its saved sign-in was removed."), remember: false)
         } catch {
+            guard http.deviceToken == token else { return }
             replace(.disconnectFailed(message: "\((error as? LanternError)?.message ?? LanternError.connection.message) The server sign-in was not revoked."))
         }
     }
 
     func removeLocalOnly() {
-        credentials.forget()
+        if let origin { _ = registry.credentials(for: origin).forget() }
         clearConnection()
         history.removeAll()
         go(.pairing(notice: "The saved sign-in was removed from this device. The server grant was not revoked."), remember: false)
     }
 
-    // MARK: playback ownership
 
-    /// Adopts a fully verified player. The previous one (if any) was released by `go`.
+    func receiveConnectLink(_ url: URL) {
+        guard let origin = ConnectLink.parse(url) else { return }
+        pendingConnectLink = origin
+        presentPendingConnectLinkIfPossible()
+    }
+
+    private var isBusyForConnectLink: Bool {
+        if player != nil { return true }
+        switch route {
+        case .launching, .connect, .connecting, .pairing, .pin, .preparing, .player, .disconnect, .disconnectFailed,
+             .connectLink:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func presentPendingConnectLinkIfPossible() {
+        guard let origin = pendingConnectLink, !isBusyForConnectLink else { return }
+        pendingConnectLink = nil
+        go(.connectLink(origin), remember: true)
+    }
+
+    func confirmConnectLink(_ origin: ServerOrigin) {
+        pendingConnectLink = nil
+        if !registry.origins.contains(where: { $0.value == origin.value }), registry.origins.count >= ServerRegistry.maxOrigins {
+            replace(.connect(problem: "This device can remember up to \(ServerRegistry.maxOrigins) servers. Remove one before adding another."))
+            return
+        }
+        useOrigin(origin)
+        start(forcePairing: false)
+    }
+
+    func cancelConnectLink() {
+        pendingConnectLink = nil
+        guard case .connectLink = route else { return }
+        back()
+    }
+
+
     func adopt(_ controller: PlayerController, ticket: Ticket) -> Bool {
         guard isCurrent(ticket), case .preparing = route else { return false }
         player = controller
@@ -398,29 +635,47 @@ final class AppModel {
         return true
     }
 
-    /// Releases the on-screen player now; its saves/stops finish without navigating.
     func closePlayer() {
         guard let current = player else { return }
         player = nil
         current.close()
     }
 
-    /// The player itself stopped (lost lease, error, hide): explicit Retry or Back.
     func playerStopped(_ controller: PlayerController, stopped: Stopped) {
         guard player === controller else { return }
         player = nil
         generation += 1
         route = .stopped(stopped)
+        refreshUpdate()
     }
 
     func recordUnsaved(_ value: UnsavedProgress) {
-        // Only for the profile it belongs to; never shown to another profile.
-        if value.profileId == profile?.id { unsaved = value }
+        if value.profileId == profile?.id, value.visitID == visitID, value.origin == origin?.value {
+            unsaved = value
+        }
     }
 
-    // MARK: app visibility
+    func retryUnsaved(_ value: UnsavedProgress) async -> String {
+        guard value.matches(visitID: visitID, origin: origin, profileId: profile?.id) else {
+            return "This playback position belongs to a previous connection."
+        }
+        let ticket = self.ticket
+        do {
+            _ = try await call(value.save.path, method: "POST", body: value.save.body, ticket: ticket)
+            if ticket.visitID == visitID, origin?.value == value.origin, profile?.id == value.profileId, unsaved == value {
+                unsaved = nil
+            }
+            return "Position saved."
+        } catch {
+            return LanternError.text(error)
+        }
+    }
 
-    /// Hide/background: tracked players and leases close before suspension, with explicit Retry on return.
+    func discardUnsaved(_ value: UnsavedProgress) {
+        if unsaved == value { unsaved = nil }
+    }
+
+
     func hidden() {
         guard visible else { return }
         visible = false
@@ -431,14 +686,16 @@ final class AppModel {
             route = .stopped(stopped)
         } else if case let .preparing(request) = route {
             route = .stopped(Stopped(request: request, message: "Playback stopped when Lantern was hidden. Your position is unchanged.",
-                                     back: history.last ?? .library))
+                                     back: history.last ?? .home))
         }
+        refreshUpdate()
     }
 
     func shown() {
         guard !visible else { return }
         visible = true
         generation += 1
+        refreshUpdate()
     }
 }
 
