@@ -10,8 +10,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSchemaMigrationPreservesAnExistingDatabase(t *testing.T) {
@@ -291,4 +293,130 @@ func TestSchemaOwnerSurvivesSidecarRemoval(t *testing.T) {
 		t.Fatal(err)
 	}
 	next()
+}
+
+var (
+	legacySQLMigrations = map[string]bool{
+		"001-node-boot.sql":                     true,
+		"002-reviewed-media-administration.sql": true,
+		"003-dvr-reviewed-scheduling.sql":       true,
+		"004-first-use.sql":                     true,
+		"005-legacy-columns.sql":                true,
+	}
+	legacyDigestPattern    = regexp.MustCompile(`^00[1-5]-[a-z0-9]+(?:-[a-z0-9]+)*\.sha256$`)
+	timestampSQLPattern    = regexp.MustCompile(`^(\d{14})-([a-z0-9]+(?:-[a-z0-9]+)*)\.sql$`)
+	timestampDigestPattern = regexp.MustCompile(`^(\d{14})-([a-z0-9]+(?:-[a-z0-9]+)*)\.sha256$`)
+)
+
+func validMigrationTimestamp(prefix string) bool {
+	parsed, err := time.Parse("20060102150405", prefix)
+	return err == nil && parsed.Year() >= 2026 && parsed.Format("20060102150405") == prefix
+}
+
+func validateMigrationDir(fileNames []string, goSources string) []string {
+	var problems []string
+	sqlPrefixes := map[string]string{}
+	shaPrefixes := map[string]string{}
+	sorted := slices.Clone(fileNames)
+	slices.Sort(sorted)
+	for _, name := range sorted {
+		switch {
+		case strings.HasSuffix(name, ".sql"):
+			var prefix string
+			if legacySQLMigrations[name] {
+				prefix = name[:3]
+			} else if match := timestampSQLPattern.FindStringSubmatch(name); match != nil && validMigrationTimestamp(match[1]) {
+				prefix = match[1]
+			} else {
+				problems = append(problems, fmt.Sprintf("invalid migration filename %s: use YYYYMMDDHHMMSS-slug.sql", name))
+				continue
+			}
+			if prev, exists := sqlPrefixes[prefix]; exists {
+				problems = append(problems, fmt.Sprintf("duplicate SQL migration prefix %s: %s and %s", prefix, prev, name))
+			} else {
+				sqlPrefixes[prefix] = name
+			}
+			if !strings.Contains(goSources, "go:embed migrations/"+name) {
+				problems = append(problems, fmt.Sprintf("unreferenced SQL migration %s", name))
+			}
+		case strings.HasSuffix(name, ".sha256"):
+			var prefix string
+			if legacyDigestPattern.MatchString(name) {
+				prefix = name[:3]
+			} else if match := timestampDigestPattern.FindStringSubmatch(name); match != nil && validMigrationTimestamp(match[1]) {
+				prefix = match[1]
+			} else {
+				problems = append(problems, fmt.Sprintf("invalid digest filename %s: use YYYYMMDDHHMMSS-slug.sha256", name))
+				continue
+			}
+			if prev, exists := shaPrefixes[prefix]; exists {
+				problems = append(problems, fmt.Sprintf("duplicate digest prefix %s: %s and %s", prefix, prev, name))
+			} else {
+				shaPrefixes[prefix] = name
+			}
+		default:
+			problems = append(problems, fmt.Sprintf("unexpected file in migrations: %s", name))
+		}
+	}
+	return problems
+}
+
+func TestMigrationFilesHaveUniqueOrderedPrefixesAndAreReferenced(t *testing.T) {
+	entries, err := os.ReadDir("migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			names = append(names, entry.Name())
+		}
+	}
+	goEntries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var source strings.Builder
+	for _, entry := range goEntries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
+			continue
+		}
+		raw, err := os.ReadFile(entry.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		source.Write(raw)
+		source.WriteByte('\n')
+	}
+	if problems := validateMigrationDir(names, source.String()); len(problems) > 0 {
+		t.Fatalf("migration validation failed:\n%s", strings.Join(problems, "\n"))
+	}
+}
+
+func TestValidateMigrationDirRejectsCollisionsBadNamesAndOrphans(t *testing.T) {
+	validSources := "go:embed migrations/001-node-boot.sql\ngo:embed migrations/20261222091500-add-index.sql\n"
+	if problems := validateMigrationDir([]string{"001-node-boot.sql", "001-node-sources.sha256", "20261222091500-add-index.sql"}, validSources); len(problems) != 0 {
+		t.Fatalf("unexpected problems: %v", problems)
+	}
+	badSources := "go:embed migrations/006-collide.sql\ngo:embed migrations/20261222091500-a.sql\ngo:embed migrations/20261222091500-b.sql\ngo:embed migrations/20260230120000-bad-date.sql\n"
+	problems := validateMigrationDir([]string{
+		"006-collide.sql",
+		"20261222091500-a.sql",
+		"20261222091500-b.sql",
+		"20260230120000-bad-date.sql",
+		"20261222100000-orphan.sql",
+		"stray.txt",
+	}, badSources)
+	joined := strings.Join(problems, "\n")
+	for _, want := range []string{
+		"006-collide.sql",
+		"duplicate SQL migration prefix 20261222091500",
+		"20260230120000-bad-date.sql",
+		"unreferenced SQL migration 20261222100000-orphan.sql",
+		"stray.txt",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("missing expected error %q in:\n%s", want, joined)
+		}
+	}
 }

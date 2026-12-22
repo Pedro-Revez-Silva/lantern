@@ -49,10 +49,20 @@ func helper(mode string, args []string) int {
 		dir, _ := os.Getwd()
 		fmt.Print(dir)
 	case "sleep":
+		if len(args) > 0 && args[0] != "" {
+			tmp := args[0] + ".tmp"
+			if err := os.WriteFile(tmp, []byte(strconv.Itoa(os.Getpid())), 0o600); err == nil {
+				_ = os.Rename(tmp, args[0])
+			}
+		}
 		time.Sleep(time.Minute)
 	case "grandchild":
 		path, _ := os.Executable()
-		cmd := exec.Command(path, helperFlag+"sleep")
+		childArgs := []string{helperFlag + "sleep"}
+		if len(args) > 0 && args[0] != "" && !strings.HasPrefix(args[0], "/proc/") {
+			childArgs = append(childArgs, args[0])
+		}
+		cmd := exec.Command(path, childArgs...)
 		_ = cmd.Start()
 		fmt.Println(cmd.Process.Pid)
 		os.Stdout.Sync()
@@ -92,7 +102,11 @@ func helper(mode string, args []string) int {
 		r := New(Config{Programs: map[Program]string{FFprobe: args[0]}})
 		input, _ := os.Open(args[0])
 		slot, _ := r.Acquire(context.Background())
-		go r.Run(context.Background(), slot, Job{Program: FFprobe, Args: append(Args(helperFlag+"grandchild"), InputAt(0)), Inputs: []Input{Source(input)}, Timeout: time.Hour})
+		jobArgs := Args(helperFlag + "grandchild")
+		if len(args) > 1 && args[1] != "" {
+			jobArgs = Args(helperFlag+"grandchild", args[1])
+		}
+		go r.Run(context.Background(), slot, Job{Program: FFprobe, Args: append(jobArgs, InputAt(0)), Inputs: []Input{Source(input)}, Timeout: time.Hour})
 		time.Sleep(time.Hour)
 	}
 	return 0
@@ -696,19 +710,23 @@ func TestADirectChildDiesWhenLanterndIsKilled(t *testing.T) {
 }
 
 func TestADescendantOfAKilledLanterndIsNotGuaranteedToDie(t *testing.T) {
-	parent := exec.Command(self(t), helperFlag+"grandparent", self(t))
+	readyPath := filepath.Join(t.TempDir(), "grandchild.pid")
+	parent := exec.Command(self(t), helperFlag+"grandparent", self(t), readyPath)
 	if err := parent.Start(); err != nil {
 		t.Fatal(err)
 	}
 	var child, grandchild int
-	for deadline := time.Now().Add(10 * time.Second); grandchild == 0 && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		for _, c := range childrenOf(parent.Process.Pid) {
-			if grand := childrenOf(c); len(grand) > 0 {
-				child, grandchild = c, grand[0]
+	for deadline := time.Now().Add(10 * time.Second); (child == 0 || grandchild == 0) && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		if raw, err := os.ReadFile(readyPath); err == nil {
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil && pid > 0 {
+				grandchild = pid
 			}
 		}
+		if found := childrenOf(parent.Process.Pid); len(found) > 0 {
+			child = found[0]
+		}
 	}
-	if grandchild == 0 {
+	if child == 0 || grandchild == 0 {
 		parent.Process.Kill()
 		t.Fatal("the job never started its descendant")
 	}
