@@ -27,6 +27,16 @@ func TestParseAndPartitionRoundRobinIncludesFuzzAndUnicode(t *testing.T) {
 	if !slices.Equal(combined, wantAll) {
 		t.Fatalf("combined shards %v != %v", combined, wantAll)
 	}
+	single, err := partitionRoundRobin(all, 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(single, wantAll) {
+		t.Fatalf("single shard %v != %v", single, wantAll)
+	}
+	if _, err := partitionRoundRobin(all, 1, 0); err == nil {
+		t.Fatal("expected error for shardCount 0")
+	}
 	if _, err := partitionRoundRobin(all, 0, 4); err == nil {
 		t.Fatal("expected error for shard 0")
 	}

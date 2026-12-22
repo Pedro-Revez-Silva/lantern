@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 const { extractEmbedPatterns, validateMigrations } = (await import(
   new URL('../scripts/check-migrations.mjs', import.meta.url).href
@@ -164,9 +169,23 @@ test('partitionRoundRobin partitions sorted items completely and disjointly', ()
   assert.deepEqual(shards[3], ['d.test.ts'])
   const flattened = shards.flat().sort()
   assert.deepEqual(flattened, [...items].sort())
+  assert.deepEqual(partitionRoundRobin(items, 1, 1), [...items].sort())
   assert.throws(() => partitionRoundRobin(items, 0, 4))
   assert.throws(() => partitionRoundRobin(items, 5, 4))
   assert.throws(() => partitionRoundRobin(items, 1, 0))
+  assert.throws(() => partitionRoundRobin(items, 1, 1.5))
+})
+
+test('ci-changes CLI handles --all --dry-run and rejects dangling --base', () => {
+  const scriptPath = fileURLToPath(new URL('../scripts/ci-changes.mjs', import.meta.url))
+  const out = execFileSync(process.execPath, [scriptPath, '--all', '--dry-run'], {
+    encoding: 'utf8',
+  })
+  assert.equal(out, 'go=true\nweb=true\ndocker=true\n')
+  assert.throws(
+    () => execFileSync(process.execPath, [scriptPath, '--base'], { stdio: 'pipe' }),
+    /Unknown argument: --base/,
+  )
 })
 
 test('validateMigrations accepts legacy 001-005, multi-file/glob embeds, and valid UTC timestamps', () => {
@@ -225,6 +244,90 @@ test('validateMigrations rejects commented-out embeds, string literals, sequenti
   assert.ok(errs.some((e) => e.includes('unexpected subdirectory')))
 })
 
-test('findPersonalPaths reports zero personal paths in the repository', () => {
+test('validateMigrations enforces calendar and year boundaries across generated timestamps', () => {
+  const makeEmbed = (file: string) => ({ 'migrate.go': `//go:embed migrations/${file}\n` })
+  const invalidCases = [
+    '20251231235959-pre-2026.sql',
+    '20260015120000-month-zero.sql',
+    '20261315120000-month-13.sql',
+    '20260200120000-day-zero.sql',
+    '20260229120000-non-leap.sql',
+    '20260431120000-april-31.sql',
+    '20261231240000-hour-24.sql',
+    '20261231236000-minute-60.sql',
+    '20261231235960-second-60.sql',
+  ]
+  for (const file of invalidCases) {
+    const errs = validateMigrations([file], makeEmbed(file))
+    assert.ok(errs.length > 0, `expected invalid timestamp error for ${file}`)
+  }
+  const validCases = [
+    '20260101000000-epoch-start.sql',
+    '20280229120000-leap-day.sql',
+    '20301231235959-year-end.sql',
+  ]
+  for (const file of validCases) {
+    assert.deepEqual(validateMigrations([file], makeEmbed(file)), [])
+  }
+  let state = 0x51a7e123
+  const nextInt = (max: number) => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+    return state % max
+  }
+  const pad2 = (n: number) => String(n).padStart(2, '0')
+  for (let i = 0; i < 200; i += 1) {
+    const year = 2024 + nextInt(8)
+    const month = nextInt(15)
+    const day = nextInt(34)
+    const hour = nextInt(26)
+    const minute = nextInt(62)
+    const second = nextInt(62)
+    const ts = `${String(year).padStart(4, '0')}${pad2(month)}${pad2(day)}${pad2(hour)}${pad2(minute)}${pad2(second)}`
+    const file = `${ts}-case-${i}.sql`
+    const d = new Date(Date.UTC(year, month - 1, day, hour, minute, second))
+    const expectedValid =
+      year >= 2026 &&
+      month >= 1 &&
+      month <= 12 &&
+      day >= 1 &&
+      day <= 31 &&
+      hour <= 23 &&
+      minute <= 59 &&
+      second <= 59 &&
+      d.getUTCFullYear() === year &&
+      d.getUTCMonth() === month - 1 &&
+      d.getUTCDate() === day &&
+      d.getUTCHours() === hour &&
+      d.getUTCMinutes() === minute &&
+      d.getUTCSeconds() === second
+    const errs = validateMigrations([file], makeEmbed(file))
+    assert.equal(errs.length === 0, expectedValid, `mismatch for ${file}: ${errs.join('; ')}`)
+  }
+})
+
+test('findPersonalPaths reports zero personal paths in the repository and catches nested leaks via CLI', () => {
   assert.deepEqual(findPersonalPaths(), [])
+  const scriptPath = fileURLToPath(new URL('../scripts/check-personal-paths.mjs', import.meta.url))
+  const tempRoot = mkdtempSync(join(tmpdir(), 'lantern-personal-paths-'))
+  try {
+    for (const dir of ['clients', 'cmd', 'deploy', 'internal', 'scripts', 'src']) {
+      mkdirSync(join(tempRoot, dir), { recursive: true })
+    }
+    mkdirSync(join(tempRoot, 'src', 'testdata'), { recursive: true })
+    writeFileSync(join(tempRoot, 'src', 'testdata', 'ignored.txt'), '/home/alice/ignored\n')
+    const cleanOut = execFileSync(process.execPath, [scriptPath], {
+      cwd: tempRoot,
+      encoding: 'utf8',
+    })
+    assert.equal(cleanOut, 'personal paths ok\n')
+    mkdirSync(join(tempRoot, 'src', 'nested', 'deep'), { recursive: true })
+    writeFileSync(join(tempRoot, 'src', 'nested', 'deep', 'leak.txt'), '/home/alice/project\n')
+    assert.deepEqual(findPersonalPaths(tempRoot), ['src/nested/deep/leak.txt'])
+    assert.throws(
+      () => execFileSync(process.execPath, [scriptPath], { cwd: tempRoot, stdio: 'pipe' }),
+      /src\/nested\/deep\/leak\.txt/,
+    )
+  } finally {
+    rmSync(tempRoot, { recursive: true, force: true })
+  }
 })
