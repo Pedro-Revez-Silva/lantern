@@ -17,16 +17,20 @@ const GO_PATHS = [
   /^(cmd|internal)\//,
   /^go\.(mod|sum)$/,
   /^scripts\/(lantern-deploy-check|ci-go-shard)\//,
-  /^scripts\/(ci-changes|ci-shard|check-migrations)\.mjs$/,
-  /^src\/server\//,
+  /^scripts\/(ci-changes|ci-shard|check-migrations|serve|internal-proxy|container-entrypoint)\.mjs$/,
+  /^src\/(server|native)\//,
   /^tests\/fixtures\//,
   /^\.github\/workflows\/ci\.yml$/,
 ]
 
 const WEB_PATHS = [
-  /^(src|tests|public|scripts|clients\/tv)\//,
-  /^(package\.json|bun\.lock|tsconfig\.json|index\.html)$/,
+  /^(src|tests|public|scripts|clients\/tizen)\//,
+  /^(package\.json|bun\.lock|tsconfig\.json|index\.html|Dockerfile)$/,
   /^vite\.config\./,
+  /^internal\/routes\/testdata\//,
+  /^clients\/android\/app\/src\/test\/resources\/contract\//,
+  /^clients\/apple\/scripts\/check\.sh$/,
+  /^docs\/attribution\.md$/,
   /^\.github\/workflows\/ci\.yml$/,
 ]
 

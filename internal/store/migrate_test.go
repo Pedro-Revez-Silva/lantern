@@ -5,9 +5,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -313,13 +315,25 @@ func validMigrationTimestamp(prefix string) bool {
 	return err == nil && parsed.Year() >= 2026 && parsed.Format("20060102150405") == prefix
 }
 
-func validateMigrationDir(fileNames []string, goSources string) []string {
+type migrationEntry struct {
+	name  string
+	isDir bool
+}
+
+func validateMigrationDir(entries []migrationEntry, embedded map[string]bool) []string {
 	var problems []string
 	sqlPrefixes := map[string]string{}
 	shaPrefixes := map[string]string{}
-	sorted := slices.Clone(fileNames)
-	slices.Sort(sorted)
-	for _, name := range sorted {
+	sorted := slices.Clone(entries)
+	slices.SortFunc(sorted, func(a, b migrationEntry) int {
+		return strings.Compare(a.name, b.name)
+	})
+	for _, entry := range sorted {
+		name := entry.name
+		if entry.isDir {
+			problems = append(problems, fmt.Sprintf("unexpected subdirectory in migrations: %s", name))
+			continue
+		}
 		switch {
 		case strings.HasSuffix(name, ".sql"):
 			var prefix string
@@ -336,7 +350,7 @@ func validateMigrationDir(fileNames []string, goSources string) []string {
 			} else {
 				sqlPrefixes[prefix] = name
 			}
-			if !strings.Contains(goSources, "go:embed migrations/"+name) {
+			if !embedded["migrations/"+name] {
 				problems = append(problems, fmt.Sprintf("unreferenced SQL migration %s", name))
 			}
 		case strings.HasSuffix(name, ".sha256"):
@@ -362,51 +376,62 @@ func validateMigrationDir(fileNames []string, goSources string) []string {
 }
 
 func TestMigrationFilesHaveUniqueOrderedPrefixesAndAreReferenced(t *testing.T) {
-	entries, err := os.ReadDir("migrations")
+	dirEntries, err := os.ReadDir("migrations")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var names []string
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			names = append(names, entry.Name())
-		}
+	var entries []migrationEntry
+	for _, entry := range dirEntries {
+		entries = append(entries, migrationEntry{name: entry.Name(), isDir: entry.IsDir()})
 	}
-	goEntries, err := os.ReadDir(".")
+	out, err := exec.Command("go", "list", "-json", ".").Output()
 	if err != nil {
+		t.Fatalf("go list -json .: %v", err)
+	}
+	var pkg struct {
+		EmbedFiles []string `json:"EmbedFiles"`
+	}
+	if err := json.Unmarshal(out, &pkg); err != nil {
 		t.Fatal(err)
 	}
-	var source strings.Builder
-	for _, entry := range goEntries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
-			continue
-		}
-		raw, err := os.ReadFile(entry.Name())
-		if err != nil {
-			t.Fatal(err)
-		}
-		source.Write(raw)
-		source.WriteByte('\n')
+	embedded := make(map[string]bool, len(pkg.EmbedFiles))
+	for _, file := range pkg.EmbedFiles {
+		embedded[filepath.ToSlash(file)] = true
 	}
-	if problems := validateMigrationDir(names, source.String()); len(problems) > 0 {
+	if problems := validateMigrationDir(entries, embedded); len(problems) > 0 {
 		t.Fatalf("migration validation failed:\n%s", strings.Join(problems, "\n"))
 	}
 }
 
 func TestValidateMigrationDirRejectsCollisionsBadNamesAndOrphans(t *testing.T) {
-	validSources := "go:embed migrations/001-node-boot.sql\ngo:embed migrations/20261222091500-add-index.sql\n"
-	if problems := validateMigrationDir([]string{"001-node-boot.sql", "001-node-sources.sha256", "20261222091500-add-index.sql"}, validSources); len(problems) != 0 {
+	validEmbedded := map[string]bool{
+		"migrations/001-node-boot.sql":            true,
+		"migrations/20261222091500-add-index.sql": true,
+	}
+	validEntries := []migrationEntry{
+		{name: "001-node-boot.sql"},
+		{name: "001-node-sources.sha256"},
+		{name: "20261222091500-add-index.sql"},
+	}
+	if problems := validateMigrationDir(validEntries, validEmbedded); len(problems) != 0 {
 		t.Fatalf("unexpected problems: %v", problems)
 	}
-	badSources := "go:embed migrations/006-collide.sql\ngo:embed migrations/20261222091500-a.sql\ngo:embed migrations/20261222091500-b.sql\ngo:embed migrations/20260230120000-bad-date.sql\n"
-	problems := validateMigrationDir([]string{
-		"006-collide.sql",
-		"20261222091500-a.sql",
-		"20261222091500-b.sql",
-		"20260230120000-bad-date.sql",
-		"20261222100000-orphan.sql",
-		"stray.txt",
-	}, badSources)
+	badEmbedded := map[string]bool{
+		"migrations/006-collide.sql":             true,
+		"migrations/20261222091500-a.sql":        true,
+		"migrations/20261222091500-b.sql":        true,
+		"migrations/20260230120000-bad-date.sql": true,
+	}
+	badEntries := []migrationEntry{
+		{name: "006-collide.sql"},
+		{name: "20261222091500-a.sql"},
+		{name: "20261222091500-b.sql"},
+		{name: "20260230120000-bad-date.sql"},
+		{name: "20261222100000-orphan.sql"},
+		{name: "stray.txt"},
+		{name: "nested", isDir: true},
+	}
+	problems := validateMigrationDir(badEntries, badEmbedded)
 	joined := strings.Join(problems, "\n")
 	for _, want := range []string{
 		"006-collide.sql",
@@ -414,6 +439,7 @@ func TestValidateMigrationDirRejectsCollisionsBadNamesAndOrphans(t *testing.T) {
 		"20260230120000-bad-date.sql",
 		"unreferenced SQL migration 20261222100000-orphan.sql",
 		"stray.txt",
+		"unexpected subdirectory in migrations: nested",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("missing expected error %q in:\n%s", want, joined)

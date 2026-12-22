@@ -1,10 +1,20 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-const { validateMigrations } = (await import(
+const { extractEmbedPatterns, validateMigrations } = (await import(
   new URL('../scripts/check-migrations.mjs', import.meta.url).href
 )) as {
-  validateMigrations: (files: string[], goSources: Record<string, string>) => string[]
+  extractEmbedPatterns: (goSources: Record<string, string>) => string[]
+  validateMigrations: (
+    files: Array<string | { name: string; isDirectory: boolean }>,
+    goSources: Record<string, string>,
+  ) => string[]
+}
+
+const { findPersonalPaths } = (await import(
+  new URL('../scripts/check-personal-paths.mjs', import.meta.url).href
+)) as {
+  findPersonalPaths: (rootDir?: string) => string[]
 }
 
 const { classifyChanges } = (await import(
@@ -13,15 +23,13 @@ const { classifyChanges } = (await import(
   classifyChanges: (paths: string[]) => { go: boolean; web: boolean; docker: boolean }
 }
 
-const { buildGoRunPattern, parseGoTestList, partitionRoundRobin } = (await import(
+const { partitionRoundRobin } = (await import(
   new URL('../scripts/ci-shard.mjs', import.meta.url).href
 )) as {
-  buildGoRunPattern: (testNames: string[]) => string
-  parseGoTestList: (stdout: string) => string[]
   partitionRoundRobin: (items: string[], shardIndex: number, shardCount: number) => string[]
 }
 
-test('classifyChanges skips heavy jobs for docs, Android, and Apple changes', () => {
+test('classifyChanges skips heavy jobs for docs, Android Gradle, and Apple Swift changes', () => {
   assert.deepEqual(classifyChanges(['README.md', 'docs/deployment.md', 'CONTRIBUTING.md']), {
     go: false,
     web: false,
@@ -41,15 +49,11 @@ test('classifyChanges skips heavy jobs for docs, Android, and Apple changes', ()
   })
   assert.deepEqual(
     classifyChanges(['.github/dependabot.yml', '.github/ISSUE_TEMPLATE/bug_report.yml']),
-    {
-      go: false,
-      web: false,
-      docker: false,
-    },
+    { go: false, web: false, docker: false },
   )
 })
 
-test('classifyChanges isolates Go-only, Web-UI-only, and Docker-only changes', () => {
+test('classifyChanges isolates Go-only, Web-UI-only, Tizen-only, and compose-only changes', () => {
   assert.deepEqual(classifyChanges(['internal/routes/vod.go', 'go.mod', 'go.sum']), {
     go: true,
     web: false,
@@ -60,7 +64,12 @@ test('classifyChanges isolates Go-only, Web-UI-only, and Docker-only changes', (
     web: true,
     docker: true,
   })
-  assert.deepEqual(classifyChanges(['Dockerfile', 'compose.yaml', 'deploy/runtime.env.example']), {
+  assert.deepEqual(classifyChanges(['clients/tizen/main.ts']), {
+    go: false,
+    web: true,
+    docker: false,
+  })
+  assert.deepEqual(classifyChanges(['compose.yaml', 'deploy/runtime.env.example']), {
     go: false,
     web: false,
     docker: true,
@@ -72,11 +81,49 @@ test('classifyChanges isolates Go-only, Web-UI-only, and Docker-only changes', (
   })
 })
 
-test('classifyChanges triggers Go for shared server schema and fixture paths', () => {
+test('classifyChanges covers every cross-ecosystem test dependency', () => {
+  assert.deepEqual(classifyChanges(['src/native/media-fs.c']), {
+    go: true,
+    web: true,
+    docker: true,
+  })
+  assert.deepEqual(classifyChanges(['scripts/serve.mjs']), {
+    go: true,
+    web: true,
+    docker: true,
+  })
   assert.deepEqual(classifyChanges(['src/server/store.ts']), {
     go: true,
     web: true,
     docker: true,
+  })
+  assert.deepEqual(classifyChanges(['Dockerfile']), {
+    go: false,
+    web: true,
+    docker: true,
+  })
+  assert.deepEqual(classifyChanges(['internal/routes/testdata/pt-pt-policy.json']), {
+    go: true,
+    web: true,
+    docker: true,
+  })
+  assert.deepEqual(
+    classifyChanges(['clients/android/app/src/test/resources/contract/watched.json']),
+    {
+      go: false,
+      web: true,
+      docker: false,
+    },
+  )
+  assert.deepEqual(classifyChanges(['clients/apple/scripts/check.sh']), {
+    go: false,
+    web: true,
+    docker: false,
+  })
+  assert.deepEqual(classifyChanges(['docs/attribution.md']), {
+    go: false,
+    web: true,
+    docker: false,
   })
   assert.deepEqual(classifyChanges(['tests/fixtures/policy.json']), {
     go: true,
@@ -122,24 +169,7 @@ test('partitionRoundRobin partitions sorted items completely and disjointly', ()
   assert.throws(() => partitionRoundRobin(items, 1, 0))
 })
 
-test('parseGoTestList and buildGoRunPattern filter summary lines and build exact anchor regex', () => {
-  const list = parseGoTestList(`
-TestAlpha
-TestBeta_1
-ok  	lantern/internal/routes	0.012s
-ExampleSomething
-TestGamma
-`)
-  assert.deepEqual(list, ['TestAlpha', 'TestBeta_1', 'TestGamma'])
-  const pattern = buildGoRunPattern(list)
-  assert.equal(pattern, '^(TestAlpha|TestBeta_1|TestGamma)$')
-  const re = new RegExp(pattern)
-  assert.equal(re.test('TestAlpha'), true)
-  assert.equal(re.test('TestAlphaExtra'), false)
-  assert.throws(() => buildGoRunPattern([]))
-})
-
-test('validateMigrations accepts legacy 001-005 and valid UTC timestamp migrations', () => {
+test('validateMigrations accepts legacy 001-005, multi-file/glob embeds, and valid UTC timestamps', () => {
   const files = [
     '001-node-boot.sql',
     '001-node-sources.sha256',
@@ -150,17 +180,23 @@ test('validateMigrations accepts legacy 001-005 and valid UTC timestamp migratio
   ]
   const goSources = {
     'migrate.go': [
-      '//go:embed migrations/001-node-boot.sql',
-      '//go:embed migrations/005-legacy-columns.sql',
-      '//go:embed migrations/20261222091500-add-feature.sql',
+      '//go:embed migrations/001-node-boot.sql migrations/005-legacy-columns.sql',
+      '//go:embed migrations/2026*.sql',
     ].join('\n'),
   }
+  assert.deepEqual(extractEmbedPatterns(goSources), [
+    'migrations/001-node-boot.sql',
+    'migrations/005-legacy-columns.sql',
+    'migrations/2026*.sql',
+  ])
   assert.deepEqual(validateMigrations(files, goSources), [])
 })
 
-test('validateMigrations rejects sequential 006, duplicate prefixes, bad dates, and unreferenced SQL', () => {
+test('validateMigrations rejects commented-out embeds, string literals, sequential 006, duplicates, bad dates, and subdirs', () => {
   const goSources = {
     'migrate.go': [
+      '// //go:embed migrations/20261222100000-commented.sql',
+      'const fake = "//go:embed migrations/20261222100001-literal.sql"',
       '//go:embed migrations/006-collide.sql',
       '//go:embed migrations/20261222091500-first.sql',
       '//go:embed migrations/20261222091500-second.sql',
@@ -173,14 +209,22 @@ test('validateMigrations rejects sequential 006, duplicate prefixes, bad dates, 
       '20261222091500-first.sql',
       '20261222091500-second.sql',
       '20260230120000-impossible-date.sql',
-      '20261222100000-orphan.sql',
+      '20261222100000-commented.sql',
+      '20261222100001-literal.sql',
       'notes.txt',
+      { name: 'nested', isDirectory: true },
     ],
     goSources,
   )
   assert.ok(errs.some((e) => e.includes('006-collide.sql')))
   assert.ok(errs.some((e) => e.includes('duplicate SQL migration prefix 20261222091500')))
   assert.ok(errs.some((e) => e.includes('20260230120000-impossible-date.sql')))
-  assert.ok(errs.some((e) => e.includes('unreferenced SQL migration 20261222100000-orphan.sql')))
+  assert.ok(errs.some((e) => e.includes('unreferenced SQL migration 20261222100000-commented.sql')))
+  assert.ok(errs.some((e) => e.includes('unreferenced SQL migration 20261222100001-literal.sql')))
   assert.ok(errs.some((e) => e.includes('unexpected file')))
+  assert.ok(errs.some((e) => e.includes('unexpected subdirectory')))
+})
+
+test('findPersonalPaths reports zero personal paths in the repository', () => {
+  assert.deepEqual(findPersonalPaths(), [])
 })

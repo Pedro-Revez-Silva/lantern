@@ -10,13 +10,13 @@ import (
 	"strings"
 )
 
-var topLevelTest = regexp.MustCompile(`^Test[A-Za-z0-9_]+$`)
+var runnableTarget = regexp.MustCompile(`^(Test|Fuzz)[\p{L}\p{N}_]+$`)
 
 func parseTestNames(stdout string) []string {
 	var names []string
 	for _, raw := range strings.Split(stdout, "\n") {
 		line := strings.TrimSpace(raw)
-		if topLevelTest.MatchString(line) {
+		if runnableTarget.MatchString(line) {
 			names = append(names, line)
 		}
 	}
@@ -40,6 +40,26 @@ func partitionRoundRobin(items []string, shardIndex, shardCount int) ([]string, 
 		}
 	}
 	return out, nil
+}
+
+func verifyCompletePartition(all []string, shardCount int) error {
+	seen := make(map[string]struct{}, len(all))
+	for i := 1; i <= shardCount; i++ {
+		part, err := partitionRoundRobin(all, i, shardCount)
+		if err != nil {
+			return err
+		}
+		for _, item := range part {
+			if _, dup := seen[item]; dup {
+				return fmt.Errorf("duplicate shard assignment for %s", item)
+			}
+			seen[item] = struct{}{}
+		}
+	}
+	if len(seen) != len(all) {
+		return fmt.Errorf("incomplete shard partition: covered %d of %d targets", len(seen), len(all))
+	}
+	return nil
 }
 
 func buildRunPattern(names []string) (string, error) {
@@ -71,7 +91,7 @@ func main() {
 	}
 	execMode := len(os.Args) > 4 && os.Args[4] == "--exec"
 
-	out, err := exec.Command("go", "test", "-list", "^Test", pkg).Output()
+	out, err := exec.Command("go", "test", "-list", ".", pkg).Output()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "go test -list failed: %v\n", err)
 		os.Exit(1)
@@ -79,6 +99,10 @@ func main() {
 	all := parseTestNames(string(out))
 	if len(all) == 0 {
 		fmt.Fprintf(os.Stderr, "no tests found in %s\n", pkg)
+		os.Exit(1)
+	}
+	if err := verifyCompletePartition(all, total); err != nil {
+		fmt.Fprintf(os.Stderr, "%v\n", err)
 		os.Exit(1)
 	}
 	shard, err := partitionRoundRobin(all, index, total)

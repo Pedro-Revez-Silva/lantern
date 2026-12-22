@@ -13,6 +13,7 @@ const LEGACY_SQL = new Set([
 const LEGACY_SHA = /^00[1-5]-[a-z0-9]+(?:-[a-z0-9]+)*\.sha256$/
 const TIMESTAMP_SQL = /^(\d{14})-([a-z0-9]+(?:-[a-z0-9]+)*)\.sql$/
 const TIMESTAMP_SHA = /^(\d{14})-([a-z0-9]+(?:-[a-z0-9]+)*)\.sha256$/
+const EMBED_DIRECTIVE = /^\/\/go:embed[ \t]+(.+)$/
 
 function validUtcTimestamp(digits) {
   const year = Number(digits.slice(0, 4))
@@ -34,13 +35,58 @@ function validUtcTimestamp(digits) {
   )
 }
 
-export function validateMigrations(fileNames, goSourceByFile) {
+function globToRegex(pattern) {
+  const escaped = pattern
+    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*/g, '[^/]*')
+    .replace(/\?/g, '[^/]')
+  return new RegExp(`^${escaped}$`)
+}
+
+export function extractEmbedPatterns(goSourceByFile) {
+  const patterns = []
+  for (const source of Object.values(goSourceByFile)) {
+    for (const rawLine of source.split(/\r?\n/)) {
+      const match = EMBED_DIRECTIVE.exec(rawLine.trimEnd())
+      if (!match) continue
+      const tokens = match[1].match(/"[^"]+"|`[^`]+`|\S+/g) || []
+      for (const token of tokens) {
+        const cleaned = token.replace(/^["`]|["`]$/g, '')
+        if (cleaned) patterns.push(cleaned)
+      }
+    }
+  }
+  return patterns
+}
+
+function isEmbedded(name, embedPatterns) {
+  const rel = `migrations/${name}`
+  return embedPatterns.some((pattern) => {
+    if (pattern === 'migrations' || pattern === 'migrations/') return true
+    if (pattern === rel) return true
+    if (pattern.includes('*') || pattern.includes('?')) {
+      return globToRegex(pattern).test(rel)
+    }
+    return false
+  })
+}
+
+export function validateMigrations(entries, goSourceByFile) {
   const errors = []
   const sqlPrefixes = new Map()
   const shaPrefixes = new Map()
-  const allGoSource = Object.values(goSourceByFile).join('\n')
+  const embedPatterns = extractEmbedPatterns(goSourceByFile)
 
-  for (const name of [...fileNames].sort()) {
+  const normalized = entries
+    .map((entry) => (typeof entry === 'string' ? { name: entry, isDirectory: false } : entry))
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+
+  for (const entry of normalized) {
+    const { name, isDirectory } = entry
+    if (isDirectory) {
+      errors.push(`unexpected subdirectory in internal/store/migrations: ${name}`)
+      continue
+    }
     if (name.endsWith('.sql')) {
       let prefix
       if (LEGACY_SQL.has(name)) {
@@ -62,9 +108,9 @@ export function validateMigrations(fileNames, goSourceByFile) {
       } else {
         sqlPrefixes.set(prefix, name)
       }
-      if (!allGoSource.includes(`//go:embed migrations/${name}`)) {
+      if (!isEmbedded(name, embedPatterns)) {
         errors.push(
-          `unreferenced SQL migration ${name}: expected //go:embed migrations/${name} in internal/store`,
+          `unreferenced SQL migration ${name}: expected //go:embed directive covering migrations/${name} in internal/store`,
         )
       }
       continue
@@ -103,19 +149,22 @@ export function validateMigrations(fileNames, goSourceByFile) {
 function main() {
   const storeDir = join(process.cwd(), 'internal', 'store')
   const migrationsDir = join(storeDir, 'migrations')
-  const migrationFiles = readdirSync(migrationsDir)
+  const entries = readdirSync(migrationsDir, { withFileTypes: true }).map((entry) => ({
+    name: entry.name,
+    isDirectory: entry.isDirectory(),
+  }))
   const goSources = {}
   for (const entry of readdirSync(storeDir)) {
     if (entry.endsWith('.go') && !entry.endsWith('_test.go')) {
       goSources[entry] = readFileSync(join(storeDir, entry), 'utf8')
     }
   }
-  const errors = validateMigrations(migrationFiles, goSources)
+  const errors = validateMigrations(entries, goSources)
   if (errors.length > 0) {
     for (const err of errors) process.stderr.write(`${err}\n`)
     process.exit(1)
   }
-  process.stdout.write(`migrations ok (${migrationFiles.length} files)\n`)
+  process.stdout.write(`migrations ok (${entries.length} files)\n`)
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

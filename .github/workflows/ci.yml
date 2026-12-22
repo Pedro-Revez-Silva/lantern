@@ -111,7 +111,7 @@ jobs:
           useradd --create-home ci
           chown -R ci:ci "$GITHUB_WORKSPACE" /github/home/go /github/home/.cache/go-build
           if [ "$SHARD" = "other" ]; then
-            mapfile -t pkgs < <(go list ./... | grep -v '^lantern/internal/routes$')
+            mapfile -t pkgs < <(runuser -u ci -- env HOME=/home/ci PATH="$PATH" GOMODCACHE="$GOMODCACHE" GOCACHE="$GOCACHE" GOFLAGS="$GOFLAGS" go list ./... | grep -v '^lantern/internal/routes$')
             runuser -u ci -- env HOME=/home/ci PATH="$PATH" GOMODCACHE="$GOMODCACHE" GOCACHE="$GOCACHE" GOFLAGS="$GOFLAGS" \
               go test -race -timeout 25m "${pkgs[@]}"
           else
@@ -138,12 +138,12 @@ jobs:
             echo "Go gate failed: changes=$CHANGES_RESULT"
             exit 1
           fi
-          if [ "$RUN_GO" != "true" ]; then
+          if [ "$RUN_GO" = "false" ]; then
             echo "Go checks skipped (no Go-relevant paths changed)."
             exit 0
           fi
-          if [ "$CHECK_RESULT" != "success" ] || [ "$TEST_RESULT" != "success" ]; then
-            echo "Go gate failed: go-check=$CHECK_RESULT go-test=$TEST_RESULT"
+          if [ "$RUN_GO" != "true" ] || [ "$CHECK_RESULT" != "success" ] || [ "$TEST_RESULT" != "success" ]; then
+            echo "Go gate failed: run=$RUN_GO go-check=$CHECK_RESULT go-test=$TEST_RESULT"
             exit 1
           fi
 
@@ -235,12 +235,12 @@ jobs:
             echo "Web gate failed: changes=$CHANGES_RESULT"
             exit 1
           fi
-          if [ "$RUN_WEB" != "true" ]; then
+          if [ "$RUN_WEB" = "false" ]; then
             echo "Web checks skipped (no Web-relevant paths changed)."
             exit 0
           fi
-          if [ "$CHECK_RESULT" != "success" ] || [ "$TEST_RESULT" != "success" ]; then
-            echo "Web gate failed: web-check=$CHECK_RESULT web-test=$TEST_RESULT"
+          if [ "$RUN_WEB" != "true" ] || [ "$CHECK_RESULT" != "success" ] || [ "$TEST_RESULT" != "success" ]; then
+            echo "Web gate failed: run=$RUN_WEB web-check=$CHECK_RESULT web-test=$TEST_RESULT"
             exit 1
           fi
 
@@ -319,12 +319,12 @@ jobs:
             echo "Docker gate failed: changes=$CHANGES_RESULT"
             exit 1
           fi
-          if [ "$RUN_DOCKER" != "true" ]; then
+          if [ "$RUN_DOCKER" = "false" ]; then
             echo "Docker checks skipped (no Docker-relevant paths changed)."
             exit 0
           fi
-          if [ "$TEST_RESULT" != "success" ]; then
-            echo "Docker gate failed: docker-test=$TEST_RESULT"
+          if [ "$RUN_DOCKER" != "true" ] || [ "$TEST_RESULT" != "success" ]; then
+            echo "Docker gate failed: run=$RUN_DOCKER docker-test=$TEST_RESULT"
             exit 1
           fi
 
@@ -347,3 +347,5 @@ jobs:
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
       - name: Check database migrations
         run: node scripts/check-migrations.mjs
+      - name: Check for personal home paths
+        run: node scripts/check-personal-paths.mjs

@@ -6,11 +6,14 @@ import (
 	"testing"
 )
 
-func TestParseAndPartitionRoundRobin(t *testing.T) {
-	all := parseTestNames("TestZ\nTestA\nok\tlantern/internal/routes\t0.1s\nTestB\nTestA\nExampleSkip\nTestC\nTestD\n")
-	wantAll := []string{"TestA", "TestB", "TestC", "TestD", "TestZ"}
+func TestParseAndPartitionRoundRobinIncludesFuzzAndUnicode(t *testing.T) {
+	all := parseTestNames("TestZ\nFuzzDownloaderMatching\nTestA\nok\tlantern/internal/routes\t0.1s\nTestCafé\nTestA\nExampleSkip\nBenchmarkFoo\nTestC\n")
+	wantAll := []string{"FuzzDownloaderMatching", "TestA", "TestC", "TestCafé", "TestZ"}
 	if !slices.Equal(all, wantAll) {
 		t.Fatalf("got %v want %v", all, wantAll)
+	}
+	if err := verifyCompletePartition(all, 4); err != nil {
+		t.Fatal(err)
 	}
 	var combined []string
 	for shard := 1; shard <= 4; shard++ {
@@ -33,12 +36,12 @@ func TestParseAndPartitionRoundRobin(t *testing.T) {
 }
 
 func TestBuildRunPatternAnchorsExactNames(t *testing.T) {
-	pattern, err := buildRunPattern([]string{"TestAlpha", "TestBeta_1"})
+	pattern, err := buildRunPattern([]string{"FuzzDownloaderMatching", "TestAlpha", "TestBeta_1"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	re := regexp.MustCompile(pattern)
-	if !re.MatchString("TestAlpha") || !re.MatchString("TestBeta_1") {
+	if !re.MatchString("FuzzDownloaderMatching") || !re.MatchString("TestAlpha") || !re.MatchString("TestBeta_1") {
 		t.Fatalf("pattern %q did not match expected names", pattern)
 	}
 	if re.MatchString("TestAlphaExtra") {
