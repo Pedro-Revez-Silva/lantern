@@ -106,12 +106,19 @@ jobs:
       - name: Install FFmpeg
         run: apt-get update && apt-get install -y --no-install-recommends ffmpeg
       - name: Test shard as a normal user
+        shell: bash
         run: |
           mkdir -p "$GOMODCACHE" "$GOCACHE"
           useradd --create-home ci
           chown -R ci:ci "$GITHUB_WORKSPACE" /github/home/go /github/home/.cache/go-build
           if [ "$SHARD" = "other" ]; then
-            mapfile -t pkgs < <(runuser -u ci -- env HOME=/home/ci PATH="$PATH" GOMODCACHE="$GOMODCACHE" GOCACHE="$GOCACHE" GOFLAGS="$GOFLAGS" go list ./... | grep -v '^lantern/internal/routes$')
+            pkg_list="$(runuser -u ci -- env HOME=/home/ci PATH="$PATH" GOMODCACHE="$GOMODCACHE" GOCACHE="$GOCACHE" GOFLAGS="$GOFLAGS" go list ./...)"
+            filtered="$(printf '%s\n' "$pkg_list" | grep -v '^lantern/internal/routes$')"
+            mapfile -t pkgs <<< "$filtered"
+            if [ "${#pkgs[@]}" -eq 0 ] || [ -z "${pkgs[0]}" ]; then
+              echo "No packages selected for Go test shard 'other'" >&2
+              exit 1
+            fi
             runuser -u ci -- env HOME=/home/ci PATH="$PATH" GOMODCACHE="$GOMODCACHE" GOCACHE="$GOCACHE" GOFLAGS="$GOFLAGS" \
               go test -race -timeout 25m "${pkgs[@]}"
           else
