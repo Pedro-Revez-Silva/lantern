@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -13,45 +14,165 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  go:
-    name: Go
+  changes:
+    name: Changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      go: ${{ steps.filter.outputs.go }}
+      web: ${{ steps.filter.outputs.web }}
+      docker: ${{ steps.filter.outputs.docker }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Classify changed paths
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE" ] && [ -n "$PR_HEAD" ]; then
+            node scripts/ci-changes.mjs --base "$PR_BASE" --head "$PR_HEAD"
+          else
+            node scripts/ci-changes.mjs --all
+          fi
+
+  go-check:
+    name: Go check
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-24.04
     container: golang:1.26-trixie
-    timeout-minutes: 60
+    timeout-minutes: 15
     env:
       GOFLAGS: -buildvcs=false
+      GOMODCACHE: /github/home/go/pkg/mod
+      GOCACHE: /github/home/.cache/go-build
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Install FFmpeg
-        run: apt-get update && apt-get install -y --no-install-recommends ffmpeg
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-1.26-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            go-${{ runner.os }}-1.26-
       - name: Check
         run: |
           go mod verify
           test -z "$(gofmt -l cmd internal scripts)"
           go vet ./...
+          go test -run 'Test(MigrationFiles|ValidateMigrationDir)' ./internal/store
+          go test ./scripts/ci-go-shard
       - name: Known vulnerabilities
         env:
           CGO_ENABLED: '0'
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./cmd/... ./internal/...
-      - name: Test as a normal user
-        run: |
-          useradd --create-home ci
-          chown -R ci:ci "$GITHUB_WORKSPACE"
-          runuser -u ci -- env HOME=/home/ci PATH="$PATH" GOPATH=/home/ci/go go test -race -timeout 40m ./...
 
-  web:
-    name: Web
+  go-test:
+    name: Go test (${{ matrix.shard }})
+    needs: [changes, go-check]
+    if: needs.changes.outputs.go == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [other, routes-1, routes-2, routes-3, routes-4]
     runs-on: ubuntu-24.04
-    container: node:24-trixie-slim
-    timeout-minutes: 45
+    container: golang:1.26-trixie
+    timeout-minutes: 30
+    env:
+      GOFLAGS: -buildvcs=false
+      GOMODCACHE: /github/home/go/pkg/mod
+      GOCACHE: /github/home/.cache/go-build
+      SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Install system packages
-        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates ffmpeg gcc git libc6-dev python3 util-linux
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-1.26-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            go-${{ runner.os }}-1.26-
+      - name: Install FFmpeg
+        run: apt-get update && apt-get install -y --no-install-recommends ffmpeg
+      - name: Test shard as a normal user
+        shell: bash
+        run: |
+          mkdir -p "$GOMODCACHE" "$GOCACHE"
+          useradd --create-home ci
+          chown -R ci:ci "$GITHUB_WORKSPACE" /github/home/go /github/home/.cache/go-build
+          if [ "$SHARD" = "other" ]; then
+            pkg_list="$(runuser -u ci -- env HOME=/home/ci PATH="$PATH" GOMODCACHE="$GOMODCACHE" GOCACHE="$GOCACHE" GOFLAGS="$GOFLAGS" go list ./...)"
+            filtered="$(printf '%s\n' "$pkg_list" | grep -v '^lantern/internal/routes$')"
+            mapfile -t pkgs <<< "$filtered"
+            if [ "${#pkgs[@]}" -eq 0 ] || [ -z "${pkgs[0]}" ]; then
+              echo "No packages selected for Go test shard 'other'" >&2
+              exit 1
+            fi
+            runuser -u ci -- env HOME=/home/ci PATH="$PATH" GOMODCACHE="$GOMODCACHE" GOCACHE="$GOCACHE" GOFLAGS="$GOFLAGS" \
+              go test -race -timeout 25m "${pkgs[@]}"
+          else
+            idx="${SHARD#routes-}"
+            runuser -u ci -- env HOME=/home/ci PATH="$PATH" GOMODCACHE="$GOMODCACHE" GOCACHE="$GOCACHE" GOFLAGS="$GOFLAGS" \
+              go run ./scripts/ci-go-shard ./internal/routes "$idx" 4 --exec
+          fi
+
+  go:
+    name: Go
+    needs: [changes, go-check, go-test]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      CHANGES_RESULT: ${{ needs.changes.result }}
+      RUN_GO: ${{ needs.changes.outputs.go }}
+      CHECK_RESULT: ${{ needs.go-check.result }}
+      TEST_RESULT: ${{ needs.go-test.result }}
+    steps:
+      - name: Verify Go gate
+        run: |
+          if [ "$CHANGES_RESULT" != "success" ]; then
+            echo "Go gate failed: changes=$CHANGES_RESULT"
+            exit 1
+          fi
+          if [ "$RUN_GO" = "false" ]; then
+            echo "Go checks skipped (no Go-relevant paths changed)."
+            exit 0
+          fi
+          if [ "$RUN_GO" != "true" ] || [ "$CHECK_RESULT" != "success" ] || [ "$TEST_RESULT" != "success" ]; then
+            echo "Go gate failed: run=$RUN_GO go-check=$CHECK_RESULT go-test=$TEST_RESULT"
+            exit 1
+          fi
+
+  web-check:
+    name: Web check
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-24.04
+    container: node:24-trixie-slim
+    timeout-minutes: 10
+    env:
+      BUN_INSTALL_CACHE_DIR: /github/home/.bun/install/cache
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
       - name: Install dependencies
         run: |
           npm install --global bun@1.4.4
@@ -60,27 +181,102 @@ jobs:
         run: bun run typecheck
       - name: Build
         run: bun run build && bun run build:static
+
+  web-test:
+    name: Web test (${{ matrix.shard }})
+    needs: [changes, web-check]
+    if: needs.changes.outputs.web == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [node-1, node-2, node-3, node-4, node-5, ui]
+    runs-on: ubuntu-24.04
+    container: node:24-trixie-slim
+    timeout-minutes: 25
+    env:
+      BUN_INSTALL_CACHE_DIR: /github/home/.bun/install/cache
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+      - name: Install system packages
+        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates ffmpeg gcc git libc6-dev python3 util-linux
+      - name: Install dependencies
+        run: |
+          npm install --global bun@1.4.4
+          bun install --frozen-lockfile
       - name: Install the media helper
         run: install -m 755 "$(bun run --silent media-fs:build)" /usr/local/bin/lantern-media-fs
-      - name: Test as a normal user
+      - name: Test shard as a normal user
         run: |
           chown -R node:node "$GITHUB_WORKSPACE"
-          runuser -u node -- env HOME=/home/node PATH="$PATH" sh -c 'bun run test && bun run test:web'
+          if [ "$SHARD" = "ui" ]; then
+            runuser -u node -- env HOME=/home/node PATH="$PATH" bun run test:web
+          else
+            idx="${SHARD#node-}"
+            runuser -u node -- env HOME=/home/node PATH="$PATH" node scripts/ci-shard.mjs node-tests "$idx" 5 --exec
+          fi
 
-  docker:
-    name: Docker
+  web:
+    name: Web
+    needs: [changes, web-check, web-test]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      CHANGES_RESULT: ${{ needs.changes.result }}
+      RUN_WEB: ${{ needs.changes.outputs.web }}
+      CHECK_RESULT: ${{ needs.web-check.result }}
+      TEST_RESULT: ${{ needs.web-test.result }}
+    steps:
+      - name: Verify Web gate
+        run: |
+          if [ "$CHANGES_RESULT" != "success" ]; then
+            echo "Web gate failed: changes=$CHANGES_RESULT"
+            exit 1
+          fi
+          if [ "$RUN_WEB" = "false" ]; then
+            echo "Web checks skipped (no Web-relevant paths changed)."
+            exit 0
+          fi
+          if [ "$RUN_WEB" != "true" ] || [ "$CHECK_RESULT" != "success" ] || [ "$TEST_RESULT" != "success" ]; then
+            echo "Web gate failed: run=$RUN_WEB web-check=$CHECK_RESULT web-test=$TEST_RESULT"
+            exit 1
+          fi
+
+  docker-test:
+    name: Docker test
+    needs: changes
+    if: needs.changes.outputs.docker == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - name: Build the runtime image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: .
+          target: runtime
+          load: true
+          tags: lantern:local
+          cache-from: type=gha,scope=runtime
+          cache-to: type=gha,mode=max,scope=runtime
       - name: Start the documented quick start
         run: |
           cp .env.example .env
           cp deploy/runtime.env.example deploy/runtime.env
           docker compose config --quiet
-          docker compose up -d --build --wait
+          docker compose up -d --no-build --wait
       - name: Create an administrator and sign in
         run: |
           password="$(openssl rand -hex 16)"
@@ -96,7 +292,7 @@ jobs:
           LANTERN_NATIVE_ROUTES: sign-in
           LANTERN_ALLOW_SIGNUP: 'true'
         run: |
-          docker compose up -d --wait
+          docker compose up -d --no-build --wait
           node tests/container-rate-limits.mjs --handoff
       - name: Show the container log
         if: failure()
@@ -104,15 +300,40 @@ jobs:
       - name: Stop Lantern
         if: always()
         run: docker compose down -v
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
       - name: Build the standalone image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
         with:
           context: .
           target: standalone
           push: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=standalone
+          cache-to: type=gha,mode=max,scope=standalone
+
+  docker:
+    name: Docker
+    needs: [changes, docker-test]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      CHANGES_RESULT: ${{ needs.changes.result }}
+      RUN_DOCKER: ${{ needs.changes.outputs.docker }}
+      TEST_RESULT: ${{ needs.docker-test.result }}
+    steps:
+      - name: Verify Docker gate
+        run: |
+          if [ "$CHANGES_RESULT" != "success" ]; then
+            echo "Docker gate failed: changes=$CHANGES_RESULT"
+            exit 1
+          fi
+          if [ "$RUN_DOCKER" = "false" ]; then
+            echo "Docker checks skipped (no Docker-relevant paths changed)."
+            exit 0
+          fi
+          if [ "$RUN_DOCKER" != "true" ] || [ "$TEST_RESULT" != "success" ]; then
+            echo "Docker gate failed: run=$RUN_DOCKER docker-test=$TEST_RESULT"
+            exit 1
+          fi
 
   hygiene:
     name: Hygiene
@@ -131,3 +352,7 @@ jobs:
           git /repo --redact --no-banner --log-opts=HEAD
       - name: Lint workflows
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+      - name: Check database migrations
+        run: node scripts/check-migrations.mjs
+      - name: Check for personal home paths
+        run: node scripts/check-personal-paths.mjs
