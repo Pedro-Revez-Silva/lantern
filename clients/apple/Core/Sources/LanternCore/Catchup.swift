@@ -99,10 +99,13 @@ public struct CatchupPage: Equatable {
         let status = CatchupStatus(available: available, reason: s.string("reason"), message: s.string("message"),
                                    windowHours: s.exactInt("windowHours") ?? 0)
         let programmes = try Read.objects(o.array("programmes") ?? []) { p in
-            CatchupProgramme(
+            let restricted = try Read.bool(p, "restricted")
+            let playable = try Read.bool(p, "playable")
+            if restricted, playable { throw LanternError.unreadable }
+            return CatchupProgramme(
                 id: try Read.str(p, "id"), title: try Read.str(p, "title"), description: p.string("description") ?? "",
-                start: try Read.str(p, "start"), end: try Read.str(p, "end"), restricted: try Read.bool(p, "restricted"),
-                playable: try Read.bool(p, "playable"), message: p.string("message")
+                start: try Read.str(p, "start"), end: try Read.str(p, "end"), restricted: restricted,
+                playable: playable, message: p.string("message")
             )
         }
         return CatchupPage(channelId: channelId, status: status, programmes: programmes, next: o.string("next"))

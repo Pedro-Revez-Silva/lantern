@@ -1,4 +1,5 @@
 clients/android/app/src/test/java/local/lantern/client/CredentialStoreTest.kt:generic-api-key:44
+clients/apple/Core/Tests/LanternCoreTests/AppleReleaseTests.swift:generic-api-key:7
 cmd/lantern-parity/requests/frontdoor.json:generic-api-key:115
 cmd/lantern-parity/requests/frontdoor.json:generic-api-key:116
 internal/api/fixture_test.go:generic-api-key:27

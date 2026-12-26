@@ -249,7 +249,7 @@ final class LifetimeTests: XCTestCase {
             ("streamUrl", .string(LiveLease.streamUrl(channelId: channel, profileId: profile, leaseId: id))),
         ]))
         let lease = try LiveLease.read(reply, channelId: channel, profileId: profile)
-        XCTAssertThrowsError(try LiveLease.read(reply.setting(["streamUrl"], "/api/tv/stream/other?profile=x&session=\(id)"),
+        XCTAssertThrowsError(try LiveLease.read(reply.setting(["streamUrl"], .string("/api/tv/stream/other?profile=x&session=\(id)")),
                                                 channelId: channel, profileId: profile))
         let sends = Counter()
         let visit = LiveVisit(lease: lease, profileId: profile, interval: .milliseconds(20)) { path, method in

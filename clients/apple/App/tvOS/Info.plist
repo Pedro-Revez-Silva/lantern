@@ -17,20 +17,23 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.1.0</string>
+	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSAppTransportSecurity</key>
 	<dict>
-		<!-- Only local addresses may load without TLS: the app's own 127.0.0.1 media relay and an
-		     explicitly chosen http:// Lantern server on the local network. No arbitrary-load exception. -->
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Lantern connects to the Lantern server you enter when it is on your local network. It does not browse or scan your network.</string>
+	<key>UIAppFonts</key>
+	<array>
+		<string>manrope.ttf</string>
+		<string>dm_sans.ttf</string>
+	</array>
 	<key>UIUserInterfaceStyle</key>
 	<string>Automatic</string>
 </dict>

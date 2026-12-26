@@ -41,6 +41,67 @@ enum Read {
         value?.arrayValue.map { $0.compactMap(\.stringValue) }
     }
 
+    static func optionalString(_ o: JSONObject, _ key: String) throws -> String? {
+        guard let value = o[key] else { return nil }
+        if value.isNull { return nil }
+        guard case let .string(text) = value else { throw LanternError.unreadable }
+        return text
+    }
+
+    static func text(_ o: JSONObject, _ key: String) throws -> String {
+        try optionalString(o, key) ?? ""
+    }
+
+    static func optionalTimestamp(_ o: JSONObject, _ key: String) throws -> String? {
+        guard let value = o[key], !value.isNull else { return nil }
+        guard case let .string(text) = value, GuideClock.parseTimestamp(text) != nil else { throw LanternError.unreadable }
+        return text
+    }
+
+    static func optionalInt(_ o: JSONObject, _ key: String) throws -> Int? {
+        guard let value = o[key], !value.isNull else { return nil }
+        guard let number = value.exactInt else { throw LanternError.unreadable }
+        return number
+    }
+
+    static func optionalNumber(_ o: JSONObject, _ key: String) throws -> Double? {
+        guard let value = o[key], !value.isNull else { return nil }
+        guard let number = value.numberValue, number.isFinite else { throw LanternError.unreadable }
+        return number
+    }
+
+    static func optionalBool(_ o: JSONObject, _ key: String, default defaultValue: Bool = false) throws -> Bool {
+        guard let value = o[key] else { return defaultValue }
+        guard let flag = value.boolValue else { throw LanternError.unreadable }
+        return flag
+    }
+
+    static func stringArray(_ o: JSONObject, _ key: String, default defaultValue: [String] = []) throws -> [String] {
+        guard let value = o[key] else { return defaultValue }
+        guard let items = value.arrayValue else { throw LanternError.unreadable }
+        return try items.map { item in
+            guard case let .string(text) = item else { throw LanternError.unreadable }
+            return text
+        }
+    }
+
+    static func objectArray<T>(_ o: JSONObject, _ key: String, default defaultValue: [T] = [],
+                               _ read: (JSONObject) throws -> T) throws -> [T]
+    {
+        guard let value = o[key] else { return defaultValue }
+        guard let items = value.arrayValue else { throw LanternError.unreadable }
+        return try items.map { item in
+            guard let object = item.objectValue else { throw LanternError.unreadable }
+            return try read(object)
+        }
+    }
+
+    static func optionalObject(_ o: JSONObject, _ key: String) throws -> JSONObject? {
+        guard let value = o[key], !value.isNull else { return nil }
+        guard let object = value.objectValue else { throw LanternError.unreadable }
+        return object
+    }
+
     static let token32 = try! NSRegularExpression(pattern: "^[a-f0-9]{32}$")
 
     static func matches(_ regex: NSRegularExpression, _ text: String) -> Bool {
@@ -82,14 +143,35 @@ public struct Bootstrap: Equatable {
     public let profiles: [Profile]
     public let activeProfile: Profile?
     public let recordingsConfigured: Bool
+    public let demo: Bool?
+
+    public var demoMode: Bool { demo != false }
 
     public static func read(_ value: JSONValue) throws -> Bootstrap {
         guard let o = value.objectValue else { throw LanternError.unreadable }
         return Bootstrap(
             profiles: try Read.objects(try Read.arr(o, "profiles"), Profile.read),
             activeProfile: try o.object("activeProfile").map(Profile.read),
-            recordingsConfigured: o.bool("recordingsConfigured") ?? false
+            recordingsConfigured: o.bool("recordingsConfigured") ?? false,
+            demo: o["demo"]?.boolValue
         )
+    }
+
+    public static func restrictsUpdates(_ bootstrap: Bootstrap?) -> Bool {
+        bootstrap?.demoMode ?? true
+    }
+}
+
+public enum AccessRecovery: Equatable {
+    case keepProfile(adopt: Bootstrap, updatePolicyChanged: Bool)
+    case chooseProfile(adopt: Bootstrap)
+    case signedOut
+
+    public static func resolve(current: Bootstrap?, refreshed: Bootstrap, activeProfileId: String?) -> AccessRecovery {
+        if refreshed.profiles.isEmpty { return .signedOut }
+        guard refreshed.activeProfile?.id == activeProfileId else { return .chooseProfile(adopt: refreshed) }
+        let changed = Bootstrap.restrictsUpdates(current) != Bootstrap.restrictsUpdates(refreshed)
+        return .keepProfile(adopt: refreshed, updatePolicyChanged: changed)
     }
 }
 
@@ -197,6 +279,12 @@ public struct Title: Equatable, Identifiable {
     public let sample: Bool
     public let episodes: [Episode]
     public let seasons: [Season]
+    public var backdrop: String = ""
+    public var inList: Bool = false
+    public var progress: Double = 0
+    public var reason: String? = nil
+    public var playSeason: Int? = nil
+    public var requested: Bool = false
 
     public var isSeries: Bool { kind == "series" }
     public var isPlayable: Bool { fileId != nil || playable != nil }
@@ -204,6 +292,7 @@ public struct Title: Equatable, Identifiable {
     public static func read(_ o: JSONObject) throws -> Title {
         let kind = try Read.str(o, "kind")
         guard kind == "movie" || kind == "series" else { throw LanternError.unreadable }
+        let rawProgress = try Read.optionalNumber(o, "progress") ?? 0
         return Title(
             id: try Read.str(o, "id"), name: try Read.str(o, "name"), kind: kind, year: try Read.int(o, "year"),
             overview: o.string("overview") ?? "", genres: Read.strings(o["genres"]) ?? [], ageRating: o.exactInt("ageRating"),
@@ -212,7 +301,13 @@ public struct Title: Equatable, Identifiable {
             playEpisodeId: o.string("playEpisodeId"), playbackAction: o.string("playbackAction") ?? "start",
             position: o.number("position") ?? 0, completed: o.bool("completed") ?? false, sample: o.bool("sample") ?? false,
             episodes: try Read.objects(o.array("episodes") ?? [], Episode.read),
-            seasons: try Read.objects(o.array("seasons") ?? [], Season.read)
+            seasons: try Read.objects(o.array("seasons") ?? [], Season.read),
+            backdrop: try Read.optionalString(o, "backdrop") ?? "",
+            inList: try Read.optionalBool(o, "inList", default: false),
+            progress: min(1, max(0, rawProgress)),
+            reason: try Read.optionalString(o, "reason"),
+            playSeason: try Read.optionalInt(o, "playSeason"),
+            requested: try Read.optionalBool(o, "requested", default: false)
         )
     }
 
@@ -418,10 +513,10 @@ public struct TvProgramme: Equatable {
     public let end: String?
     public let restricted: Bool
 
-    static func read(_ o: JSONObject?) -> TvProgramme? {
+    static func read(_ o: JSONObject?) throws -> TvProgramme? {
         guard let o else { return nil }
         return TvProgramme(id: o.string("id") ?? "", title: o.string("title") ?? "", description: o.string("description") ?? "",
-                           start: o.string("start") ?? "", end: o.string("end"), restricted: o.bool("restricted") ?? false)
+                           start: o.string("start") ?? "", end: o.string("end"), restricted: try Read.bool(o, "restricted"))
     }
 }
 
@@ -438,6 +533,9 @@ public struct TvChannel: Equatable, Identifiable {
     public let format: String
     public let now: TvProgramme?
     public let next: TvProgramme?
+    public var favorite: Bool = false
+    public var guideStatus: String = ""
+    public var programmes: [TvProgramme] = []
 
     public static func read(_ value: JSONValue) throws -> TvChannel {
         guard let o = value.objectValue else { throw LanternError.unreadable }
@@ -445,13 +543,24 @@ public struct TvChannel: Equatable, Identifiable {
     }
 
     static func read(_ o: JSONObject) throws -> TvChannel {
-        TvChannel(
+        let now = try TvProgramme.read(try Read.optionalObject(o, "now"))
+        let next = try TvProgramme.read(try Read.optionalObject(o, "next"))
+        let playbackAllowed = try Read.bool(o, "playbackAllowed")
+        let channel = TvChannel(
             id: try Read.str(o, "id"), name: try Read.str(o, "name"), number: o.exactInt("number") ?? 0,
             group: o.string("group") ?? "", sample: o.bool("sample") ?? false, available: try Read.bool(o, "available"),
-            playbackAllowed: try Read.bool(o, "playbackAllowed"), accessChangeAt: o.string("accessChangeAt"),
+            playbackAllowed: playbackAllowed, accessChangeAt: try Read.optionalTimestamp(o, "accessChangeAt"),
             serverTime: o.string("serverTime") ?? "", format: o.string("format") ?? "",
-            now: TvProgramme.read(o.object("now")), next: TvProgramme.read(o.object("next"))
+            now: now, next: next,
+            favorite: try Read.optionalBool(o, "favorite", default: false),
+            guideStatus: try Read.optionalString(o, "guideStatus") ?? "",
+            programmes: try Read.objectArray(o, "programmes", default: []) { object in
+                guard let programme = try TvProgramme.read(object) else { throw LanternError.unreadable }
+                return programme
+            }
         )
+        if playbackAllowed, now?.restricted == true { throw LanternError.unreadable }
+        return channel
     }
 }
 
@@ -460,11 +569,17 @@ public struct TvGuide: Equatable {
     public let total: Int
     public let more: Bool
     public let warning: String?
+    public var groups: [String] = []
+    public var source: String = ""
+    public var updatedAt: String? = nil
 
     public static func read(_ value: JSONValue) throws -> TvGuide {
         guard let o = value.objectValue else { throw LanternError.unreadable }
         return TvGuide(channels: try Read.objects(try Read.arr(o, "channels"), TvChannel.read), total: o.exactInt("total") ?? 0,
-                       more: o.bool("more") ?? false, warning: o.string("warning"))
+                       more: o.bool("more") ?? false, warning: o.string("warning"),
+                       groups: try Read.stringArray(o, "groups"),
+                       source: try Read.optionalString(o, "source") ?? "",
+                       updatedAt: try Read.optionalString(o, "updatedAt"))
     }
 }
 
@@ -494,12 +609,15 @@ public struct Recording: Equatable, Identifiable {
     }
 
     static func read(_ o: JSONObject) throws -> Recording {
-        Recording(
+        let restricted = try Read.bool(o, "restricted")
+        let available = try Read.bool(o, "available")
+        if restricted, available { throw LanternError.unreadable }
+        return Recording(
             raw: o, id: try Read.str(o, "id"), title: try Read.str(o, "title"), description: o.string("description") ?? "",
             channelName: o.string("channelName") ?? "", ownerName: o.string("ownerName") ?? "", own: o.bool("own") ?? false,
-            restricted: o.bool("restricted") ?? false, startsAt: try Read.num(o, "startsAt"), endsAt: try Read.num(o, "endsAt"),
+            restricted: restricted, startsAt: try Read.num(o, "startsAt"), endsAt: try Read.num(o, "endsAt"),
             state: try Read.str(o, "state"), message: o.string("message") ?? "", duration: o.number("duration") ?? 0,
-            position: o.number("position") ?? 0, completed: o.bool("completed") ?? false, available: try Read.bool(o, "available")
+            position: o.number("position") ?? 0, completed: o.bool("completed") ?? false, available: available
         )
     }
 }
