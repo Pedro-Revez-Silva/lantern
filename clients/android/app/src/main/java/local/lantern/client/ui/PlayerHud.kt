@@ -44,6 +44,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -308,6 +309,28 @@ private fun HudPill(
     }
 }
 
+internal fun scrubPointerKey(canSeek: Boolean, durationSeconds: Double): Pair<Boolean, Boolean> =
+    canSeek to (durationSeconds > 0.0)
+
+internal fun scrubPositionFor(xPx: Float, widthPx: Int, durationSeconds: Double): Double? {
+    if (widthPx <= 0 || durationSeconds <= 0.0) return null
+    return (xPx / widthPx).coerceIn(0f, 1f) * durationSeconds
+}
+
+internal suspend fun runScrubDragScope(
+    isDragging: () -> Boolean,
+    cancelDrag: () -> Unit,
+    block: suspend () -> Unit,
+) {
+    try {
+        block()
+    } finally {
+        if (isDragging()) {
+            cancelDrag()
+        }
+    }
+}
+
 @Composable
 private fun HudScrubBar(
     state: PlayerHudState,
@@ -316,17 +339,23 @@ private fun HudScrubBar(
 ) {
     val colors = LanternTheme.colors
     var preview by remember { mutableStateOf<Double?>(null) }
+    var dragging by remember { mutableStateOf(false) }
     var widthPx by remember { mutableIntStateOf(0) }
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     val focus = remember { FocusRequester() }
     val duration = state.durationSeconds
+    val currentDuration by rememberUpdatedState(duration)
+    val currentWidthPx by rememberUpdatedState(widthPx)
+    val currentCallbacks by rememberUpdatedState(callbacks)
+    val pointerKey = scrubPointerKey(state.canSeek, duration)
     val position = preview ?: state.positionSeconds
     val fraction = if (duration > 0.0) (position / duration).coerceIn(0.0, 1.0).toFloat() else 0f
     LaunchedEffect(state.cancelScrubToken) {
-        if (state.cancelScrubToken > 0 && preview != null) {
+        if (state.cancelScrubToken > 0 && (dragging || preview != null)) {
+            dragging = false
             preview = null
-            callbacks.scrubDrag(false)
+            currentCallbacks.scrubDrag(false)
         }
     }
     Box(
@@ -350,31 +379,46 @@ private fun HudScrubBar(
                     else -> false
                 }
             }
-            .pointerInput(state.canSeek, duration, widthPx) {
-                if (!state.canSeek || duration <= 0.0) return@pointerInput
-                detectDragGestures(
-                    onDragStart = { offset ->
-                        callbacks.scrubDrag(true)
-                        if (widthPx > 0) {
-                            preview = (offset.x / widthPx).coerceIn(0f, 1f) * duration
-                        }
-                    },
-                    onDrag = { change, _ ->
-                        if (widthPx > 0) {
-                            preview = (change.position.x / widthPx).coerceIn(0f, 1f) * duration
-                        }
-                    },
-                    onDragEnd = {
-                        val target = preview
+            .pointerInput(pointerKey.first, pointerKey.second) {
+                if (!pointerKey.first || !pointerKey.second) return@pointerInput
+                runScrubDragScope(
+                    isDragging = { dragging },
+                    cancelDrag = {
+                        dragging = false
                         preview = null
-                        callbacks.scrubDrag(false)
-                        if (target != null) callbacks.seekCommit(target)
+                        currentCallbacks.scrubDrag(false)
                     },
-                    onDragCancel = {
-                        preview = null
-                        callbacks.scrubDrag(false)
-                    },
-                )
+                ) {
+                    detectDragGestures(
+                        onDragStart = { offset ->
+                            dragging = true
+                            currentCallbacks.scrubDrag(true)
+                            scrubPositionFor(offset.x, currentWidthPx, currentDuration)?.let {
+                                preview = it
+                            }
+                        },
+                        onDrag = { change, _ ->
+                            if (!dragging) return@detectDragGestures
+                            scrubPositionFor(change.position.x, currentWidthPx, currentDuration)?.let {
+                                preview = it
+                            }
+                        },
+                        onDragEnd = {
+                            if (!dragging) return@detectDragGestures
+                            val target = preview
+                            dragging = false
+                            preview = null
+                            currentCallbacks.scrubDrag(false)
+                            if (target != null) currentCallbacks.seekCommit(target)
+                        },
+                        onDragCancel = {
+                            if (!dragging) return@detectDragGestures
+                            dragging = false
+                            preview = null
+                            currentCallbacks.scrubDrag(false)
+                        },
+                    )
+                }
             }
             .semantics {
                 contentDescription = "Seek"
