@@ -2,6 +2,7 @@ package routes
 
 import (
 	"archive/zip"
+	"bytes"
 	"debug/macho"
 	"encoding/binary"
 	"errors"
@@ -107,18 +108,10 @@ func inspectAppleZIPBudget(source io.ReaderAt, size int64) error {
 	if _, err := source.ReadAt(tail, size-tailSize); err != nil {
 		return appleBundleFailure("is not a valid archive")
 	}
-	eocdPos := -1
-	for i := len(tail) - 22; i >= 0; i-- {
-		if binary.LittleEndian.Uint32(tail[i:i+4]) == 0x06054b50 {
-			commentLen := int(binary.LittleEndian.Uint16(tail[i+20 : i+22]))
-			if i+22+commentLen == len(tail) {
-				eocdPos = i
-				break
-			}
-		}
-	}
-	if eocdPos < 0 {
-		return appleBundleFailure("is not a valid archive")
+	eocdPos := bytes.LastIndex(tail, []byte("PK\x05\x06"))
+	if eocdPos < 0 || eocdPos+22 > len(tail) ||
+		eocdPos+22+int(binary.LittleEndian.Uint16(tail[eocdPos+20:])) != len(tail) {
+		return appleBundleFailure("has an invalid ZIP end record")
 	}
 	disk := uint32(binary.LittleEndian.Uint16(tail[eocdPos+4 : eocdPos+6]))
 	cdDisk := uint32(binary.LittleEndian.Uint16(tail[eocdPos+6 : eocdPos+8]))

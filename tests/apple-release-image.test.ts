@@ -68,6 +68,8 @@ def convert(value):
     if isinstance(value, dict):
         if set(value.keys()) == {"__datetime__"}:
             return datetime.datetime.strptime(value["__datetime__"], "%Y-%m-%dT%H:%M:%SZ")
+        if set(value.keys()) == {"__uid__"}:
+            return plistlib.UID(value["__uid__"])
         result = {}
         for key, item in value.items():
             if key == "DeveloperCertificates" and isinstance(item, list):
@@ -1799,6 +1801,52 @@ test('packager accepts a canonical IPv4 home server and refuses malformed ones a
   assert.equal(JSON.parse(verified.stdout).homeServer, server)
 })
 
+test('publish leaves the build available when Info.plist cannot be loaded by Lantern', async (t) => {
+  const f = await sideloadFixture(t)
+  const output = join(f.root, 'release')
+  const ledger = join(f.stateDir, 'versions-local.lantern.apple.json')
+  const publish = (ipa: string) => runCli(f.root, f.bin, [
+    'publish', ...commonArgs('sideload', f.version, f.build), '--ipa', ipa, '--output', output,
+  ])
+  const info = baseInfo('sideload', f.version, f.build)
+  const path = join(f.root, 'Info.plist')
+  writePlistSync(path, info)
+  const xml = await readFile(path, 'utf8')
+  const utf16 = Buffer.from('\uFEFF' + xml.replace('UTF-8', 'UTF-16'), 'utf16le')
+  const extra = (value: string) => xml.replace('<dict>', '<dict><key>Extra</key>' + value)
+  const variants: Record<string, string | Buffer> = {
+    'UTF-16LE': utf16,
+    'UTF-16BE': Buffer.from(utf16).swap16(),
+    'UTF-8 BOM': '\uFEFF' + xml,
+    'Latin-1 declaration': xml.replace('UTF-8', 'ISO-8859-1'),
+    'ASCII declaration': xml.replace('UTF-8', 'US-ASCII'),
+    'duplicate key': xml.replace('<dict>', '<dict><key>CFBundleVersion</key><string>9</string>'),
+    'nested duplicate key': extra('<dict><key>a</key><true/><key>a</key><false/></dict>'),
+    'hex integer': extra('<integer>0x10</integer>'),
+    'non-decimal integer in CDATA': extra('<integer><![CDATA[0x10]]></integer>'),
+    'integer overflow': extra('<integer>9223372036854775808</integer>'),
+    'real overflow': extra('<real>1e400</real>'),
+    'trailing instruction': xml + '<?after root?>',
+  }
+  const reject = async (label: string, spec: Record<string, unknown>) => {
+    const ipa = buildIpa(f.root, 'invalid.ipa', spec)
+    const result = publish(ipa)
+    assert.notEqual(result.status, 0, label)
+    assert.match(result.stderr, /Info\.plist is malformed/, label)
+    await assert.rejects(access(output), { code: 'ENOENT' })
+    await assert.rejects(access(ledger), { code: 'ENOENT' })
+  }
+  for (const [label, raw] of Object.entries(variants)) {
+    await reject(label, { info, extras: { 'Info.plist': typeof raw === 'string' ? raw : [...raw] } })
+  }
+  for (const value of [{ __uid__: 1 }, '\uFFFD']) {
+    await reject('binary ' + JSON.stringify(value), { info: { ...info, Extra: value }, binary: true })
+  }
+  const result = publish(f.ipa)
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(JSON.parse(await readFile(ledger, 'utf8')).lastPublished.buildNumber, f.build)
+})
+
 test('packager enforces 1 MiB plist bounds and pre-reader ZIP limits before publishing', { timeout: 120_000 }, async (t) => {
   const probe = await sideloadFixture(t, { infoOverrides: { Padding: '' } })
   const sizeProbe = spawnSync(
@@ -1895,4 +1943,15 @@ test('packager enforces 1 MiB plist bounds and pre-reader ZIP limits before publ
   ])
   assert.notEqual(result.status, 0)
   assert.match(result.stderr, /central directory/)
+
+  const decoy = Buffer.from(gappedEocd)
+  const hidden = Buffer.concat([await readFile(probe.ipa), Buffer.from('x')])
+  decoy.writeUInt16LE(hidden.length, 20)
+  const ambiguous = join(eocdRoot, 'decoy.ipa')
+  await writeFile(ambiguous, Buffer.concat([cdHeader, decoy, hidden]))
+  result = runCli(eocdRoot, probe.bin, [
+    'verify', ...commonArgs('sideload', probe.version, probe.build), '--ipa', ambiguous,
+  ])
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /invalid ZIP end record/)
 })

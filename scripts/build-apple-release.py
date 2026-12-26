@@ -7,6 +7,7 @@ import fcntl
 import hashlib
 import ipaddress
 import json
+import math
 import os
 from pathlib import Path
 import plistlib
@@ -20,6 +21,7 @@ import sys
 import tarfile
 import tempfile
 from urllib.parse import urlsplit
+from xml.parsers import expat
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -722,18 +724,14 @@ def inspect_zip_budget(ipa_path):
         tail_size = min(size, 22 + 65535 + 20)
         handle.seek(size - tail_size)
         tail = handle.read(tail_size)
-        eocd_pos = -1
-        for index in range(len(tail) - 22, -1, -1):
-            if tail[index:index + 4] == b"PK\x05\x06":
-                comment_len = struct.unpack_from("<H", tail, index + 20)[0]
-                if index + 22 + comment_len == len(tail):
-                    eocd_pos = index
-                    break
-        if eocd_pos < 0:
-            raise ValueError("The IPA is not a valid zip archive.")
-        disk, cd_disk, disk_entries, total_entries, cd_size, cd_offset = struct.unpack_from(
-            "<HHHHII", tail, eocd_pos + 4
+        eocd_pos = tail.rfind(b"PK\x05\x06")
+        if eocd_pos < 0 or eocd_pos + 22 > len(tail):
+            raise ValueError("The IPA has an invalid ZIP end record.")
+        disk, cd_disk, disk_entries, total_entries, cd_size, cd_offset, comment_len = struct.unpack_from(
+            "<HHHHIIH", tail, eocd_pos + 4
         )
+        if eocd_pos + 22 + comment_len != len(tail):
+            raise ValueError("The IPA has an invalid ZIP end record.")
         eocd_abs = size - tail_size + eocd_pos
         end_record_start = eocd_abs
         has_locator = eocd_pos >= 20 and tail[eocd_pos - 20:eocd_pos - 16] == b"PK\x06\x07"
@@ -791,8 +789,85 @@ def inspect_zip_budget(ipa_path):
             raise ValueError("The IPA central directory exceeds supported limits.")
 
 
+class PlistDict(dict):
+    def __setitem__(self, key, value):
+        if key in self:
+            raise ValueError("Duplicate property list key.")
+        super().__setitem__(key, value)
+
+
+def validate_xml_plist(raw):
+    if not raw.startswith(b"<?xml"):
+        raise ValueError("Expected a BOM-free XML declaration.")
+    declared = False
+    stack = []
+    number = []
+
+    def declaration(version, encoding, standalone):
+        nonlocal declared
+        if version != "1.0" or not encoding or encoding.lower() != "utf-8":
+            raise ValueError("Expected UTF-8 XML.")
+        declared = True
+
+    def start(tag, attrs):
+        if len(stack) > MAX_PLIST_DEPTH + 1:
+            raise ValueError("The property list exceeds nesting depth limits.")
+        if not stack:
+            if not declared or tag != "plist":
+                raise ValueError("Expected a property list.")
+        else:
+            parent, count = stack[-1]
+            if parent not in ("dict", "array", "plist") or (parent == "plist" and count):
+                raise ValueError("Unexpected property list element.")
+            if parent == "dict" and count % 2 == 0:
+                if tag != "key":
+                    raise ValueError("Expected a property list key.")
+            elif tag not in ("dict", "array", "string", "integer", "real", "true", "false", "date", "data"):
+                raise ValueError("Unexpected property list value.")
+            stack[-1] = (parent, count + 1)
+        stack.append((tag, 0))
+
+    def text(data):
+        tag = stack[-1][0]
+        if tag in ("integer", "real"):
+            number.append(data)
+        elif tag in ("true", "false") or (tag in ("dict", "array", "plist") and data.strip()):
+            raise ValueError("Unexpected property list text.")
+
+    def end(tag):
+        _, count = stack.pop()
+        if tag == "dict" and count % 2:
+            raise ValueError("Missing property list value.")
+        if tag in ("integer", "real"):
+            value = "".join(number).strip()
+            number.clear()
+            if tag == "integer":
+                if not re.fullmatch(r"[+-]?[0-9]+", value) or not -(1 << 63) <= int(value) < (1 << 63):
+                    raise ValueError("Invalid property list integer.")
+            elif value.lower() not in ("nan", "inf", "+inf", "-inf", "infinity", "+infinity", "-infinity"):
+                if not value.isascii() or not math.isfinite(float(value)):
+                    raise ValueError("Invalid property list real.")
+
+    def instruction(target, data):
+        if not stack or stack[-1][0] not in ("dict", "array", "plist"):
+            raise ValueError("Unexpected processing instruction.")
+
+    def reject_entity(*args):
+        raise ValueError("Unexpected entity declaration.")
+
+    parser = expat.ParserCreate()
+    parser.XmlDeclHandler = declaration
+    parser.StartElementHandler = start
+    parser.EndElementHandler = end
+    parser.CharacterDataHandler = text
+    parser.ProcessingInstructionHandler = instruction
+    parser.EntityDeclHandler = reject_entity
+    parser.Parse(raw, True)
+
+
 def validate_plist_limits(value, raw=b""):
-    if raw.startswith(b"bplist00"):
+    binary = raw.startswith(b"bplist00")
+    if binary:
         if len(raw) < 40:
             raise ValueError("The property list is malformed.")
         object_count = struct.unpack_from(">Q", raw, len(raw) - 24)[0]
@@ -809,7 +884,7 @@ def validate_plist_limits(value, raw=b""):
             raise ValueError("The property list exceeds object limits.")
         if isinstance(node, dict):
             for key, item in node.items():
-                if not isinstance(key, str):
+                if not isinstance(key, str) or (binary and "\ufffd" in key):
                     raise ValueError("The property list is malformed.")
                 count += 1
                 if count > MAX_PLIST_OBJECTS:
@@ -818,6 +893,8 @@ def validate_plist_limits(value, raw=b""):
         elif isinstance(node, list):
             for item in node:
                 walk(item, depth + 1)
+        elif node is None or isinstance(node, plistlib.UID) or (binary and isinstance(node, str) and "\ufffd" in node):
+            raise ValueError("Unsupported property list value.")
 
     walk(value, 0)
 
@@ -831,7 +908,9 @@ def read_bounded_plist(zf, member, error_message):
     if not raw or len(raw) > MAX_PLIST_BYTES:
         raise ValueError("A property list member exceeds the 1 MiB size limit.")
     try:
-        parsed = plistlib.loads(raw)
+        if not raw.startswith(b"bplist00"):
+            validate_xml_plist(raw)
+        parsed = plistlib.loads(raw, dict_type=PlistDict)
         validate_plist_limits(parsed, raw)
     except ValueError as error:
         if "limits" in str(error):

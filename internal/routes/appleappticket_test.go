@@ -81,7 +81,7 @@ func parseManifestWithPython(t *testing.T, manifest []byte) (string, string) {
 	t.Helper()
 	python, err := exec.LookPath("python3")
 	if err != nil {
-		t.Skip("python3 is not installed")
+		t.Fatalf("python3 is required for this test: %v", err)
 	}
 	script := `import json,plistlib,sys
 value = plistlib.loads(sys.stdin.buffer.read())

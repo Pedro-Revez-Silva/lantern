@@ -8,6 +8,9 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -702,6 +705,68 @@ func TestApplePlistSizeLimitIsExact(t *testing.T) {
 	}
 	if parsed, err := parseApplePlist(append(atLimit, ' ')); err == nil {
 		t.Fatalf("property list past the limit parsed as %v", parsed)
+	}
+}
+
+func TestApplePublishAndLoadPlistEncoding(t *testing.T) {
+	root := t.TempDir()
+	state := filepath.Join(root, "state")
+	ipa := filepath.Join(root, "app.ipa")
+	publish := func(build int, output string, bom bool) ([]byte, error) {
+		t.Helper()
+		version := fmt.Sprintf("2026.12.%d", build)
+		members := appleIPAMembers(appleIPAOptions{
+			Kind: "sideload", Build: build, Version: version,
+			Info: func(info map[string]any) { info["CFBundleIconName"] = "AppIcon" },
+		})
+		members = append(members, appleIPAMember{Name: appleTestApp + "Assets.car", Data: []byte("asset")})
+		for i, member := range members {
+			if bom && member.Name == appleTestApp+"Info.plist" {
+				members[i].Data = append([]byte("\ufeff"), member.Data...)
+			}
+		}
+		if err := os.WriteFile(ipa, []byte(packAppleIPA(members)), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return exec.Command("python3", "-B", "../../scripts/build-apple-release.py", "publish",
+			"--kind", "sideload", "--version", version, "--build", fmt.Sprint(build),
+			"--home-server", appleTestOriginString, "--ipa", ipa, "--state-dir", state,
+			"--output", output).CombinedOutput()
+	}
+	release := filepath.Join(root, "release")
+	if out, err := publish(9, release, false); err != nil {
+		t.Fatalf("publish: %v: %s", err, out)
+	}
+	app := NewAppleApp(AppleOptions{PublicOrigin: appleTestOrigin})
+	t.Cleanup(app.Close)
+	if err := app.Load(release); err != nil {
+		t.Fatal(err)
+	}
+	ledger := filepath.Join(state, "versions-local.lantern.apple.json")
+	before, err := os.ReadFile(ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := filepath.Join(root, "next")
+	if out, err := publish(10, next, true); err == nil || !bytes.Contains(out, []byte("Info.plist is malformed")) {
+		t.Fatalf("expected rejection of UTF-8 BOM, got %v: %s", err, out)
+	}
+	if _, err := os.Stat(next); !os.IsNotExist(err) {
+		t.Fatalf("unexpected release directory: %v", err)
+	}
+	if after, err := os.ReadFile(ledger); err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("publication ledger changed after rejection: %v", err)
+	}
+}
+
+func TestAppleLoadRejectsZIPWithDecoyEndRecord(t *testing.T) {
+	decoy := []byte(packAppleIPA([]appleIPAMember{{Name: "decoy"}}))
+	hidden := appleSideloadData + "x"
+	binary.LittleEndian.PutUint16(decoy[len(decoy)-2:], uint16(len(hidden)))
+	data := string(decoy) + hidden
+	err := loadAppleIPA(t, appleSideloadFields(""), data)
+	if err == nil || !strings.Contains(err.Error(), "invalid ZIP end record") {
+		t.Fatalf("expected rejection before ZIP indexing, got %v", err)
 	}
 }
 
