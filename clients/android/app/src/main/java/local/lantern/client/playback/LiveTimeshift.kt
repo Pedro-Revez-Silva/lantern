@@ -614,13 +614,17 @@ class LiveVisit(
  * pipeline's renditions in the same order, so a choice carries over only to
  * an identical layout; any other layout must be chosen again explicitly.
  */
-data class TrackKey(val language: String?, val label: String?, val roleFlags: Int, val channels: Int, val mime: String?)
+data class TrackKey(val language: String?, val label: String?, val roleFlags: Int, val channels: Int, val mime: String?) {
+    fun sameTrack(other: TrackKey): Boolean =
+        language == other.language && label == other.label && roleFlags == other.roleFlags && mime == other.mime &&
+            (channels == other.channels || channels < 0 || other.channels < 0)
+}
 
 object TrackCarry {
     fun carry(previous: List<TrackKey>, chosen: Int?, next: List<TrackKey>): Carry = when {
         chosen == null -> Carry.Default
         chosen !in previous.indices -> Carry.Ask
-        previous == next -> Carry.Keep(chosen)
+        previous.size == next.size && previous.indices.all { previous[it].sameTrack(next[it]) } -> Carry.Keep(chosen)
         else -> Carry.Ask
     }
 

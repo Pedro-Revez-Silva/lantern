@@ -14,6 +14,8 @@ to logs or reports. Pairing codes are redacted from saved output.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import hashlib
 import json
 import os
 import re
@@ -22,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -35,6 +38,14 @@ CODE = re.compile(r'\b[A-Z2-9]{4} ?[A-Z2-9]{4}\b')
 
 class Failed(Exception):
     pass
+
+
+def focus_point(root) -> dict | None:
+    node = next((n for n in root.iter('node') if n.get('focused') == 'true'), None)
+    if node is None:
+        return None
+    x1, y1, x2, y2 = map(int, re.findall(r'\d+', node.get('bounds')))
+    return {'x': (x1 + x2) // 2, 'y': (y1 + y2) // 2}
 
 
 class Fixture:
@@ -76,6 +87,7 @@ class Journey:
         self.checks: list[dict] = []
         self.tv = kind == 'tv'
         self.after_instance = 0
+        self.credential = ''
 
     # ------------------------------------------------------------- helpers
     def check(self, name: str, ok: bool, detail=None):
@@ -93,28 +105,36 @@ class Journey:
     def shot(self, name: str):
         self.lab.screenshot(self.report / f'{self.kind}-{name}.png')
 
+    def sealed(self) -> list[str]:
+        return sorted(self.lab.shell('run-as', PACKAGE, 'find', 'no_backup', '-type', 'f', check=False).split())
+
     def wait(self, pattern: str, timeout=60, desc=False):
         return self.lab.wait(pattern, timeout, desc=desc)
 
-    def focused_label(self, desc=False) -> str:
+    def focused_labels(self, desc=False) -> tuple[str, list[str]]:
         root = self.lab.dump()
         focused = next((n for n in root.iter('node') if n.get('focused') == 'true'), None)
         if focused is None:
-            return ''
+            return '', []
         # A focused list (dialog choices) marks its current row `selected` rather than focused.
         row = next((n for n in focused.iter('node') if n is not focused and n.get('selected') == 'true'), None)
         if row is not None:
             focused = row
-        label = focused.get('content-desc' if desc else 'text') or ''
+        name = 'content-desc' if desc else 'text'
+        label = focused.get(name) or ''
         if not label:
             label = next((c.get('text') for c in focused.iter('node') if c.get('text')), '') or focused.get('content-desc') or ''
-        return label
+        return label, [n.get(name) for n in focused.iter('node') if n.get(name)]
+
+    def focused_label(self, desc=False) -> str:
+        return self.focused_labels(desc)[0]
 
     def focus_to(self, pattern: str, desc=False, limit=25):
         """D-pad only: from the top, sweep each row left and right, then move down a row."""
         rx = re.compile(pattern)
 
-        state = {'label': self.focused_label(desc)}
+        state = {}
+        state['label'], state['inside'] = self.focused_labels(desc)
 
         def move(key):
             before = state['label']
@@ -122,12 +142,15 @@ class Journey:
             for _ in range(2):
                 self.lab.shell('input', 'keyevent', f'KEYCODE_{key}')
                 time.sleep(0.3)
-                state['label'] = self.focused_label(desc)
+                state['label'], state['inside'] = self.focused_labels(desc)
                 if state['label'] != before or before == '':
                     return state['label'], True
             return state['label'], False
 
-        if rx.search(state['label']):
+        def reached(label):
+            return bool(rx.search(label)) or any(rx.search(t) for t in state['inside'])
+
+        if reached(state['label']):
             return
         # Sweep the current row, then each row below; if not found, each row above.
         for vertical in ['DPAD_DOWN', 'DPAD_UP']:
@@ -135,31 +158,153 @@ class Journey:
                 for key in ['DPAD_RIGHT', 'DPAD_LEFT']:
                     for _ in range(12):
                         label, moved = move(key)
-                        if rx.search(label):
+                        if moved and reached(label):
                             return
                         if not moved:
                             break
                 label, moved = move(vertical)
-                if rx.search(label):
+                if moved and reached(label):
                     return
                 if not moved:
                     break
         raise Failed(f'D-pad could not reach {pattern!r}; screen {self.texts()[:20]}')
 
-    def reveal(self, pattern: str, desc=False):
+    def focused_node(self, root=None):
+        root = root if root is not None else self.lab.dump()
+        return next((n for n in root.iter('node') if n.get('focused') == 'true'), None)
+
+    def focused_rid(self, root=None) -> str:
+        node = self.focused_node(root)
+        return '' if node is None else (node.get('resource-id') or '')
+
+    def focus_rid(self, rid: str, limit=60):
+        if self.focused_rid() == rid:
+            return
+        cycle = ['DPAD_DOWN', 'DPAD_RIGHT', 'DPAD_LEFT', 'DPAD_UP']
+        cycle_at = 0
+        for _ in range(limit):
+            root = self.lab.dump()
+            current = self.focused_rid(root)
+            if current == rid:
+                return
+            target = self.lab.find_id(rid, root)
+            if target is None:
+                raise Failed(f'missing {rid}; screen {self.texts()[:15]}')
+            focused = self.focused_node(root)
+            if focused is None:
+                self.lab.key('KEYCODE_DPAD_DOWN')
+                time.sleep(0.25)
+                continue
+
+            def centre(node):
+                x1, y1, x2, y2 = map(int, re.findall(r'\d+', node.get('bounds')))
+                return (x1 + x2) / 2, (y1 + y2) / 2
+
+            fx, fy = centre(focused)
+            tx, ty = centre(target)
+            if abs(ty - fy) > 12 and abs(ty - fy) >= abs(tx - fx) * 0.6:
+                key = 'DPAD_DOWN' if ty > fy else 'DPAD_UP'
+            elif abs(tx - fx) > 12:
+                key = 'DPAD_RIGHT' if tx > fx else 'DPAD_LEFT'
+            else:
+                key = cycle[cycle_at % len(cycle)]
+                cycle_at += 1
+            self.lab.key(f'KEYCODE_{key}')
+            time.sleep(0.3)
+            after = self.focused_rid()
+            if after == current:
+                for alternative in ['DPAD_DOWN', 'DPAD_RIGHT', 'DPAD_UP', 'DPAD_LEFT']:
+                    if alternative == key:
+                        continue
+                    self.lab.key(f'KEYCODE_{alternative}')
+                    time.sleep(0.25)
+                    if self.focused_rid() != current:
+                        break
+            if self.focused_rid() == rid:
+                return
+        raise Failed(f'D-pad could not focus {rid}; focused={self.focused_rid()}; screen {self.texts()[:15]}')
+
+    def type_rid(self, rid: str, value: str, secret=False):
+        self.lab.wait_id(rid, 30)
+        if self.tv:
+            self.focus_rid(rid)
+        else:
+            self.lab.tap_id(rid)
+        time.sleep(0.4)
+        self.lab.shell('input', 'text', value)
+        time.sleep(0.6)
+        if 'mInputShown=true' in self.lab.shell('dumpsys', 'input_method', check=False):
+            self.lab.shell('input', 'keyevent', 'KEYCODE_BACK')
+            time.sleep(0.6)
+        time.sleep(0.3)
+
+    def select_profile(self, name: str):
+        rid = f'profile-{name}'
+        self.lab.wait_id(rid, 40)
+        if self.tv:
+            self.focus_rid(rid)
+            self.lab.key('KEYCODE_DPAD_CENTER')
+        else:
+            self.lab.tap_id(rid)
+        time.sleep(1.0)
+
+    def enter_pin(self, value: str):
+        self.type_rid('pin', value, secret=True)
+        time.sleep(0.5)
+        if self.tv:
+            self.focus_rid('pin-confirm')
+            self.lab.key('KEYCODE_DPAD_CENTER')
+        else:
+            self.lab.tap_id('pin-confirm')
+        time.sleep(1.2)
+
+    def open_profile_menu(self):
+        if self.tv:
+            self.focus_rid('profile-menu')
+            self.lab.key('KEYCODE_DPAD_CENTER')
+        else:
+            self.lab.tap_id('profile-menu')
+        time.sleep(1.0)
+
+    def pressable(self, pattern: str, desc=False):
+        root = self.lab.dump()
+        rx = re.compile(pattern)
+        name = self.lab.attribute(desc)
+        parents = {child: parent for parent in root.iter() for child in parent}
+        for node in self.lab.nodes(root):
+            if not rx.search(node.get(name, '')):
+                continue
+            at = node
+            while at is not None and at.get('clickable') != 'true':
+                at = parents.get(at)
+            if at is not None:
+                return node
+        return None
+
+    def reveal(self, pattern: str, desc=False, pressable=False):
         """Scrolls (swipe on phone, D-pad focus on TV) until a matching node is on screen."""
-        if self.lab.find(pattern, desc=desc) is not None:
-            return self.lab.find(pattern, desc=desc)
+        find = (lambda: self.pressable(pattern, desc)) if pressable else (lambda: self.lab.find(pattern, desc=desc))
+        node = find()
+        if node is not None:
+            return node
         if self.tv:
             self.focus_to(pattern, desc=desc)
             return self.lab.find(pattern, desc=desc)
         for swipe in [('540', '1500', '540', '700')] * 6 + [('540', '700', '540', '1500')] * 12:
             self.lab.shell('input', 'swipe', *swipe, '300')
             time.sleep(0.6)
-            node = self.lab.find(pattern, desc=desc)
+            node = find()
             if node is not None:
                 return node
         raise Failed(f'could not scroll to {pattern!r}; screen {self.texts()[:20]}')
+
+    def card_texts(self, pattern: str) -> list[str]:
+        root = self.lab.dump()
+        parents = {child: parent for parent in root.iter() for child in parent}
+        node = self.lab.find(pattern, root)
+        while node is not None and node.get('clickable') != 'true':
+            node = parents.get(node)
+        return [] if node is None else [n.get('text') for n in node.iter('node') if n.get('text')]
 
     def activate(self, pattern: str, desc=False, timeout=60):
         deadline = time.monotonic() + timeout
@@ -173,7 +318,11 @@ class Journey:
                 self.focus_to(pattern, desc=desc)
             self.lab.key('KEYCODE_DPAD_CENTER')
         else:
-            x, y = self.lab.center(self.reveal(pattern, desc))
+            try:
+                node = self.reveal(pattern, desc, pressable=True)
+            except Failed:
+                node = self.reveal(pattern, desc)
+            x, y = self.lab.center(node)
             self.lab.shell('input', 'tap', str(x), str(y))
         time.sleep(0.8)
 
@@ -191,6 +340,30 @@ class Journey:
             time.sleep(0.8)
         time.sleep(0.5)
 
+    def on_rail(self) -> bool:
+        if not self.tv:
+            return False
+        fid = self.lab.focused_id() or ''
+        label = self.focused_label(True)
+        rail = bool(re.search(r'(^|:id/)tab-', fid)) or bool(re.search(r'(^|:id/)profile-menu$', fid))
+        return rail or label in ('Home', 'Library', 'Live TV', 'Saved')
+
+    def enter_content(self):
+        if not self.tv:
+            return
+        if self.on_rail():
+            self.lab.key('KEYCODE_DPAD_RIGHT')
+            time.sleep(0.5)
+
+    def open_library(self):
+        if self.tv:
+            self.activate('^Library$')
+            time.sleep(1.5)
+            self.enter_content()
+        else:
+            self.lab.tap_id('tab-library')
+            time.sleep(1.5)
+
     def search(self, term: str):
         """Library search through the app (server-side `catalogue?q=`)."""
         node = self.wait('^Search the library$', 30, desc=True)
@@ -206,7 +379,6 @@ class Journey:
         if 'mInputShown=true' in self.lab.shell('dumpsys', 'input_method', check=False):
             self.lab.shell('input', 'keyevent', 'KEYCODE_BACK')
             time.sleep(0.8)
-        self.activate('^Search$')
         time.sleep(1.5)
 
     def vertical_to(self, pattern: str, desc=True, limit=40):
@@ -218,7 +390,7 @@ class Journey:
             for _ in range(limit):
                 if rx.search(label):
                     return
-                self.lab.shell('input', 'keyevent', f'KEYCODE_{key}')
+                self.lab.shell('input', 'keyevent', f'KEYCODE_{self.beside(rx, desc) or key}')
                 time.sleep(0.3)
                 after = self.focused_label(desc)
                 stuck = stuck + 1 if after == label else 0
@@ -227,26 +399,88 @@ class Journey:
                     break
         raise Failed(f'D-pad could not reach {pattern!r}; screen {self.texts()[:20]}')
 
+    def beside(self, rx, desc=True):
+        root = self.lab.dump()
+        at = focus_point(root)
+        name = self.lab.attribute(desc)
+        target = next((n for n in self.lab.nodes(root) if rx.search(n.get(name, ''))), None)
+        if at is None or target is None:
+            return None
+        x1, y1, x2, y2 = map(int, re.findall(r'\d+', target.get('bounds')))
+        if not y1 <= at['y'] <= y2:
+            return None
+        return 'DPAD_RIGHT' if (x1 + x2) // 2 > at['x'] else 'DPAD_LEFT'
+
     def tv_cards(self) -> list[str]:
-        """Every library card reached by pressing Down from the top (TV: no search field typing)."""
-        seen: list[str] = []
-        stuck = 0
+        def card_label(value: str) -> bool:
+            return bool(value) and '. ' in value and bool(re.search(r'(\. | · )(Film|Series)\b', value) or 'Unavailable' in value)
+
+        self.enter_content()
         label = self.focused_label(True)
-        for _ in range(40):
-            if label and label not in seen:
-                seen.append(label)
-            self.lab.shell('input', 'keyevent', 'KEYCODE_DPAD_DOWN')
+        for _ in range(30):
+            if card_label(label):
+                break
+            self.lab.key('KEYCODE_DPAD_DOWN')
             time.sleep(0.3)
             after = self.focused_label(True)
-            stuck = stuck + 1 if after == label else 0
+            if after == label:
+                self.lab.key('KEYCODE_DPAD_RIGHT')
+                time.sleep(0.3)
+                after = self.focused_label(True)
+                if after == label:
+                    break
             label = after
-            if stuck >= 2:
+        if not card_label(label):
+            return []
+        for _ in range(12):
+            self.lab.key('KEYCODE_DPAD_LEFT')
+            time.sleep(0.3)
+            after = self.focused_label(True)
+            if after == label:
                 break
+            if not card_label(after):
+                self.lab.key('KEYCODE_DPAD_RIGHT')
+                time.sleep(0.3)
+                for _ in range(6):
+                    if self.focused_label(True) == label:
+                        break
+                    self.lab.key('KEYCODE_DPAD_DOWN')
+                    time.sleep(0.3)
+                label = self.focused_label(True)
+                break
+            label = after
+        seen: list[str] = []
+        for _ in range(8):
+            if not card_label(label):
+                break
+            row = [label]
+            current = label
+            for _ in range(12):
+                self.lab.key('KEYCODE_DPAD_RIGHT')
+                time.sleep(0.3)
+                after = self.focused_label(True)
+                if after == current or not card_label(after):
+                    break
+                row.append(after)
+                current = after
+            for item in row:
+                if item not in seen:
+                    seen.append(item)
+            for _ in range(len(row) - 1):
+                self.lab.key('KEYCODE_DPAD_LEFT')
+                time.sleep(0.2)
+            self.lab.key('KEYCODE_DPAD_DOWN')
+            time.sleep(0.3)
+            after = self.focused_label(True)
+            if after == label or not card_label(after):
+                break
+            label = after
         return seen
 
     def open_title(self, name: str):
         if self.tv:
-            self.vertical_to('^' + re.escape(name), desc=True)
+            self.enter_content()
+            self.focus_to('^' + re.escape(name), desc=True)
             self.lab.key('KEYCODE_DPAD_CENTER')
             time.sleep(0.8)
             return
@@ -302,20 +536,42 @@ class Journey:
     def film_row(self):
         return next((r for r in self.fx.snapshot()['versionProgress'] if r['profile_id'] == 'kids' and r['file_id'] == 'film-a'), None)
 
-    def back(self):
+    @contextlib.contextmanager
+    def controls_held(self):
+        done = threading.Event()
+
+        def beat():
+            while not done.is_set():
+                self.lab.shell('input', 'keyevent', 'KEYCODE_SHIFT_LEFT', check=False)
+                done.wait(0.5)
+
+        thread = threading.Thread(target=beat, daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            done.set()
+            thread.join(timeout=30)
+
+    def leave_player(self, playing, settle=6.0):
         self.lab.key('KEYCODE_BACK')
-        time.sleep(2)
+        deadline = time.monotonic() + settle
+        while True:
+            time.sleep(0.8)
+            if not playing():
+                return
+            if time.monotonic() >= deadline:
+                break
+        self.lab.key('KEYCODE_BACK')
+        time.sleep(1)
+
+    def back(self):
+        self.leave_player(lambda: self.lab.find('^Video$', desc=True) is not None)
+        time.sleep(1)
 
     def dialog_choose(self, pattern: str):
-        self.wait(pattern, 20)
-        if self.tv:
-            self.focus_to(pattern)
-            self.lab.key('KEYCODE_DPAD_CENTER')
-        else:
-            n = self.lab.find(pattern)
-            x, y = self.lab.center(n)
-            self.lab.shell('input', 'tap', str(x), str(y))
-        time.sleep(1)
+        self.activate(pattern, timeout=20)
+        time.sleep(0.2)
 
     # -------------------------------------------------------------- journey
     def run(self):
@@ -324,10 +580,11 @@ class Journey:
         self.check('emulator API 36 and expected form factor', facts['api'] == 36 and facts['leanback'] == self.tv, facts)
         baseline = fx.snapshot()
         lab.shell('am', 'start', '-n', f'{PACKAGE}/.ui.MainActivity')
-        self.wait('Connect to Lantern', 60)
+        self.wait('Connect to your Lantern', 60)
         self.shot('01-connect')
         address = f"http://10.0.2.2:{fx.ready['port']}"
-        self.type_into('lantern.example.net', address)
+        self.credential = f'no_backup/servers/{hashlib.sha256(address.encode()).hexdigest()}.bin'
+        self.type_rid('server-address', address)
         self.activate('^Continue$')
         self.check('plain HTTP refused without explicit local choice', self.lab.find('only if this server is on your own local network') is not None)
         self.activate('^Allow unencrypted')
@@ -338,24 +595,24 @@ class Journey:
         approved = fx.send({'cmd': 'approve', 'code': code})
         self.check('household manager approves the code over HTTP', approved.get('ok') is True, {'status': approved.get('status')})
         self.wait('Who’s watching', 60)
-        names = self.texts()
-        self.check('only the approving household’s enabled profiles', any(t.startswith('Kids · PIN') for t in names) and 'Partner' in names and not any('Guest' in t for t in names) and not any('Dormant' in t for t in names), names[:10])
+        profile_root = self.lab.dump()
+        names = self.texts() + [n.get('content-desc', '') for n in profile_root.iter('node') if n.get('content-desc')]
+        self.check('only the approving household’s enabled profiles', any(t.startswith('Kids · PIN') for t in names) and any(t == 'Partner' or t.startswith('Partner ·') for t in names) and not any('Guest' in t for t in names) and not any('Dormant' in t for t in names), names[:12])
         self.shot('02-profiles')
-        stored = lab.shell('run-as', PACKAGE, 'ls', 'no_backup', check=False)
-        self.check('device credential sealed in no-backup storage', 'device-credential.bin' in stored)
-        prefs = lab.shell('run-as', PACKAGE, 'cat', 'shared_prefs/lantern.settings.xml', check=False)
+        stored = self.sealed()
+        self.check('device credential sealed in no-backup storage', stored == [self.credential], [CODE.sub('[code]', f) for f in stored])
+        prefs = lab.shell('run-as', PACKAGE, 'cat', 'shared_prefs/lantern.settings.xml', check=False).replace('\\/', '/')
         self.check('settings hold the origin only, no token', address in prefs and not re.search(r'[a-f0-9]{64}', prefs))
         # PIN profile: wrong PIN refused, right PIN accepted.
-        self.activate('^Kids · PIN')
-        self.type_into('Profile PIN', '0000')
-        self.activate('^Unlock profile')
-        self.wait('PIN', 30)
+        self.select_profile('Kids')
+        self.enter_pin('0000')
+        self.wait('(?i)correct profile PIN', 30)
         wrong = self.texts()
         self.check('wrong PIN refused with the server reason', any('PIN' in t and ('incorrect' in t.lower() or 'correct' in t.lower()) for t in wrong), wrong[:4])
-        self.type_into('Profile PIN', self.pin, secret=True)
-        self.activate('^Unlock profile')
-        self.wait('^Profile: Kids', 60)
-        time.sleep(2)
+        self.enter_pin(self.pin)
+        self.wait('^Profile: Kids$', 60, desc=True)
+        time.sleep(1)
+        self.open_library()
         if self.tv:
             cards = self.tv_cards()
             missing = next((d for d in cards if d.startswith('Missing Reel')), '')
@@ -383,7 +640,7 @@ class Journey:
         sessions = fx.send({'cmd': 'sessions'})
         late = self.playback()
         self.check('Back during preparation stops the late session and opens no player', sessions['vodOpen'] == 0 and late['frames'] == 0, {'sessions': sessions, 'player': late})
-        self.wait('Choose version|^Profile: Kids', 30)
+        self.wait('Choose version', 30)
         if self.lab.find('Choose version') is None:
             self.open_title('Lantern Test Film')
             self.wait('Choose version', 30)
@@ -501,11 +758,16 @@ class Journey:
         self.wait('Resume at', 30)
         self.back()
         # Series: reviewed ranges, whole-file and fileless episodes.
-        self.wait('^Profile: Kids', 30)
+        self.wait('^Profile: Kids$', 30, desc=True)
         self.open_title('Harbour Show')
         self.wait('^S1 E1', 30)
-        e4 = self.reveal('^S1 E4').get('text')
-        self.check('complete known episodes with honest availability', 'Unavailable' in e4, e4)
+        self.shot('05-series')
+        self.reveal('^S1 E4')
+        if not self.tv:
+            self.lab.shell('input', 'swipe', '540', '1400', '540', '1000', '300')
+            time.sleep(0.6)
+        e4 = self.card_texts('^S1 E4')
+        self.check('complete known episodes with honest availability', any(t.startswith('S1 E4') for t in e4) and 'Unavailable' in e4, e4)
         self.activate('^S1 E1')
         self.wait('reviewed range', 30)
         self.new_playback()
@@ -545,7 +807,7 @@ class Journey:
         self.back()
         self.wait('^S1 E', 30)
         self.back()
-        self.wait('^Profile: Kids', 30)
+        self.wait('^Profile: Kids$', 30, desc=True)
         # PGS: forced-only burn-in is echoed exactly; a track with no forced captions is refused visibly.
         self.open_title('Signal Fires')
         self.new_playback()
@@ -571,10 +833,14 @@ class Journey:
         self.back()
         self.wait('Resume at|Play', 30)
         self.back()
-        self.wait('^Profile: Kids', 30)
+        self.wait('^Profile: Kids$', 30, desc=True)
         # Live TV with a shared tuner lease, then release on Back.
         self.activate('^Live TV$')
+        time.sleep(0.8)
+        self.enter_content()
         self.activate('^Fixture One', desc=True, timeout=60)
+        time.sleep(0.8)
+        self.enter_content()
         self.new_playback()
         self.activate('^Watch live$', timeout=30)
         state = self.wait_frames(10, timeout=150, kind='Live')
@@ -589,6 +855,7 @@ class Journey:
         self.wait('stopped when Lantern was hidden', 30)
         self.check('hiding the app released the live lease without re-tuning', hidden == 0 and fx.snapshot()['liveViewers'] == 0, {'viewersWhileHidden': hidden})
         self.new_playback()
+        self.enter_content()
         self.activate('^Watch live$', timeout=30)
         self.wait_frames(5, timeout=150, kind='Live')
         self.back()
@@ -597,9 +864,13 @@ class Journey:
         self.check('Back released the live lease', fx.snapshot()['liveViewers'] == 0)
         self.back()
         # Recording playback through the server's viewer lifetime (viewerProtocol 1) and private progress.
-        self.wait('^Profile: Kids', 30)
+        self.wait('^Profile: Kids', 30, desc=True)
+        self.enter_content()
         self.activate('^Recordings$')
+        time.sleep(0.8)
         self.activate('Fixture One', desc=True, timeout=60)
+        time.sleep(0.8)
+        self.enter_content()
         self.new_playback()
         self.activate('^Play$|^Resume', timeout=30)
         state = self.wait_frames(5, kind='Rec')
@@ -625,10 +896,13 @@ class Journey:
         self.back()
         # Switch profile: Partner sees no Kids position.
         self.back()
-        self.wait('^Profile: Kids', 30)
+        self.wait('^Profile: Kids', 30, desc=True)
+        self.open_profile_menu()
         self.activate('^Switch profile$')
-        self.activate('^Partner$', timeout=30)
-        self.wait('^Profile: Partner', 30)
+        self.wait('Who’s watching', 30)
+        self.select_profile('Partner')
+        self.wait('^Profile: Partner$', 30, desc=True)
+        self.open_library()
         if self.tv:
             film = next((d for d in self.tv_cards() if d.startswith('Lantern Test Film')), '')
         else:
@@ -643,10 +917,9 @@ class Journey:
         self.check('restart restores the sealed credential and clears the active profile', all(r['profile'] is None for r in snap['activeNativeProfiles']))
         # Revocation: the next private request returns to pairing and removes the credential.
         fx.send({'cmd': 'revoke-native'})
-        self.activate('^Partner$')
+        self.select_profile('Partner')
         self.wait('Connect this device', 60)
-        stored = lab.shell('run-as', PACKAGE, 'ls', 'no_backup', check=False)
-        self.check('revoked grant fails closed: credential removed, pairing shown', 'device-credential.bin' not in stored)
+        self.check('revoked grant fails closed: credential removed, pairing shown', self.sealed() == [])
         # Server outage keeps a credential: re-pair, stop the server's reachability by using a bad port.
         node = self.wait('^Connection code', 60, desc=True)
         approved = fx.send({'cmd': 'approve', 'code': node.get('content-desc').replace('Connection code ', '').replace(' ', '')})
@@ -659,8 +932,7 @@ class Journey:
         self.activate('^Disconnect$')
         self.wait('Connect this device', 60)
         after = fx.snapshot()
-        stored = lab.shell('run-as', PACKAGE, 'ls', 'no_backup', check=False)
-        self.check('Disconnect revokes the server grant and the local credential', after['nativeLive'] == before - 1 and 'device-credential.bin' not in stored, {'before': before, 'after': after['nativeLive']})
+        self.check('Disconnect revokes the server grant and the local credential', after['nativeLive'] == before - 1 and self.sealed() == [], {'before': before, 'after': after['nativeLive']})
         sessions = fx.send({'cmd': 'sessions'})
         self.check('every started playback session, live lease and recording viewer was closed', sessions['vodOpen'] == 0 and sessions['leasesOpen'] == 0 and sessions['viewersOpen'] == 0 and sessions['vodStarted'] >= 6, sessions)
         audit = self.vod()['sessions']

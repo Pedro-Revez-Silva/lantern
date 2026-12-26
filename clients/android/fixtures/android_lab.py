@@ -12,6 +12,7 @@ No physical device, Play Store, account or real service is used.
 """
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
@@ -27,12 +28,13 @@ from pathlib import Path
 
 SDK = Path(os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT') or Path.home() / '.cache/lantern/android-sdk')
 SCRATCH = Path(os.environ.get('LANTERN_ANDROID_LAB_DIR') or Path.home() / '.cache/lantern/android-lab')
+PORT_LOCK = Path.home() / '.cache/lantern/emulator-ports.lock'
 ADB = SDK / 'platform-tools/adb'
 AVDMANAGER = SDK / 'cmdline-tools/22.0/bin/avdmanager'
 EMULATOR = SDK / 'emulator/emulator'
 IMAGES = {
-    'phone': ('system-images;android-36;default;x86_64', 'pixel_2'),
-    'tv': ('system-images;android-36;android-tv;x86_64', 'tv_1080p'),
+    'phone': ('system-images;android-36;default;x86_64', 'pixel_2', 'swangle'),
+    'tv': ('system-images;android-36;android-tv;x86_64', 'tv_1080p', 'swangle'),
 }
 SECRET_LINE = re.compile(r'token|authorization|secret|password|LanternDevice|LanternPair', re.I)
 
@@ -100,35 +102,41 @@ class Lab:
             time.sleep(0.2)
 
     def boot(self, kind: str, timeout=300):
-        package, profile = IMAGES[kind]
+        package, profile, renderer = IMAGES[kind]
         self.kind = kind
         name = f'lantern-{kind}-{uuid.uuid4().hex[:8]}'
         self.command([AVDMANAGER, 'create', 'avd', '--name', name, '--package', package, '--device', profile,
                       '--path', self.work / f'{kind}.avd'], timeout=120, input='no\n')
-        for console in range(24000, 26000, 2):
-            held = []
-            try:
-                for port in [console, console + 1]:
-                    s = socket.socket()
-                    s.bind(('127.0.0.1', port))
-                    held.append(s)
-                break
-            except OSError:
-                continue
-            finally:
-                for s in held:
-                    s.close()
-        else:
-            raise RuntimeError('no free emulator port pair')
-        self.ports += [console, console + 1]
-        self.serial = f'127.0.0.1:{console + 1}'
-        out = (self.work / f'{kind}.raw').open('w')
-        emulator = subprocess.Popen([
-            str(EMULATOR), '-avd', name, '-ports', f'{console},{console + 1}', '-no-window', '-no-audio', '-no-boot-anim',
-            '-no-snapshot', '-no-metrics', '-gpu', 'swiftshader', '-feature', '-Vulkan', '-memory', '3072', '-cores', '3',
-            '-no-direct-adb', '-adb-path', str(ADB), '-skip-adb-auth'],
-            cwd=self.work, env=self.env, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
-        self.processes.append(emulator)
+        PORT_LOCK.parent.mkdir(parents=True, exist_ok=True)
+        with PORT_LOCK.open('w') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            for console in range(24000, 26000, 2):
+                held = []
+                try:
+                    for port in [console, console + 1]:
+                        s = socket.socket()
+                        s.bind(('127.0.0.1', port))
+                        held.append(s)
+                    break
+                except OSError:
+                    continue
+                finally:
+                    for s in held:
+                        s.close()
+            else:
+                raise RuntimeError('no free emulator port pair')
+            self.ports += [console, console + 1]
+            self.serial = f'127.0.0.1:{console + 1}'
+            out = (self.work / f'{kind}.raw').open('w')
+            emulator = subprocess.Popen([
+                str(EMULATOR), '-avd', name, '-ports', f'{console},{console + 1}', '-no-window', '-no-audio', '-no-boot-anim',
+                '-no-snapshot', '-no-metrics', '-gpu', renderer, '-feature', '-Vulkan', '-memory', '3072', '-cores', '3',
+                '-no-direct-adb', '-adb-path', str(ADB), '-skip-adb-auth'],
+                cwd=self.work, env=self.env, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+            self.processes.append(emulator)
+            claimed = time.monotonic() + 60
+            while emulator.poll() is None and not listening(console) and time.monotonic() < claimed:
+                time.sleep(0.2)
         at = time.monotonic()
         while time.monotonic() - at < timeout:
             if emulator.poll() is not None:
@@ -137,6 +145,7 @@ class Lab:
                 try:
                     self.adb_host('connect', self.serial, timeout=10)
                     if self.shell('getprop', 'sys.boot_completed', timeout=10) == '1':
+                        self.shell('settings', 'put', 'secure', 'immersive_mode_confirmations', 'confirmed', timeout=30)
                         self.boot_seconds = round(time.monotonic() - at, 2)
                         return
                 except (RuntimeError, subprocess.TimeoutExpired):
@@ -184,33 +193,53 @@ class Lab:
     def texts(self) -> list[str]:
         return [n.get('text', '') for n in self.nodes(self.dump()) if n.get('text')]
 
-    def find(self, pattern: str, root: ET.Element | None = None, desc=False):
+    @staticmethod
+    def attribute(desc=False, rid=False) -> str:
+        return 'resource-id' if rid else 'content-desc' if desc else 'text'
+
+    def find(self, pattern: str, root: ET.Element | None = None, desc=False, rid=False):
         rx = re.compile(pattern)
+        name = self.attribute(desc, rid)
         for n in self.nodes(root if root is not None else self.dump()):
-            value = n.get('content-desc' if desc else 'text', '')
+            value = n.get(name, '')
             if value and rx.search(value):
                 return n
         return None
 
-    def wait(self, pattern: str, timeout=60, desc=False):
+    def find_id(self, resource_id: str, root: ET.Element | None = None):
+        return self.find(rf'(^|:id/){re.escape(resource_id)}$', root, rid=True)
+
+    def wait(self, pattern: str, timeout=60, desc=False, rid=False):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            n = self.find(pattern, desc=desc)
+            n = self.find(pattern, desc=desc, rid=rid)
             if n is not None:
                 return n
             time.sleep(1)
         raise RuntimeError(f'timed out waiting for {pattern!r}; screen: {self.texts()[:25]}')
+
+    def wait_id(self, resource_id: str, timeout=60):
+        return self.wait(rf'(^|:id/){re.escape(resource_id)}$', timeout, rid=True)
 
     @staticmethod
     def center(n: ET.Element):
         x1, y1, x2, y2 = map(int, re.findall(r'\d+', n.get('bounds')))
         return (x1 + x2) // 2, (y1 + y2) // 2
 
-    def tap(self, pattern: str, timeout=60):
-        n = self.wait(pattern, timeout)
+    def tap(self, pattern: str, timeout=60, desc=False, rid=False):
+        n = self.wait(pattern, timeout, desc=desc, rid=rid)
         x, y = self.center(n)
         self.shell('input', 'tap', str(x), str(y))
         return n
+
+    def tap_id(self, resource_id: str, timeout=60):
+        return self.tap(rf'(^|:id/){re.escape(resource_id)}$', timeout, rid=True)
+
+    def focused_id(self) -> str | None:
+        for n in self.nodes(self.dump()):
+            if n.get('focused') == 'true':
+                return n.get('resource-id') or ''
+        return None
 
     def key(self, *names: str):
         for name in names:

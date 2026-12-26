@@ -509,6 +509,21 @@ class LiveShiftTest {
         assertEquals(TrackCarry.Carry.Default, TrackCarry.carry(listOf(eng, por), null, listOf(por)))
     }
 
+    @Test fun audioChoicesCarryWhenOnlyTheChannelCountIsNotYetKnown() {
+        val live = listOf(TrackKey("en", "audio_1", 0, -1, "audio/mp4a-latm"), TrackKey("pt", "audio_2", 0, -1, "audio/mp4a-latm"))
+        val view = listOf(TrackKey("en", "audio_1", 0, 2, "audio/mp4a-latm"), TrackKey("pt", "audio_2", 0, 2, "audio/mp4a-latm"))
+        assertEquals(TrackCarry.Carry.Keep(1), TrackCarry.carry(live, 1, view))
+        assertEquals(TrackCarry.Carry.Keep(1), TrackCarry.carry(view, 1, live))
+        val surround = listOf(view[0], view[1].copy(channels = 6))
+        assertEquals(TrackCarry.Carry.Ask, TrackCarry.carry(view, 1, surround))
+        assertEquals(TrackCarry.Carry.Keep(1), TrackCarry.carry(live, 1, surround))
+        assertEquals(TrackCarry.Carry.Ask, TrackCarry.carry(live, 1, listOf(view[0], view[1].copy(language = "es"))))
+        assertEquals(TrackCarry.Carry.Ask, TrackCarry.carry(live, 1, listOf(view[0], view[1].copy(mime = "audio/ac3"))))
+        assertEquals(TrackCarry.Carry.Ask, TrackCarry.carry(live, 1, listOf(view[0], view[1].copy(roleFlags = 512))))
+        assertEquals(TrackCarry.Carry.Ask, TrackCarry.carry(live, 1, listOf(view[0], view[1].copy(label = "Commentary"))))
+        assertEquals(TrackCarry.Carry.Ask, TrackCarry.carry(live, 1, view + view[1]))
+    }
+
     @Test fun labelsUseThePipelineClockOnly() {
         assertEquals("Live", Shift.behindLabel(97.0, 100.0))
         assertEquals("1:05 behind live", Shift.behindLabel(35.0, 100.0))
