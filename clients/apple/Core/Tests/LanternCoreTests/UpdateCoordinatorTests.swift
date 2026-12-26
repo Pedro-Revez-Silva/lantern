@@ -521,6 +521,43 @@ final class UpdateCoordinatorTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testDelayedGrantListCannotRestoreARevokedSource() async throws {
+        let session = UpdateSession(sideload: true)
+        defer { session.coordinator.clear() }
+        _ = try await session.reachCompatible(sideload: true)
+        let id = String(repeating: "d", count: 32)
+        let listed = JSONValue.object(JSONObject([("items", .array([.object(JSONObject([
+            ("id", .string(id)), ("createdAt", 1_700_000_000_000), ("expiresAt", 1_800_000_000_000),
+        ]))]))]))
+        session.transport.on("GET", UpdateSession.grantsPath) { listed }
+        await session.coordinator.refreshGrants()
+        let summary = try XCTUnwrap(session.coordinator.grants.first)
+
+        let delayed = Latch()
+        session.transport.on("GET", UpdateSession.grantsPath) {
+            await delayed.wait()
+            return listed
+        }
+        let sentBefore = session.transport.count("GET", UpdateSession.grantsPath)
+        let refresh = Task { await session.coordinator.refreshGrants() }
+        let asked = await session.until { session.transport.count("GET", UpdateSession.grantsPath) == sentBefore + 1 }
+        XCTAssertTrue(asked)
+
+        let revocationPath = "\(UpdateSession.grantsPath)/\(id)"
+        session.transport.on("DELETE", revocationPath) { .object(JSONObject([("ok", true)])) }
+        session.coordinator.revokeGrant(summary)
+        let revoked = await session.until { !session.coordinator.isWorking }
+        XCTAssertTrue(revoked)
+        XCTAssertEqual(session.transport.count("DELETE", revocationPath), 1)
+        XCTAssertEqual(session.coordinator.grants, [])
+
+        delayed.release()
+        await refresh.value
+        XCTAssertEqual(session.coordinator.grants, [])
+        XCTAssertEqual(session.coordinator.grantsMessage, "Source revoked on this server.")
+    }
+
     func testAccessRecoveryResolution() throws {
         let open = UpdateSessionFixtures.bootstrap(demo: false)
         let demo = UpdateSessionFixtures.bootstrap(demo: true)

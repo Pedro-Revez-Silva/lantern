@@ -813,6 +813,7 @@ public final class UpdateCoordinator {
                                                                 method: "DELETE", body: nil, profile: profileId)
             guard stillOwns(nonce, capture) else { return }
             guard value.objectValue?.bool("ok") == true else { throw LanternError.unreadable }
+            grantsEpoch += 1
             grants.removeAll { $0.id == summary.id }
             grantsMessage = "Source revoked on this server."
             actionMessage = nil

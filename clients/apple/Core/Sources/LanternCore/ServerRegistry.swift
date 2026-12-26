@@ -123,6 +123,7 @@ public final class ServerRegistry: @unchecked Sendable {
     private let lock = NSLock()
     private let legacyVault: SecretVault
     private var vaultCache: [String: SecretVault] = [:]
+    private let visitTokens = VisitTokens()
     private var _origins: [ServerOrigin] = []
     private var _selected: ServerOrigin?
     private var legacyBound: ServerOrigin?
@@ -237,6 +238,7 @@ public final class ServerRegistry: @unchecked Sendable {
                               legacy: legacyBound?.value == origin.value ? legacyVault : nil,
                               retired: vault(Self.retiredAccount(for: origin)),
                               forgotten: vault(Self.forgottenAccount(for: origin)),
+                              visitTokens: visitTokens,
                               lock: lock)
     }
 
@@ -387,6 +389,10 @@ public final class ServerRegistry: @unchecked Sendable {
     }
 }
 
+private final class VisitTokens {
+    var digests: [String: String] = [:]
+}
+
 private final class OriginCredentialVault: RetirableSecretVault {
     private struct CredentialFields: Equatable {
         let version: Int
@@ -407,16 +413,18 @@ private final class OriginCredentialVault: RetirableSecretVault {
     private let legacy: SecretVault?
     private let retired: SecretVault
     private let forgotten: SecretVault
+    private let visitTokens: VisitTokens
     private let lock: NSLock
 
     init(origin: ServerOrigin, v2: SecretVault, legacy: SecretVault?, retired: SecretVault, forgotten: SecretVault,
-         lock: NSLock)
+         visitTokens: VisitTokens, lock: NSLock)
     {
         self.origin = origin
         self.v2 = v2
         self.legacy = legacy
         self.retired = retired
         self.forgotten = forgotten
+        self.visitTokens = visitTokens
         self.lock = lock
     }
 
@@ -472,6 +480,7 @@ private final class OriginCredentialVault: RetirableSecretVault {
             return false
         }
         _ = removeLegacyLocked()
+        visitTokens.digests[origin.value] = nil
         return true
     }
 
@@ -490,10 +499,19 @@ private final class OriginCredentialVault: RetirableSecretVault {
         return Erasure(erased: v2Removed && legacyRemoved, markersStored: retiredStored && forgottenStored)
     }
 
+    func holdForVisit(token: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        visitTokens.digests[origin.value] = SHA256Hex.digest(token)
+    }
+
     func retireRecord(origin targetOrigin: String, token targetToken: String) -> LocalErasure {
         lock.lock()
         defer { lock.unlock() }
         guard targetOrigin == origin.value else { return .notSaved }
+        if visitTokens.digests[origin.value] == SHA256Hex.digest(targetToken) {
+            return eraseLocked().erased ? .erased : .failed
+        }
         switch v2.readResult() {
         case .unavailable:
             return .failed

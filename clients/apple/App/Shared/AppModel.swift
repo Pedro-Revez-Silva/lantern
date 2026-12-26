@@ -201,7 +201,7 @@ final class AppModel {
     @ObservationIgnored private var profileClearNonce = 0
     @ObservationIgnored private var profileClearTask: Task<Void, Never>?
     @ObservationIgnored private var disconnectNonce = 0
-    @ObservationIgnored private var remotelyRevokedToken: String?
+    private(set) var erasure = DisconnectErasure()
 
     let registry: ServerRegistry
     let originPreference: OriginPreference
@@ -432,6 +432,7 @@ final class AppModel {
     func replace(_ next: Route) { go(next, remember: false) }
 
     func back() {
+        guard !erasure.isPending else { return }
         while let previous = history.popLast() {
             if !Self.transient(previous) {
                 go(previous, remember: false)
@@ -527,7 +528,7 @@ final class AppModel {
         _ = registry.select(origin)
         originPreference.origin = origin
         http = LanternHTTP(origin: origin)
-        remotelyRevokedToken = nil
+        erasure = DisconnectErasure()
         clearProfile()
         rebuildArtwork()
         bootstrap = nil
@@ -653,7 +654,7 @@ final class AppModel {
         if remember {
             remembered = store.remember(origin: origin.value, token: token, expiresAt: grantExpiry)
         } else {
-            let forgotten = store.forget()
+            let forgotten = store.forgetForVisit(token: token)
             remembered = false
             if !forgotten {
                 rebuildArtwork()
@@ -675,7 +676,7 @@ final class AppModel {
         profileClearTask = nil
         profileClearNonce += 1
         disconnectNonce += 1
-        remotelyRevokedToken = nil
+        erasure = DisconnectErasure()
         closePlayer()
         http?.deviceToken = nil
         clearProfile()
@@ -853,20 +854,32 @@ final class AppModel {
     private func finishDisconnect(_ remote: DisconnectReport.Remote, nonce: Int, http: LanternHTTP, token: String?,
                                   origin: ServerOrigin, visit: Int)
     {
-        let local = registry.credentials(for: origin).retire(origin: origin.value, token: token)
-        let report = DisconnectReport(remote: remote, local: local)
-        guard isActiveDisconnect(nonce: nonce, http: http, token: token, originValue: origin.value, visit: visit) else { return }
-        guard report.localErasureConfirmed else {
-            remotelyRevokedToken = token
-            replace(.disconnectFailed(message: report.message))
-            return
-        }
+        var next = DisconnectErasure()
+        let report = next.begin(origin: origin, token: token, remote: remote, registry: registry)
+        let holdsRevokedToken = token != nil && self.http === http && http.deviceToken == token
+        guard holdsRevokedToken
+            || isActiveDisconnect(nonce: nonce, http: http, token: token, originValue: origin.value, visit: visit)
+        else { return }
+        showErasure(next, report: report)
+    }
+
+    private func showErasure(_ next: DisconnectErasure, report: DisconnectReport) {
         clearConnection()
         history.removeAll()
-        go(.pairing(notice: report.message), remember: false)
+        erasure = next
+        if next.isPending {
+            replace(.disconnectFailed(message: report.message))
+        } else {
+            go(.pairing(notice: report.message), remember: false)
+        }
     }
 
     func confirmDisconnect() async {
+        var retried = erasure
+        if let report = retried.retry(registry: registry) {
+            showErasure(retried, report: report)
+            return
+        }
         guard let http, let origin else { return }
         let token = http.deviceToken
         let originValue = origin.value
@@ -874,10 +887,6 @@ final class AppModel {
         disconnectNonce += 1
         let nonce = disconnectNonce
         closePlayer()
-        if let token, remotelyRevokedToken == token {
-            finishDisconnect(.revoked, nonce: nonce, http: http, token: token, origin: origin, visit: visit)
-            return
-        }
         do {
             _ = try await http.call("tv-devices/disconnect", method: "POST", body: .object(JSONObject()), profile: nil)
             finishDisconnect(.revoked, nonce: nonce, http: http, token: token, origin: origin, visit: visit)
@@ -896,7 +905,7 @@ final class AppModel {
                 return
             }
         }
-        let revoked = remotelyRevokedToken != nil && remotelyRevokedToken == http?.deviceToken
+        let revoked = erasure.isPending
         clearConnection()
         history.removeAll()
         go(.pairing(notice: revoked ? "The saved sign-in was removed from this device. Its server sign-in was already revoked."

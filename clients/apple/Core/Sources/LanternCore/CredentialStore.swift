@@ -18,6 +18,7 @@ public protocol SecretVault: AnyObject {
 
 public protocol RetirableSecretVault: SecretVault {
     func retireRecord(origin: String, token: String) -> LocalErasure
+    func holdForVisit(token: String)
 }
 
 public extension SecretVault {
@@ -170,7 +171,9 @@ public final class CredentialStore: @unchecked Sendable {
     public func remember(origin: String, token: String, expiresAt: Double) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard Self.validToken(token), expiresAt.isFinite, expiresAt > now() else { return false }
+        guard Self.validToken(token) else { return false }
+        (vault as? RetirableSecretVault)?.holdForVisit(token: token)
+        guard expiresAt.isFinite, expiresAt > now() else { return false }
         let record: JSONValue = .object(JSONObject([
             ("version", 1), ("origin", .string(origin)), ("token", .string(token)), ("expiresAt", .number(expiresAt)),
         ]))
@@ -183,6 +186,13 @@ public final class CredentialStore: @unchecked Sendable {
     public func forget() -> Bool {
         lock.lock()
         defer { lock.unlock() }
+        return vault.remove()
+    }
+
+    public func forgetForVisit(token: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        (vault as? RetirableSecretVault)?.holdForVisit(token: token)
         return vault.remove()
     }
 
@@ -240,6 +250,38 @@ public struct DisconnectReport: Equatable, Sendable {
         case (.alreadyEnded, false):
             return "This device’s sign-in had already ended, but Lantern could not remove the saved sign-in from secure storage on this device. Try again."
         }
+    }
+}
+
+public struct DisconnectErasure: Equatable {
+    private struct Retry: Equatable {
+        let origin: ServerOrigin
+        let token: String?
+        let remote: DisconnectReport.Remote
+    }
+
+    private var pending: Retry?
+
+    public init() {}
+
+    public var isPending: Bool { pending != nil }
+
+    public mutating func begin(origin: ServerOrigin, token: String?, remote: DisconnectReport.Remote,
+                               registry: ServerRegistry) -> DisconnectReport
+    {
+        attempt(Retry(origin: origin, token: token, remote: remote), registry: registry)
+    }
+
+    public mutating func retry(registry: ServerRegistry) -> DisconnectReport? {
+        guard let pending else { return nil }
+        return attempt(pending, registry: registry)
+    }
+
+    private mutating func attempt(_ retry: Retry, registry: ServerRegistry) -> DisconnectReport {
+        let local = registry.credentials(for: retry.origin).retire(origin: retry.origin.value, token: retry.token)
+        let report = DisconnectReport(remote: retry.remote, local: local)
+        pending = report.localErasureConfirmed ? nil : retry
+        return report
     }
 }
 

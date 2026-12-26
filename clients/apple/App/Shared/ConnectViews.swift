@@ -790,6 +790,6 @@ struct DisconnectFailedView: View {
                     .buttonStyle(LanternButtonStyle(kind: .destructive, fullWidth: true))
             }
         }
-        .modifier(BackCommand(enabled: true) { model.back() })
+        .modifier(BackCommand(enabled: !model.erasure.isPending) { model.back() })
     }
 }
