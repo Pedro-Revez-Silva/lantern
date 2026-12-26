@@ -379,12 +379,21 @@ function writePlistSync(path: string, value: Record<string, unknown>) {
   assert.equal(run.status, 0, run.stderr)
 }
 
+const gitStub = `
+import sys
+if sys.argv[1:] == ["rev-parse", "HEAD"]:
+    print("a" * 40)
+    sys.exit(0)
+sys.exit(1)
+`
+
 async function installStubs(root: string) {
   const bin = join(root, 'bin')
   await mkdir(bin, { recursive: true })
   const shebang = `${String.fromCharCode(35)}!/usr/bin/env python3\n`
   for (const [name, body] of [
     ['codesign', codesignStub],
+    ['git', gitStub],
     ['security', securityStub],
     ['xcodebuild', xcodebuildStub],
   ] as const) {
