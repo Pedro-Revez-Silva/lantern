@@ -407,6 +407,26 @@ for await (const line of createInterface({ input: process.stdin })) {
         out({ ok: r.status === 201, status: r.status })
         break
       }
+      case 'policy': {
+        const status = await web('GET', 'manage/tuner-policy')
+        const revision = status.data?.policy?.revision
+        if (c.mode === 'share') {
+          const r = await web('POST', 'manage/tuner-policy/disable', { expectedRevision: revision })
+          out({ ok: r.status === 200, status: r.status })
+          break
+        }
+        const preview = await web('POST', 'manage/tuner-policy/previews', {
+          mode: String(c.mode),
+          leadSeconds: Number(c.leadSeconds ?? 0),
+          expectedRevision: revision,
+        })
+        const r =
+          preview.status === 201
+            ? await web('POST', `manage/tuner-policy/previews/${preview.data.id}/confirm`, { digest: preview.data.digest, acknowledge: true })
+            : preview
+        out({ ok: r.status === 200, status: r.status })
+        break
+      }
       case 'switch-native-profile': {
         // Another active profile on the native device itself (as from another session).
         const rows = store.all('SELECT device_token FROM native_devices')

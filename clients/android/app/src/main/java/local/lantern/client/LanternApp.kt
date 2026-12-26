@@ -7,8 +7,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import local.lantern.client.model.Bootstrap
+import local.lantern.client.model.PlaceCache
 import local.lantern.client.model.Preferences
 import local.lantern.client.model.Profile
+import local.lantern.client.net.ArtworkImages
+import local.lantern.client.net.ArtworkSession
 import local.lantern.client.net.LanternApi
 import local.lantern.client.net.ServerOrigin
 import local.lantern.client.store.CredentialStore
@@ -30,11 +33,25 @@ class LanternApp : Application() {
     private val visitGrants = mutableMapOf<ServerOrigin, CredentialStore.Saved>()
     var origin: ServerOrigin? = null
         private set
+    @Volatile
     var api: LanternApi? = null
         private set
     var bootstrap: Bootstrap? = null
+
+    @Volatile
     var profile: Profile? = null
+        set(value) {
+            val changed = field?.id != value?.id
+            field = value
+            if (changed) {
+                artwork.clear()
+                places.clear()
+            }
+        }
     var preferences: Preferences? = null
+    internal var onSessionCleared: (() -> Unit)? = null
+    val places = PlaceCache()
+    val artwork: ArtworkImages by lazy { ArtworkImages(this, ::artworkSession) }
 
     /** Hardware-agnostic TV detection (FEATURE_LEANBACK), never build properties. */
     val leanback: Boolean by lazy { packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) }
@@ -54,6 +71,12 @@ class LanternApp : Application() {
     }
 
     private fun settings() = getSharedPreferences("lantern.settings", Context.MODE_PRIVATE)
+
+    fun updatePrefetchEnabled(): Boolean = settings().getBoolean(PREFETCH_UNMETERED, false)
+
+    fun setUpdatePrefetchEnabled(enabled: Boolean) {
+        settings().edit().putBoolean(PREFETCH_UNMETERED, enabled).apply()
+    }
 
     fun useOrigin(next: ServerOrigin) {
         servers = servers.select(next)
@@ -75,7 +98,13 @@ class LanternApp : Application() {
     private fun installSelection() {
         origin = servers.selected
         api = origin?.let { LanternApi(it) }
+        artwork.use(origin)
         clearSession()
+    }
+
+    private fun artworkSession(origin: ServerOrigin): ArtworkSession? {
+        val current = api?.takeIf { it.origin == origin } ?: return null
+        return profile?.let { ArtworkSession(current, it.id) }
     }
 
     internal fun credentialStore(origin: ServerOrigin): CredentialStore = credentialStores.getOrPut(origin) {
@@ -109,10 +138,14 @@ class LanternApp : Application() {
         bootstrap = null
         profile = null
         preferences = null
+        places.clear()
+        artwork.clear()
+        onSessionCleared?.invoke()
     }
 
     companion object {
         private const val ORIGIN = "origin"
         private const val SERVERS = "servers"
+        private const val PREFETCH_UNMETERED = "update-prefetch-unmetered"
     }
 }

@@ -39,11 +39,22 @@ Build and test tools, including Vite (MIT), TypeScript (Apache-2.0), Prettier (M
 
 ## Android client
 
-| Library                                                                                       | Version | Licence    |
-| --------------------------------------------------------------------------------------------- | ------- | ---------- |
-| [AndroidX Media3](https://github.com/androidx/media) (ExoPlayer, HLS, UI, OkHttp data source) | 1.11.1  | Apache-2.0 |
-| [OkHttp](https://github.com/square/okhttp)                                                    | 4.12.0  | Apache-2.0 |
-| [kotlinx.coroutines](https://github.com/Kotlin/kotlinx.coroutines)                            | 1.10.2  | Apache-2.0 |
+| Library                                                                                                                                 | Version | Licence    |
+| --------------------------------------------------------------------------------------------------------------------------------------- | ------- | ---------- |
+| [AndroidX Media3](https://github.com/androidx/media) (ExoPlayer, HLS, UI, OkHttp data source)                                           | 1.11.1  | Apache-2.0 |
+| [OkHttp](https://github.com/square/okhttp)                                                                                              | 4.12.0  | Apache-2.0 |
+| [kotlinx.coroutines](https://github.com/Kotlin/kotlinx.coroutines)                                                                      | 1.10.2  | Apache-2.0 |
+| [Jetpack Compose](https://developer.android.com/jetpack/androidx/releases/compose) (runtime, UI, foundation, animation; BOM 2026.09.00) | 1.12.1  | Apache-2.0 |
+| [Compose Material 3](https://developer.android.com/jetpack/androidx/releases/compose-material3)                                         | 1.4.0   | Apache-2.0 |
+| [AndroidX Activity Compose](https://developer.android.com/jetpack/androidx/releases/activity)                                           | 1.13.0  | Apache-2.0 |
+| [AndroidX ProfileInstaller](https://developer.android.com/jetpack/androidx/releases/profileinstaller)                                   | 1.4.1   | Apache-2.0 |
+| [Coil](https://github.com/coil-kt/coil) (`coil-compose`, no network artifact)                                                           | 3.6.3   | Apache-2.0 |
+| [Accompanist Drawable Painter](https://github.com/google/accompanist), used by Coil                                                     | 0.37.3  | Apache-2.0 |
+| [Okio](https://github.com/square/okio)                                                                                                  | 3.18.1  | Apache-2.0 |
+| [Kotlin standard library](https://github.com/JetBrains/kotlin)                                                                          | 2.4.20  | Apache-2.0 |
+| [Lucide](https://github.com/lucide-icons/lucide) icon outlines, copied as path data                                                     | 1.61.0  | ISC        |
+
+Compose, Media3 and Coil bring in further AndroidX, Guava, kotlinx.serialization and JetBrains Compose runtime libraries, all under Apache-2.0. R8 removes unused code from release builds. The Android client bundles DM Sans and Manrope with their licence texts under `clients/android/app/src/main/assets/licenses/`.
 
 The Gradle wrapper in `clients/android` is © the original authors, under Apache-2.0. JUnit, `org.json` and MockWebServer are used only in tests. The Samsung and Apple clients bundle no third-party libraries. The Samsung client loads Samsung's own player interface from the TV.
 
