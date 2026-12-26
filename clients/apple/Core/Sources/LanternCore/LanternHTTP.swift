@@ -64,6 +64,7 @@ public enum LanternAuthorization: Equatable {
     }
 }
 
+#if canImport(Darwin)
 /// Refuses every redirect (including same-origin ones), keeps system TLS
 /// verification, and never answers an authentication challenge with stored
 /// credentials. Used by every credentialed session in this app.
@@ -106,6 +107,7 @@ public enum StrictSession {
         return configuration
     }
 }
+#endif
 
 /// What one request transports; injected so lifetimes are testable without a network.
 public protocol LanternTransport: AnyObject, Sendable {
@@ -116,11 +118,60 @@ public protocol LanternTransport: AnyObject, Sendable {
     func text(path: String, profile: String?) async throws -> String
 }
 
+struct DistributionEndpoint: Equatable, Sendable {
+    static let metadataMaxBytes = 4096
+    static let listMaxBytes = 16384
+
+    let path: String
+    let method: String
+    let maxBytes: Int
+
+    static func resolve(path: String, method: String, body: JSONValue?) -> DistributionEndpoint? {
+        let upper = method.uppercased()
+        let absolute: String
+        if path.hasPrefix("/api/") {
+            absolute = path
+        } else if path.hasPrefix("apple-app/") {
+            absolute = "/api/" + path
+        } else {
+            return nil
+        }
+        let noBody = body == nil
+        let issuance = validIssuanceBody(body)
+        switch (upper, absolute) {
+        case ("GET", "/api/apple-app/release"):
+            return noBody ? DistributionEndpoint(path: absolute, method: "GET", maxBytes: metadataMaxBytes) : nil
+        case ("POST", "/api/apple-app/install-ticket"):
+            return issuance ? DistributionEndpoint(path: absolute, method: "POST", maxBytes: metadataMaxBytes) : nil
+        case ("POST", "/api/apple-app/altstore-grants"):
+            return issuance ? DistributionEndpoint(path: absolute, method: "POST", maxBytes: metadataMaxBytes) : nil
+        case ("GET", "/api/apple-app/altstore-grants"):
+            return noBody ? DistributionEndpoint(path: absolute, method: "GET", maxBytes: listMaxBytes) : nil
+        default:
+            let prefix = "/api/apple-app/altstore-grants/"
+            guard upper == "DELETE", noBody, absolute.hasPrefix(prefix) else { return nil }
+            let id = String(absolute.dropFirst(prefix.count))
+            guard AppleRelease.isLowercaseHex(id, count: 32) else { return nil }
+            return DistributionEndpoint(path: absolute, method: "DELETE", maxBytes: metadataMaxBytes)
+        }
+    }
+
+    private static func validIssuanceBody(_ body: JSONValue?) -> Bool {
+        guard let o = body?.objectValue, o.keySet == ["buildNumber", "sha256"],
+              let build = o.exactInt("buildNumber"), (1 ... AppleRelease.maxBuildNumber).contains(build),
+              let sha = o.string("sha256"), AppleRelease.isLowercaseHex(sha, count: 64) else { return false }
+        return JSON.data(.object(o)).count <= 512
+    }
+}
+
+#if canImport(Darwin)
 /// Native-contract HTTP client: `LanternDevice`/`LanternPair` authorization,
 /// `X-Lantern-Request: 1` and the captured `X-Lantern-Profile`, exact-origin
 /// `/api/` targets only, no redirects, cookies, cache or logging, bounded bodies.
 public final class LanternHTTP: LanternTransport, @unchecked Sendable {
     public static let maxBody = 8 * 1024 * 1024
+    public static let distributionMetadataLimit = DistributionEndpoint.metadataMaxBytes
+    public static let distributionListLimit = DistributionEndpoint.listMaxBytes
     public let origin: ServerOrigin
     private let session: URLSession
     private let strict: StrictSessionDelegate
@@ -165,6 +216,15 @@ public final class LanternHTTP: LanternTransport, @unchecked Sendable {
         return object
     }
 
+    public func distributionJSON(path: String, method: String = "GET", body: JSONValue? = nil, profile: String? = nil) async throws -> JSONValue {
+        guard let endpoint = DistributionEndpoint.resolve(path: path, method: method, body: body) else { throw LanternError.outside }
+        let auth: LanternAuthorization = deviceToken.map { .device($0) } ?? .none
+        let data = try await raw(path: endpoint.path, method: endpoint.method, body: body, profile: profile, authorization: auth,
+                                 accept: "application/json", maxBytes: endpoint.maxBytes, requiresJSONContentType: true)
+        guard !data.isEmpty else { throw LanternError.unreadable }
+        do { return try JSON.parse(data) } catch { throw LanternError.unreadable }
+    }
+
     public func text(path: String, profile: String?) async throws -> String {
         let auth: LanternAuthorization = deviceToken.map { .device($0) } ?? .none
         let data = try await raw(path: path, method: "GET", body: nil, profile: profile, authorization: auth, accept: "text/vtt, text/plain")
@@ -181,7 +241,7 @@ public final class LanternHTTP: LanternTransport, @unchecked Sendable {
     }
 
     private func raw(path: String, method: String, body: JSONValue?, profile: String?, authorization: LanternAuthorization,
-                     accept: String) async throws -> Data
+                     accept: String, maxBytes: Int = LanternHTTP.maxBody, requiresJSONContentType: Bool = false) async throws -> Data
     {
         var request = URLRequest(url: try url(path))
         request.httpMethod = method
@@ -198,16 +258,20 @@ public final class LanternHTTP: LanternTransport, @unchecked Sendable {
             request.httpBody = Data("{}".utf8)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        let reply: (Int, Data)
+        let reply: (Int, Data, String?)
         do {
-            reply = try await perform(request)
+            reply = try await perform(request, maxBytes: maxBytes)
         } catch LanternError.connection where method == "GET" {
             // Reads are idempotent: one fresh attempt after a stale pooled socket. Writes never replay.
-            reply = try await perform(request)
+            reply = try await perform(request, maxBytes: maxBytes)
         }
-        let (status, data) = reply
+        let (status, data, contentType) = reply
         if (300 ..< 400).contains(status) { throw LanternError.redirect }
         guard (200 ..< 300).contains(status) else { throw Self.failure(status: status, body: data) }
+        if requiresJSONContentType {
+            guard let contentType, let media = contentType.split(separator: ";", maxSplits: 1, omittingEmptySubsequences: true).first,
+                  media.trimmingCharacters(in: .whitespaces).lowercased() == "application/json" else { throw LanternError.unreadable }
+        }
         return data
     }
 
@@ -226,7 +290,7 @@ public final class LanternHTTP: LanternTransport, @unchecked Sendable {
         return .api(status: status, message: message ?? "Lantern could not complete this request. Check your connection and profile.", code: code)
     }
 
-    private func perform(_ request: URLRequest) async throws -> (Int, Data) {
+    private func perform(_ request: URLRequest, maxBytes: Int) async throws -> (Int, Data, String?) {
         let bytes: URLSession.AsyncBytes
         let response: URLResponse
         do {
@@ -247,7 +311,7 @@ public final class LanternHTTP: LanternTransport, @unchecked Sendable {
             bytes.task.cancel()
             throw LanternError.redirect
         }
-        if http.expectedContentLength > Int64(Self.maxBody) {
+        if http.expectedContentLength > Int64(maxBytes) {
             bytes.task.cancel()
             throw LanternError.unreadable
         }
@@ -256,7 +320,7 @@ public final class LanternHTTP: LanternTransport, @unchecked Sendable {
         do {
             for try await byte in bytes {
                 data.append(byte)
-                if data.count > Self.maxBody {
+                if data.count > maxBytes {
                     bytes.task.cancel()
                     throw LanternError.unreadable
                 }
@@ -268,6 +332,9 @@ public final class LanternHTTP: LanternTransport, @unchecked Sendable {
         } catch {
             throw LanternError.connection
         }
-        return (http.statusCode, data)
+        return (http.statusCode, data, http.value(forHTTPHeaderField: "Content-Type"))
     }
 }
+
+extension LanternHTTP: DistributionTransport {}
+#endif
