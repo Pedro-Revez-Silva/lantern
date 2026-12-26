@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -406,6 +408,36 @@ func TestNativeRoutesAreServedAheadOfTheProxy(t *testing.T) {
 	}
 }
 
+func TestAppleNamespaceWithoutNativeNeverReachesTheUpstream(t *testing.T) {
+	upstream := &recordingUpstream{respond: func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}}
+	front, _ := frontFor(t, upstream)
+	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodOptions} {
+		for _, path := range []string{
+			"/api/apple-app",
+			"/api/apple-app/release",
+			"/api/apple-app/manifest/S3CR3TSENTINEL0123456789abcdefghijklmnopq.plist",
+			"/api/x/../apple-app/altstore/S3CR3TSENTINEL0123456789abcdefghijklmnopq.json",
+		} {
+			response, body := send(t, mustRequest(t, method, front.URL+path, nil))
+			if response.StatusCode != http.StatusNotFound || response.Header.Get("Cache-Control") != "no-store" ||
+				response.Header.Get("Referrer-Policy") != "no-referrer" || response.Header.Get("Location") != "" {
+				t.Fatalf("%s %s: %d %v", method, path, response.StatusCode, response.Header)
+			}
+			if method == http.MethodHead && len(body) != 0 {
+				t.Fatalf("HEAD %s returned a body", path)
+			}
+			if strings.Contains(string(body), "S3CR3TSENTINEL") {
+				t.Fatalf("%s %s leaked a marker: %s", method, path, body)
+			}
+		}
+	}
+	if upstream.count() != 0 {
+		t.Fatalf("the upstream received %d Apple requests", upstream.count())
+	}
+}
+
 func TestNativeRoutesAreNotClaimedForAnInvalidHost(t *testing.T) {
 	upstream := &recordingUpstream{}
 	back := httptest.NewServer(upstream)
@@ -420,5 +452,55 @@ func TestNativeRoutesAreNotClaimedForAnInvalidHost(t *testing.T) {
 	send(t, request)
 	if upstream.count() != 1 {
 		t.Fatal("the request did not reach Node")
+	}
+}
+
+func TestReservedNotFoundDeclaresALengthOnlyWhenItSendsTheBody(t *testing.T) {
+	const payload = `{"error":"Not found."}`
+	for method, want := range map[string][2]string{
+		http.MethodGet:  {"22", payload},
+		http.MethodPost: {"22", payload},
+		http.MethodHead: {"", ""},
+	} {
+		recorder := httptest.NewRecorder()
+		reservedNotFound(recorder, httptest.NewRequest(method, "http://lantern.test/api/apple-app/release", nil))
+		if recorder.Code != http.StatusNotFound || recorder.Header().Get("Content-Length") != want[0] || recorder.Body.String() != want[1] {
+			t.Errorf("%s: %d %v %q", method, recorder.Code, recorder.Header(), recorder.Body)
+		}
+	}
+}
+
+type appleUpstreamTimeout struct{}
+
+func (appleUpstreamTimeout) Error() string   { return "dial S3CR3TSENTINEL timed out" }
+func (appleUpstreamTimeout) Timeout() bool   { return true }
+func (appleUpstreamTimeout) Temporary() bool { return true }
+
+func TestAppleUpstreamFailuresAreLoggedWithoutTheErrorText(t *testing.T) {
+	for name, test := range map[string]struct {
+		err    error
+		status int
+		other  string
+	}{
+		"timeout":     {appleUpstreamTimeout{}, http.StatusGatewayTimeout, "upstream timed out"},
+		"unavailable": {errors.New("dial S3CR3TSENTINEL refused"), http.StatusBadGateway, "upstream unavailable"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var logs bytes.Buffer
+			fail := upstreamFailure(slog.New(slog.NewTextHandler(&logs, nil)))
+			recorder := httptest.NewRecorder()
+			fail(recorder, httptest.NewRequest(http.MethodGet, "http://lantern.test/api/apple-app/manifest/token.plist", nil), test.err)
+			if recorder.Code != test.status || !strings.Contains(logs.String(), "Lantern Apple app upstream request failed") ||
+				strings.Contains(logs.String(), "S3CR3TSENTINEL") || strings.Contains(logs.String(), test.other) {
+				t.Fatalf("Apple path: %d %s", recorder.Code, logs.String())
+			}
+			logs.Reset()
+			recorder = httptest.NewRecorder()
+			fail(recorder, httptest.NewRequest(http.MethodGet, "http://lantern.test/api/library/status", nil), test.err)
+			if recorder.Code != test.status || !strings.Contains(logs.String(), test.other) ||
+				strings.Contains(logs.String(), "Lantern Apple app upstream request failed") {
+				t.Fatalf("other path: %d %s", recorder.Code, logs.String())
+			}
+		})
 	}
 }

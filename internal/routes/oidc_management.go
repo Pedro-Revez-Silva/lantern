@@ -141,6 +141,7 @@ func (h *oidcRoutes) setPassword(r *api.Request) (api.Response, error) {
 		if _, err := s.Exec("UPDATE devices SET active_profile_id=? WHERE token=?", profile.ID, device); err != nil {
 			return err
 		}
+		s.SelectionChanged(api.SelectionChange{Device: device})
 		return identityEvent(s, home.id, profile.ID, "identity-provider-password-set", home.id, emptyDetail{})
 	})
 	if err == nil {

@@ -62,6 +62,41 @@ type Kernel struct {
 	closeDone               chan struct{}
 	pending                 sync.WaitGroup
 	claims                  map[*Claim]bool
+	selections              sync.RWMutex
+	selectionListeners      []func(SelectionChange)
+}
+
+type SelectionChange struct {
+	Device  string
+	Profile string
+	Account string
+}
+
+func (k *Kernel) Standalone() bool {
+	return k.standalone
+}
+
+func (k *Kernel) OnSelectionChange(listener func(SelectionChange)) {
+	if listener == nil {
+		return
+	}
+	k.selections.Lock()
+	k.selectionListeners = append(k.selectionListeners, listener)
+	k.selections.Unlock()
+}
+
+func (k *Kernel) selectionChanged(tx *store.Tx, change SelectionChange) {
+	if tx == nil || change == (SelectionChange{}) {
+		return
+	}
+	tx.AfterCommit(func() {
+		k.selections.RLock()
+		listeners := k.selectionListeners
+		k.selections.RUnlock()
+		for _, listener := range listeners {
+			listener(change)
+		}
+	})
 }
 
 func (k *Kernel) startTask() bool {
@@ -221,6 +256,9 @@ func (k *Kernel) reply(w http.ResponseWriter, r *http.Request, response Response
 	authorization, _ := header(r, "Authorization")
 	pathname := nodepath.Pathname(r)
 	pairing := pathname == "/api/tv-pairing" || pathname == "/api/tv-pairing/status"
+	if nodepath.AppleApp(pathname) {
+		w.Header().Set("Referrer-Policy", "no-referrer")
+	}
 	k.write(w, response, pairing || lanternAuthorization.MatchString(authorization), r.Method == http.MethodHead)
 }
 
@@ -363,8 +401,11 @@ func (k *Kernel) failure(r *http.Request, err error) Response {
 		return Response{Status: known.Status, Body: body, RetryAfter: known.RetryAfter}
 	}
 	path := r.URL.EscapedPath()
-	if strings.HasPrefix(nodepath.Pathname(r), "/api/playback/") {
+	pathname := nodepath.Pathname(r)
+	if strings.HasPrefix(pathname, "/api/playback/") {
 		k.logger.Error("Lantern playback request failed", "method", r.Method, "error_type", fmt.Sprintf("%T", err))
+	} else if nodepath.AppleApp(pathname) {
+		k.logger.Error("Lantern Apple app request failed", "method", r.Method, "status", http.StatusInternalServerError, "error_type", fmt.Sprintf("%T", err))
 	} else {
 		k.logger.Error("Lantern request failed", "method", r.Method, "path", path, "error", err)
 	}

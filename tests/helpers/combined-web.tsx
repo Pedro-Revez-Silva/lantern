@@ -78,13 +78,17 @@ export type Hooks = {
   /** Called with the handler's answer; may throw to simulate a lost reply. */
   after?: (path: string, method: string, response: Response) => Promise<Response> | Response
   initialEntry?: string
+  url?: string
+  setup?: (win: Window) => void
 }
 export async function browser(
   f: Awaited<ReturnType<typeof combinedFixture>>,
   element: () => ReactNode,
   hooks: Hooks = {},
 ) {
-  const win = new Window({ url: 'http://lantern.local/' })
+  const win = new Window({ url: hooks.url ?? 'http://lantern.local/' })
+  hooks.setup?.(win)
+  const origin = win.location.origin
   const media = win.HTMLMediaElement.prototype as unknown as Record<string, unknown>
   // happy-dom shares these prototypes across windows and test files.
   // Restore every stub so later live-player tests retain real paused state.
@@ -116,10 +120,10 @@ export async function browser(
   const savedFetch = globalThis.fetch
   const sent: { path: string; method: string; body: Record<string, unknown> | null }[] = []
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = new URL(String(input), 'http://lantern.local')
+    const url = new URL(String(input), origin)
     const headers = new Headers(init?.headers)
     headers.set('Cookie', `lantern_device=${f.raw}`)
-    headers.set('Origin', 'http://lantern.local')
+    headers.set('Origin', origin)
     const method = init?.method ?? 'GET'
     sent.push({
       path: url.pathname + url.search,

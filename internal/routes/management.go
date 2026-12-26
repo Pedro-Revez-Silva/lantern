@@ -284,6 +284,7 @@ func detachGrant(s executor, device, accountID string) error {
 	if _, err := s.Exec("UPDATE devices SET active_profile_id=NULL WHERE token=? AND active_profile_id IN (SELECT id FROM profiles WHERE account_id=?)", device, accountID); err != nil {
 		return err
 	}
+	s.SelectionChanged(api.SelectionChange{Device: device})
 	_, err := s.Exec("DELETE FROM device_accounts WHERE device_token=? AND account_id=?", device, accountID)
 	return err
 }
@@ -319,8 +320,11 @@ func revokeHousehold(s grantWriter, accountID string, except any) error {
 }
 
 func clearHousehold(s *api.Session, accountID string) error {
-	_, err := s.Exec("UPDATE devices SET active_profile_id=NULL WHERE active_profile_id IN (SELECT id FROM profiles WHERE account_id=?)", accountID)
-	return err
+	if _, err := s.Exec("UPDATE devices SET active_profile_id=NULL WHERE active_profile_id IN (SELECT id FROM profiles WHERE account_id=?)", accountID); err != nil {
+		return err
+	}
+	s.SelectionChanged(api.SelectionChange{Account: accountID})
+	return nil
 }
 
 type profileCreated struct {
@@ -501,6 +505,7 @@ func (h sessions) protectProfile(r *api.Request) (api.Response, error) {
 		if _, err := s.Exec("UPDATE devices SET active_profile_id=NULL WHERE active_profile_id=?", target.ID); err != nil {
 			return err
 		}
+		s.SelectionChanged(api.SelectionChange{Profile: target.ID})
 		return identityEvent(s, target.AccountID, actor, "profile-pin-changed", target.ID, emptyDetail{})
 	})
 }
@@ -594,6 +599,7 @@ func (h sessions) editProfile(r *api.Request) (api.Response, error) {
 			if _, err := s.Exec("UPDATE devices SET active_profile_id=NULL WHERE active_profile_id=?", id); err != nil {
 				return err
 			}
+			s.SelectionChanged(api.SelectionChange{Profile: id})
 		}
 		return identityEvent(s, account.id, actor, "profile-updated", id, profileUpdated{
 			Name: input.text("name"), Disabled: disabled, AgeLimit: input.value("ageLimit"), CanRequest: input.flag("canRequest"), CanRecord: recordAfter, PinChanged: pinChanged,
@@ -657,6 +663,7 @@ func (h sessions) changePassword(r *api.Request) (api.Response, error) {
 		if _, err := s.Exec("UPDATE devices SET active_profile_id=? WHERE token=?", r.Profile.ID, next); err != nil {
 			return err
 		}
+		s.SelectionChanged(api.SelectionChange{Device: next})
 		return identityEvent(s, r.Profile.AccountID, r.Profile.ID, "password-changed", nil, emptyDetail{})
 	})
 	if err != nil {

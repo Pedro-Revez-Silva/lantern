@@ -102,7 +102,12 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 	metadata := routes.NewMetadataService(lookup, env.Media)
 	services.SetAcquisitionMetadata(&metadata)
 	var androidApp routes.AndroidApp
-	all := slices.Concat(metadata.Routes(), services.Routes(env), androidApp.Routes())
+	appleApp := routes.NewAppleApp(routes.AppleOptions{
+		PublicOrigin:      cfg.PublicOrigin,
+		SourceStateDir:    cfg.AppleSourceStateDir,
+		EnterpriseEnabled: cfg.AppleEnterpriseEnabled,
+	})
+	all := slices.Concat(metadata.Routes(), services.Routes(env), androidApp.Routes(), appleApp.Routes())
 	if cfg.NativeRoutes.Standalone {
 		chosen = api.Selection{Groups: routes.StandaloneGroups(all)}
 	}
@@ -209,6 +214,7 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 	closeRoutes := sync.OnceFunc(func() {
 		kernel.Close()
 		androidApp.Close()
+		appleApp.Close()
 		if guideWriter != nil {
 			guideWriter.Close()
 		}
@@ -258,6 +264,14 @@ func startNativeRoutes(ctx context.Context, cfg config.Config, logger *slog.Logg
 	if slices.Contains(chosen.Groups, routes.AndroidAppGroup) {
 		if err := androidApp.Load(cfg.AndroidReleaseDir); err != nil {
 			logger.Warn("Android package unavailable", "error", err)
+		}
+	}
+	if slices.Contains(chosen.Groups, routes.AppleAppGroup) {
+		if !appleApp.OwnSelections(kernel) {
+			logger.Info("Apple over-the-air installs are off while Node can change profile selections; downloads and store sources stay available")
+		}
+		if err := appleApp.Load(cfg.AppleReleaseDir); err != nil {
+			logger.Warn("Apple package unavailable", "error", err)
 		}
 	}
 	if env.LanterndOwnsFileRecords() {

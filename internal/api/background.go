@@ -54,6 +54,10 @@ func (b *Background) Exec(query string, args ...any) (sql.Result, error) {
 	return b.tx.Exec(b.ctx, query, args...)
 }
 
+func (b *Background) SelectionChanged(change SelectionChange) {
+	b.kernel.selectionChanged(b.tx, change)
+}
+
 func (b *Background) LiveProfile(profileID string) (Profile, bool, error) {
 	var row ProfileRow
 	err := b.q.QueryRow(b.ctx, `SELECT `+ProfileColumns+` FROM profiles p JOIN accounts a ON a.id=p.account_id

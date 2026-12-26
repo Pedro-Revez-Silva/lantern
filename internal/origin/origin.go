@@ -105,6 +105,104 @@ func EndsInNumber(name string) bool {
 	return strings.Trim(last, "0123456789") == ""
 }
 
+func SplitAuthority(authority string) (string, string, bool) {
+	host, port := authority, ""
+	if strings.HasPrefix(authority, "[") {
+		end := strings.IndexByte(authority, ']')
+		if end < 0 {
+			return "", "", false
+		}
+		host = authority[:end+1]
+		rest := authority[end+1:]
+		if rest != "" {
+			if rest[0] != ':' || len(rest) == 1 {
+				return "", "", false
+			}
+			port = rest[1:]
+		}
+	} else if at := strings.LastIndexByte(authority, ':'); at >= 0 {
+		host, port = authority[:at], authority[at+1:]
+		if port == "" || strings.IndexByte(host, ':') >= 0 {
+			return "", "", false
+		}
+	}
+	if host == "" {
+		return "", "", false
+	}
+	if port != "" {
+		number, err := strconv.Atoi(port)
+		if err != nil || number < 1 || number > 65535 || strconv.Itoa(number) != port {
+			return "", "", false
+		}
+	}
+	return host, port, true
+}
+
+func StrictAuthority(authority string) bool {
+	host, _, ok := SplitAuthority(authority)
+	return ok && StrictHost(host)
+}
+
+func StrictHost(host string) bool {
+	if host == "" || len(host) > 253 || strings.HasSuffix(host, ".") {
+		return false
+	}
+	if strings.HasPrefix(host, "[") {
+		if !strings.HasSuffix(host, "]") {
+			return false
+		}
+		address, err := netip.ParseAddr(host[1 : len(host)-1])
+		if err != nil || !address.Is6() || address.Zone() != "" {
+			return false
+		}
+		return "["+SerializeIPv6(address)+"]" == host
+	}
+	if host != strings.ToLower(host) {
+		return false
+	}
+	labels := strings.Split(host, ".")
+	for _, label := range labels {
+		if label == "" || len(label) > 63 || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+				return false
+			}
+		}
+	}
+	last := labels[len(labels)-1]
+	numeric := strings.HasPrefix(last, "0x") || strings.Trim(last, "0123456789") == ""
+	if numeric {
+		return strictIPv4(host)
+	}
+	return true
+}
+
+func strictIPv4(host string) bool {
+	parts := strings.Split(host, ".")
+	if len(parts) != 4 {
+		return false
+	}
+	for _, part := range parts {
+		if part == "" || len(part) > 3 || len(part) > 1 && part[0] == '0' {
+			return false
+		}
+		value := 0
+		for i := 0; i < len(part); i++ {
+			if part[i] < '0' || part[i] > '9' {
+				return false
+			}
+			value = value*10 + int(part[i]-'0')
+		}
+		if value > 255 {
+			return false
+		}
+	}
+	return true
+}
+
 func SerializeIPv6(address netip.Addr) string {
 	raw := address.As16()
 	var pieces [8]uint16

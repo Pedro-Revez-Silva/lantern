@@ -41,6 +41,7 @@ import { TitleQuickActions } from './personal-media'
 import { RecordingsHome } from './recordings'
 import { PairTv } from './pair-tv'
 import { AndroidDownloadSection } from './android-download'
+import { AppleDownloadSection } from './apple-download'
 import { JellyfinQuickConnect } from './jellyfin-quick-connect'
 import { ServerStatus } from './server-status'
 import { CollectionsPanel } from './collections'
@@ -586,6 +587,7 @@ function LibraryContent() {
         <p>A few simple settings. More time for the stories.</p>
       </div>
       <AndroidDownloadSection />
+      <AppleDownloadSection />
       <PairTv />
       <JellyfinQuickConnect />
       <section className="settings-section">

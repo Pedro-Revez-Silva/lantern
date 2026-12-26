@@ -3,6 +3,7 @@ package frontdoor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -14,6 +15,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"lantern/internal/nodepath"
 )
 
 type UpstreamTimeouts struct {
@@ -221,10 +224,18 @@ func upstreamFailure(logger *slog.Logger) func(http.ResponseWriter, *http.Reques
 		case r.Context().Err() != nil:
 			logger.Debug("client went away before the upstream answered", "method", r.Method)
 		case isTimeout(err):
-			logger.Warn("upstream timed out", "method", r.Method, "error", err)
+			if nodepath.AppleApp(nodepath.Pathname(r)) {
+				logger.Warn("Lantern Apple app upstream request failed", "method", r.Method, "error_type", fmt.Sprintf("%T", err))
+			} else {
+				logger.Warn("upstream timed out", "method", r.Method, "error", err)
+			}
 			writeError(w, http.StatusGatewayTimeout, "Lantern took too long to answer. Try again in a moment.")
 		default:
-			logger.Warn("upstream unavailable", "method", r.Method, "error", err)
+			if nodepath.AppleApp(nodepath.Pathname(r)) {
+				logger.Warn("Lantern Apple app upstream request failed", "method", r.Method, "error_type", fmt.Sprintf("%T", err))
+			} else {
+				logger.Warn("upstream unavailable", "method", r.Method, "error", err)
+			}
 			writeError(w, http.StatusBadGateway, "Lantern is not available right now. Try again in a moment.")
 		}
 	}

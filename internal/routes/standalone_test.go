@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -22,6 +23,14 @@ func TestStandaloneBootstrapSeparatesFeatureSupportFromConfiguration(t *testing.
 	}
 	if !strings.Contains(body, `"capabilities":{"acquisition":false,"completedDownloadReview":false,"mediaProtection":false,"libraryLifecycle":false,"recordingLifecycle":false,"jellyfinMigration":false,"jellyfinOrganisation":false,"seerrMigration":false,"historyImport":false}`) {
 		t.Fatalf("bootstrap omitted the feature contract: %s", body)
+	}
+}
+
+func TestStandaloneGroupsIncludeAppleApp(t *testing.T) {
+	app := NewAppleApp(AppleOptions{PublicOrigin: appleTestOrigin})
+	groups := StandaloneGroups(app.Routes())
+	if !slices.Contains(groups, AppleAppGroup) {
+		t.Fatalf("standalone groups %v omit %s", groups, AppleAppGroup)
 	}
 }
 

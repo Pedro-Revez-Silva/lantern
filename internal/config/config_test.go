@@ -1,7 +1,10 @@
 package config
 
 import (
+	"errors"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -287,6 +290,213 @@ func TestEveryInvalidValueIsReportedAtOnce(t *testing.T) {
 	lines := strings.Split(err.Error(), "\n")
 	if len(lines) != 2 || !strings.HasPrefix(lines[0], "LANTERN_UPSTREAM:") || !strings.HasPrefix(lines[1], "LANTERN_MAX_BODY_BYTES:") {
 		t.Fatalf("error %q", err)
+	}
+}
+
+func TestAppleDistributionSettings(t *testing.T) {
+	defaults, err := Load(lookup(nil))
+	if err != nil || defaults.AppleReleaseDir != "" || defaults.AppleSourceStateDir != "" || defaults.AppleEnterpriseEnabled {
+		t.Fatalf("apple defaults: %+v %v", defaults, err)
+	}
+	cfg, err := LoadWith(lookup(map[string]string{
+		"LANTERN_PUBLIC_URL":               "https://lantern.example.net",
+		"LANTERN_APPLE_RELEASE_DIR":        "/srv/lantern/apple-release",
+		"LANTERN_APPLE_SOURCE_STATE_DIR":   "/srv/lantern/apple-source",
+		"LANTERN_APPLE_ENTERPRISE_ENABLED": "true",
+		"LANTERN_ANDROID_RELEASE_DIR":      "/srv/lantern/android-release",
+	}), loopbackResolver)
+	if err != nil || cfg.AppleReleaseDir != "/srv/lantern/apple-release" || cfg.AppleSourceStateDir != "/srv/lantern/apple-source" ||
+		!cfg.AppleEnterpriseEnabled || cfg.AndroidReleaseDir != "/srv/lantern/android-release" {
+		t.Fatalf("apple settings: %+v %v", cfg, err)
+	}
+	for value, want := range map[string]bool{
+		"true": true, "": false, "false": false, "True": false, "TRUE": false, "1": false, "yes": false, " true": false, "true ": false,
+	} {
+		parsed, err := Load(lookup(map[string]string{"LANTERN_APPLE_ENTERPRISE_ENABLED": value}))
+		if err != nil || parsed.AppleEnterpriseEnabled != want {
+			t.Errorf("LANTERN_APPLE_ENTERPRISE_ENABLED=%q: %v %v, want %v", value, parsed.AppleEnterpriseEnabled, err, want)
+		}
+	}
+	for name, values := range map[string]map[string]string{
+		"relative release directory": {"LANTERN_PUBLIC_URL": "https://lantern.example.net", "LANTERN_APPLE_RELEASE_DIR": "relative/release"},
+		"missing public origin":      {"LANTERN_APPLE_RELEASE_DIR": "/srv/lantern/apple-release"},
+		"http public origin":         {"LANTERN_PUBLIC_URL": "http://lantern.example.net", "LANTERN_APPLE_RELEASE_DIR": "/srv/lantern/apple-release"},
+		"relative source directory":  {"LANTERN_APPLE_SOURCE_STATE_DIR": "relative/source"},
+	} {
+		_, err := LoadWith(lookup(values), loopbackResolver)
+		if err == nil {
+			t.Fatalf("%s: accepted %v", name, values)
+		}
+	}
+	if _, err := LoadWith(lookup(map[string]string{
+		"LANTERN_APPLE_RELEASE_DIR": "/srv/lantern/apple-release",
+		"LANTERN_PUBLIC_URL":        "http://alice:hunter2@lantern.example.net",
+	}), loopbackResolver); err == nil || strings.Contains(err.Error(), "hunter2") || strings.Contains(err.Error(), "alice") {
+		t.Fatalf("apple origin error leaked credentials: %v", err)
+	}
+	if cfg, err := LoadWith(lookup(map[string]string{
+		"LANTERN_APPLE_SOURCE_STATE_DIR": "/srv/lantern/apple-source",
+	}), loopbackResolver); err != nil || cfg.AppleReleaseDir != "" || cfg.AppleSourceStateDir != "/srv/lantern/apple-source" {
+		t.Fatalf("source state without release: %+v %v", cfg, err)
+	}
+	for _, originValue := range []string{
+		"https://lantern.example.net.",
+		"https://lantern.example.net.:8443",
+		"https://media_box.example.net:8443",
+		"https://media_box.example.net",
+		"https://-lantern.example.net",
+		"https://lantern-.example.net",
+		"https://lantern.127.1",
+	} {
+		if _, err := LoadWith(lookup(map[string]string{
+			"LANTERN_PUBLIC_URL":        originValue,
+			"LANTERN_APPLE_RELEASE_DIR": "/srv/lantern/apple-release",
+		}), loopbackResolver); err == nil || !strings.Contains(err.Error(), "LANTERN_APPLE_RELEASE_DIR") {
+			t.Errorf("apple origin %q: %v", originValue, err)
+		}
+	}
+	for originValue, host := range map[string]string{
+		"https://lantern.example.net":      "lantern.example.net",
+		"https://lantern.example.net:8443": "lantern.example.net:8443",
+		"https://[2001:db8::1]":            "[2001:db8::1]",
+		"https://[2001:db8::1]:8443":       "[2001:db8::1]:8443",
+		"https://192.0.2.10:8443":          "192.0.2.10:8443",
+	} {
+		cfg, err := LoadWith(lookup(map[string]string{
+			"LANTERN_PUBLIC_URL":        originValue,
+			"LANTERN_APPLE_RELEASE_DIR": "/srv/lantern/apple-release",
+		}), loopbackResolver)
+		if err != nil || cfg.PublicOrigin.String() != originValue || cfg.PublicOrigin.Host != host {
+			t.Errorf("apple origin %q: %+v %v", originValue, cfg.PublicOrigin, err)
+		}
+	}
+	for name, values := range map[string]map[string]string{
+		"source and release overlap": {
+			"LANTERN_PUBLIC_URL":             "https://lantern.example.net",
+			"LANTERN_APPLE_RELEASE_DIR":      "/srv/lantern/apple",
+			"LANTERN_APPLE_SOURCE_STATE_DIR": "/srv/lantern/apple/state",
+		},
+		"source overlaps static": {
+			"LANTERN_PUBLIC_URL":             "https://lantern.example.net",
+			"LANTERN_STATIC_CLIENT_DIR":      "/srv/lantern/www",
+			"LANTERN_APPLE_SOURCE_STATE_DIR": "/srv/lantern/www",
+		},
+		"release overlaps static": {
+			"LANTERN_PUBLIC_URL":        "https://lantern.example.net",
+			"LANTERN_STATIC_CLIENT_DIR": "/srv/lantern/www/client",
+			"LANTERN_APPLE_RELEASE_DIR": "/srv/lantern/www",
+		},
+	} {
+		if _, err := LoadWith(lookup(values), loopbackResolver); err == nil || !strings.Contains(err.Error(), "overlaps") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestAppleRootsAreComparedAfterResolvingLinksAndRelativePaths(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, directory := range []string{"www/state", "release", "private"} {
+		if err := os.MkdirAll(filepath.Join(base, directory), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(base, "file"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for link, target := range map[string]string{
+		"link-www":     filepath.Join(base, "www"),
+		"link-release": "release",
+		"link-state":   filepath.Join(base, "www", "state"),
+		"link-private": filepath.Join(base, "private"),
+		"dangling":     filepath.Join(base, "missing"),
+		"loop":         filepath.Join(base, "loop"),
+	} {
+		if err := os.Symlink(target, filepath.Join(base, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(base)
+	at := func(parts ...string) string { return filepath.Join(append([]string{base}, parts...)...) }
+	modes := map[string]os.FileMode{}
+	for _, directory := range []string{"www", "www/state", "release", "private"} {
+		info, err := os.Stat(at(directory))
+		if err != nil {
+			t.Fatal(err)
+		}
+		modes[directory] = info.Mode()
+	}
+	load := func(static, release, state string) error {
+		values := map[string]string{"LANTERN_PUBLIC_URL": "https://lantern.example.net"}
+		for name, value := range map[string]string{
+			"LANTERN_STATIC_CLIENT_DIR":      static,
+			"LANTERN_APPLE_RELEASE_DIR":      release,
+			"LANTERN_APPLE_SOURCE_STATE_DIR": state,
+		} {
+			if value != "" {
+				values[name] = value
+			}
+		}
+		_, err := LoadWith(lookup(values), loopbackResolver)
+		return err
+	}
+	for name, roots := range map[string][3]string{
+		"relative static contains existing state":     {"www", "", at("www", "state")},
+		"relative static contains future state":       {"www", "", at("www", "grants")},
+		"unclean relative static contains release":    {"./private/../www", at("www", "ipa"), ""},
+		"working directory static contains state":     {".", "", at("private")},
+		"linked static contains state":                {at("link-www"), "", at("www", "state")},
+		"static contains linked state":                {at("www"), "", at("link-state")},
+		"static contains future state through a link": {at("www"), "", at("link-www", "grants")},
+		"static contains future release through link": {at("www"), at("link-www", "ipa"), ""},
+		"linked release contains future state":        {"", at("link-release"), at("release", "state")},
+		"release contains future state through link":  {"", at("release"), at("link-release", "state")},
+		"release equals linked state":                 {"", at("release"), at("link-release")},
+		"state contains linked release":               {"", at("link-private", "release"), at("private")},
+		"release inside relative static":              {"www", at("www", "state", "ipa"), at("private")},
+		"static symlink-parent contains future state": {at("link-state") + "/..", "", at("www", "grants")},
+		"static symlink-parent contains future rel":   {at("link-state") + "/..", at("www", "ipa"), ""},
+		"release symlink-parent contains state":       {"", at("link-state") + "/..", at("www", "grants")},
+		"relative static symlink-parent contains rel": {"link-state/..", at("www", "ipa"), ""},
+		"relative static symlink-parent contains st":  {"link-state/..", "", at("www", "grants")},
+	} {
+		if err := load(roots[0], roots[1], roots[2]); err == nil || !strings.Contains(err.Error(), "overlaps") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, roots := range map[string][3]string{
+		"state through a missing link target": {at("www"), at("release"), at("dangling", "state")},
+		"state through a link loop":           {at("www"), at("release"), at("loop", "state")},
+		"state through a file":                {at("www"), at("release"), at("file", "state")},
+		"static through a missing link":       {at("dangling"), at("release"), at("private")},
+		"ambiguous parent after missing dir":  {at("www"), at("release"), at("missing") + "/../private"},
+	} {
+		if err := load(roots[0], roots[1], roots[2]); err == nil || !strings.Contains(err.Error(), "cannot be resolved to one directory") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, roots := range map[string][3]string{
+		"relative static beside private roots":  {"www", at("release"), at("private", "state")},
+		"linked roots that stay apart":          {at("link-www"), at("link-release"), at("link-private")},
+		"future roots beside each other":        {"www", at("future-release"), at("future-state")},
+		"static alone needs no resolution":      {at("dangling"), "", ""},
+		"similar names are different directory": {"www", at("www-release"), at("www-state")},
+	} {
+		if err := load(roots[0], roots[1], roots[2]); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for directory, mode := range modes {
+		if info, err := os.Stat(at(directory)); err != nil || info.Mode() != mode {
+			t.Errorf("resolution changed %s: %v %v", directory, info, err)
+		}
+	}
+	for _, future := range []string{"future-release", "future-state", "www/grants", "www/ipa"} {
+		if _, err := os.Lstat(at(future)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("resolution created %s: %v", future, err)
+		}
 	}
 }
 

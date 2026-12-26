@@ -373,6 +373,9 @@ func (rt *Router) APIFallbackEnabled() bool { return rt.lastResort != nil }
 
 func (rt *Router) Claim(r *http.Request) (http.Handler, bool) {
 	pathname := nodepath.Pathname(r)
+	if nodepath.AppleApp(pathname) {
+		return rt.claimApple(r, pathname), true
+	}
 	path, ok := nodepath.APIPath(pathname)
 	decodable := ok && nodepath.Decodable(pathname)
 	fallbackPath := nodepath.InAPI(pathname)
@@ -453,6 +456,31 @@ func (rt *Router) Claim(r *http.Request) (http.Handler, bool) {
 	}
 
 	return nil, false
+}
+
+func (rt *Router) claimApple(r *http.Request, pathname string) http.Handler {
+	path, ok := nodepath.APIPath(pathname)
+	if ok && nodepath.Decodable(pathname) {
+		for _, route := range rt.routes {
+			if route.group != "apple-app" {
+				continue
+			}
+			params, matched := route.match(r, path)
+			if !matched || !rt.ready(r, route) {
+				continue
+			}
+			if route.inspect != nil {
+				if handler, claimed := rt.kernel.inspected(r, route.access, params, route.inspect, route.handle); claimed {
+					return handler
+				}
+				continue
+			}
+			if route.handle != nil {
+				return rt.kernel.serve(route.handle, route.access, params)
+			}
+		}
+	}
+	return http.HandlerFunc(ReservedNotFound)
 }
 
 func (rt *Router) claimWithErrorFallback(r *http.Request, route claimed, params map[string]string) (http.Handler, bool) {

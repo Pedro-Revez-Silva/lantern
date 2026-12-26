@@ -6291,3 +6291,87 @@ a.episode-still:focus-visible .episode-play {
 .arr-setup .arr-setup-review {
   margin-top: 0.8rem;
 }
+
+.apple-download-summary {
+  font-size: 12px;
+  color: #e1e4e9;
+  font-weight: 550;
+}
+
+.apple-download-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.apple-download-actions .button {
+  white-space: nowrap;
+}
+
+.apple-download-hint {
+  margin: 0;
+  text-align: right;
+}
+
+.apple-download-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 11px;
+  color: #9098a4;
+  cursor: pointer;
+}
+
+.apple-download-grants {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.apple-download-grants li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 11px;
+  color: #9098a4;
+}
+
+.apple-download-message {
+  color: #e1e4e9;
+}
+
+@media (max-width: 560px) {
+  .apple-download .setting-row {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  .apple-download .setting-row > div {
+    flex: 1 1 150px;
+    min-width: 0;
+  }
+
+  .apple-download-actions {
+    justify-content: flex-start;
+    width: 100%;
+  }
+
+  .apple-download-actions .button {
+    flex: 1 1 100%;
+  }
+
+  .apple-download-hint {
+    text-align: left;
+  }
+
+  .apple-download-grants li {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+}

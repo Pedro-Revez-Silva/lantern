@@ -3,9 +3,12 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/netip"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -55,12 +58,15 @@ type Config struct {
 	WriteBurstHeld time.Duration
 	Hashes         int
 
-	NativeRoutes      NativeRoutes
-	Database          string
-	Demo              bool
-	SchemaOwner       string
-	StaticClient      string
-	AndroidReleaseDir string
+	NativeRoutes           NativeRoutes
+	Database               string
+	Demo                   bool
+	SchemaOwner            string
+	StaticClient           string
+	AndroidReleaseDir      string
+	AppleReleaseDir        string
+	AppleSourceStateDir    string
+	AppleEnterpriseEnabled bool
 }
 
 type NativeRoutes struct {
@@ -195,6 +201,27 @@ func LoadWith(lookup func(string) string, resolve Resolver) (Config, error) {
 	cfg.Demo = lookup("LANTERN_DEMO") == "true"
 	cfg.StaticClient = lookup("LANTERN_STATIC_CLIENT_DIR")
 	cfg.AndroidReleaseDir = lookup("LANTERN_ANDROID_RELEASE_DIR")
+	cfg.AppleReleaseDir = lookup("LANTERN_APPLE_RELEASE_DIR")
+	cfg.AppleSourceStateDir = lookup("LANTERN_APPLE_SOURCE_STATE_DIR")
+	cfg.AppleEnterpriseEnabled = lookup("LANTERN_APPLE_ENTERPRISE_ENABLED") == "true"
+	if cfg.AppleReleaseDir != "" {
+		if !filepath.IsAbs(cfg.AppleReleaseDir) {
+			problems = append(problems, fmt.Errorf("LANTERN_APPLE_RELEASE_DIR: %q must be an absolute path", cfg.AppleReleaseDir))
+		}
+		if cfg.PublicOrigin.IsZero() || !cfg.PublicOrigin.Secure() {
+			problems = append(problems, errors.New("LANTERN_APPLE_RELEASE_DIR requires an https LANTERN_PUBLIC_URL"))
+		} else if !origin.StrictAuthority(cfg.PublicOrigin.Host) {
+			problems = append(problems, errors.New("LANTERN_APPLE_RELEASE_DIR requires a canonical HTTPS LANTERN_PUBLIC_URL"))
+		}
+	}
+	if cfg.AppleSourceStateDir != "" && !filepath.IsAbs(cfg.AppleSourceStateDir) {
+		problems = append(problems, fmt.Errorf("LANTERN_APPLE_SOURCE_STATE_DIR: %q must be an absolute path", cfg.AppleSourceStateDir))
+	}
+	problems = append(problems, separateRoots([]configuredRoot{
+		{"LANTERN_APPLE_SOURCE_STATE_DIR", cfg.AppleSourceStateDir},
+		{"LANTERN_APPLE_RELEASE_DIR", cfg.AppleReleaseDir},
+		{"LANTERN_STATIC_CLIENT_DIR", cfg.StaticClient},
+	})...)
 	if cfg.SchemaOwner == SchemaOwnerGo && cfg.Demo && !cfg.NativeRoutes.Standalone {
 		problems = append(problems, errors.New("LANTERN_SCHEMA_OWNER=lanternd requires LANTERN_DEMO=false"))
 	}
@@ -365,6 +392,167 @@ var userinfo = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9+.-]*:/*)[^/?#]*@`)
 
 func redacted(value string) string {
 	return userinfo.ReplaceAllString(value, "${1}***@")
+}
+
+type configuredRoot struct {
+	name string
+	path string
+}
+
+type resolvedRoot struct {
+	configuredRoot
+	canonical string
+	self      os.FileInfo
+	chain     []os.FileInfo
+}
+
+func separateRoots(roots []configuredRoot) []error {
+	var configured []configuredRoot
+	for _, root := range roots {
+		if root.path != "" {
+			configured = append(configured, root)
+		}
+	}
+	if len(configured) < 2 {
+		return nil
+	}
+	var problems []error
+	var resolved []resolvedRoot
+	for _, root := range configured {
+		item, err := resolveRoot(root)
+		if err != nil {
+			problems = append(problems, fmt.Errorf("%s: %q cannot be resolved to one directory: %w", root.name, root.path, err))
+			continue
+		}
+		resolved = append(resolved, item)
+	}
+	for i, first := range resolved {
+		for _, second := range resolved[i+1:] {
+			if rootsOverlap(first, second) {
+				problems = append(problems, fmt.Errorf("%s overlaps %s", first.name, second.name))
+			}
+		}
+	}
+	return problems
+}
+
+func resolveRoot(root configuredRoot) (resolvedRoot, error) {
+	resolved := resolvedRoot{configuredRoot: root}
+	var current string
+	if filepath.IsAbs(root.path) {
+		current = string(filepath.Separator)
+	} else {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return resolved, err
+		}
+		canonicalCwd, err := filepath.EvalSymlinks(cwd)
+		if err != nil {
+			return resolved, err
+		}
+		current = canonicalCwd
+	}
+	var missing []string
+	for _, part := range strings.Split(root.path, string(filepath.Separator)) {
+		if part == "" || part == "." {
+			continue
+		}
+		if len(missing) > 0 {
+			if part == ".." {
+				return resolved, errors.New("it has an ambiguous parent component after a missing directory")
+			}
+			missing = append(missing, part)
+			continue
+		}
+		if part == ".." {
+			current = filepath.Dir(current)
+			continue
+		}
+		next := filepath.Join(current, part)
+		info, err := os.Lstat(next)
+		if errors.Is(err, fs.ErrNotExist) {
+			missing = append(missing, part)
+			continue
+		}
+		if err != nil {
+			return resolved, err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			expanded, err := filepath.EvalSymlinks(next)
+			if err != nil {
+				if errors.Is(err, fs.ErrNotExist) {
+					return resolved, errors.New("it passes through a link whose target is missing")
+				}
+				return resolved, err
+			}
+			stat, err := os.Stat(expanded)
+			if err != nil {
+				return resolved, err
+			}
+			if !stat.IsDir() {
+				return resolved, errors.New("it passes through something that is not a directory")
+			}
+			current = expanded
+			continue
+		}
+		if !info.IsDir() {
+			return resolved, errors.New("it passes through something that is not a directory")
+		}
+		current = next
+	}
+	resolved.canonical = current
+	for _, part := range missing {
+		resolved.canonical = filepath.Join(resolved.canonical, part)
+	}
+	for {
+		info, err := os.Stat(current)
+		if err != nil {
+			return resolved, err
+		}
+		if !info.IsDir() {
+			return resolved, errors.New("it passes through something that is not a directory")
+		}
+		if len(missing) == 0 && resolved.self == nil {
+			resolved.self = info
+		}
+		resolved.chain = append(resolved.chain, info)
+		parent := filepath.Dir(current)
+		if parent == current {
+			return resolved, nil
+		}
+		current = parent
+	}
+}
+
+func rootsOverlap(first, second resolvedRoot) bool {
+	if pathsOverlap(first.canonical, second.canonical) {
+		return true
+	}
+	for _, pair := range [][2]resolvedRoot{{first, second}, {second, first}} {
+		if pair[0].self == nil {
+			continue
+		}
+		for _, ancestor := range pair[1].chain {
+			if os.SameFile(pair[0].self, ancestor) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func pathsOverlap(first, second string) bool {
+	first, second = filepath.Clean(first), filepath.Clean(second)
+	if first == second {
+		return true
+	}
+	for _, pair := range [][2]string{{first, second}, {second, first}} {
+		relative, err := filepath.Rel(pair[0], pair[1])
+		if err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }
 
 func originOnly(parsed *url.URL) error {

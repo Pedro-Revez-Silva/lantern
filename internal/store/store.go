@@ -389,6 +389,13 @@ func (t *ReadTx) closeCursors() {
 
 type Tx struct {
 	ReadTx
+	committed []func()
+}
+
+func (t *Tx) AfterCommit(work func()) {
+	if work != nil {
+		t.committed = append(t.committed, work)
+	}
 }
 
 func (t *Tx) Exec(ctx context.Context, query string, args ...any) (sql.Result, error) {
@@ -472,7 +479,7 @@ func (s *Store) writeAs(ctx context.Context, class Durability, work func(*Tx) er
 	defer state.detach()
 	began := time.Now()
 	defer func() { s.budget.record(began, time.Now(), s.waiting.Load() > 0) }()
-	tx := &Tx{ReadTx{store: s, conn: conn}}
+	tx := &Tx{ReadTx: ReadTx{store: s, conn: conn}}
 	open := true
 	defer func() {
 		tx.closeCursors()
@@ -497,6 +504,9 @@ func (s *Store) writeAs(ctx context.Context, class Durability, work func(*Tx) er
 		return err
 	}
 	open = false
+	for _, work := range tx.committed {
+		work()
+	}
 	return nil
 }
 
