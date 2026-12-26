@@ -265,7 +265,8 @@ final class ServerRegistryTests: XCTestCase {
         let reloaded = ServerRegistry(storage: storage, vaults: factory, now: now)
         XCTAssertNil(reloaded.credentials(for: originA).read(origin: originA.value))
         XCTAssertNil(factory[ServerRegistry.credentialAccount(for: originA)].data)
-        XCTAssertNotNil(legacy.data)
+        XCTAssertNil(legacy.data)
+        XCTAssertNil(storage.string(forKey: ServerRegistry.erasureKey(for: originA)))
     }
 
     func testFailedV2MigrationBindingSurvivesSelectionChangeAndForgetBlocksResurrection() throws {
@@ -507,7 +508,7 @@ final class ServerRegistryTests: XCTestCase {
         forgotten.failWrite = true
         let failed = store.retire(origin: originA.value, token: tokenA)
         XCTAssertEqual(failed, .failed)
-        XCTAssertEqual(store.read(origin: originA.value)?.token, tokenA)
+        XCTAssertNil(store.read(origin: originA.value))
         let revokedOnly = DisconnectReport(remote: .revoked, local: failed)
         XCTAssertFalse(revokedOnly.localErasureConfirmed)
         XCTAssertFalse(revokedOnly.message.contains("revoked and removed"))
@@ -567,7 +568,8 @@ final class ServerRegistryTests: XCTestCase {
                 } else {
                     XCTAssertFalse(pairing.forgetForVisit(token: tokenB), label)
                 }
-                XCTAssertEqual(pairing.read(origin: originA.value)?.token, tokenA, label)
+                XCTAssertNil(pairing.read(origin: originA.value), label)
+                XCTAssertNotNil(v2.data, label)
 
                 v2.failRemove = !storageRecovers
                 v2.failWrite = !storageRecovers
@@ -601,7 +603,8 @@ final class ServerRegistryTests: XCTestCase {
         let registry = ServerRegistry(storage: storage, vaults: factory, now: now)
         retired.failWrite = true
         XCTAssertFalse(registry.credentials(for: originA).forgetForVisit(token: tokenB))
-        XCTAssertEqual(registry.credentials(for: originA).read(origin: originA.value)?.token, tokenA)
+        XCTAssertNil(registry.credentials(for: originA).read(origin: originA.value))
+        XCTAssertNotNil(legacy.data)
 
         legacy.failRemove = false
         retired.failWrite = false
@@ -609,6 +612,136 @@ final class ServerRegistryTests: XCTestCase {
         XCTAssertNil(legacy.data)
         let coldLaunch = ServerRegistry(storage: storage, vaults: factory, now: now)
         XCTAssertNil(coldLaunch.credentials(for: originA).read(origin: originA.value))
+    }
+
+    func testColdLaunchBeforeRetryNeverRestoresTheSignInAwaitingErasure() throws {
+        for remember in [false, true] {
+            let label = "remember=\(remember)"
+            let storage = MemoryKeyValueStorage()
+            let factory = TestVaultFactory()
+            let registry = ServerRegistry(storage: storage, vaults: factory, now: now)
+            XCTAssertTrue(registry.add(originA))
+            let v2 = factory[ServerRegistry.credentialAccount(for: originA)]
+            let forgotten = factory[ServerRegistry.forgottenAccount(for: originA)]
+            let key = ServerRegistry.erasureKey(for: originA)
+            XCTAssertTrue(registry.credentials(for: originA).remember(origin: originA.value, token: tokenA, expiresAt: expires))
+            XCTAssertNil(storage.string(forKey: key), label)
+
+            v2.failRemove = true
+            v2.failWrite = true
+            forgotten.failWrite = true
+            let pairing = registry.credentials(for: originA)
+            if remember {
+                XCTAssertFalse(pairing.remember(origin: originA.value, token: tokenB, expiresAt: expires), label)
+            } else {
+                XCTAssertFalse(pairing.forgetForVisit(token: tokenB), label)
+            }
+            var erasure = DisconnectErasure()
+            XCTAssertEqual(erasure.begin(origin: originA, token: tokenB, remote: .revoked, registry: registry).local,
+                           .failed, label)
+
+            let stillFailing = ServerRegistry(storage: storage, vaults: factory, now: now)
+            XCTAssertEqual(stillFailing.credentials(for: originA).readOutcome(origin: originA.value), .missing, label)
+            XCTAssertNotNil(v2.data, label)
+            XCTAssertNotNil(storage.string(forKey: key), label)
+            XCTAssertFalse(try XCTUnwrap(storage.string(forKey: key)).contains(tokenA), label)
+
+            v2.failRemove = false
+            v2.failWrite = false
+            forgotten.failWrite = false
+            let recovered = ServerRegistry(storage: storage, vaults: factory, now: now)
+            XCTAssertNil(v2.data, label)
+            XCTAssertNil(storage.string(forKey: key), label)
+            XCTAssertNil(recovered.credentials(for: originA).read(origin: originA.value), label)
+        }
+    }
+
+    func testPendingErasureFinishesOnTheNextReadAndYieldsToANewerSavedSignIn() throws {
+        let storage = MemoryKeyValueStorage()
+        let factory = TestVaultFactory()
+        let registry = ServerRegistry(storage: storage, vaults: factory, now: now)
+        XCTAssertTrue(registry.add(originA))
+        let v2 = factory[ServerRegistry.credentialAccount(for: originA)]
+        let forgotten = factory[ServerRegistry.forgottenAccount(for: originA)]
+        let key = ServerRegistry.erasureKey(for: originA)
+        let store = registry.credentials(for: originA)
+        XCTAssertTrue(store.remember(origin: originA.value, token: tokenA, expiresAt: expires))
+
+        v2.failRemove = true
+        forgotten.failWrite = true
+        XCTAssertFalse(store.forget())
+        let restarted = ServerRegistry(storage: storage, vaults: factory, now: now)
+        v2.failRemove = false
+        forgotten.failWrite = false
+        XCTAssertNil(restarted.credentials(for: originA).read(origin: originA.value))
+        XCTAssertNil(v2.data)
+        XCTAssertNil(storage.string(forKey: key))
+
+        XCTAssertTrue(store.remember(origin: originA.value, token: tokenA, expiresAt: expires))
+        v2.failRemove = true
+        forgotten.failWrite = true
+        XCTAssertFalse(store.forget())
+        v2.failRemove = false
+        forgotten.failWrite = false
+        XCTAssertTrue(store.remember(origin: originA.value, token: tokenB, expiresAt: expires))
+        XCTAssertNil(storage.string(forKey: key))
+        let replaced = ServerRegistry(storage: storage, vaults: factory, now: now)
+        XCTAssertEqual(replaced.credentials(for: originA).read(origin: originA.value)?.token, tokenB)
+    }
+
+    func testDisconnectWithUnreadableStorageStaysErasedAcrossLaunch() throws {
+        let storage = MemoryKeyValueStorage()
+        let factory = TestVaultFactory()
+        let first = ServerRegistry(storage: storage, vaults: factory, now: now)
+        XCTAssertTrue(first.add(originA))
+        XCTAssertTrue(first.credentials(for: originA).remember(origin: originA.value, token: tokenA, expiresAt: expires))
+        let v2 = factory[ServerRegistry.credentialAccount(for: originA)]
+
+        let launched = ServerRegistry(storage: storage, vaults: factory, now: now)
+        v2.failRead = true
+        v2.failRemove = true
+        XCTAssertEqual(launched.credentials(for: originA).retire(origin: originA.value, token: tokenA), .failed)
+
+        v2.failRead = false
+        v2.failRemove = false
+        let recovered = ServerRegistry(storage: storage, vaults: factory, now: now)
+        XCTAssertNil(recovered.credentials(for: originA).read(origin: originA.value))
+        XCTAssertNil(v2.data)
+
+        XCTAssertTrue(recovered.credentials(for: originA).remember(origin: originA.value, token: tokenB, expiresAt: expires))
+        v2.failRead = true
+        XCTAssertEqual(recovered.credentials(for: originA).retire(origin: originA.value, token: tokenA), .superseded)
+        v2.failRead = false
+        XCTAssertNil(storage.string(forKey: ServerRegistry.erasureKey(for: originA)))
+        XCTAssertEqual(recovered.credentials(for: originA).read(origin: originA.value)?.token, tokenB)
+    }
+
+    func testColdLaunchNeverMigratesALegacySignInAwaitingErasure() throws {
+        let storage = MemoryKeyValueStorage([ServerRegistry.legacyOriginKey: originA.value])
+        let factory = TestVaultFactory()
+        let legacy = factory[ServerRegistry.legacyAccount]
+        let retired = factory[ServerRegistry.retiredAccount(for: originA)]
+        let v2 = factory[ServerRegistry.credentialAccount(for: originA)]
+        let key = ServerRegistry.erasureKey(for: originA)
+        legacy.data = record(origin: originA.value, token: tokenA)
+        legacy.failRemove = true
+        let registry = ServerRegistry(storage: storage, vaults: factory, now: now)
+        retired.failWrite = true
+        XCTAssertFalse(registry.credentials(for: originA).forgetForVisit(token: tokenB))
+
+        let stillFailing = ServerRegistry(storage: storage, vaults: factory, now: now)
+        XCTAssertNil(stillFailing.credentials(for: originA).read(origin: originA.value))
+        XCTAssertNil(v2.data)
+        XCTAssertNotNil(legacy.data)
+        XCTAssertNotNil(storage.string(forKey: key))
+
+        legacy.failRemove = false
+        retired.failWrite = false
+        let recovered = ServerRegistry(storage: storage, vaults: factory, now: now)
+        XCTAssertNil(legacy.data)
+        XCTAssertNil(v2.data)
+        XCTAssertNil(storage.string(forKey: key))
+        XCTAssertNil(recovered.credentials(for: originA).read(origin: originA.value))
     }
 
     func testLateSessionOnlyRetirementKeepsANewerReplacement() throws {

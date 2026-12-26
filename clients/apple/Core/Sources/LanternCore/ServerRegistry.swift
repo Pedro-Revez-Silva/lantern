@@ -139,6 +139,7 @@ public final class ServerRegistry: @unchecked Sendable {
         self.legacyVault = legacy
         self.vaultCache[Self.legacyAccount] = legacy
         loadLocked()
+        finishPendingErasuresLocked()
         migrateLegacyLocked()
     }
 
@@ -152,6 +153,10 @@ public final class ServerRegistry: @unchecked Sendable {
 
     public static func forgottenAccount(for origin: ServerOrigin) -> String {
         "device-credential-v2-forgotten-" + SHA256Hex.digest(origin.value)
+    }
+
+    public static func erasureKey(for origin: ServerOrigin) -> String {
+        "lantern.erasure-pending.v1." + SHA256Hex.digest(origin.value)
     }
 
     public var origins: [ServerOrigin] {
@@ -239,7 +244,14 @@ public final class ServerRegistry: @unchecked Sendable {
                               retired: vault(Self.retiredAccount(for: origin)),
                               forgotten: vault(Self.forgottenAccount(for: origin)),
                               visitTokens: visitTokens,
+                              storage: storage,
                               lock: lock)
+    }
+
+    private func finishPendingErasuresLocked() {
+        for origin in _origins where storage.string(forKey: Self.erasureKey(for: origin)) != nil {
+            _ = originVaultLocked(origin).eraseLocked()
+        }
     }
 
     public func vault(for origin: ServerOrigin) -> SecretVault {
@@ -310,7 +322,7 @@ public final class ServerRegistry: @unchecked Sendable {
     }
 
     private func migrateLegacyLocked() {
-        guard let bound = legacyBound else { return }
+        guard let bound = legacyBound, storage.string(forKey: Self.erasureKey(for: bound)) == nil else { return }
         let retired = vault(Self.retiredAccount(for: bound))
         switch retired.readResult() {
         case .value:
@@ -391,6 +403,7 @@ public final class ServerRegistry: @unchecked Sendable {
 
 private final class VisitTokens {
     var digests: [String: String] = [:]
+    var saved: [String: String] = [:]
 }
 
 private final class OriginCredentialVault: RetirableSecretVault {
@@ -414,10 +427,16 @@ private final class OriginCredentialVault: RetirableSecretVault {
     private let retired: SecretVault
     private let forgotten: SecretVault
     private let visitTokens: VisitTokens
+    private let storage: KeyValueStorage
     private let lock: NSLock
 
+    private var erasurePending: Bool {
+        get { storage.string(forKey: ServerRegistry.erasureKey(for: origin)) != nil }
+        set { storage.setString(newValue ? "pending" : nil, forKey: ServerRegistry.erasureKey(for: origin)) }
+    }
+
     init(origin: ServerOrigin, v2: SecretVault, legacy: SecretVault?, retired: SecretVault, forgotten: SecretVault,
-         visitTokens: VisitTokens, lock: NSLock)
+         visitTokens: VisitTokens, storage: KeyValueStorage, lock: NSLock)
     {
         self.origin = origin
         self.v2 = v2
@@ -425,6 +444,7 @@ private final class OriginCredentialVault: RetirableSecretVault {
         self.retired = retired
         self.forgotten = forgotten
         self.visitTokens = visitTokens
+        self.storage = storage
         self.lock = lock
     }
 
@@ -436,6 +456,10 @@ private final class OriginCredentialVault: RetirableSecretVault {
     func readResult() -> VaultReadResult {
         lock.lock()
         defer { lock.unlock() }
+        if erasurePending {
+            _ = eraseLocked()
+            return .missing
+        }
         switch forgotten.readResult() {
         case .value: return .missing
         case .unavailable: return .unavailable
@@ -480,7 +504,9 @@ private final class OriginCredentialVault: RetirableSecretVault {
             return false
         }
         _ = removeLegacyLocked()
+        erasurePending = false
         visitTokens.digests[origin.value] = nil
+        visitTokens.saved[origin.value] = SHA256Hex.digest(expected.token)
         return true
     }
 
@@ -492,10 +518,13 @@ private final class OriginCredentialVault: RetirableSecretVault {
     }
 
     func eraseLocked() -> Erasure {
+        erasurePending = true
+        visitTokens.saved[origin.value] = nil
         let v2Removed = v2.remove() && v2.readResult() == .missing
         let retiredStored = Self.storeMarker(in: retired)
         let legacyRemoved = removeLegacyLocked()
         let forgottenStored = v2Removed || Self.storeMarker(in: forgotten)
+        if v2Removed && legacyRemoved { erasurePending = false }
         return Erasure(erased: v2Removed && legacyRemoved, markersStored: retiredStored && forgottenStored)
     }
 
@@ -509,20 +538,16 @@ private final class OriginCredentialVault: RetirableSecretVault {
         lock.lock()
         defer { lock.unlock() }
         guard targetOrigin == origin.value else { return .notSaved }
-        if visitTokens.digests[origin.value] == SHA256Hex.digest(targetToken) {
-            return eraseLocked().erased ? .erased : .failed
-        }
+        let target = SHA256Hex.digest(targetToken)
+        if erasurePending || visitTokens.digests[origin.value] == target { return eraseForRetirementLocked() }
+        if let saved = visitTokens.saved[origin.value], saved != target { return .superseded }
         switch v2.readResult() {
         case .unavailable:
+            erasurePending = true
             return .failed
         case let .value(data):
             if let existing = fields(data), existing.origin == targetOrigin {
-                guard existing.token == targetToken else { return .superseded }
-                let v2Removed = v2.remove() && v2.readResult() == .missing
-                _ = Self.storeMarker(in: retired)
-                let legacyRemoved = removeLegacyLocked()
-                if !v2Removed { _ = Self.storeMarker(in: forgotten) }
-                return (v2Removed && legacyRemoved) ? .erased : .failed
+                return existing.token == targetToken ? eraseForRetirementLocked() : .superseded
             }
         case .missing:
             break
@@ -530,16 +555,18 @@ private final class OriginCredentialVault: RetirableSecretVault {
         guard let legacy else { return .notSaved }
         switch legacy.readResult() {
         case .unavailable:
+            erasurePending = true
             return .failed
         case .missing:
             return .notSaved
         case let .value(data):
             guard let existing = fields(data), existing.origin == targetOrigin else { return .notSaved }
-            guard existing.token == targetToken else { return .superseded }
-            _ = Self.storeMarker(in: retired)
-            let legacyRemoved = legacy.remove() && legacy.readResult() == .missing
-            return legacyRemoved ? .erased : .failed
+            return existing.token == targetToken ? eraseForRetirementLocked() : .superseded
         }
+    }
+
+    private func eraseForRetirementLocked() -> LocalErasure {
+        eraseLocked().erased ? .erased : .failed
     }
 
     private func retireLegacyLocked() -> Bool {
