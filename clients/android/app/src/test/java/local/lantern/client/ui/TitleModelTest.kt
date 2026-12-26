@@ -483,4 +483,24 @@ class TitleModelTest {
         assertEquals("Recovered", bench.shown.name)
         assertNull(bench.model.pending)
     }
+
+    @Test
+    fun selectingTheAlreadySelectedSeasonDoesNotRefetch() {
+        val bench = TitleBench().series()
+        val before = bench.seasonReads.size
+        bench.model.selectSeason(1)
+        assertEquals(before, bench.seasonReads.size)
+        assertEquals(
+            "So",
+            local.lantern.client.model.PresentationPerson("Solo", "Cast", "").initials(),
+        )
+        assertEquals(
+            "AB",
+            local.lantern.client.model.PresentationPerson("Alice Baker", "Cast", "").initials(),
+        )
+        val related = local.lantern.client.model.RelatedTitle.read(
+            org.json.JSONObject().put("titleId", "s1").put("name", "Show").put("kind", "series"),
+        )
+        assertEquals("series", related?.kind)
+    }
 }

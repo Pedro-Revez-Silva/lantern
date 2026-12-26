@@ -295,6 +295,8 @@ class ArtworkTest {
         assertNull(legacy.resolve("/api/artwork/t1/poster/$hash"))
         assertNull(legacy.resolve("/api/titles/t1"))
         assertNull(legacy.resolve("https://evil.example/poster.jpg"))
+        assertNull(legacy.resolve("https://user@image.tmdb.org/t/p/w342/abc.jpg"))
+        assertNull(legacy.resolve("https://:pass@image.tmdb.org/t/p/w342/abc.jpg"))
         assertNull(legacy.call("${origin.value}/api/artwork/t1/poster/$hash".toHttpUrl()))
         assertEquals("${origin.value}/art/poster.jpg", legacy.resolve("/art/poster.jpg").toString())
         assertEquals("https://image.tmdb.org/t/p/w342/abc.jpg", legacy.resolve("https://image.tmdb.org/t/p/w342/abc.jpg").toString())

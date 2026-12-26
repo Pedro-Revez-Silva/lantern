@@ -254,4 +254,16 @@ class HomeLayoutTest {
         assertTrue(singlePlaced.bookmark.x + singlePlaced.bookmark.width <= 388)
         assertEquals(56, singlePlaced.bookmark.width)
     }
+
+    @Test fun heroWithoutDetailsGivesFullNonTrailingBudgetToPrimary() {
+        val noDetails = planHeroActions(
+            availableWidth = 200,
+            primaryWithDetail = 134,
+            primaryWithoutDetail = 134,
+            detailsWidth = 0,
+            bookmarkWidth = 56,
+            gap = 10,
+        )
+        assertEquals(HeroActionLayout(includeDetail = true, wrapped = false, primaryMaxWidth = 134), noDetails)
+    }
 }

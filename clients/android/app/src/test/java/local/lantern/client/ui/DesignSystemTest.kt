@@ -88,5 +88,6 @@ class DesignSystemTest {
             listOf("Sintel. 2010 · Film", "Sintel", "Sintel"),
             listOf(cardDescription("Sintel", "2010 · Film"), cardDescription("Sintel", null), cardDescription("Sintel", " ")),
         )
+        assertEquals(listOf(true, false, false), listOf(FormFactor.Tv.tv, FormFactor.Phone.tv, FormFactor.Tablet.tv))
     }
 }
