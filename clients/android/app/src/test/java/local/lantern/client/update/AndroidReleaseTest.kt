@@ -43,6 +43,19 @@ class AndroidReleaseTest {
         }
     }
 
+    @Test fun aRevokedDeviceIsReportedApartFromAnUnreachableServer() = runBlocking {
+        MockWebServer().use { server ->
+            val source = source(server)
+            server.enqueue(MockResponse().setResponseCode(401).setBody("{\"error\":\"unauthorized\"}"))
+            assertEquals(UpdateCheck.Unauthorized, source.check(11, 36))
+            assertEquals("LanternDevice paired", server.takeRequest().getHeader("Authorization"))
+            for (status in listOf(403, 429, 500, 503)) {
+                server.enqueue(MockResponse().setResponseCode(status))
+                assertEquals(UpdateCheck.Unreachable, source.check(11, 36))
+            }
+        }
+    }
+
     @Test fun staleSchemaAndUntrustedPathsAreRefused() = runBlocking {
         MockWebServer().use { server ->
             val source = source(server)
@@ -97,12 +110,51 @@ class AndroidReleaseTest {
         }
     }
 
+    @Test fun shortAndOversizedDownloadsAreDeletedAndRefused() = runBlocking {
+        MockWebServer().use { server ->
+            val source = source(server)
+            val short = files.newFile("short.apk")
+            server.enqueue(apk("sign"))
+            val shortFailure = runCatching { source.download(release, short) }.exceptionOrNull()
+            assertTrue(shortFailure is UpdateException)
+            assertFalse(short.exists())
+
+            val chunkedShort = files.newFile("chunked-short.apk")
+            server.enqueue(MockResponse().addHeader("Content-Type", AndroidRelease.APK_TYPE).setChunkedBody("sign", 2))
+            assertTrue(runCatching { source.download(release, chunkedShort) }.isFailure)
+            assertFalse(chunkedShort.exists())
+
+            val chunkedExtra = files.newFile("chunked-extra.apk")
+            server.enqueue(MockResponse().addHeader("Content-Type", AndroidRelease.APK_TYPE).setChunkedBody(payload + "EXTRA", 3))
+            assertTrue(runCatching { source.download(release, chunkedExtra) }.isFailure)
+            assertFalse(chunkedExtra.exists())
+        }
+    }
+
     @Test fun aConnectionLinkCanSuggestOnlyACleanHttpsOrigin() {
         assertEquals("https://lantern.example.net", suggestedServer("lantern://connect?server=https%3A%2F%2Flantern.example.net"))
         assertNull(suggestedServer("lantern://connect?server=http%3A%2F%2F127.0.0.1"))
         assertNull(suggestedServer("lantern://connect?server=https%3A%2F%2Flantern.example.net%2Fapi"))
         assertNull(suggestedServer("lantern://connect?server=https%3A%2F%2Fname%40lantern.example.net"))
         assertNull(suggestedServer("lantern://connect?server=https%3A%2F%2Flantern.example.net&server=anything"))
+    }
+
+    @Test fun packageDownloadDistinguishesRevoked401FromTransient503() = runBlocking {
+        MockWebServer().use { server ->
+            val source = source(server)
+            val revokedFile = files.newFile("revoked.apk")
+            server.enqueue(MockResponse().setResponseCode(401))
+            val revokedError = runCatching { source.download(release, revokedFile) }.exceptionOrNull()
+            assertTrue(revokedError is UpdateUnauthorizedException)
+            assertFalse(revokedFile.exists())
+
+            val transientFile = files.newFile("transient.apk")
+            server.enqueue(MockResponse().setResponseCode(503))
+            val transientError = runCatching { source.download(release, transientFile) }.exceptionOrNull()
+            assertTrue(transientError is UpdateException)
+            assertFalse(transientError is UpdateUnauthorizedException)
+            assertFalse(transientFile.exists())
+        }
     }
 
     private fun source(server: MockWebServer): AndroidReleaseSource {

@@ -12,7 +12,7 @@ and sign your own.
 
 ## Build
 
-Requirements: JDK 17 or newer (verified with Temurin 25.0.2), the Android SDK with platform `android-36` and build tools `36.0.0`. The project pins Gradle 9.6.0 in its wrapper (`gradle/wrapper/gradle-wrapper.properties`, with the distribution SHA-256) and uses Android Gradle Plugin 9.5.0 with its built-in Kotlin support.
+Requirements: JDK 17 or newer (verified with Temurin 25.0.2), the Android SDK with platform `android-37.0` and build tools `36.0.0`. The project pins Gradle 9.6.0 in its wrapper (`gradle/wrapper/gradle-wrapper.properties`, with the distribution SHA-256) and uses Android Gradle Plugin 9.5.0 with its built-in Kotlin support. The Kotlin Compose compiler plugin 2.4.20 sets the Kotlin version to 2.4.20.
 
 ```sh
 cd clients/android
@@ -20,7 +20,17 @@ export ANDROID_HOME=/path/to/android-sdk
 ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
 ```
 
-The output is `app/build/outputs/apk/debug/app-debug.apk`. `minSdk` is 26 (Android 8.0), `compileSdk`/`targetSdk` 36. Dependencies (versions chosen from the official Maven metadata on 2026-11-09): Media3 1.11.1 (`exoplayer`, `exoplayer-hls`, `ui`, `datasource-okhttp`), OkHttp 4.12.0 and kotlinx-coroutines 1.10.2. `gradle.properties` limits builds to two workers and 2 GiB heaps.
+The output is `app/build/outputs/apk/debug/app-debug.apk`. `minSdk` is 26 (Android 8.0), `targetSdk` 36 and `compileSdk` 37, which Compose 1.12 and Coil 3.6 require. Dependencies (versions chosen from the official Maven metadata on 2026-11-09): Media3 1.11.1 (`exoplayer`, `exoplayer-hls`, `ui`, `datasource-okhttp`), OkHttp 4.12.0 and kotlinx-coroutines 1.10.2. Added on 2026-12-17: the Compose BOM 2026.09.00 (`foundation`, `material3`), `activity-compose` 1.13.0, Coil 3.6.3 (`coil-compose` only, with no network artifact) and `profileinstaller` 1.4.1. `gradle.properties` limits builds to two workers and 2 GiB heaps, which is enough for R8.
+
+### Minified builds
+
+The `release` build type runs R8 and resource shrinking with `app/proguard-rules.pro`. Names are not obfuscated, because the app prints class names in error messages and in the playback log line that the acceptance harness reads. The rules keep the app's own package, except the design gallery, and the Media3 classes that are created by reflection.
+
+```sh
+./gradlew :app:assembleReleaseLike
+```
+
+`releaseLike` is the same minified, non-debuggable build signed with the debug key, for checking R8 without a release key. Its output is `app/build/outputs/apk/releaseLike/app-releaseLike.apk`. On 2026-12-17 it measured 3,001,286 bytes and the debug APK 17,215,810 bytes. A `release` build signed with a throwaway key measured 2,751,582 bytes. The debug APK before Compose was 6,481,245 bytes. `run-as` works only on the debug build.
 
 ### Debug signing and installation
 
@@ -116,7 +126,19 @@ that configuration.
 
 All private requests carry `X-Lantern-Request: 1` and the captured `X-Lantern-Profile`. Each screen owns a coroutine scope and a generation number: leaving a screen cancels its requests, and a late reply is discarded rather than painted onto another screen or profile. No cookies, HTTP cache, analytics, crash reporting or broad storage permission are used; the app requests `INTERNET`; Media3's library manifest adds the normal, no-prompt `ACCESS_NETWORK_STATE` and `WAKE_LOCK` permissions. Logs contain only exception class names, progress-save outcomes and a two-second player diagnostic (`LanternPlayback`: position, rendered-frame count, decoder name, picture size) used by the emulator harness; never URLs, ids, tokens, codes, PINs or server text.
 
-Artwork uses a separate uncredentialed client limited to `https://image.tmdb.org` and the server's own non-API paths, with an in-memory cache only.
+Artwork uses a separate uncredentialed client limited to `https://image.tmdb.org` and the server's own non-API paths, with an in-memory cache only. TMDB images are requested at the smallest of `w185`, `w342`, `w500`, `w780` and `w1280` that covers the drawn width. One private path is the exception: stored artwork at `/api/artwork/<title id>/(poster|backdrop)/<32 hex>` on the paired origin, with no query or fragment, is fetched through the origin-pinned client with the device credential, the active profile and `X-Lantern-Request: 1`. That request follows no redirect, accepts only `image/*` up to 5 MiB, and is refused when the profile or server has changed since the image was asked for. The image cache is keyed by server and profile, lives in memory only and is emptied on a profile switch, a server switch and disconnect.
+
+## Interface
+
+The activity is an `androidx.activity.ComponentActivity`. `MainActivity` still owns navigation: the generation number, the per-screen coroutine scope, `go {}` and one Back callback on the `OnBackPressedDispatcher` that runs the current screen's Back action on every supported Android version. Screens built with `page {}` are Android views. Screens built with `screen {}` are Jetpack Compose, drawn in one `ComposeView` that stays attached for the life of the activity, and the player keeps its Media3 `PlayerView`. Navigation-Compose and ViewModel are not used.
+
+`ui/theme` holds the design system: the web application's colour tokens (a unit test compares them with `src/styles.css`), Manrope and DM Sans as bundled variable fonts, phone, tablet and TV dimensions (`FormFactor`, tablet from 840 dp), and `Modifier.lanternFocus()`, which draws the focus ring and scale in the draw phase without moving neighbours. `ui/components` holds buttons, chips, text fields, poster and landscape cards, the fallback poster art, profile faces, the wordmark and sheets. Compose test tags are exposed to UI Automator as `resource-id`. On Android TV a text field does not open the keyboard when it only receives focus: Center opens it, Back closes it, and Up and Down move to the next control.
+
+Debug and `releaseLike` builds include a design gallery that shows every component with fixture data and no network. R8 removes it from release builds.
+
+```sh
+adb shell am start -n local.lantern.client/.ui.MainActivity -a local.lantern.client.DESIGN_GALLERY
+```
 
 ## Supported journeys
 
@@ -152,7 +174,11 @@ These remain explicit gaps, not hidden behaviour:
 ## Evidence
 
 - **JVM unit tests** (`app/src/test`): origin policy; native headers, redirect/origin refusal and safe errors through OkHttp's `MockWebServer`; the sealed credential store (origin/expiry binding, tampering, lost key, unavailable storage) with a software stand-in for Keystore; and contract tests that parse replies recorded from the production handler by `fixtures/contract-samples.mts` (offered and negotiated Auto sessions, capped/audio, Original, PGS forced-only and range sessions, version lists, titles, catalogue, bootstrap) and check echo verification, negotiation and refusal paths against them; and the recording viewer receipt checks (exact identity and master URL, unknown protocol never treated as legacy). `VodOwnershipTest` checks VOD ownership against recorded confirm/repeat/heartbeat/post-stop replies: omitted versus `null`/fractional/overflowing/unknown offers, exact URLs, identity changes, one owner per attempt, renewal without any player state, no overlap, a single first-failure report, late confirmations never attached, bounded stops of the original session, and strict `{}` POSTs for the captured profile over real HTTP.
+- **Design system and artwork unit tests** (`ui/DesignSystemTest`, `net/ArtworkTest`): token parity with the web stylesheet, form-factor thresholds, fallback poster hues, TMDB size buckets, the stored-artwork path rule (other origins, user info, queries, fragments, traversal and other API paths refused), the credentialed headers, the profile and origin checks, redirects, non-image replies and the size limit, and that public artwork never carries a credential.
+- **Compose host acceptance** (`fixtures/design-gallery-acceptance.py phone|tv --apk <apk> --report <dir>`): on the same task-owned API 36 images, opens the design gallery and checks that UI Automator reads Compose text, focus, selection and test tags, walks a lazy row and a lazy grid, types into a Compose field, checks on Android TV that the keyboard opens on Center and not on focus, dumps while a draw-phase animation runs, and that Back closes a sheet before it leaves the screen. With `--journey` it also pairs with the loopback fixture, unlocks a PIN profile, decodes a film through Media3 and saves its position on Back. That is the smoke check for the minified `releaseLike` APK, which the full acceptance cannot drive because it reads app storage with `run-as`.
 - **Emulator acceptance** (`fixtures/emulator-acceptance.py`, using `fixtures/android_lab.py` and `fixtures/fixture-server.mts`): a task-owned API 36 AOSP phone image (touch) and Android TV image (D-pad and media keys only), a private adb server and explicit serial, the real app and Media3, and an ephemeral loopback Lantern (production `handleRequest`, file-backed SQLite, generated FFmpeg media, a fake local IPTV provider and one recording captured by the real DVR). It covers pairing approval, profile/PIN and age limits, sealed storage, Back during session preparation, decoded movie, range, PGS, live and recording frames, position/preference/progress rows, lease release and hiding, recording viewer open/renew-while-paused/close with every recording read carrying the viewer, profile isolation, process restart, revocation and disconnect, VOD ownership (confirmed before any media, renewed while paused with no progress writes, closed on hide with an explicit Retry, an injected refused renewal clearing the picture with no later writes, an episode played to its end stopping its own session), that every playback session, lease and viewer was closed, and that protected rows and source files are unchanged. The household password and PIN are generated per run and never logged; pairing codes are redacted.
+
+Both scripts need KVM access, and the fixture needs `lantern-media-fs` on `PATH` (`bun run media-fs:build` prints its location).
 
 Emulator results are software-decoder evidence on emulator images. They are not physical-device, firmware, hardware-decoder or distribution acceptance.
 

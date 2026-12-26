@@ -13,6 +13,53 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.InputStream
+import java.security.MessageDigest
+
+internal const val UPDATE_IDENTITY_MESSAGE =
+    "This package does not match the installed Lantern app. Install a release signed with the same key."
+
+internal data class PackageIdentity(
+    val packageName: String?,
+    val versionName: String?,
+    val versionCode: Long,
+    val signers: Set<String>,
+)
+
+internal fun packageIdentityProblem(
+    installedPackage: String,
+    installedCode: Long,
+    installedSigners: Set<String>,
+    candidate: PackageIdentity?,
+    release: AndroidRelease,
+): String? = when {
+    candidate == null -> UPDATE_IDENTITY_MESSAGE
+    candidate.packageName != installedPackage -> UPDATE_IDENTITY_MESSAGE
+    candidate.versionName != release.versionName -> UPDATE_IDENTITY_MESSAGE
+    candidate.versionCode != release.versionCode -> UPDATE_IDENTITY_MESSAGE
+    release.versionCode <= installedCode -> UPDATE_IDENTITY_MESSAGE
+    installedSigners.isEmpty() || candidate.signers != installedSigners -> UPDATE_IDENTITY_MESSAGE
+    else -> null
+}
+
+internal fun verifyUpdateFileContents(file: File, release: AndroidRelease) {
+    if (!file.isFile || file.length() != release.sizeBytes) {
+        throw UpdateException("The saved update size does not match the release.")
+    }
+    val hash = MessageDigest.getInstance("SHA-256")
+    file.inputStream().use { input ->
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            hash.update(buffer, 0, count)
+        }
+    }
+    val actual = hash.digest().joinToString("") { "%02x".format(it) }
+    if (actual != release.sha256) {
+        throw UpdateException("The saved update did not match its SHA-256. Download it again.")
+    }
+}
 
 internal class AndroidUpdateInstaller(private val context: Context) {
     private val packages get() = context.packageManager
@@ -20,11 +67,22 @@ internal class AndroidUpdateInstaller(private val context: Context) {
 
     fun installedCode() = versionCode(packages.getPackageInfo(context.packageName, 0))
 
+    suspend fun verify(file: File, release: AndroidRelease) {
+        withContext(Dispatchers.IO) {
+            ensureActive()
+            verifyIdentity(file, release)
+            ensureActive()
+            verifyUpdateFileContents(file, release)
+            ensureActive()
+        }
+    }
+
     suspend fun stage(file: File, release: AndroidRelease): Int {
         var sessionId: Int? = null
         try {
             return withContext(Dispatchers.IO) {
                 verifyIdentity(file, release)
+                verifyUpdateFileContents(file, release)
                 ensureActive()
                 val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
                     setAppPackageName(context.packageName)
@@ -81,17 +139,27 @@ internal class AndroidUpdateInstaller(private val context: Context) {
         if (Build.VERSION.SDK_INT >= 28) info.signingInfo?.apkContentsSigners.orEmpty().toSet()
         else info.signatures.orEmpty().toSet()
 
+    private fun signerFingerprints(info: PackageInfo): Set<String> =
+        signers(info).map { signature ->
+            MessageDigest.getInstance("SHA-256").digest(signature.toByteArray()).joinToString("") { "%02x".format(it) }
+        }.toSet()
+
     @Suppress("DEPRECATION")
     private fun verifyIdentity(file: File, release: AndroidRelease) {
         val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
         val installed = packages.getPackageInfo(context.packageName, flags)
-        val candidate = packages.getPackageArchiveInfo(file.absolutePath, flags)
-        val installedSigners = signers(installed)
-        if (candidate == null || candidate.packageName != context.packageName || candidate.versionName != release.versionName ||
-            versionCode(candidate) != release.versionCode || release.versionCode <= versionCode(installed) ||
-            installedSigners.isEmpty() || signers(candidate) != installedSigners) {
-            throw UpdateException("This package does not match the installed Lantern app. Install a release signed with the same key.")
+        val archive = packages.getPackageArchiveInfo(file.absolutePath, flags)
+        val identity = archive?.let {
+            PackageIdentity(it.packageName, it.versionName, versionCode(it), signerFingerprints(it))
         }
+        val problem = packageIdentityProblem(
+            installedPackage = context.packageName,
+            installedCode = versionCode(installed),
+            installedSigners = signerFingerprints(installed),
+            candidate = identity,
+            release = release,
+        )
+        if (problem != null) throw UpdateException(problem)
     }
 }
 

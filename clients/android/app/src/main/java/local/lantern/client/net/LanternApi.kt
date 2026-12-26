@@ -1,6 +1,18 @@
 package local.lantern.client.net
 
 import kotlinx.coroutines.suspendCancellableCoroutine
+import local.lantern.client.model.CatalogueCriteria
+import local.lantern.client.model.CatalogueFacets
+import local.lantern.client.model.CataloguePage
+import local.lantern.client.model.Feed
+import local.lantern.client.model.Recording
+import local.lantern.client.model.Recordings
+import local.lantern.client.model.SeasonPresentation
+import local.lantern.client.model.Title
+import local.lantern.client.model.TitlePresentation
+import local.lantern.client.model.WatchedRules
+import local.lantern.client.model.bool
+import local.lantern.client.model.encodeQueryComponent
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl
@@ -151,6 +163,84 @@ class LanternApi(val origin: ServerOrigin, client: OkHttpClient? = null) {
             )
         }
         return text
+    }
+
+    suspend fun feed(profile: String): Feed =
+        Feed.read(obj("feed", profile = profile))
+
+    suspend fun cataloguePage(profile: String, criteria: CatalogueCriteria, offset: Int, limit: Int): CataloguePage =
+        CataloguePage.read(obj(criteria.queryPath(offset, limit), profile = profile))
+
+    suspend fun catalogueFacets(profile: String): CatalogueFacets =
+        CatalogueFacets.read(obj("catalogue/facets", profile = profile))
+
+    suspend fun savedList(profile: String): List<Title> =
+        Title.readList(array("list", profile))
+
+    suspend fun titlePresentation(titleId: String, profile: String): TitlePresentation =
+        TitlePresentation.read(obj("titles/${encodeQueryComponent(titleId)}/presentation", profile = profile))
+
+    suspend fun seasonPresentation(titleId: String, seasonNumber: Int, profile: String): SeasonPresentation {
+        require(seasonNumber in 0..999) { "Choose a valid season." }
+        return SeasonPresentation.read(
+            obj("titles/${encodeQueryComponent(titleId)}/presentation/seasons/$seasonNumber", profile = profile),
+        )
+    }
+
+    suspend fun setWatchLater(titleId: String, saved: Boolean, profile: String): Boolean {
+        val body = JSONObject().put("saved", saved)
+        val reply = obj("titles/${encodeQueryComponent(titleId)}/watch-later", "POST", body, profile)
+        val echoed = reply.bool("saved")
+        if (echoed != saved) throw NetworkException("Lantern did not confirm the Watch later change. Refresh and try again.")
+        return echoed
+    }
+
+    suspend fun setWatched(
+        titleId: String,
+        watched: Boolean,
+        profile: String,
+        episodeId: String? = null,
+        reviewedEpisodeIds: List<String>? = null,
+    ): Boolean {
+        WatchedRules.reviewedProblem(episodeId, reviewedEpisodeIds)?.let { throw IllegalArgumentException(it) }
+        val body = JSONObject().put("watched", watched)
+        if (episodeId != null) body.put("episodeId", episodeId)
+        if (reviewedEpisodeIds != null) body.put("reviewedEpisodeIds", JSONArray(reviewedEpisodeIds))
+        val reply = obj("watched/${encodeQueryComponent(titleId)}", "POST", body, profile)
+        if (!reply.bool("ok")) throw NetworkException("Lantern did not confirm this change. Refresh and try again.")
+        return true
+    }
+
+    suspend fun setTvFavorite(channelId: String, favorite: Boolean, profile: String): Boolean {
+        val reply = obj(
+            "tv/favorite/${encodeQueryComponent(channelId)}",
+            "POST",
+            JSONObject().put("favorite", favorite),
+            profile,
+        )
+        if (!reply.bool("ok")) throw NetworkException("Lantern did not confirm this favorite change. Refresh and try again.")
+        return true
+    }
+
+    suspend fun recordingsContinue(profile: String, limit: Int = 12): List<Recording> {
+        require(limit in 1..100) { "Choose a recording page size from 1 to 100." }
+        val items = LinkedHashMap<String, Recording>()
+        var cursor: String? = null
+        var pages = 0
+        while (pages < 3) {
+            val current = cursor
+            val path = buildString {
+                append("recordings?continue=true&limit=").append(limit)
+                if (current != null) append("&cursor=").append(encodeQueryComponent(current))
+            }
+            val page = Recordings.read(obj(path, profile = profile))
+            pages += 1
+            for (item in page.items) items.putIfAbsent(item.id, item)
+            val next = page.nextCursor
+            if (!page.configured || !page.more || next.isNullOrBlank() || next == current) break
+            cursor = next
+        }
+        return items.values.toList()
     }
 
     /** Status and bounded body, read on OkHttp's thread (never the main thread). */

@@ -74,24 +74,94 @@ class Journey(TS.Journey):
             time.sleep(1)
         raise EA.Failed(f'timed out waiting for {what}: {last}')
 
+    CATCHUP_LABELS = {
+        'Back': 'player-back',
+        'PausePlay': 'play-pause',
+        '−10s': 'seek-back',
+        '+30s': 'seek-forward',
+        'Audio': 'audio',
+        'Captions': 'captions',
+        'Return to live': 'return-live',
+        'Play again': 'play-again',
+    }
+
     def ctl(self) -> dict:
-        nodes = self.tree()
-        holder = next((n for n in nodes if any(c['cls'] == 'androidx.media3.ui.PlayerView' for c in n['children'])), None)
-        if holder is None:
-            return {'visible': False, 'rows': {}, 'chips': {}}
-        controls = [c for c in holder['children'] if c['cls'] == 'android.widget.LinearLayout'][-1]
-        def buttons(scroll):
-            row = scroll['children'][0] if scroll['children'] else {'children': []}
-            return [{'x': c['x'] + c['w'] // 2, 'y': c['y'] + c['h'] // 2, 'enabled': c['flags'][2] == 'E', 'focused': c['private'][1] == 'F'}
-                    for c in row['children'] if c['cls'] == 'android.widget.Button']
-        names = {0: ['Back', 'PausePlay', '−10s', '+30s'], 1: ['Audio', 'Captions'], 2: ['Return to live', 'Play again']}
-        rows, chips = {}, {}
-        for i, sc in enumerate([c for c in controls['children'] if c['cls'] == 'android.widget.HorizontalScrollView'][:3]):
-            row = buttons(sc)
-            rows[('transport', 'options', 'extras')[i]] = row
-            for label, b in zip(names[i], row):
-                chips[label] = b
-        return {'visible': controls['flags'][0] == 'V', 'rows': rows, 'chips': chips}
+        root = self.lab.dump()
+        visible = self.lab.find_id('player-hud', root) is not None
+        chips = {}
+        if visible:
+            for label, rid in self.CATCHUP_LABELS.items():
+                node = self.lab.find_id(rid, root)
+                if node is None:
+                    continue
+                x1, y1, x2, y2 = map(int, re.findall(r'\d+', node.get('bounds')))
+                chips[label] = {
+                    'x': (x1 + x2) // 2,
+                    'y': (y1 + y2) // 2,
+                    'enabled': node.get('enabled') != 'false',
+                    'focused': node.get('focused') == 'true',
+                    'tag': rid,
+                }
+            if 'PausePlay' in chips:
+                chips['Pause'] = chips['Play'] = chips['PausePlay']
+        return {'visible': visible, 'rows': {}, 'chips': chips, 'focus': EA.focus_point(root) if visible else None}
+
+    def controls(self):
+        state = self.ctl()
+        if state['visible']:
+            return state
+        if self.tv:
+            self.lab.shell('input', 'keyevent', 'KEYCODE_DPAD_UP')
+        else:
+            rect = self.rect or (0, 500, 1080, 800)
+            self.lab.shell('input', 'tap', str(rect[0] + rect[2] // 2), str(rect[1] + rect[3] // 2))
+        time.sleep(0.6)
+        return self.ctl()
+
+    def steer(self, label: str):
+        state = self.controls()
+        target = state['chips'].get(label)
+        if target is None:
+            raise EA.Failed(f'no {label!r} control; have {sorted(state["chips"])}')
+        if not target['enabled']:
+            raise EA.Failed(f'{label!r} is disabled')
+        for _ in range(20):
+            state = self.ctl()
+            target = state['chips'].get(label)
+            if target is None:
+                if state['visible']:
+                    raise EA.Failed(f'{label!r} disappeared')
+                self.controls()
+                continue
+            if target['focused']:
+                break
+            focused = next((b for b in state['chips'].values() if b['focused']), None) or state['focus']
+            if focused is None:
+                key = 'DPAD_UP'
+            elif abs(focused['y'] - target['y']) > 10:
+                key = 'DPAD_DOWN' if target['y'] > focused['y'] else 'DPAD_UP'
+            else:
+                key = 'DPAD_RIGHT' if target['x'] > focused['x'] else 'DPAD_LEFT'
+            self.lab.shell('input', 'keyevent', f'KEYCODE_{key}')
+            time.sleep(0.3)
+        else:
+            raise EA.Failed(f'D-pad could not reach {label!r}')
+        self.lab.shell('input', 'keyevent', 'KEYCODE_DPAD_CENTER')
+
+    def chip(self, label: str):
+        if self.tv:
+            with self.controls_held():
+                self.steer(label)
+            time.sleep(0.6)
+            return
+        state = self.controls()
+        target = state['chips'].get(label)
+        if target is None:
+            raise EA.Failed(f'no {label!r} control; have {sorted(state["chips"])}')
+        if not target['enabled']:
+            raise EA.Failed(f'{label!r} is disabled')
+        self.lab.shell('input', 'keyevent', 'KEYCODE_SHIFT_LEFT', '&&', 'sleep', '0.3', '&&', 'input', 'tap', str(target['x']), str(target['y']))
+        time.sleep(0.6)
 
     def press(self, action: str):
         keys = {'pause': 'KEYCODE_MEDIA_PAUSE', 'play': 'KEYCODE_MEDIA_PLAY', 'forward': 'KEYCODE_MEDIA_FAST_FORWARD'}
@@ -120,14 +190,22 @@ class Journey(TS.Journey):
 
     def open_list(self):
         self.wait('^Live TV$|^Profile: Viewer', 60)
-        if self.lab.find('^Search channels$') is None:
+        if self.lab.find_id('tv-search') is None:
             self.activate('^Live TV$')
+            time.sleep(0.8)
+        self.enter_content()
         self.activate('^Archive Fixture', desc=True, timeout=60)
+        time.sleep(0.8)
+        self.enter_content()
         self.activate('^Earlier programmes$', timeout=40)
         self.wait('^Earlier on Archive Fixture$', 40)
+        if self.tv:
+            self.enter_content()
 
     def play(self, title='Archive family') -> dict:
         self.lab.shell('logcat', '-c', check=False)
+        if self.tv:
+            self.enter_content()
         self.activate(re.escape(title) + '$', timeout=40)
         return self.wait_play(lambda r: r.get('kind') == 'Catchup' and r['playing'] == 'true' and int(r['frames']) >= 10, 'catch-up frames', 150)
 
@@ -192,10 +270,11 @@ class Journey(TS.Journey):
         time.sleep(2)
         self.check('Return to live closed the catch-up lease', next(l for l in self.leases() if l['id'] == retry['id'])['released'] is not None)
         self.check('live started only after Return to live', len(self.events('live-start')) == 1)
-        self.lab.key('KEYCODE_BACK')
+        self.leave_player(lambda: self.surface() is not None)
         self.wait('^Watch live$|^Earlier programmes$', 40)
         time.sleep(1)
         # A grant that arrives after Back is closed and never attached.
+        self.enter_content()
         self.activate('^Earlier programmes$', timeout=40)
         self.wait('^Earlier on Archive Fixture$', 40)
         fx.send({'cmd': 'delay', 'match': '^POST /api/tv/catchup/playback$', 'ms': 6000, 'after': True})
@@ -209,6 +288,7 @@ class Journey(TS.Journey):
         # Hiding the app stops catch-up and asks before playing again.
         self.wait('^Earlier on Archive Fixture$|^Archive Fixture$|^Channel$', 40)
         if self.lab.find('^Earlier on Archive Fixture$') is None:
+            self.enter_content()
             self.activate('^Earlier programmes$', timeout=40)
         self.play()
         hidden = self.leases()[-1]
