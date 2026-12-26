@@ -22,7 +22,7 @@ RUN bun install --frozen-lockfile
 COPY . .
 RUN bun run build:static
 
-FROM golang:1.26.12-trixie AS go-build
+FROM golang:1.27.4-trixie AS go-build
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
 WORKDIR /build
 COPY go.mod go.sum ./
