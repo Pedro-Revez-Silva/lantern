@@ -72,7 +72,7 @@ Format Go with `gofmt`, and the other files you change with `bunx prettier --wri
 A mistake in these areas reaches a child, loses something that cannot be replaced, or stops playback for everyone. Explain the risk in your pull request and add a test that fails without your change.
 
 - **Accounts, profiles and age limits.** Every route that lists or streams media must check the household, the profile, its PIN and its age limit.
-- **Database migrations and imports.** A household's viewing history has no other copy. Migrations must be safe to run twice and to interrupt.
+- **Database migrations and imports.** A household's viewing history has no other copy. Migrations must be safe to run twice and to interrupt. Name any new SQL migration in `internal/store/migrations/` with a unique 14-digit UTC timestamp prefix (`YYYYMMDDHHMMSS-<slug>.sql`, e.g. `20261222091500-add-index.sql`) rather than a sequential number, and embed it in `internal/store/`; CI and `internal/store` tests reject collisions, sequential names after `005`, and unreferenced files.
 - **Removing or cleaning up media.** A wrong path or ownership check deletes someone's files. Removal stays off by default and asks an administrator to review exact files.
 - **Live TV, recording and transcoding.** A leaked tuner or FFmpeg process blocks everyone. Test cancelling, failing and shutting down.
 - **Anything new that is reachable from outside the home.** Open an issue first.
