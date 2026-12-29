@@ -103,6 +103,24 @@ export class CompatIds {
   persistCheckedUsers() {
     for (const nativeId of this.checkedUsers) this.id('user', nativeId)
   }
+  nativeNames(values: readonly string[], kind: CompatKind) {
+    const names: string[] = []
+    const seen = new Set<string>()
+    for (const value of values) {
+      const guid = normalizeGuid(value)
+      if (!guid) continue
+      const row = this.store.one<{ native_id: string }>(
+        'SELECT native_id FROM jellyfin_compat_aliases WHERE alias=? AND kind=?',
+        guid,
+        kind,
+      )
+      if (row?.native_id && !seen.has(row.native_id)) {
+        seen.add(row.native_id)
+        names.push(row.native_id)
+      }
+    }
+    return names
+  }
   private existingId(kind: CompatKind, nativeId: string) {
     const legacy =
       this.config.legacyServerId && !(COMPAT_ONLY_KINDS as readonly CompatKind[]).includes(kind)

@@ -439,7 +439,7 @@ func (c *jellyfinCall) imageTag(s *api.Scope, item, slot, sha string) (string, e
 }
 
 func (h jellyfinRoutes) itemDetail(c *jellyfinCall, s *api.Scope, value string) (any, error) {
-	ref, err := c.aliases.resolve(s, value, "movie", "series", "season", "episode", "library", "view", "playlist", "collection")
+	ref, err := c.aliases.resolve(s, value, "movie", "series", "season", "episode", "library", "view", "playlist", "collection", "genre")
 	if err != nil {
 		return nil, err
 	}
@@ -456,6 +456,10 @@ func (h jellyfinRoutes) itemDetail(c *jellyfinCall, s *api.Scope, value string) 
 			return nil, api.ErrUnproven
 		}
 		return nil, api.Fail(404, "Item not found.")
+	}
+	if ref.kind == "genre" {
+		c.visibleTarget = true
+		return h.genreByNameRow(c, s, ref.native)
 	}
 	if ref.kind == "view" || ref.kind == "playlist" || ref.kind == "collection" {
 		o, err := h.organisation(c, s)

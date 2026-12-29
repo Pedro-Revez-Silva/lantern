@@ -35,6 +35,9 @@ export type ItemQuery = {
   isPlayed?: boolean | null
   years?: number[]
   genres?: string[]
+  genreIds?: string[] | null
+  studioIds?: string[] | null
+  officialRatings?: string[] | null
 }
 
 export type ItemPage = { Items: Row[]; TotalRecordCount: number; StartIndex: number }
@@ -549,9 +552,55 @@ export function queryTitles(
     where.push('EXISTS (SELECT 1 FROM json_each(t.genres) g WHERE g.value=? COLLATE NOCASE)')
     args.push(genre)
   }
+  if (query.genreIds != null) {
+    const names = context.ids.nativeNames(query.genreIds, 'genre')
+    if (!names.length) where.push('0')
+    else {
+      const parts: string[] = []
+      for (const name of names) {
+        parts.push('EXISTS (SELECT 1 FROM json_each(t.genres) g WHERE g.value=? COLLATE NOCASE)')
+        args.push(name)
+      }
+      where.push(`(${parts.join(' OR ')})`)
+    }
+  }
+  if (query.studioIds != null) {
+    let names = context.ids.nativeNames(query.studioIds, 'studio')
+    if (names.length) {
+      const hasFacts =
+        !!store.one(
+          "SELECT 1 FROM sqlite_master WHERE type='table' AND name='jellyfin_migrations'",
+        ) &&
+        !!store.one(
+          "SELECT 1 FROM sqlite_master WHERE type='table' AND name='jellyfin_migration_title_facts'",
+        )
+      if (!hasFacts) names = []
+    }
+    if (!names.length) where.push('0')
+    else {
+      const parts: string[] = []
+      for (const name of names) {
+        parts.push(
+          "EXISTS (SELECT 1 FROM jellyfin_migration_title_facts f, json_each(f.facts,'$.studios') st WHERE f.title_id=t.id AND st.value=?)",
+        )
+        args.push(name)
+      }
+      where.push(`(${parts.join(' OR ')})`)
+    }
+  }
+  if (query.officialRatings != null) {
+    const ratings = query.officialRatings
+    if (!ratings.length) where.push('0')
+    else {
+      where.push(
+        `COALESCE(NULLIF(substr(json_extract(m.details,'$.certification'),1,20),''), CASE WHEN t.age_rating IS NULL THEN '' ELSE CAST(t.age_rating AS TEXT) END) COLLATE NOCASE IN (${ratings.map(() => '?').join(',')})`,
+      )
+      args.push(...ratings)
+    }
+  }
   const clause = where.join(' AND ')
   const total = store.one<{ n: number }>(
-    `SELECT COUNT(*) n FROM titles t WHERE ${clause}`,
+    `SELECT COUNT(*) n FROM titles t LEFT JOIN title_metadata m ON m.title_id=t.id AND m.kind=t.kind WHERE ${clause}`,
     ...args,
   )!.n
   const order = sortSql(query.sortBy ?? [], query.sortOrder ?? [], progressScope)

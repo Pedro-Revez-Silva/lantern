@@ -171,7 +171,13 @@ export function searchHints(context: CompatContext, query: CompatQuery) {
   const parentId = query.text('parentId')
   const parent = parentId ? context.ids.require(parentId, ['library', 'series', 'season']) : null
   const term = query.text('searchTerm')
-  const hints: { name: string; id: string; dto: Row }[] = []
+  const { store, profile } = context
+  const candidates: {
+    name: string
+    nativeId: string
+    kind: 'movie' | 'series' | 'episode'
+    row: Row
+  }[] = []
   const titleKindsWanted = wanted.filter(
     (kind): kind is 'movie' | 'series' => kind === 'movie' || kind === 'series',
   )
@@ -180,27 +186,15 @@ export function searchHints(context: CompatContext, query: CompatQuery) {
     if (parent?.kind === 'library') options.libraryId = parent.nativeId
     if (parent?.kind === 'series') options.titleId = parent.nativeId
     if (term) options.searchTerm = term
-    const rows = visibleTitleRows(context, titleKindsWanted, options)
-    for (const item of titleItems(context, rows)) {
-      const hint: Row = {
-        ItemId: item.Id,
-        Id: item.Id,
-        Name: item.Name,
-        Type: item.Type,
-        MediaType: 'Video',
-      }
-      if (item.ProductionYear) hint.ProductionYear = item.ProductionYear
-      const runtime = (item as Row).RunTimeTicks
-      if (item.Type === 'Movie' && runtime != null) hint.RunTimeTicks = runtime
-      const primary = (item.ImageTags as Row | undefined)?.Primary
-      if (typeof primary === 'string' && primary) hint.PrimaryImageTag = primary
-      const backdrop = (item.BackdropImageTags as unknown[] | undefined)?.[0]
-      if (typeof backdrop === 'string' && backdrop) hint.BackdropImageTag = backdrop
-      hints.push({ name: String(item.Name), id: String(item.Id), dto: hint })
-    }
+    for (const row of visibleTitleRows(context, titleKindsWanted, options))
+      candidates.push({
+        name: String(row.name),
+        nativeId: String(row.id),
+        kind: row.kind as 'movie' | 'series',
+        row,
+      })
   }
   if (wanted.includes('episode')) {
-    const { store, profile } = context
     const scope = titleScopeSql(store, profile, 't')
     let sql = `SELECT e.id,e.title_id,e.season,e.number,e.name,t.name series_name,t.year,MAX(f.duration) duration
       FROM episodes e JOIN titles t ON t.id=e.title_id
@@ -223,44 +217,85 @@ export function searchHints(context: CompatContext, query: CompatQuery) {
       args.push(season.titleId, season.season)
     }
     sql += ' GROUP BY e.id'
-    const hasEpisodeMetadata =
-      !!store.one(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='jellyfin_migration_episode_facts'",
-      ) &&
-      !!store.one(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='jellyfin_migration_episode_art'",
-      )
-    for (const row of store.all<Row>(sql, ...args)) {
-      const season = Number(row.season)
-      const episodeId = String(row.id)
-      const still = hasEpisodeMetadata
-        ? seasonStills(store, String(row.title_id))(season, episodeId)
-        : undefined
-      const id = context.ids.id('episode', episodeId)
-      const seriesId = context.ids.id('series', String(row.title_id))
+    for (const row of store.all<Row>(sql, ...args))
+      candidates.push({
+        name: String(row.name),
+        nativeId: String(row.id),
+        kind: 'episode',
+        row,
+      })
+  }
+  candidates.sort(
+    (a, b) =>
+      compareNames(a.name, b.name) ||
+      (a.nativeId < b.nativeId ? -1 : a.nativeId > b.nativeId ? 1 : 0),
+  )
+  const total = candidates.length
+  const paged = candidates.slice(start, start + limit)
+  const pagedTitleRows = paged
+    .filter((candidate) => candidate.kind !== 'episode')
+    .map((candidate) => candidate.row)
+  const titleMap = new Map<string, Row>()
+  if (pagedTitleRows.length) {
+    const items = titleItems(context, pagedTitleRows)
+    pagedTitleRows.forEach((row, index) => titleMap.set(String(row.id), items[index]))
+  }
+  let hasEpisodeMetadata: boolean | null = null
+  const hints = paged.map((candidate) => {
+    if (candidate.kind !== 'episode') {
+      const item = titleMap.get(candidate.nativeId)!
       const hint: Row = {
-        ItemId: id,
-        Id: id,
-        Name: still?.name || String(row.name),
-        Type: 'Episode',
+        ItemId: item.Id,
+        Id: item.Id,
+        Name: item.Name,
+        Type: item.Type,
         MediaType: 'Video',
-        Series: row.series_name,
-        SeriesId: seriesId,
-        ParentIndexNumber: season,
-        IndexNumber: Number(row.number),
+        Artists: [],
       }
-      if (row.year) hint.ProductionYear = row.year
-      const duration = Number(row.duration) || 0
-      if (duration > 0) hint.RunTimeTicks = Math.round(duration * TICKS)
-      if (still?.still) hint.PrimaryImageTag = imageTag(context, id, 'still', still.still)
-      hints.push({ name: String(hint.Name), id, dto: hint })
+      if (item.ProductionYear) hint.ProductionYear = item.ProductionYear
+      const runtime = (item as Row).RunTimeTicks
+      if (item.Type === 'Movie' && runtime != null) hint.RunTimeTicks = runtime
+      const primary = (item.ImageTags as Row | undefined)?.Primary
+      if (typeof primary === 'string' && primary) hint.PrimaryImageTag = primary
+      const backdrop = (item.BackdropImageTags as unknown[] | undefined)?.[0]
+      if (typeof backdrop === 'string' && backdrop) hint.BackdropImageTag = backdrop
+      return hint
     }
-  }
-  hints.sort((a, b) => compareNames(a.name, b.name) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-  return {
-    SearchHints: hints.slice(start, start + limit).map((hint) => hint.dto),
-    TotalRecordCount: hints.length,
-  }
+    const row = candidate.row
+    const season = Number(row.season)
+    const episodeId = String(row.id)
+    if (hasEpisodeMetadata == null)
+      hasEpisodeMetadata =
+        !!store.one(
+          "SELECT 1 FROM sqlite_master WHERE type='table' AND name='jellyfin_migration_episode_facts'",
+        ) &&
+        !!store.one(
+          "SELECT 1 FROM sqlite_master WHERE type='table' AND name='jellyfin_migration_episode_art'",
+        )
+    const still = hasEpisodeMetadata
+      ? seasonStills(store, String(row.title_id))(season, episodeId)
+      : undefined
+    const id = context.ids.id('episode', episodeId)
+    const seriesId = context.ids.id('series', String(row.title_id))
+    const hint: Row = {
+      ItemId: id,
+      Id: id,
+      Name: still?.name || String(row.name),
+      Type: 'Episode',
+      MediaType: 'Video',
+      Artists: [],
+      Series: row.series_name,
+      SeriesId: seriesId,
+      ParentIndexNumber: season,
+      IndexNumber: Number(row.number),
+    }
+    if (row.year) hint.ProductionYear = row.year
+    const duration = Number(row.duration) || 0
+    if (duration > 0) hint.RunTimeTicks = Math.round(duration * TICKS)
+    if (still?.still) hint.PrimaryImageTag = imageTag(context, id, 'still', still.still)
+    return hint
+  })
+  return { SearchHints: hints, TotalRecordCount: total }
 }
 
 export function itemCounts(context: CompatContext) {
@@ -473,12 +508,14 @@ const LOCALIZATION: Record<string, Row[]> = {
       DisplayName: 'English (United States)',
       TwoLetterISOLanguageName: 'en',
       ThreeLetterISOLanguageName: 'eng',
+      ThreeLetterISOLanguageNames: ['eng'],
     },
     {
       Name: 'pt-PT',
       DisplayName: 'Portuguese (Portugal)',
       TwoLetterISOLanguageName: 'pt',
       ThreeLetterISOLanguageName: 'por',
+      ThreeLetterISOLanguageNames: ['por'],
     },
   ],
   parentalratings: [

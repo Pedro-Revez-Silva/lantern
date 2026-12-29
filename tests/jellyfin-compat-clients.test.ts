@@ -284,6 +284,7 @@ test('profile-scoped client read endpoints enforce isolation and parity', async 
   for (const hint of search.body.SearchHints) {
     assert.equal(hint.ItemId, hint.Id)
     assert.equal(hint.MediaType, 'Video')
+    assert.deepEqual(hint.Artists, [])
     if (hint.Name === 'Pilot') {
       assert.equal(hint.Type, 'Episode')
       assert.equal(hint.Series, 'Safe Show')
@@ -476,6 +477,16 @@ test('profile-scoped client read endpoints enforce isolation and parity', async 
     ),
     true,
   )
+  assert.deepEqual(
+    cultures.body.map((c: { Name: string; ThreeLetterISOLanguageNames: string[] }) => [
+      c.Name,
+      c.ThreeLetterISOLanguageNames,
+    ]),
+    [
+      ['en-US', ['eng']],
+      ['pt-PT', ['por']],
+    ],
+  )
   const ratings = await f.json('GET', '/Localization/ParentalRatings', { token })
   assert.equal(
     ratings.body.some((r: { Name: string; Value: number }) => r.Name === 'PG-13' && r.Value === 3),
@@ -499,6 +510,147 @@ test('profile-scoped client read endpoints enforce isolation and parity', async 
       501,
       `${method} ${path}`,
     )
+})
+
+test('Items honor genre, studio and rating filters and genre detail', async (t) => {
+  const f = await compatFixture(t)
+  const c: FixtureData = await limitedCatalogue(f)
+  const limited = await f.login('alice/Limited', passwords.alice, 'filters-device')
+  const admin = await f.login('alice', passwords.alice, 'filters-admin')
+  const token = limited.AccessToken
+  f.store.run(
+    'INSERT INTO title_metadata (title_id,provider_id,kind,details) VALUES (?,?,?,?)',
+    c.safeMovieNative,
+    903,
+    'movie',
+    JSON.stringify({ certification: 'PG' }),
+  )
+  const genres = await f.json('GET', '/Genres', { token })
+  const comedy = genres.body.Items.find((item: { Name: string }) => item.Name === 'Comedy').Id
+  const drama = genres.body.Items.find((item: { Name: string }) => item.Name === 'Drama').Id
+  const comedyMovies = await f.json(
+    'GET',
+    `/Items?Recursive=true&IncludeItemTypes=Movie&GenreIds=${comedy}`,
+    { token },
+  )
+  assert.equal(comedyMovies.body.TotalRecordCount, 1)
+  assert.deepEqual(
+    comedyMovies.body.Items.map((item: { Name: string }) => item.Name),
+    ['Unrelated Film'],
+  )
+  const dramaMovies = await f.json(
+    'GET',
+    `/Items?Recursive=true&IncludeItemTypes=Movie&GenreIds=${drama}`,
+    { token },
+  )
+  assert.deepEqual(
+    dramaMovies.body.Items.map((item: { Name: string }) => item.Name),
+    ['Alpha Drama', 'Safe Movie', 'Zeta Drama'],
+  )
+  const unrecursedGenre = await f.json('GET', `/Items?GenreIds=${comedy}`, { token })
+  assert.deepEqual(
+    unrecursedGenre.body.Items.map((item: { Name: string }) => item.Name),
+    ['Safe Show', 'Unrelated Film', 'Zeta Show'],
+  )
+  const unknownGenre = await f.json('GET', `/Items?Recursive=true&GenreIds=${'f'.repeat(32)}`, {
+    token,
+  })
+  assert.deepEqual(unknownGenre.body.Items, [])
+  assert.equal(unknownGenre.body.TotalRecordCount, 0)
+  const filters2 = await f.json('GET', '/Items/Filters2', { token })
+  const visibleStudio = filters2.body.Studios.find(
+    (item: { Name: string }) => item.Name === 'Visible Studio',
+  ).Id
+  const showStudio = filters2.body.Studios.find(
+    (item: { Name: string }) => item.Name === 'Show Studio',
+  ).Id
+  const visibleStudioItems = await f.json(
+    'GET',
+    `/Items?Recursive=true&StudioIds=${visibleStudio}`,
+    { token },
+  )
+  assert.deepEqual(
+    visibleStudioItems.body.Items.map((item: { Name: string }) => item.Name),
+    ['Safe Movie'],
+  )
+  const showStudioItems = await f.json('GET', `/Items?Recursive=true&StudioIds=${showStudio}`, {
+    token,
+  })
+  assert.deepEqual(
+    showStudioItems.body.Items.map((item: { Name: string }) => item.Name),
+    ['Safe Show'],
+  )
+  const unknownStudio = await f.json('GET', `/Items?Recursive=true&StudioIds=${'f'.repeat(32)}`, {
+    token,
+  })
+  assert.deepEqual(unknownStudio.body.Items, [])
+  assert.equal(unknownStudio.body.TotalRecordCount, 0)
+  const filters = await f.json('GET', '/Items/Filters', { token })
+  assert.deepEqual(filters.body.OfficialRatings, ['7', 'PG'])
+  const ratedPG = await f.json(
+    'GET',
+    '/Items?Recursive=true&IncludeItemTypes=Movie&OfficialRatings=PG',
+    { token },
+  )
+  assert.deepEqual(
+    ratedPG.body.Items.map((item: { Name: string }) => item.Name),
+    ['Safe Movie'],
+  )
+  const rated7 = await f.json(
+    'GET',
+    '/Items?Recursive=true&IncludeItemTypes=Movie&OfficialRatings=7',
+    { token },
+  )
+  assert.deepEqual(
+    rated7.body.Items.map((item: { Name: string }) => item.Name),
+    ['Alpha Drama', 'Unrelated Film', 'Zeta Drama'],
+  )
+  const unknownRating = await f.json('GET', '/Items?Recursive=true&OfficialRatings=Unrated', {
+    token,
+  })
+  assert.deepEqual(unknownRating.body.Items, [])
+  assert.equal(unknownRating.body.TotalRecordCount, 0)
+  const genreDetail = await f.json('GET', `/Items/${drama}`, { token })
+  assert.equal(genreDetail.status, 200)
+  assert.deepEqual(genreDetail.body, {
+    Name: 'Drama',
+    ServerId: SERVER_ID,
+    Id: drama,
+    Type: 'Genre',
+    ChannelId: null,
+  })
+  assert.equal(
+    (await f.json('GET', `/Users/${limited.User.Id}/Items/${drama}`, { token })).status,
+    200,
+  )
+  const adminGenres = await f.json('GET', '/Genres', { token: admin.AccessToken })
+  const horror = adminGenres.body.Items.find((item: { Name: string }) => item.Name === 'Horror').Id
+  assert.ok(horror)
+  assert.equal((await f.json('GET', `/Items/${horror}`, { token })).status, 404)
+  assert.equal((await f.json('GET', `/Items/${'9'.repeat(32)}`, { token })).status, 404)
+})
+
+test('search hints page before creating title aliases', async (t) => {
+  const f = await compatFixture(t)
+  for (const name of ['A Film', 'B Film', 'C Film']) {
+    const titleId = f.addTitle({ name, kind: 'movie', age: 7, year: 2020 })
+    await f.addFile({ titleId, library: 'movies', name: `${titleId}.mp4` })
+  }
+  const login = await f.login('alice', passwords.alice)
+  const result = await f.json('GET', '/Search/Hints?Limit=1', { token: login.AccessToken })
+  assert.equal(result.status, 200)
+  assert.equal(result.body.TotalRecordCount, 3)
+  assert.deepEqual(
+    result.body.SearchHints.map((hint: { Name: string }) => hint.Name),
+    ['A Film'],
+  )
+  const countAliases = () =>
+    f.store.one<{ n: number }>("SELECT COUNT(*) n FROM jellyfin_compat_aliases WHERE kind='movie'")!
+      .n
+  assert.equal(countAliases(), 1)
+  const zero = await f.json('GET', '/Search/Hints?Limit=0', { token: login.AccessToken })
+  assert.deepEqual(zero.body.SearchHints, [])
+  assert.equal(countAliases(), 1)
 })
 
 test('filters aggregate certified ratings from title metadata', async (t) => {
@@ -554,6 +706,7 @@ test('search hints expose signed artwork tags', async (t) => {
   assert.equal(result.status, 200)
   assert.equal(result.body.TotalRecordCount, 1)
   const hint = result.body.SearchHints[0]
+  assert.deepEqual(hint.Artists, [])
   assert.match(hint.PrimaryImageTag, /^[a-f0-9]{56}$/)
   assert.match(hint.BackdropImageTag, /^[a-f0-9]{56}$/)
   assert.notEqual(hint.PrimaryImageTag, hint.BackdropImageTag)

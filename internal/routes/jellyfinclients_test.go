@@ -190,6 +190,7 @@ func TestJellyfinClientReadEndpointsProfileScope(t *testing.T) {
 			RunTimeTicks                      float64
 			ParentIndexNumber, IndexNumber    int
 			PrimaryImageTag, BackdropImageTag string
+			Artists                           []string
 		}
 		TotalRecordCount int
 	}
@@ -199,7 +200,7 @@ func TestJellyfinClientReadEndpointsProfileScope(t *testing.T) {
 	names := []string{}
 	for _, hint := range searchBody.SearchHints {
 		names = append(names, hint.Name)
-		if hint.ItemID != hint.ID || hint.MediaType != "Video" {
+		if hint.ItemID != hint.ID || hint.MediaType != "Video" || hint.Artists == nil || len(hint.Artists) != 0 {
 			t.Fatalf("bad hint identity: %+v", hint)
 		}
 		if hint.Name == "Pilot" {
@@ -305,6 +306,10 @@ func TestJellyfinClientReadEndpointsProfileScope(t *testing.T) {
 		genreBody.Items[1].ChannelID != nil {
 		t.Fatalf("unexpected genres: %+v", genreBody.Items)
 	}
+	genreIDs := map[string]string{}
+	for _, item := range genreBody.Items {
+		genreIDs[item.Name] = item.ID
+	}
 	pagedGenres := f.send("GET", "/Genres?Limit=1&StartIndex=1", jellyfinTestToken, "")
 	if err := json.Unmarshal(pagedGenres.Body.Bytes(), &genreBody); err != nil || pagedGenres.Code != 200 ||
 		genreBody.TotalRecordCount != 3 || genreBody.StartIndex != 1 || len(genreBody.Items) != 1 || genreBody.Items[0].Name != "Drama" {
@@ -330,6 +335,68 @@ func TestJellyfinClientReadEndpointsProfileScope(t *testing.T) {
 		t.Fatalf("genre detail: %d %s", genreDetail.Code, genreDetail.Body.String())
 	}
 	for _, path := range []string{"/Genres/Horror", "/Genres/Western", "/Genres/Documentary", "/Genres/Nope"} {
+		if got := f.send("GET", path, jellyfinTestToken, ""); got.Code != 404 {
+			t.Fatalf("%s = %d %s", path, got.Code, got.Body.String())
+		}
+	}
+	comedyMovies := jellyfinClientPage(t, f, "/Items?Recursive=true&IncludeItemTypes=Movie&GenreIds="+genreIDs["Comedy"], 1)
+	if len(comedyMovies) != 1 || comedyMovies[0].Name != "Unrelated Film" {
+		t.Fatalf("genre id movie filter = %+v", comedyMovies)
+	}
+	dramaMovies := jellyfinClientPage(t, f, "/Items?Recursive=true&IncludeItemTypes=Movie&GenreIds="+genreIDs["Drama"], 3)
+	if len(dramaMovies) != 3 || dramaMovies[0].Name != "Alpha Drama" || dramaMovies[1].Name != "Safe Movie" || dramaMovies[2].Name != "Zeta Drama" {
+		t.Fatalf("drama genre filter = %+v", dramaMovies)
+	}
+	unrecursedGenre := jellyfinClientPage(t, f, "/Items?GenreIds="+genreIDs["Comedy"], 3)
+	if len(unrecursedGenre) != 3 || unrecursedGenre[0].Name != "Safe Show" || unrecursedGenre[1].Name != "Unrelated Film" || unrecursedGenre[2].Name != "Zeta Show" {
+		t.Fatalf("unrecursed genre filter = %+v", unrecursedGenre)
+	}
+	if got := jellyfinClientPage(t, f, "/Items?Recursive=true&GenreIds="+strings.Repeat("f", 32), 0); len(got) != 0 {
+		t.Fatalf("unknown genre filter = %+v", got)
+	}
+	studios := map[string]string{}
+	for _, studio := range filter2Body.Studios {
+		studios[studio.Name] = studio.ID
+	}
+	visibleStudio := jellyfinClientPage(t, f, "/Items?Recursive=true&StudioIds="+studios["Visible Studio"], 1)
+	if len(visibleStudio) != 1 || visibleStudio[0].Name != "Safe Movie" {
+		t.Fatalf("visible studio filter = %+v", visibleStudio)
+	}
+	showStudio := jellyfinClientPage(t, f, "/Items?Recursive=true&StudioIds="+studios["Show Studio"], 1)
+	if len(showStudio) != 1 || showStudio[0].Name != "Safe Show" {
+		t.Fatalf("show studio filter = %+v", showStudio)
+	}
+	if got := jellyfinClientPage(t, f, "/Items?Recursive=true&StudioIds="+strings.Repeat("f", 32), 0); len(got) != 0 {
+		t.Fatalf("unknown studio filter = %+v", got)
+	}
+	ratedPG := jellyfinClientPage(t, f, "/Items?Recursive=true&IncludeItemTypes=Movie&OfficialRatings=PG", 1)
+	if len(ratedPG) != 1 || ratedPG[0].Name != "Safe Movie" {
+		t.Fatalf("PG rating filter = %+v", ratedPG)
+	}
+	rated10 := jellyfinClientPage(t, f, "/Items?Recursive=true&IncludeItemTypes=Movie&OfficialRatings=10", 3)
+	if len(rated10) != 3 || rated10[0].Name != "Alpha Drama" || rated10[1].Name != "Unrelated Film" || rated10[2].Name != "Zeta Drama" {
+		t.Fatalf("rating filter = %+v", rated10)
+	}
+	if got := jellyfinClientPage(t, f, "/Items?Recursive=true&OfficialRatings=Unrated", 0); len(got) != 0 {
+		t.Fatalf("unknown rating filter = %+v", got)
+	}
+	for _, id := range []string{genreIDs["Drama"]} {
+		got := f.send("GET", "/Items/"+id, jellyfinTestToken, "")
+		var detailGenre struct {
+			Name, ServerID, ID, Type string
+			ChannelID                any
+		}
+		if err := json.Unmarshal(got.Body.Bytes(), &detailGenre); err != nil || got.Code != 200 ||
+			detailGenre.Name != "Drama" || detailGenre.ID != id || detailGenre.Type != "Genre" ||
+			detailGenre.ServerID != jellyfinTestServer || detailGenre.ChannelID != nil {
+			t.Fatalf("genre item detail: %d %s", got.Code, got.Body.String())
+		}
+		if got := f.send("GET", "/Users/"+c.user+"/Items/"+id, jellyfinTestToken, ""); got.Code != 200 {
+			t.Fatalf("user genre item detail: %d %s", got.Code, got.Body.String())
+		}
+	}
+	horrorID := jellyfinTestAlias(t, f, "genre", "Horror")
+	for _, path := range []string{"/Items/" + horrorID, "/Users/" + c.user + "/Items/" + horrorID, "/Items/" + strings.Repeat("9", 32)} {
 		if got := f.send("GET", path, jellyfinTestToken, ""); got.Code != 404 {
 			t.Fatalf("%s = %d %s", path, got.Code, got.Body.String())
 		}
@@ -402,6 +469,21 @@ func TestJellyfinClientReadEndpointsProfileScope(t *testing.T) {
 			t.Fatalf("localization %s = %d %s", key, got.Code, got.Body.String())
 		}
 	}
+	culturesResponse := f.send("GET", "/Localization/Cultures", jellyfinTestToken, "")
+	var culturesBody []struct {
+		Name                        string
+		ThreeLetterISOLanguageNames []string
+	}
+	if err := json.Unmarshal(culturesResponse.Body.Bytes(), &culturesBody); err != nil || culturesResponse.Code != 200 {
+		t.Fatalf("cultures: %d %s (%v)", culturesResponse.Code, culturesResponse.Body.String(), err)
+	}
+	cultureNames := map[string][]string{}
+	for _, culture := range culturesBody {
+		cultureNames[culture.Name] = culture.ThreeLetterISOLanguageNames
+	}
+	if !slices.Equal(cultureNames["en-US"], []string{"eng"}) || !slices.Equal(cultureNames["pt-PT"], []string{"por"}) {
+		t.Fatalf("unexpected culture language names: %+v", culturesBody)
+	}
 	for _, request := range []struct{ method, path string }{
 		{"GET", "/LiveTv/Channels"},
 		{"GET", "/Plugins"},
@@ -432,6 +514,41 @@ func TestJellyfinClientEndpointsKeepPrivateContentBusyOnUnproven(t *testing.T) {
 		VALUES ('file-film','film','/fixture/film.mp4','video/mp4',90,'1080p',1,'library','kids')`)
 	if got := f.send("GET", "/Search/Hints", jellyfinTestToken, ""); got.Code != 503 {
 		t.Fatalf("private search hints unproven = %d %s", got.Code, got.Body.String())
+	}
+}
+
+func TestJellyfinSearchHintsPageBeforeAliases(t *testing.T) {
+	f := newCompatFixture(t)
+	for _, id := range []string{"a-film", "b-film", "c-film"} {
+		storetest.Exec(t, f.db, "INSERT INTO titles(id,name,kind,age_rating) VALUES (?,?,'movie',7)", id, strings.ToUpper(id[:1])+" Film")
+		storetest.Exec(t, f.db, `INSERT INTO files(id,title_id,path,mime,duration,resolution,present,source,library_id)
+			VALUES (?,?,?,'video/mp4',90,'1080p',1,'library','kids')`, "file-"+id, id, "/fixture/"+id+".mp4")
+	}
+	response := f.send("GET", "/Search/Hints?Limit=1", jellyfinTestToken, "")
+	var body struct {
+		SearchHints      []struct{ Name string }
+		TotalRecordCount int
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || response.Code != 200 ||
+		body.TotalRecordCount != 3 || len(body.SearchHints) != 1 || body.SearchHints[0].Name != "A Film" {
+		t.Fatalf("paged hints: %d %s", response.Code, response.Body.String())
+	}
+	countAliases := func() int {
+		var count int
+		if err := f.db.QueryRow("SELECT COUNT(*) FROM jellyfin_compat_aliases WHERE kind='movie'").Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	if countAliases() != 1 {
+		t.Fatalf("aliases after limited hints = %d, want 1", countAliases())
+	}
+	zero := f.send("GET", "/Search/Hints?Limit=0", jellyfinTestToken, "")
+	if err := json.Unmarshal(zero.Body.Bytes(), &body); err != nil || zero.Code != 200 || len(body.SearchHints) != 0 {
+		t.Fatalf("zero paged hints: %d %s", zero.Code, zero.Body.String())
+	}
+	if countAliases() != 1 {
+		t.Fatalf("aliases after zero hints = %d, want 1", countAliases())
 	}
 }
 

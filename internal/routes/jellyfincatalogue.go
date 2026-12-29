@@ -2,6 +2,7 @@ package routes
 
 import (
 	"crypto/rand"
+	"database/sql"
 	"errors"
 	"math"
 	"net/http"
@@ -222,7 +223,11 @@ func (h jellyfinRoutes) items(c *jellyfinCall, s *api.Scope) (jellyfinResponse, 
 		return jellyfinResponse{}, err
 	}
 	includes := q.lowerList("includeItemTypes")
-	if parent.kind == "" && !q.bool("recursive") && len(includes) == 0 && q.text("searchTerm") == "" && len(q.list("filters")) == 0 {
+	_, hasGenreIDs := q.values["genreids"]
+	_, hasStudioIDs := q.values["studioids"]
+	_, hasOfficialRatings := q.values["officialratings"]
+	if parent.kind == "" && !q.bool("recursive") && len(includes) == 0 && q.text("searchTerm") == "" &&
+		len(q.list("filters")) == 0 && !hasGenreIDs && !hasStudioIDs && !hasOfficialRatings {
 		views, err := h.views(c, s, false)
 		return jellyfinJSON(jellyfinPage(views, int64(len(views)), 0)), err
 	}
@@ -390,10 +395,13 @@ func (h jellyfinRoutes) titleListing(c *jellyfinCall, s *api.Scope, library stri
 	}
 	where = append(where, owned+" AND "+fileScope+")")
 	args = append(args, fileArgs...)
-	where, args = jellyfinFilters(q, s.Profile.ID, fileScope, fileArgs, where, args)
+	where, args, err = jellyfinFilters(q, s, fileScope, fileArgs, where, args)
+	if err != nil {
+		return nil, 0, err
+	}
 	clause := strings.Join(where, " AND ")
 	var total int64
-	if err := s.QueryRow("SELECT COUNT(*) FROM titles t WHERE "+clause, args...).Scan(&total); err != nil {
+	if err := s.QueryRow("SELECT COUNT(*) FROM titles t LEFT JOIN title_metadata m ON m.title_id=t.id AND m.kind=t.kind WHERE "+clause, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	order, orderArgs := jellyfinSort(q, s.Profile.ID, fileScope, fileArgs)
@@ -437,7 +445,32 @@ func jellyfinScopedProgress(fileScope string) string {
 		AND f.episode_id=p.item_id AND f.present=1 AND ` + fileScope + "))"
 }
 
-func jellyfinFilters(q jellyfinQuery, profile, fileScope string, fileArgs []any, where []string, args []any) ([]string, []any) {
+func jellyfinAliasNativeNames(s *api.Scope, kind string, values []string) ([]string, error) {
+	names := []string{}
+	seen := map[string]bool{}
+	for _, value := range values {
+		id := jellyfinID(value)
+		if id == "" {
+			continue
+		}
+		var native string
+		err := s.QueryRow("SELECT native_id FROM jellyfin_compat_aliases WHERE alias=? AND kind=?", id, kind).Scan(&native)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if native != "" && !seen[native] {
+			seen[native] = true
+			names = append(names, native)
+		}
+	}
+	return names, nil
+}
+
+func jellyfinFilters(q jellyfinQuery, s *api.Scope, fileScope string, fileArgs []any, where []string, args []any) ([]string, []any, error) {
+	profile := s.Profile.ID
 	add := func(clause string, values ...any) {
 		where = append(where, clause)
 		args = append(args, values...)
@@ -475,7 +508,67 @@ func jellyfinFilters(q jellyfinQuery, profile, fileScope string, fileArgs []any,
 	for _, genre := range q.list("genres") {
 		add("EXISTS (SELECT 1 FROM json_each(t.genres) g WHERE g.value=? COLLATE NOCASE)", genre)
 	}
-	return where, args
+	if _, provided := q.values["genreids"]; provided {
+		names, err := jellyfinAliasNativeNames(s, "genre", q.list("genreIds"))
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(names) == 0 {
+			add("0")
+		} else {
+			parts := make([]string, len(names))
+			values := make([]any, len(names))
+			for i, name := range names {
+				parts[i] = "EXISTS (SELECT 1 FROM json_each(t.genres) g WHERE g.value=? COLLATE NOCASE)"
+				values[i] = name
+			}
+			add("("+strings.Join(parts, " OR ")+")", values...)
+		}
+	}
+	if _, provided := q.values["studioids"]; provided {
+		names, err := jellyfinAliasNativeNames(s, "studio", q.list("studioIds"))
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(names) > 0 {
+			ready := true
+			for _, table := range []string{"jellyfin_migrations", "jellyfin_migration_title_facts"} {
+				exists, err := jellyfinTableExists(s, table)
+				if err != nil {
+					return nil, nil, err
+				}
+				ready = ready && exists
+			}
+			if !ready {
+				names = nil
+			}
+		}
+		if len(names) == 0 {
+			add("0")
+		} else {
+			parts := make([]string, len(names))
+			values := make([]any, len(names))
+			for i, name := range names {
+				parts[i] = "EXISTS (SELECT 1 FROM jellyfin_migration_title_facts f, json_each(f.facts,'$.studios') st WHERE f.title_id=t.id AND st.value=?)"
+				values[i] = name
+			}
+			add("("+strings.Join(parts, " OR ")+")", values...)
+		}
+	}
+	if _, provided := q.values["officialratings"]; provided {
+		ratings := q.list("officialRatings")
+		if len(ratings) == 0 {
+			add("0")
+		} else {
+			values := make([]any, len(ratings))
+			for i, rating := range ratings {
+				values[i] = rating
+			}
+			expression := `COALESCE(NULLIF(substr(json_extract(m.details,'$.certification'),1,20),''), CASE WHEN t.age_rating IS NULL THEN '' ELSE CAST(t.age_rating AS TEXT) END)`
+			add(expression+" COLLATE NOCASE IN ("+strings.TrimSuffix(strings.Repeat("?,", len(ratings)), ",")+")", values...)
+		}
+	}
+	return where, args, nil
 }
 
 func jellyfinSort(q jellyfinQuery, profile, fileScope string, fileArgs []any) (string, []any) {

@@ -175,8 +175,8 @@ func jellyfinEscapeTerm(term string) string {
 }
 
 type jellyfinClientHint struct {
-	name, id string
-	dto      jellyfinRow
+	name, native, kind string
+	row                media.Row
 }
 
 func (h jellyfinRoutes) searchHints(c *jellyfinCall, s *api.Scope) (jellyfinResponse, error) {
@@ -223,7 +223,7 @@ func (h jellyfinRoutes) searchHints(c *jellyfinCall, s *api.Scope) (jellyfinResp
 	}
 	term := q.text("searchTerm")
 	escaped := jellyfinEscapeTerm(term)
-	hints := []jellyfinClientHint{}
+	candidates := []jellyfinClientHint{}
 	if len(titleKinds) > 0 && parent.kind != "season" {
 		library := ""
 		if parent.kind == "library" {
@@ -245,53 +245,11 @@ func (h jellyfinRoutes) searchHints(c *jellyfinCall, s *api.Scope) (jellyfinResp
 		if err != nil {
 			return jellyfinResponse{}, err
 		}
-		if err := c.aliases.loadTitleIDs(s, rows); err != nil {
-			return jellyfinResponse{}, err
-		}
-		titleIDs := make([]string, len(rows))
-		for i, row := range rows {
-			titleIDs[i] = rowText(row, "id")
-		}
-		art, err := jellyfinTitleArtwork(s, rows, titleIDs)
-		if err != nil {
-			return jellyfinResponse{}, err
-		}
 		for _, row := range rows {
-			native, kind := rowText(row, "id"), rowText(row, "kind")
-			id, err := c.aliases.id(s, kind, native)
-			if err != nil {
-				return jellyfinResponse{}, err
-			}
-			typ := "Movie"
-			if kind == "series" {
-				typ = "Series"
-			}
-			hint := jellyfinRow{
-				"ItemId": id, "Id": id, "Name": row["name"].JS(), "Type": typ, "MediaType": "Video",
-			}
-			if year := row["year"]; year.Truthy() {
-				hint["ProductionYear"] = year.JS()
-			}
-			if kind == "movie" {
-				if duration := api.Number(row["duration"].JS()); duration > 0 {
-					hint["RunTimeTicks"] = math.Floor(duration*jellyfinTicks + 0.5)
-				}
-			}
-			if sha := art[native]["poster"]; sha != "" {
-				tag, err := c.imageTag(s, id, "poster", sha)
-				if err != nil {
-					return jellyfinResponse{}, err
-				}
-				hint["PrimaryImageTag"] = tag
-			}
-			if sha := art[native]["backdrop"]; sha != "" {
-				tag, err := c.imageTag(s, id, "backdrop", sha)
-				if err != nil {
-					return jellyfinResponse{}, err
-				}
-				hint["BackdropImageTag"] = tag
-			}
-			hints = append(hints, jellyfinClientHint{name: api.JSString(hint["Name"]), id: id, dto: hint})
+			candidates = append(candidates, jellyfinClientHint{
+				name: api.JSString(row["name"].JS()), native: rowText(row, "id"),
+				kind: rowText(row, "kind"), row: row,
+			})
 		}
 	}
 	if slices.Contains(wanted, "episode") {
@@ -338,6 +296,48 @@ func (h jellyfinRoutes) searchHints(c *jellyfinCall, s *api.Scope) (jellyfinResp
 		if err != nil {
 			return jellyfinResponse{}, err
 		}
+		for _, row := range rows {
+			candidates = append(candidates, jellyfinClientHint{
+				name: api.JSString(row["name"].JS()), native: rowText(row, "id"),
+				kind: "episode", row: row,
+			})
+		}
+	}
+	slices.SortStableFunc(candidates, func(a, b jellyfinClientHint) int {
+		if order := nameorder.CompareNames(a.name, b.name); order != 0 {
+			return order
+		}
+		return strings.Compare(a.native, b.native)
+	})
+	total := len(candidates)
+	from := min(int(start), total)
+	to := min(from+limit, total)
+	paged := candidates[from:to]
+	pagedTitleRows := []media.Row{}
+	needEpisodeFacts := false
+	for _, candidate := range paged {
+		if candidate.kind == "episode" {
+			needEpisodeFacts = true
+		} else {
+			pagedTitleRows = append(pagedTitleRows, candidate.row)
+		}
+	}
+	art := map[string]map[string]string{}
+	if len(pagedTitleRows) > 0 {
+		if err := c.aliases.loadTitleIDs(s, pagedTitleRows); err != nil {
+			return jellyfinResponse{}, err
+		}
+		titleIDs := make([]string, len(pagedTitleRows))
+		for i, row := range pagedTitleRows {
+			titleIDs[i] = rowText(row, "id")
+		}
+		art, err = jellyfinTitleArtwork(s, pagedTitleRows, titleIDs)
+		if err != nil {
+			return jellyfinResponse{}, err
+		}
+	}
+	hasEpisodeFacts := false
+	if needEpisodeFacts {
 		episodeFacts, err := jellyfinTableExists(s, "jellyfin_migration_episode_facts")
 		if err != nil {
 			return jellyfinResponse{}, err
@@ -346,8 +346,12 @@ func (h jellyfinRoutes) searchHints(c *jellyfinCall, s *api.Scope) (jellyfinResp
 		if err != nil {
 			return jellyfinResponse{}, err
 		}
-		hasEpisodeFacts := episodeFacts && episodeArt
-		for _, row := range rows {
+		hasEpisodeFacts = episodeFacts && episodeArt
+	}
+	items := make([]any, 0, len(paged))
+	for _, candidate := range paged {
+		row := candidate.row
+		if candidate.kind == "episode" {
 			episodeID, titleID := rowText(row, "id"), rowText(row, "title_id")
 			id, err := c.aliases.id(s, "episode", episodeID)
 			if err != nil {
@@ -371,7 +375,7 @@ func (h jellyfinRoutes) searchHints(c *jellyfinCall, s *api.Scope) (jellyfinResp
 			}
 			hint := jellyfinRow{
 				"ItemId": id, "Id": id, "Name": name, "Type": "Episode", "MediaType": "Video",
-				"Series": row["series_name"].JS(), "SeriesId": seriesID,
+				"Artists": []any{}, "Series": row["series_name"].JS(), "SeriesId": seriesID,
 				"ParentIndexNumber": row["season"].JS(), "IndexNumber": row["number"].JS(),
 			}
 			if year := row["year"]; year.Truthy() {
@@ -387,21 +391,45 @@ func (h jellyfinRoutes) searchHints(c *jellyfinCall, s *api.Scope) (jellyfinResp
 				}
 				hint["PrimaryImageTag"] = tag
 			}
-			hints = append(hints, jellyfinClientHint{name: api.JSString(name), id: id, dto: hint})
+			items = append(items, hint)
+			continue
 		}
-	}
-	slices.SortStableFunc(hints, func(a, b jellyfinClientHint) int {
-		if order := nameorder.CompareNames(a.name, b.name); order != 0 {
-			return order
+		native, kind := candidate.native, candidate.kind
+		id, err := c.aliases.id(s, kind, native)
+		if err != nil {
+			return jellyfinResponse{}, err
 		}
-		return strings.Compare(a.id, b.id)
-	})
-	total := len(hints)
-	from := min(int(start), total)
-	to := min(from+limit, total)
-	items := make([]any, 0, to-from)
-	for _, hint := range hints[from:to] {
-		items = append(items, hint.dto)
+		typ := "Movie"
+		if kind == "series" {
+			typ = "Series"
+		}
+		hint := jellyfinRow{
+			"ItemId": id, "Id": id, "Name": row["name"].JS(), "Type": typ, "MediaType": "Video",
+			"Artists": []any{},
+		}
+		if year := row["year"]; year.Truthy() {
+			hint["ProductionYear"] = year.JS()
+		}
+		if kind == "movie" {
+			if duration := api.Number(row["duration"].JS()); duration > 0 {
+				hint["RunTimeTicks"] = math.Floor(duration*jellyfinTicks + 0.5)
+			}
+		}
+		if sha := art[native]["poster"]; sha != "" {
+			tag, err := c.imageTag(s, id, "poster", sha)
+			if err != nil {
+				return jellyfinResponse{}, err
+			}
+			hint["PrimaryImageTag"] = tag
+		}
+		if sha := art[native]["backdrop"]; sha != "" {
+			tag, err := c.imageTag(s, id, "backdrop", sha)
+			if err != nil {
+				return jellyfinResponse{}, err
+			}
+			hint["BackdropImageTag"] = tag
+		}
+		items = append(items, hint)
 	}
 	return jellyfinJSON(jellyfinRow{"SearchHints": items, "TotalRecordCount": total}), nil
 }
@@ -626,18 +654,18 @@ func (h jellyfinRoutes) genres(c *jellyfinCall, s *api.Scope) (jellyfinResponse,
 	return jellyfinJSON(page.page(items)), nil
 }
 
-func (h jellyfinRoutes) genreByName(c *jellyfinCall, s *api.Scope, name string) (jellyfinResponse, error) {
+func (h jellyfinRoutes) genreByNameRow(c *jellyfinCall, s *api.Scope, name string) (jellyfinRow, error) {
 	clause, args, err := jellyfinVisibleTitleClause(s, []string{"movie", "series"}, "")
 	if err != nil {
-		return jellyfinResponse{}, err
+		return nil, err
 	}
 	rows, err := scanAll(s, jellyfinTitleSelect+" WHERE "+clause, args...)
 	if err != nil {
-		return jellyfinResponse{}, err
+		return nil, err
 	}
 	genres, err := h.visibleGenres(s, rows)
 	if err != nil {
-		return jellyfinResponse{}, err
+		return nil, err
 	}
 	canonical := ""
 	for _, candidate := range jellyfinSortedNames(genres) {
@@ -647,9 +675,13 @@ func (h jellyfinRoutes) genreByName(c *jellyfinCall, s *api.Scope, name string) 
 		}
 	}
 	if canonical == "" {
-		return jellyfinResponse{}, api.Fail(404, "Item not found.")
+		return nil, api.Fail(404, "Item not found.")
 	}
-	item, err := h.genreDTO(c, s, canonical)
+	return h.genreDTO(c, s, canonical)
+}
+
+func (h jellyfinRoutes) genreByName(c *jellyfinCall, s *api.Scope, name string) (jellyfinResponse, error) {
+	item, err := h.genreByNameRow(c, s, name)
 	return jellyfinJSON(item), err
 }
 
@@ -790,8 +822,8 @@ func jellyfinLocalization(key string) jellyfinResponse {
 		})
 	case "cultures":
 		return jellyfinJSON([]any{
-			jellyfinRow{"Name": "en-US", "DisplayName": "English (United States)", "TwoLetterISOLanguageName": "en", "ThreeLetterISOLanguageName": "eng"},
-			jellyfinRow{"Name": "pt-PT", "DisplayName": "Portuguese (Portugal)", "TwoLetterISOLanguageName": "pt", "ThreeLetterISOLanguageName": "por"},
+			jellyfinRow{"Name": "en-US", "DisplayName": "English (United States)", "TwoLetterISOLanguageName": "en", "ThreeLetterISOLanguageName": "eng", "ThreeLetterISOLanguageNames": []any{"eng"}},
+			jellyfinRow{"Name": "pt-PT", "DisplayName": "Portuguese (Portugal)", "TwoLetterISOLanguageName": "pt", "ThreeLetterISOLanguageName": "por", "ThreeLetterISOLanguageNames": []any{"por"}},
 		})
 	case "parentalratings":
 		return jellyfinJSON([]any{

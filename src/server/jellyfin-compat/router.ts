@@ -269,6 +269,9 @@ function itemQuery(query: Query): ItemQuery {
     isPlayed: query.bool('isPlayed'),
     years: query.list('years').map(Number).filter(Number.isSafeInteger),
     genres: query.list('genres'),
+    genreIds: query.text('genreIds') != null ? query.list('genreIds') : null,
+    studioIds: query.text('studioIds') != null ? query.list('studioIds') : null,
+    officialRatings: query.text('officialRatings') != null ? query.list('officialRatings') : null,
   }
 }
 
@@ -446,7 +449,16 @@ function queryItems(context: CompatContext, query: ItemQuery, fields: string[]) 
       query,
     )
   }
-  if (!parent && !query.recursive && !include.length && !query.searchTerm && !query.filters?.length)
+  if (
+    !parent &&
+    !query.recursive &&
+    !include.length &&
+    !query.searchTerm &&
+    !query.filters?.length &&
+    query.genreIds == null &&
+    query.studioIds == null &&
+    query.officialRatings == null
+  )
     return {
       Items: libraryViews(context),
       TotalRecordCount: libraryViews(context).length,
@@ -1029,10 +1041,12 @@ async function dispatch(route: Route): Promise<Response> {
       'view',
       'playlist',
       'collection',
+      'genre',
     ])
     const owner = direct ? null : versionOwner(context, detail[1])
     if (owner) return json(versionDetail(context, owner, normalizeGuid(detail[1])!))
     const ref = direct ?? fail(404, 'Item not found.')
+    if (ref.kind === 'genre') return json(genreDetail(context, ref.nativeId))
     if (ref.kind === 'playlist') return json(playlistDetail(context, ref.nativeId))
     if (ref.kind === 'collection') return json(collectionDetail(context, ref.nativeId))
     if (ref.kind === 'view')
