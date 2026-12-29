@@ -10,7 +10,7 @@ import (
 
 const (
 	SourceInput   = "/proc/self/fd/3"
-	VAAPIContract = "vaapi-h264-v1"
+	VAAPIContract = "vaapi-h264-v2"
 	maxStream     = 1023
 )
 
@@ -240,8 +240,11 @@ func SegmentArgs(s Segment) (SegmentWork, error) {
 		}
 		if vaapiClock {
 			shift := Round(start*ClockRate) - s.Clock.Phase
-			if shift != 0 {
-				chain += ",asetpts=PTS+(" + num(shift) + "/90000)/TB"
+			sampleOffset := Round(shift * AudioRate / ClockRate)
+			if sampleOffset != 0 {
+				chain += ",asetpts=N+(" + num(sampleOffset) + ")"
+			} else {
+				chain += ",asetpts=N"
 			}
 		}
 		encode = append(encode, "-af", chain)

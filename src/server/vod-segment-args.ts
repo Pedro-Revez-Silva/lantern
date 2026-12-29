@@ -9,7 +9,7 @@ import {
   type WholeVodClock,
 } from './vod-clock.ts'
 import { transportVodCut, transportVodCutPreservingRate } from './vod-ts.ts'
-import { exactVodAudioChunk } from './vod-audio-seam.ts'
+import { VOD_AUDIO_RATE, exactVodAudioChunk } from './vod-audio-seam.ts'
 import { VAAPI_UPLOAD, vaapiDeviceArgs, vaapiVideoArgs } from './vod-encoder.ts'
 
 export type WholeVodLevel = {
@@ -162,6 +162,7 @@ export function wholeVodSegmentArgs(s: WholeVodSegmentInput) {
           '+cgop',
         ],
     shift = clock ? Math.round(start * VOD_CLOCK_RATE) - clock.phase : 0,
+    sampleOffset = Math.round((shift * VOD_AUDIO_RATE) / VOD_CLOCK_RATE),
     encode = [
       ...(clock ? VOD_VIDEO_CLOCK_ARGS : ['-r', String(s.frameRate)]),
       ...video,
@@ -181,7 +182,9 @@ export function wholeVodSegmentArgs(s: WholeVodSegmentInput) {
                 ? `atrim=start=${absoluteAudioStart}:end=${absoluteAudioStart + length},asetpts=PTS-${absoluteAudioStart}/TB`
                 : `atrim=start=0:end=${length}`,
               ...exactVodAudioChunk(length),
-              ...(vaapiClock && shift !== 0 ? [`asetpts=PTS+(${shift}/90000)/TB`] : []),
+              ...(vaapiClock
+                ? [sampleOffset !== 0 ? `asetpts=N+(${sampleOffset})` : 'asetpts=N']
+                : []),
             ].join(','),
           ]
         : []),

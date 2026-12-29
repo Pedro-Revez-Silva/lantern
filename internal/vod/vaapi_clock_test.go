@@ -2,11 +2,15 @@ package vod
 
 import (
 	"encoding/json"
+	"math"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"lantern/internal/mediaproc"
 )
 
 type vaapiFixture struct {
@@ -99,12 +103,13 @@ func assertVAAPIClockArgs(t *testing.T, name string, work SegmentWork, clock Clo
 		return
 	}
 	chain := flagValue(t, work.Args, "-af")
-	if shift == 0 {
-		if strings.Contains(chain, "asetpts=PTS+(") {
-			t.Fatalf("%s: unexpected shifted audio: %q", name, chain)
-		}
-	} else if suffix := ",asetpts=PTS+(" + num(shift) + "/90000)/TB"; !strings.HasSuffix(chain, suffix) {
-		t.Fatalf("%s: audio chain %q lacks suffix %q", name, chain, suffix)
+	sampleOffset := Round(shift * AudioRate / ClockRate)
+	expected := ",asetpts=N"
+	if sampleOffset != 0 {
+		expected = ",asetpts=N+(" + num(sampleOffset) + ")"
+	}
+	if !strings.HasSuffix(chain, expected) {
+		t.Fatalf("%s: audio chain %q lacks suffix %q", name, chain, expected)
 	}
 }
 
@@ -167,7 +172,7 @@ func assertSoftwareClockArgs(t *testing.T, name string, work SegmentWork, clock 
 		t.Fatalf("%s: output_ts_offset %s, want %s", name, got, want)
 	}
 	if slices.Contains(work.Args, "-af") {
-		if chain := flagValue(t, work.Args, "-af"); strings.Contains(chain, "asetpts=PTS+(") {
+		if chain := flagValue(t, work.Args, "-af"); strings.Contains(chain, ",asetpts=N") {
 			t.Fatalf("%s: software audio shifted: %q", name, chain)
 		}
 	}
@@ -361,4 +366,200 @@ func TestSegmentArgsMatchTypeScriptVAAPIFixture(t *testing.T) {
 			t.Fatalf("%s: Go args differ from TypeScript fixture:\n got %q\nwant %q", c.Name, work.Args, c.Args)
 		}
 	}
+}
+
+func libx264VAAPIArgs(t *testing.T, args []string) []string {
+	t.Helper()
+	out := slices.Clone(args)
+	if len(out) >= 4 && out[0] == "-init_hw_device" && out[2] == "-filter_hw_device" {
+		out = out[4:]
+	}
+	vf := slices.Index(out, "-vf")
+	if vf < 0 || vf+1 >= len(out) {
+		t.Fatalf("missing video filters: %q", args)
+	}
+	out[vf+1] = strings.Replace(out[vf+1], "format=nv12,hwupload", "format=yuv420p", 1)
+	video := slices.Index(out, "-c:v")
+	audio := slices.Index(out, "-c:a")
+	if video < 0 || audio < 0 || audio < video {
+		t.Fatalf("missing encoder arguments: %q", args)
+	}
+	result := append([]string{}, out[:video]...)
+	result = append(result, "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-bf", "0")
+	result = append(result, out[audio:]...)
+	return result
+}
+
+func probeMediaClock(t *testing.T, runner *mediaproc.Runner, path string, verifyTail bool) (Clock, float64, int) {
+	t.Helper()
+	file, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	input := []*os.File{file}
+	metadata, err := ParseJSON([]byte(runThrough(t, runner, mediaproc.FFprobe, MetadataArgs(), input)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	streams, ok := arrayOf(metadata, "streams")
+	if !ok || len(streams) == 0 {
+		t.Fatalf("no streams in %s", path)
+	}
+	clock, err := VideoClock(metadata, streams[0], verifyTail, func(args []string, strict bool) ([]byte, error) {
+		var check func([]byte) error
+		if strict {
+			check = RejectFinalPictureDiagnostics
+		}
+		out, err := runMedia(t, runner, mediaproc.FFprobe, args, input, check)
+		return []byte(out), err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin, _ := ClockSeconds(optional(optional(metadata, "format"), "start_time"))
+	audio := -1
+	for _, stream := range streams {
+		if optional(stream, "codec_type") != "audio" {
+			continue
+		}
+		index, ok := optional(stream, "index").(float64)
+		if !ok {
+			t.Fatalf("audio stream has no index in %s", path)
+		}
+		audio = int(index)
+		break
+	}
+	if audio < 0 {
+		t.Fatalf("no audio stream in %s", path)
+	}
+	return clock, origin, audio
+}
+
+func renderSegment(t *testing.T, runner *mediaproc.Runner, path string, args []string, held *float64) []byte {
+	t.Helper()
+	inputs := 0
+	for _, token := range args {
+		if token == "-i" {
+			inputs++
+		}
+	}
+	files := make([]*os.File, 0, inputs)
+	for range inputs {
+		file, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer file.Close()
+		files = append(files, file)
+	}
+	out, err := runMedia(t, runner, mediaproc.FFmpeg, RenderArgs(args, held), files, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []byte(out)
+}
+
+func firstPacketTicks(t *testing.T, runner *mediaproc.Runner, data []byte, selector string) int64 {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "segment.ts")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	args := []string{"-v", "error", "-protocol_whitelist", "file,pipe", "-f", "mpegts", "-select_streams", selector,
+		"-show_packets", "-show_entries", "packet=pts", "-of", "json"}
+	output := runThrough(t, runner, mediaproc.FFprobe, args, []*os.File{file})
+	parsed, err := ParseJSON([]byte(output))
+	if err != nil {
+		t.Fatal(err)
+	}
+	packets, ok := arrayOf(parsed, "packets")
+	if !ok || len(packets) == 0 {
+		t.Fatalf("no packets for %s: %s", selector, output)
+	}
+	pts, ok := optional(packets[0], "pts").(float64)
+	if !ok {
+		t.Fatalf("no pts for %s: %s", selector, output)
+	}
+	return int64(pts)
+}
+
+func assertSilentAudioTimeline(t *testing.T, runner *mediaproc.Runner, path string, segment Segment, verifyTail bool) {
+	t.Helper()
+	clock, origin, audio := probeMediaClock(t, runner, path, verifyTail)
+	segment.Clock = &clock
+	segment.FormatStart = origin
+	segment.Audio = &audio
+	segment.Video = 0
+	segment.FrameRate = 24
+	segment.Duration = (clock.End - clock.Phase) / ClockRate
+	segment.Index = 2
+	segment.Level = Level{Width: 64, VideoHeight: 64, Height: 64, Bitrate: 350000}
+	segment.VAAPI = "/dev/dri/renderD128"
+	vaapiWork, err := SegmentArgs(segment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	softwareSegment := segment
+	softwareSegment.VAAPI = ""
+	softwareWork, err := SegmentArgs(softwareSegment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if verifyTail && vaapiWork.HeldPicture == nil {
+		t.Fatal("held tail did not verify the final picture")
+	}
+	vaapiOutput := renderSegment(t, runner, path, libx264VAAPIArgs(t, vaapiWork.Args), vaapiWork.HeldPicture)
+	softwareOutput := renderSegment(t, runner, path, softwareWork.Args, softwareWork.HeldPicture)
+	vaapiAudio := firstPacketTicks(t, runner, vaapiOutput, "a:0")
+	softwareAudio := firstPacketTicks(t, runner, softwareOutput, "a:0")
+	if math.Abs(float64(vaapiAudio-softwareAudio)) > 2 {
+		t.Fatalf("VAAPI audio PTS %d differs from software %d", vaapiAudio, softwareAudio)
+	}
+	expected := int64(Round((vaapiWork.Start+1.4)*ClockRate)) - 1920
+	if math.Abs(float64(vaapiAudio-expected)) > 2 {
+		t.Fatalf("VAAPI audio PTS %d is not the expected %d (start %g)", vaapiAudio, expected, vaapiWork.Start)
+	}
+	if math.Abs(float64(vaapiAudio-124080)) <= 90000 {
+		t.Fatalf("VAAPI audio PTS %d collapsed near zero", vaapiAudio)
+	}
+}
+
+func TestVAAPIClockSilentAudioUsesSampleTimestamps(t *testing.T) {
+	runner := mediaproc.New(mediaproc.Config{Slots: 1})
+	defer runner.Close()
+	for _, c := range []struct {
+		name      string
+		extension string
+		transport bool
+	}{
+		{"MKV", "mkv", false},
+		{"MP4", "mp4", false},
+		{"MPEG-TS", "ts", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			path := fixture(t, "source."+c.extension,
+				"-f", "lavfi", "-i", "testsrc2=s=64x64:r=24:d=24",
+				"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=3",
+				"-map", "0:v:0", "-map", "1:a:0",
+				"-c:v", "libx264", "-preset", "ultrafast", "-threads:v", "1", "-pix_fmt", "yuv420p", "-g", "48", "-bf", "0",
+				"-c:a", "aac", "-b:a", "128k")
+			assertSilentAudioTimeline(t, runner, path, Segment{Transport: c.transport}, false)
+		})
+	}
+	t.Run("held tail", func(t *testing.T) {
+		path := fixture(t, "held.mkv",
+			"-f", "lavfi", "-i", "testsrc2=s=64x64:r=24:d=8",
+			"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=3",
+			"-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000:duration=20",
+			"-map", "0:v:0", "-map", "1:a:0", "-map", "2:a:0",
+			"-c:v", "libx264", "-preset", "ultrafast", "-threads:v", "1", "-pix_fmt", "yuv420p", "-g", "24", "-bf", "0",
+			"-c:a", "aac", "-b:a", "128k")
+		assertSilentAudioTimeline(t, runner, path, Segment{}, true)
+	})
 }

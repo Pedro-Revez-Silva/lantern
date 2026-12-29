@@ -23,7 +23,7 @@ import {
  * HDR tone mapping, burned-in captions and reviewed episode ranges always keep
  * their software filter chain and clock, whatever the setting.
  */
-export const VAAPI_CONTRACT = 'vaapi-h264-v1'
+export const VAAPI_CONTRACT = 'vaapi-h264-v2'
 const DEFAULT_DEVICE = '/dev/dri/renderD128'
 /** Render nodes only: a primary (card) node grants display control the encoder never needs. */
 const RENDER_NODE = /^\/dev\/dri\/renderD\d{1,4}$/

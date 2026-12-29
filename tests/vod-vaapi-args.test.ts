@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { wholeVodSegmentArgs } from '../src/server/vod-segment-args.ts'
+import { VOD_AUDIO_RATE } from '../src/server/vod-audio-seam.ts'
 import {
   heldVideoFilters,
   heldVideoFiltersForRate,
@@ -98,8 +99,13 @@ function assertVAAPIClockArgs(c: FixtureCase) {
     return
   }
   const chain = value(work.args, '-af')
-  if (shift === 0) assert.equal(chain.includes('asetpts=PTS+('), false)
-  else assert.ok(chain.endsWith(`,asetpts=PTS+(${shift}/90000)/TB`), `${c.name}: ${chain}`)
+  const sampleOffset = Math.round((shift * VOD_AUDIO_RATE) / 90000)
+  assert.ok(
+    chain.endsWith(
+      sampleOffset === 0 ? ',asetpts=N' : `,asetpts=N+(${sampleOffset})`,
+    ),
+    `${c.name}: ${chain}`,
+  )
 }
 
 function assertSoftwareClockArgs(c: FixtureCase) {
@@ -132,7 +138,7 @@ function assertSoftwareClockArgs(c: FixtureCase) {
   assert.equal(work.args[outputT + 1], String(work.length))
   assert.equal(value(work.args, '-output_ts_offset'), String(work.start + 1.4))
   if (work.args.includes('-af'))
-    assert.equal(value(work.args, '-af').includes('asetpts=PTS+('), false)
+    assert.equal(value(work.args, '-af').includes(',asetpts=N'), false)
   assert.ok(work.args.includes('libx264'))
 }
 
@@ -207,7 +213,7 @@ test('preserving-rate filter helpers drop only the trailing setpts and keep fram
   assert.ok(preservedTransport!.filters.includes('trim=start_pts=713213:end_pts=1073213'))
 })
 
-test('VAAPI clock audio shift sign and omission match shifted video PTS', () => {
+test('VAAPI clock audio sample offsets match shifted video PTS', () => {
   const base = {
     transport: false,
     formatStart: 0,
@@ -230,12 +236,12 @@ test('VAAPI clock audio shift sign and omission match shifted video PTS', () => 
     wholeVodSegmentArgs({ ...base, clock, index: 1 }).args,
     '-af',
   )
-  assert.ok(positive.endsWith(',asetpts=PTS+(713213/90000)/TB'), positive)
+  assert.ok(positive.endsWith(',asetpts=N+(380380)'), positive)
   const negative = value(
     wholeVodSegmentArgs({ ...base, clock, index: 0 }).args,
     '-af',
   )
-  assert.ok(negative.endsWith(',asetpts=PTS+(-6787/90000)/TB'), negative)
+  assert.ok(negative.endsWith(',asetpts=N+(-3620)'), negative)
   const zero = value(
     wholeVodSegmentArgs({
       ...base,
@@ -244,6 +250,5 @@ test('VAAPI clock audio shift sign and omission match shifted video PTS', () => 
     }).args,
     '-af',
   )
-  assert.equal(zero.includes('asetpts=PTS+('), false, zero)
-  assert.equal(zero.endsWith(',apad=whole_len=192000'), true)
+  assert.equal(zero.endsWith(',apad=whole_len=192000,asetpts=N'), true, zero)
 })
