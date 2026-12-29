@@ -231,40 +231,59 @@ for (const acquisition of [true, false]) {
   })
 }
 
-for (const acquisition of [true, false]) {
-  test(`request list and detail pass acquisition ${acquisition ? 'connected' : 'not connected'} to descriptions`, async () => {
-    const description = acquisition
-      ? 'Your request is queued for automatic acquisition.'
-      : 'Your interest is saved. Acquisition is not connected yet.'
+for (const scenario of [
+  {
+    name: 'connected without a job',
+    acquisition: true,
+    request: requested,
+    description: 'Your request is saved and ready for acquisition.',
+  },
+  {
+    name: 'connected with a queued job',
+    acquisition: true,
+    request: { ...requested, automation: { state: 'queued', message: '', nextAt: 0 } },
+    description: 'Your request is queued for automatic acquisition.',
+  },
+  {
+    name: 'not connected',
+    acquisition: false,
+    request: requested,
+    description: 'Your interest is saved. Acquisition is not connected yet.',
+  },
+]) {
+  test(`request list and detail show ${scenario.name} descriptions`, async () => {
     const list = await mount(
       () => <RequestsPage />,
       (path) => {
-        if (path === '/api/bootstrap') return Response.json(bootstrap(acquisition))
-        if (path === '/api/requests') return Response.json([requested])
+        if (path === '/api/bootstrap') return Response.json(bootstrap(scenario.acquisition))
+        if (path === '/api/requests') return Response.json([scenario.request])
         if (path === '/api/requests/allowance') return Response.json(allowance)
         return undefined
       },
     )
     try {
-      await list.settle(() => list.container.textContent?.includes(description) ?? false, 'list')
-      assert.ok((list.container.textContent ?? '').includes(description))
+      await list.settle(
+        () => list.container.textContent?.includes(scenario.description) ?? false,
+        'list',
+      )
+      assert.ok((list.container.textContent ?? '').includes(scenario.description))
     } finally {
       await list.cleanup()
     }
     const detail = await mount(
       () => <RequestDetailPage id="film" />,
       (path) => {
-        if (path === '/api/bootstrap') return Response.json(bootstrap(acquisition))
-        if (path === '/api/requests/film') return Response.json(requested)
+        if (path === '/api/bootstrap') return Response.json(bootstrap(scenario.acquisition))
+        if (path === '/api/requests/film') return Response.json(scenario.request)
         return undefined
       },
     )
     try {
       await detail.settle(
-        () => detail.container.textContent?.includes(description) ?? false,
+        () => detail.container.textContent?.includes(scenario.description) ?? false,
         'detail',
       )
-      assert.ok((detail.container.textContent ?? '').includes(description))
+      assert.ok((detail.container.textContent ?? '').includes(scenario.description))
     } finally {
       await detail.cleanup()
     }

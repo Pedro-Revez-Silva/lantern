@@ -51,10 +51,35 @@ func ageLimitedActiveRequest(s *api.Scope, titleID any) (bool, error) {
 		}
 	}
 	row, err := firstRow(s, `SELECT 1 FROM interests i JOIN profiles p ON p.id=i.profile_id
+		JOIN accounts a ON a.id=p.account_id
 		LEFT JOIN request_decisions d ON d.interest_id=i.id
 		WHERE i.title_id=? AND i.withdrawn=0 AND COALESCE(d.state,'approved')<>'declined'
-		AND p.age_limit IS NOT NULL LIMIT 1`, titleID)
+		AND (p.age_limit IS NOT NULL OR a.age_limit IS NOT NULL) LIMIT 1`, titleID)
 	return row != nil, err
+}
+
+func acquisitionUnratedSeriesFamily(title media.Row) (bool, error) {
+	if scanText(title, "kind") != "series" || !title["age_rating"].IsNull() {
+		return false, nil
+	}
+	raw, err := jsjson.Parse(scanText(title, "genres"))
+	if err != nil {
+		return false, api.ErrUnproven
+	}
+	genres, ok := raw.([]any)
+	if !ok {
+		return false, api.ErrUnproven
+	}
+	for _, genre := range genres {
+		name, ok := genre.(string)
+		if !ok {
+			return false, api.ErrUnproven
+		}
+		if strings.EqualFold(name, "family") || strings.EqualFold(name, "animation") {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func downloadPolicyFor(s *api.Scope, title media.Row) (downloadJobPolicy, string, error) {
@@ -119,7 +144,11 @@ func downloadPolicyFor(s *api.Scope, title media.Row) (downloadJobPolicy, string
 		if err != nil {
 			return downloadJobPolicy{}, "", err
 		}
-		if restricted {
+		seriesFamily, err := acquisitionUnratedSeriesFamily(title)
+		if err != nil {
+			return downloadJobPolicy{}, "", err
+		}
+		if restricted || seriesFamily {
 			policy.Audio = "blocked"
 			policy.Reasons = append(policy.Reasons, "Classify this title before acquisition; an unknown rating is not an older-audience classification.")
 		} else {

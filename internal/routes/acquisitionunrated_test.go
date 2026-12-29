@@ -60,7 +60,8 @@ func TestUnratedNonFamilyPolicyDefaultsToOriginalAudio(t *testing.T) {
 	insert("animation", "movie", `["Animation"]`, nil, 3, "en")
 	insert("restricted", "movie", "[]", nil, 4, "en")
 	insert("declined", "movie", "[]", nil, 5, "en")
-	insert("show", "series", "[]", nil, 6, "en")
+	insert("show", "series", `["Drama"]`, nil, 6, "en")
+	insert("family-series", "series", `["Family","Animation"]`, nil, 9, "en")
 	insert("rated", "movie", "[]", 6, 7, "")
 	insert("nolanguage", "movie", "[]", nil, 8, "")
 
@@ -75,6 +76,10 @@ func TestUnratedNonFamilyPolicyDefaultsToOriginalAudio(t *testing.T) {
 	}
 	if policy := unratedDownloadPolicy(t, f, "show"); policy.Audio != "original" {
 		t.Fatalf("series policy = %+v", policy)
+	}
+	familySeries := unratedDownloadPolicy(t, f, "family-series")
+	if familySeries.Audio != "blocked" || fmt.Sprint(familySeries.Reasons) != "[Classify this title before acquisition; an unknown rating is not an older-audience classification.]" {
+		t.Fatalf("family series policy = %+v", familySeries)
 	}
 	nolanguage := unratedDownloadPolicy(t, f, "nolanguage")
 	if nolanguage.Audio != "blocked" || fmt.Sprint(nolanguage.Reasons) != "[Unrated non-family title defaults to original audio. Record the original audio language before selecting a release.]" {
@@ -91,6 +96,122 @@ func TestUnratedNonFamilyPolicyDefaultsToOriginalAudio(t *testing.T) {
 	if policy := unratedDownloadPolicy(t, f, "declined"); policy.Audio != "original" {
 		t.Fatalf("declined requester policy = %+v", policy)
 	}
+}
+
+func TestUnratedHouseholdAgeLimitBlocksAcquisition(t *testing.T) {
+	f := newFixtureWith(t, nodeenv.Options{})
+	storetest.Exec(t, f.raw, "UPDATE accounts SET age_limit=NULL WHERE id='home'")
+	storetest.Exec(t, f.raw, "INSERT INTO titles (id,name,kind,year,age_rating,genres) VALUES ('household','Household Film','movie',2024,NULL,'[]')")
+	storetest.Exec(t, f.raw, `INSERT INTO title_metadata (title_id,provider_id,kind,details) VALUES ('household',10,'movie','{"originalLanguage":"en"}')`)
+	storetest.Exec(t, f.raw, "INSERT INTO accounts (id,username,name,password,age_limit) VALUES ('limited-home','limited-home','Limited Home','',10)")
+	storetest.Exec(t, f.raw, "INSERT INTO profiles (id,account_id,name,avatar,age_limit) VALUES ('limited-profile','limited-home','Limited Profile','blue',NULL)")
+	storetest.Exec(t, f.raw, "INSERT INTO interests (id,profile_id,title_id,withdrawn) VALUES ('unrestricted-interest','owner','household',0),('limited-interest','limited-profile','household',0)")
+	storetest.Exec(t, f.raw, "INSERT INTO request_decisions (interest_id,state) VALUES ('unrestricted-interest','approved'),('limited-interest','approved')")
+	blocked := unratedDownloadPolicy(t, f, "household")
+	if blocked.Audio != "blocked" || !strings.Contains(fmt.Sprint(blocked.Reasons), "Classify this title before acquisition; an unknown rating is not an older-audience classification.") {
+		t.Fatalf("household limited approved policy = %+v", blocked)
+	}
+	storetest.Exec(t, f.raw, "UPDATE request_decisions SET state='pending' WHERE interest_id='limited-interest'")
+	if policy := unratedDownloadPolicy(t, f, "household"); policy.Audio != "blocked" {
+		t.Fatalf("household limited pending policy = %+v", policy)
+	}
+	storetest.Exec(t, f.raw, "UPDATE request_decisions SET state='declined' WHERE interest_id='limited-interest'")
+	if policy := unratedDownloadPolicy(t, f, "household"); policy.Audio != "original" {
+		t.Fatalf("household limited declined policy = %+v", policy)
+	}
+	storetest.Exec(t, f.raw, "UPDATE request_decisions SET state='approved' WHERE interest_id='limited-interest'")
+	storetest.Exec(t, f.raw, "UPDATE interests SET withdrawn=1 WHERE id='limited-interest'")
+	if policy := unratedDownloadPolicy(t, f, "household"); policy.Audio != "original" {
+		t.Fatalf("household limited withdrawn policy = %+v", policy)
+	}
+}
+
+func TestUnratedSeriesFamilyBlocksSonarrPlan(t *testing.T) {
+	job, f := arrTestJob(t, true)
+	storetest.Exec(t, f.raw, "UPDATE titles SET age_rating=NULL, genres='[\"Family\",\"Animation\"]' WHERE id='title'")
+	storetest.Exec(t, f.raw, `INSERT INTO arr_series_routes (kind,tier,target_id,config_revision,fingerprint,translation,digest,enabled_by,enabled_at)
+		VALUES ('series','standard','managed','revision','fingerprint','{"root":{},"profile":{},"audio":{"original":{"customFormatId":1}}}','review','owner',1)`)
+	var policy downloadJobPolicy
+	var refusal error
+	var route media.Row
+	err := job.access.read(func(s *api.Scope) error {
+		title, err := firstRow(s, "SELECT * FROM titles WHERE id='title'")
+		if err != nil {
+			return err
+		}
+		job.title = title
+		policy, _, err = downloadPolicyFor(s, title)
+		if err != nil {
+			return err
+		}
+		translation, err := jsjson.Parse(`{"audio":{"original":{"customFormatId":1}},"profile":{"name":"Profile","allowedHeights":[720]}}`)
+		if err != nil {
+			return err
+		}
+		refusal = job.seriesRefusal(s, title, translation)
+		route, err = firstRow(s, "SELECT * FROM arr_series_routes WHERE kind='series' AND tier='standard'")
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if policy.Audio != "blocked" || !strings.Contains(fmt.Sprint(policy.Reasons), "Classify this title before acquisition; an unknown rating is not an older-audience classification.") {
+		t.Fatalf("family series policy = %+v", policy)
+	}
+	if refusal == nil || !strings.Contains(refusal.Error(), "Classify this title before acquisition") {
+		t.Fatalf("Sonarr refusal = %v", refusal)
+	}
+	outcome, err := job.planSeries(route)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcome.State != "review" || !strings.Contains(outcome.Message, "Classify this title before acquisition") || !strings.Contains(outcome.Message, "Nothing was sent to Sonarr.") {
+		t.Fatalf("Sonarr plan outcome = %+v", outcome)
+	}
+	var submissions int
+	if err := f.raw.QueryRow("SELECT COUNT(*) FROM arr_series_submissions").Scan(&submissions); err != nil || submissions != 0 {
+		t.Fatalf("Sonarr submissions = %d, %v", submissions, err)
+	}
+	storetest.Exec(t, f.raw, "UPDATE titles SET genres='[\"Drama\"]' WHERE id='title'")
+	if policy := unratedDownloadPolicyFromJob(t, job); policy.Audio != "original" {
+		t.Fatalf("drama series policy = %+v", policy)
+	}
+	var dramaRefusal error
+	err = job.access.read(func(s *api.Scope) error {
+		title, err := firstRow(s, "SELECT * FROM titles WHERE id='title'")
+		if err != nil {
+			return err
+		}
+		translation, err := jsjson.Parse(`{"audio":{"original":{"customFormatId":1}},"profile":{"name":"Profile","allowedHeights":[720]}}`)
+		if err != nil {
+			return err
+		}
+		dramaRefusal = job.seriesRefusal(s, title, translation)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dramaRefusal != nil {
+		t.Fatalf("drama Sonarr refusal = %v", dramaRefusal)
+	}
+}
+
+func unratedDownloadPolicyFromJob(t *testing.T, job arrJob) downloadJobPolicy {
+	t.Helper()
+	var policy downloadJobPolicy
+	err := job.access.read(func(s *api.Scope) error {
+		title, err := firstRow(s, "SELECT * FROM titles WHERE id='title'")
+		if err != nil {
+			return err
+		}
+		policy, _, err = downloadPolicyFor(s, title)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return policy
 }
 
 func createMovieArrTables(t *testing.T, db *sql.DB) {

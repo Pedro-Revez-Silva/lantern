@@ -66,8 +66,9 @@ export function requestDescription(request: RequestItem, acquisitionConnected = 
       if (request.simulated) return 'Demo: queued for another attempt.'
       const message = request.automation?.message
       if (typeof message === 'string' && message.trim() !== '') return message
+      if (request.automation) return 'Your request is queued for automatic acquisition.'
       if (request.acquisition?.connected || acquisitionConnected)
-        return 'Your request is queued for automatic acquisition.'
+        return 'Your request is saved and ready for acquisition.'
       return 'Your interest is saved. Acquisition is not connected yet.'
     }
   }

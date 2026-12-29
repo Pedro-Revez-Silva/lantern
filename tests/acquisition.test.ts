@@ -202,7 +202,8 @@ test('unrated non-family classification follows requester age limits and title k
   add('animation', 'movie', ['Animation'], 'en')
   add('restricted', 'movie', [], 'en')
   add('declined', 'movie', [], 'en')
-  add('show', 'series', [], 'en')
+  add('show', 'series', ['Drama'], 'en')
+  add('family-show', 'series', ['Family', 'Animation'], 'en')
   add('rated', 'movie', [])
   store.run("UPDATE titles SET age_rating=6 WHERE id='rated'")
   const policy = (id: string) =>
@@ -216,6 +217,10 @@ test('unrated non-family classification follows requester age limits and title k
   assert.equal(policy('animation').audio, 'pt-PT')
   assert.equal(policy('rated').audio, 'pt-PT')
   assert.equal(policy('show').audio, 'original')
+  assert.equal(policy('family-show').audio, 'blocked')
+  assert.deepEqual(policy('family-show').reasons, [
+    'Classify this title before acquisition; an unknown rating is not an older-audience classification.',
+  ])
   store.run("UPDATE profiles SET age_limit=13 WHERE id='kids'")
   store.run(
     "INSERT INTO interests (id,profile_id,title_id,withdrawn) VALUES ('restricted-interest','kids','restricted',0),('declined-interest','kids','declined',0)",
@@ -231,6 +236,51 @@ test('unrated non-family classification follows requester age limits and title k
     ),
   )
   assert.equal(policy('declined').audio, 'original')
+})
+test('unrated requester age limits include inherited household limits', async (t) => {
+  const { store } = await fixture(t)
+  store.run(
+    'INSERT INTO titles (id,name,kind,year,age_rating,genres) VALUES (?,?,?,2024,NULL,?)',
+    'household',
+    'Household Film',
+    'movie',
+    '[]',
+  )
+  store.run(
+    'INSERT INTO title_metadata (title_id,provider_id,kind,details) VALUES (?,?,?,?)',
+    'household',
+    9901,
+    'movie',
+    JSON.stringify({ originalLanguage: 'en' }),
+  )
+  store.run(
+    "INSERT INTO accounts (id,username,name,password,age_limit) VALUES ('limited-home','limited-home','Limited Home','x',10)",
+  )
+  store.run(
+    "INSERT INTO profiles (id,account_id,name,avatar,age_limit) VALUES ('limited-profile','limited-home','Limited Profile','blue',NULL)",
+  )
+  store.run(
+    "INSERT INTO interests (id,profile_id,title_id,withdrawn) VALUES ('unrestricted-interest','pedro','household',0),('limited-interest','limited-profile','household',0)",
+  )
+  store.run(
+    "INSERT INTO request_decisions (interest_id,state) VALUES ('unrestricted-interest','approved'),('limited-interest','approved')",
+  )
+  const policy = () =>
+    acquisitionPolicy(store, store.one("SELECT * FROM titles WHERE id='household'")!)
+  const blocked = policy()
+  assert.equal(blocked.audio, 'blocked')
+  assert.ok(
+    blocked.reasons.includes(
+      'Classify this title before acquisition; an unknown rating is not an older-audience classification.',
+    ),
+  )
+  store.run("UPDATE request_decisions SET state='pending' WHERE interest_id='limited-interest'")
+  assert.equal(policy().audio, 'blocked')
+  store.run("UPDATE request_decisions SET state='declined' WHERE interest_id='limited-interest'")
+  assert.equal(policy().audio, 'original')
+  store.run("UPDATE request_decisions SET state='approved' WHERE interest_id='limited-interest'")
+  store.run("UPDATE interests SET withdrawn=1 WHERE id='limited-interest'")
+  assert.equal(policy().audio, 'original')
 })
 test('PT-PT search enforces both the configured indexer identity and explicit release evidence', async (t) => {
   const { store, pedro, state } = await fixture(t)

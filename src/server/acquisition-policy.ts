@@ -15,9 +15,10 @@ function ageLimitedActiveRequest(store: Store, titleId: string) {
   if (!tableExists(store, 'interests') || !tableExists(store, 'request_decisions')) return false
   return !!store.one(
     `SELECT 1 FROM interests i JOIN profiles p ON p.id=i.profile_id
+     JOIN accounts a ON a.id=p.account_id
      LEFT JOIN request_decisions d ON d.interest_id=i.id
      WHERE i.title_id=? AND i.withdrawn=0 AND COALESCE(d.state,'approved')<>'declined'
-     AND p.age_limit IS NOT NULL LIMIT 1`,
+     AND (p.age_limit IS NOT NULL OR a.age_limit IS NOT NULL) LIMIT 1`,
     titleId,
   )
 }
@@ -31,18 +32,19 @@ export function acquisitionPolicy(store: Store, title: Row): AcquisitionPolicy {
   const configuredException = (store.options.ptPtTitleExceptions ?? [])
     .map(normalName)
     .some((name) => name !== '' && names.includes(name))
+  const familyGenre = genres.some((g) => ['family', 'animation'].includes(g.toLowerCase()))
   const family =
     title.kind === 'movie' &&
     (configuredException ||
       (title.age_rating != null && title.age_rating < 12) ||
-      (title.age_rating == null &&
-        genres.some((g) => ['family', 'animation'].includes(g.toLowerCase()))))
+      (title.age_rating == null && familyGenre))
+  const unratedSeriesFamily = title.kind === 'series' && title.age_rating == null && familyGenre
   const restricted =
     !family && title.age_rating == null ? ageLimitedActiveRequest(store, title.id) : false
   let audio: AcquisitionPolicy['audio'] = family
     ? 'pt-PT'
     : title.age_rating == null
-      ? restricted
+      ? restricted || unratedSeriesFamily
         ? 'blocked'
         : 'original'
       : 'original'
@@ -56,7 +58,7 @@ export function acquisitionPolicy(store: Store, title: Row): AcquisitionPolicy {
     )
   else if (title.age_rating == null)
     reasons.push(
-      restricted
+      restricted || unratedSeriesFamily
         ? 'Classify this title before acquisition; an unknown rating is not an older-audience classification.'
         : 'Unrated non-family title defaults to original audio.',
     )

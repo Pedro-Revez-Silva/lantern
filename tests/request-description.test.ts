@@ -4,6 +4,7 @@ import { requestDescription } from '../src/lib/requests.ts'
 import type { RequestItem } from '../src/lib/types.ts'
 
 const queued = 'Your request is queued for automatic acquisition.'
+const ready = 'Your request is saved and ready for acquisition.'
 const notConnected = 'Your interest is saved. Acquisition is not connected yet.'
 
 function request(overrides: Partial<RequestItem> = {}) {
@@ -39,10 +40,14 @@ test('requestDescription orders demo, automation, acquisition and disconnected s
     requestDescription(request({ automation: { state: 'queued', message: '', nextAt: 0 } }), true),
     queued,
   )
-  assert.equal(requestDescription(request(), true), queued)
+  assert.equal(
+    requestDescription(request({ automation: { state: 'queued', message: '', nextAt: 0 } }), false),
+    queued,
+  )
+  assert.equal(requestDescription(request(), true), ready)
   assert.equal(
     requestDescription(request({ acquisition: { message: '', connected: true } })),
-    queued,
+    ready,
   )
   assert.equal(requestDescription(request()), notConnected)
   assert.equal(

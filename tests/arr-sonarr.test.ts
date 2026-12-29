@@ -748,9 +748,11 @@ test('a proof made under an earlier acquisition policy no longer fulfils the req
   assert.equal(stage.unfulfilled, true)
   assert.match(stage.message, /acquisition policy changed since Lantern checked it/)
   assert.equal(
-    acquisitionContext(f.store, f.ownerProfile(), 'pioneers').arr!.series!.submission!.episodes.some(
-      (e) => e.available,
-    ),
+    acquisitionContext(
+      f.store,
+      f.ownerProfile(),
+      'pioneers',
+    ).arr!.series!.submission!.episodes.some((e) => e.available),
     false,
   )
   await f.drive(3)
@@ -788,6 +790,42 @@ test('native episodes added to a requested season after routing refuse completio
       assert.equal(arrRequestStage(f.store, 'pioneers')!.unfulfilled, true)
       assert.notEqual(requestDetails(f.store, f.ownerProfile(), 'pioneers').status, 'ready')
       assert.deepEqual(f.writes(), sent)
+    })
+  }
+})
+
+test('unrated family and animation series wait for classification while unrated drama routes to Sonarr', async (t) => {
+  for (const c of [
+    { name: 'family animation', genres: ['Family', 'Animation'], blocked: true },
+    { name: 'drama', genres: ['Drama'], blocked: false },
+  ]) {
+    await t.test(c.name, async (st) => {
+      const f = await sonarrFixture(st)
+      f.seedSeries()
+      f.store.run(
+        "UPDATE titles SET age_rating=NULL, genres=? WHERE id='pioneers'",
+        JSON.stringify(c.genres),
+      )
+      const title = f.store.one("SELECT * FROM titles WHERE id='pioneers'")!
+      const policy = acquisitionPolicy(f.store, title)
+      assert.equal(policy.audio, c.blocked ? 'blocked' : 'original')
+      if (c.blocked)
+        assert.deepEqual(policy.reasons, [
+          'Classify this title before acquisition; an unknown rating is not an older-audience classification.',
+        ])
+      assert.equal((await f.enableSeriesRoute()).status, 200)
+      f.approveSeasons('pioneers', [1])
+      f.automation()
+      await f.drive(8)
+      if (c.blocked) {
+        assert.deepEqual(f.writes(), [])
+        assert.equal(f.seriesSubmission(), undefined)
+        assert.equal(f.job('pioneers')!.state, 'review')
+        assert.match(f.job('pioneers')!.message, /Classify this title before acquisition/)
+      } else {
+        assert.deepEqual(f.writes(), [ADD, MONITOR, SEARCH])
+        assert.ok(f.seriesSubmission())
+      }
     })
   }
 })

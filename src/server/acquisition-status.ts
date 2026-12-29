@@ -1,5 +1,5 @@
 import { acquisitionMissing } from './acquisition-config.ts'
-import { arrConfiguration } from './arr-config.ts'
+import { arrTarget } from './arr-config.ts'
 import type { Store } from './store.ts'
 
 function tableExists(store: Store, name: string) {
@@ -7,14 +7,22 @@ function tableExists(store: Store, name: string) {
 }
 
 function arrRouteConnected(store: Store) {
-  const { targets } = arrConfiguration(store)
-  for (const [table, filter] of [
-    ['arr_routes', "kind='movie' AND tier='standard'"],
-    ['arr_series_routes', "kind='series' AND tier='standard'"],
+  for (const [table, filter, app] of [
+    ['arr_routes', "kind='movie' AND tier='standard'", 'radarr'],
+    ['arr_series_routes', "kind='series' AND tier='standard'", 'sonarr'],
   ]) {
     if (!tableExists(store, table)) continue
-    const route = store.one(`SELECT target_id FROM ${table} WHERE ${filter} LIMIT 1`)
-    if (route && targets.some((target) => target.id === route.target_id)) return true
+    for (const route of store.all(
+      `SELECT target_id, config_revision FROM ${table} WHERE ${filter}`,
+    )) {
+      let target
+      try {
+        target = arrTarget(store, String(route.target_id))
+      } catch {
+        continue
+      }
+      if (target.app === app && target.revision === route.config_revision) return true
+    }
   }
   return false
 }
