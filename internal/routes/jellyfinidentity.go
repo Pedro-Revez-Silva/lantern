@@ -245,7 +245,7 @@ func (c *jellyfinCall) hasNativeRead() bool {
 	case "system/info", "system/endpoint", "playback/bitratetest", "users", "users/me", "sessions":
 		return true
 	}
-	return jellyfinUserPath.MatchString(c.path) || jellyfinPreferencePath.MatchString(c.path) || c.hasCatalogueRead()
+	return jellyfinUserPath.MatchString(c.path) || jellyfinPreferencePath.MatchString(c.path) || c.hasCatalogueRead() || c.hasClientRead()
 }
 
 func (h jellyfinRoutes) readAuthenticated(c *jellyfinCall, identity jellyfinIdentity) (jellyfinResponse, error) {
@@ -272,6 +272,9 @@ func (h jellyfinRoutes) readAuthenticated(c *jellyfinCall, identity jellyfinIden
 	}
 	if jellyfinPreferencePath.MatchString(c.path) {
 		return c.readPreferences(identity)
+	}
+	if c.hasClientRead() {
+		return h.readClient(c, identity.scope)
 	}
 	return h.readCatalogue(c, identity.scope)
 }

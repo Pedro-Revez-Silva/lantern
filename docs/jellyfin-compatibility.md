@@ -28,8 +28,8 @@ A malformed GUID refuses every request with 503 rather than running with guessed
   below it. Use this in Seerr (`urlBase` `/jellyfin`) and in clients that accept a server path.
 - **Root routes:** `/System/*`, `/Users/*`, `/Items/*`, `/Shows/*`, `/Videos/*`, `/Sessions/*`,
   `/QuickConnect/*`, `/UserViews`, `/UserItems/*`, `/UserFavoriteItems/*`, `/UserPlayedItems/*`,
-  `/Auth/*`, `/Branding/*`, `/DisplayPreferences/*`, `/MediaSegments/*`. These prefixes do not
-  exist natively.
+  `/Auth/*`, `/Branding/*`, `/DisplayPreferences/*`, `/MediaSegments/*`, `/Search/*`, `/Genres/*`,
+  `/Localization/*`. These prefixes do not exist natively.
 - **`/Library/*` at the root** is served by the packaged launcher only: `scripts/serve.mjs`
   rewrites exact-case `/Library/<rest>` to `/jellyfin/Library/<rest>` before routing, and leaves
   lowercase `/library` (the native library page) untouched. A framework route cannot do this,
@@ -171,13 +171,15 @@ conditions, which Lantern does not evaluate.
 | Quick Connect | `GET QuickConnect/Enabled`, `GET\|POST QuickConnect/Initiate`, `GET QuickConnect/Connect`, `POST QuickConnect/Authorize`, `POST Users/AuthenticateWithQuickConnect`                                                                                                                                                                                                                                                                                                                            |
 | Sessions      | `POST Sessions/Logout`, `GET Sessions` (own session only), `POST Sessions/Capabilities[/Full]` (stores the device profile), `POST Sessions/Playing`, `/Progress`, `/Stopped`, `/Ping`, `DELETE Videos/ActiveEncodings`                                                                                                                                                                                                                                                                         |
 | API keys      | `GET\|POST Auth/Keys`, `DELETE Auth/Keys/{key}` (native administrator owner profiles only)                                                                                                                                                                                                                                                                                                                                                                                                     |
-| Libraries     | `GET Library/MediaFolders` (base URL only; libraries only), `GET UserViews`, `GET Users/{self}/Views` (libraries, then a Playlists and a Collections view when the profile has any)                                                                                                                                                                                                                                                                                                            |
+| Libraries     | `GET Library/MediaFolders` (base URL only; libraries only), `GET UserViews`, `GET Users/{self}/Views` (libraries, then a Playlists and a Collections view when the profile has any), `GET UserViews/GroupingOptions` and `GET Users/{self}/GroupingOptions` (always `[]`)                                                                                                                                                                                                                        |
 | Organisation  | `GET Items?ParentId={view}` (the profile's playlists or collections), `GET Items?IncludeItemTypes=BoxSet\|Playlist`, `GET Items/{playlist\|collection}`, `GET Items?ParentId={collection}` (titles in collection order), `GET Items?ParentId={playlist}` and `GET Playlists/{id}/Items` (entries in order, repeats kept, each with its `PlaylistItemId`)                                                                                                                                       |
-| Items         | `GET Items` and `GET Users/{self}/Items` (ParentId, IncludeItemTypes, ExcludeItemTypes, Recursive, SearchTerm, SortBy, SortOrder, StartIndex, Limit, Ids, Filters, IsFavorite, IsPlayed, Years, Genres, MediaTypes, Fields=MediaSources), `GET Items/{id}`, `GET Items/Latest`, `GET UserItems/Resume`, `GET Shows/NextUp`, `GET Shows/{id}/Seasons`, `GET Shows/{id}/Episodes` (`SeasonId`, `Season`; `startItemId` lists from that episode on, `adjacentTo` that episode and its neighbours) |
+| Items         | `GET Items` and `GET Users/{self}/Items` (ParentId, IncludeItemTypes, ExcludeItemTypes, Recursive, SearchTerm, SortBy, SortOrder, StartIndex, Limit, Ids, Filters, IsFavorite, IsPlayed, Years, Genres, MediaTypes, Fields=MediaSources), `GET Items/{id}`, `GET Items/Latest`, `GET Items/Counts` (profile-scoped movie, series, episode and collection counts), `GET Items/Filters` and `GET Items/Filters2` (visible genres, ratings, years, deterministic genre/studio ids), `GET Items/{id}/Similar` and `GET Users/{self}/Items/{id}/Similar` (same-kind visible titles sharing genres, default 12, max 100), `GET UserItems/Resume`, `GET Shows/NextUp`, `GET Shows/{id}/Seasons`, `GET Shows/{id}/Episodes` (`SeasonId`, `Season`; `startItemId` lists from that episode on, `adjacentTo` that episode and its neighbours) |
+| Search & genres | `GET Search/Hints` (`SearchTerm`, `StartIndex`, `Limit` 0–1000 default 50, `IncludeItemTypes`, `ExcludeItemTypes`, `MediaTypes`, `ParentId`; profile-visible movies, series and episodes with signed artwork tags), `GET Genres` (paged, `ParentId`, `IncludeItemTypes`, `SearchTerm`, `SortBy`, `SortOrder`), `GET Genres/{name}` (case-insensitive among visible genres)                                                                                                                                          |
+| Localization  | `GET Localization/Options`, `GET Localization/Countries`, `GET Localization/Cultures`, `GET Localization/ParentalRatings` (minimal valid JSON arrays for English and Portuguese)                                                                                                                                                                                                                                                                                                                |
 | User state    | `POST\|DELETE UserFavoriteItems/{id}` (movies and series), `POST\|DELETE UserPlayedItems/{id}` (movie, series, season, episode), legacy `Users/{self}/FavoriteItems                                                                                                                                                                                                                                                                                                                            | PlayedItems/{id}`, `GET\|POST DisplayPreferences/{id}` |
 | Artwork       | `GET\|HEAD Items/{id}/Images/Primary\|Backdrop\|Thumb` for owned imported artwork, `Items/{episode}/Images/Primary` for migrated episode stills and `Items/{person}/Images/Primary` for migrated cast photos (`Cross-Origin-Resource-Policy: cross-origin`, so clients on another origin can show the signed images)                                                                                                                                                                           |
 | Playback      | `GET\|POST Items/{id}/PlaybackInfo`, `GET\|HEAD Videos/{id}/stream[.ext]`, HLS under `Videos/{id}/lantern/{playSessionId}/…`, `GET Videos/{id}/{mediaSourceId}/Subtitles/{index}[/{ticks}]/Stream.vtt`                                                                                                                                                                                                                                                                                         |
-| Empty by fact | `GET Items/{id}/Intros`, `LocalTrailers`, `SpecialFeatures`, `GET MediaSegments/{id}` — Lantern has none of these                                                                                                                                                                                                                                                                                                                                                                              |
+| Empty by fact | `GET Items/{id}/Intros`, `LocalTrailers`, `SpecialFeatures`, `ThemeMedia`, `ThemeSongs`, `ThemeVideos` (and under `/Users/{self}/Items/{id}/…`), `GET MediaSegments/{id}` — Lantern has none of these; theme responses carry the profile's `OwnerId` and empty result sets                                                                                                                                                                                                                    |
 
 Lantern serves video only: `Items`, `Items/Latest` and `UserItems/Resume` asked only for other
 `MediaTypes` (Audio, Book, Photo) return an empty list. Lists are SQL projections with batched per-page user data; `Limit` is 0–1000 (400 otherwise), an
@@ -189,9 +191,9 @@ omitted, as Jellyfin does. Filesystem paths never appear in DTOs or URLs.
 ### Refused surfaces
 
 Live TV, recordings, channels, music/audio, playlist and collection changes (`POST|DELETE
-Playlists/…`, `Collections/…`; native edits stay in Lantern), persons, studios and genres endpoints, SyncPlay, plugins/packages/repositories, scheduled tasks, server configuration, restart,
+Playlists/…`, `Collections/…`; native edits stay in Lantern), persons and studios endpoints, SyncPlay, plugins/packages/repositories, scheduled tasks, server configuration, restart,
 shutdown, logs, startup wizard, devices administration, library refresh/virtual folders, metadata
-editing, image upload/delete, item deletion, downloads, similar items, remote search, trickplay,
+editing, image upload/delete, item deletion, downloads, remote search, trickplay,
 lyrics and any other write answer **501** (Problem Details JSON). Unknown reads answer 404. There is
 no WebSocket (`/socket`) and no remote control: sessions advertise `SupportsRemoteControl: false`.
 
@@ -327,8 +329,10 @@ switched in jellyfin-web and both Android TV releases.
   server id; keep it by setting `LANTERN_JELLYFIN_COMPAT_SERVER_ID` to the legacy id when replacing
   the server in place.
 - Imported users without usable native credentials need the migration's pending-activation state and
-  a native first-sign-in hook before they can use this adapter; the adapter only authenticates active
-  native accounts and never claims accounts by name.
+  a native first-sign-in hook before they can use this adapter; the adapter never claims accounts by
+  name alone. Standalone `lanternd` supports pending-activation first sign-in on
+  `POST /Users/AuthenticateByName`: it verifies the credential with the configured source Jellyfin
+  server and claims the existing Lantern account, so imported users can sign in without Node.
 - Existing Jellyfin device tokens are not portable. Clients sign in again (password or Quick Connect).
 
 ## Stored contracts (additive)
@@ -350,6 +354,8 @@ switched in jellyfin-web and both Android TV releases.
 
 `tests/jellyfin-compat-identities.test.ts`, `tests/jellyfin-compat-auth.test.ts`,
 `tests/jellyfin-compat-library.test.ts`, `tests/jellyfin-compat-playback.test.ts`,
+`tests/jellyfin-compat-clients.test.ts` (search hints, counts, filters, genres, similar items,
+theme media, grouping options, localization and profile isolation),
 `tests/jellyfin-client-versions.test.ts` (versions, reviewed ranges, joined episodes, reviewed
 upgrades, library-scoped versions and report binding) and
 `tests/jellyfin-client-library-data.test.ts` (stored people, studios, ratings and photos with the old

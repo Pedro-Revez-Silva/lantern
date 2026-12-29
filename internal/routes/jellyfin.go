@@ -41,7 +41,7 @@ var jellyfinTables = []store.Table{
 }
 
 var jellyfinGUID = regexp.MustCompile(`^[0-9a-f]{32}$`)
-var jellyfinUnsupported = regexp.MustCompile(`^(?:(?:livetv|plugins|packages|repositories|scheduledtasks|startup|devices|collections|syncplay|audio|artists|musicgenres|persons|studios|notifications|livestreams|environment|backup|trickplay|lyrics|channels|genres)(?:/|$)|library/(?:refresh|virtualfolders|media/updated|movies|series)|system/(?:configuration|restart|shutdown|logs|activitylog)|items/[^/]+/(?:similar|remotesearch|refresh|download|file|externalidinfos|contenttype|metadataeditor|criticreviews|instantmix)|items/remotesearch|videos/[^/]+/(?:additionalparts|alternatesources|live\.m3u8|main\.m3u8|master\.m3u8|hls)|videos/mergeversions)`)
+var jellyfinUnsupported = regexp.MustCompile(`^(?:(?:livetv|plugins|packages|repositories|scheduledtasks|startup|devices|collections|syncplay|audio|artists|musicgenres|persons|studios|notifications|livestreams|environment|backup|trickplay|lyrics|channels)(?:/|$)|library/(?:refresh|virtualfolders|media/updated|movies|series)|system/(?:configuration|restart|shutdown|logs|activitylog)|items/[^/]+/(?:remotesearch|refresh|download|file|externalidinfos|contenttype|metadataeditor|criticreviews|instantmix)|items/remotesearch|videos/[^/]+/(?:additionalparts|alternatesources|live\.m3u8|main\.m3u8|master\.m3u8|hls)|videos/mergeversions)`)
 
 func jellyfinID(value string) string {
 	id := strings.ToLower(strings.NewReplacer("{", "", "}", "", "-", "").Replace(value))
@@ -155,10 +155,11 @@ func jellyfinClip(text string, length int) string {
 }
 
 var jellyfinRootMounts = map[string]bool{
-	"auth": true, "branding": true, "displaypreferences": true, "items": true,
-	"mediasegments": true, "playlists": true, "quickconnect": true, "sessions": true,
-	"shows": true, "system": true, "userfavoriteitems": true, "useritems": true,
-	"userplayeditems": true, "users": true, "videos": true,
+	"auth": true, "branding": true, "displaypreferences": true, "genres": true,
+	"items": true, "localization": true, "mediasegments": true, "playlists": true,
+	"quickconnect": true, "search": true, "sessions": true, "shows": true, "system": true,
+	"userfavoriteitems": true, "useritems": true, "userplayeditems": true, "users": true,
+	"videos": true,
 }
 
 func jellyfinMounted(path string) bool {
@@ -176,7 +177,8 @@ func jellyfinMounted(path string) bool {
 	case "library":
 		return nodepath.JellyfinLibraryMounted(path)
 	case "userviews":
-		return strings.Trim(rest, "/") == ""
+		remainder := strings.Trim(rest, "/")
+		return remainder == "" || strings.EqualFold(remainder, "groupingoptions")
 	case "playback":
 		next, err := url.PathUnescape(strings.TrimRight(rest, "/"))
 		return err == nil && strings.EqualFold(next, "BitrateTest")

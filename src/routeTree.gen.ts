@@ -28,17 +28,21 @@ import { Route as TvSettingsRouteImport } from './routes/tv-settings'
 import { Route as AuthSplatRouteImport } from './routes/Auth.$'
 import { Route as BrandingSplatRouteImport } from './routes/Branding.$'
 import { Route as DisplayPreferencesSplatRouteImport } from './routes/DisplayPreferences.$'
+import { Route as GenresSplatRouteImport } from './routes/Genres.$'
 import { Route as ItemsSplatRouteImport } from './routes/Items.$'
+import { Route as LocalizationSplatRouteImport } from './routes/Localization.$'
 import { Route as MediaSegmentsSplatRouteImport } from './routes/MediaSegments.$'
 import { Route as PlaybackBitrateTestRouteImport } from './routes/Playback.BitrateTest'
 import { Route as PlaylistsSplatRouteImport } from './routes/Playlists.$'
 import { Route as QuickConnectSplatRouteImport } from './routes/QuickConnect.$'
+import { Route as SearchSplatRouteImport } from './routes/Search.$'
 import { Route as SessionsSplatRouteImport } from './routes/Sessions.$'
 import { Route as ShowsSplatRouteImport } from './routes/Shows.$'
 import { Route as SystemSplatRouteImport } from './routes/System.$'
 import { Route as UserFavoriteItemsSplatRouteImport } from './routes/UserFavoriteItems.$'
 import { Route as UserItemsSplatRouteImport } from './routes/UserItems.$'
 import { Route as UserPlayedItemsSplatRouteImport } from './routes/UserPlayedItems.$'
+import { Route as UserViewsGroupingOptionsRouteImport } from './routes/UserViews.GroupingOptions'
 import { Route as UsersSplatRouteImport } from './routes/Users.$'
 import { Route as VideosSplatRouteImport } from './routes/Videos.$'
 import { Route as ApiSplatRouteImport } from './routes/api.$'
@@ -144,9 +148,19 @@ const DisplayPreferencesSplatRoute = DisplayPreferencesSplatRouteImport.update({
   path: '/DisplayPreferences/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const GenresSplatRoute = GenresSplatRouteImport.update({
+  id: '/Genres/$',
+  path: '/Genres/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ItemsSplatRoute = ItemsSplatRouteImport.update({
   id: '/Items/$',
   path: '/Items/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LocalizationSplatRoute = LocalizationSplatRouteImport.update({
+  id: '/Localization/$',
+  path: '/Localization/$',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MediaSegmentsSplatRoute = MediaSegmentsSplatRouteImport.update({
@@ -167,6 +181,11 @@ const PlaylistsSplatRoute = PlaylistsSplatRouteImport.update({
 const QuickConnectSplatRoute = QuickConnectSplatRouteImport.update({
   id: '/QuickConnect/$',
   path: '/QuickConnect/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SearchSplatRoute = SearchSplatRouteImport.update({
+  id: '/Search/$',
+  path: '/Search/$',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SessionsSplatRoute = SessionsSplatRouteImport.update({
@@ -199,6 +218,12 @@ const UserPlayedItemsSplatRoute = UserPlayedItemsSplatRouteImport.update({
   path: '/UserPlayedItems/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const UserViewsGroupingOptionsRoute =
+  UserViewsGroupingOptionsRouteImport.update({
+    id: '/GroupingOptions',
+    path: '/GroupingOptions',
+    getParentRoute: () => UserViewsRoute,
+  } as any)
 const UsersSplatRoute = UsersSplatRouteImport.update({
   id: '/Users/$',
   path: '/Users/$',
@@ -247,7 +272,7 @@ const WatchIdRoute = WatchIdRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
-  '/UserViews': typeof UserViewsRoute
+  '/UserViews': typeof UserViewsRouteWithChildren
   '/accounts': typeof AccountsRoute
   '/activity': typeof ActivityRoute
   '/browse': typeof BrowseRoute
@@ -265,17 +290,21 @@ export interface FileRoutesByFullPath {
   '/Auth/$': typeof AuthSplatRoute
   '/Branding/$': typeof BrandingSplatRoute
   '/DisplayPreferences/$': typeof DisplayPreferencesSplatRoute
+  '/Genres/$': typeof GenresSplatRoute
   '/Items/$': typeof ItemsSplatRoute
+  '/Localization/$': typeof LocalizationSplatRoute
   '/MediaSegments/$': typeof MediaSegmentsSplatRoute
   '/Playback/BitrateTest': typeof PlaybackBitrateTestRoute
   '/Playlists/$': typeof PlaylistsSplatRoute
   '/QuickConnect/$': typeof QuickConnectSplatRoute
+  '/Search/$': typeof SearchSplatRoute
   '/Sessions/$': typeof SessionsSplatRoute
   '/Shows/$': typeof ShowsSplatRoute
   '/System/$': typeof SystemSplatRoute
   '/UserFavoriteItems/$': typeof UserFavoriteItemsSplatRoute
   '/UserItems/$': typeof UserItemsSplatRoute
   '/UserPlayedItems/$': typeof UserPlayedItemsSplatRoute
+  '/UserViews/GroupingOptions': typeof UserViewsGroupingOptionsRoute
   '/Users/$': typeof UsersSplatRoute
   '/Videos/$': typeof VideosSplatRoute
   '/api/$': typeof ApiSplatRoute
@@ -288,7 +317,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
-  '/UserViews': typeof UserViewsRoute
+  '/UserViews': typeof UserViewsRouteWithChildren
   '/accounts': typeof AccountsRoute
   '/activity': typeof ActivityRoute
   '/browse': typeof BrowseRoute
@@ -306,17 +335,21 @@ export interface FileRoutesByTo {
   '/Auth/$': typeof AuthSplatRoute
   '/Branding/$': typeof BrandingSplatRoute
   '/DisplayPreferences/$': typeof DisplayPreferencesSplatRoute
+  '/Genres/$': typeof GenresSplatRoute
   '/Items/$': typeof ItemsSplatRoute
+  '/Localization/$': typeof LocalizationSplatRoute
   '/MediaSegments/$': typeof MediaSegmentsSplatRoute
   '/Playback/BitrateTest': typeof PlaybackBitrateTestRoute
   '/Playlists/$': typeof PlaylistsSplatRoute
   '/QuickConnect/$': typeof QuickConnectSplatRoute
+  '/Search/$': typeof SearchSplatRoute
   '/Sessions/$': typeof SessionsSplatRoute
   '/Shows/$': typeof ShowsSplatRoute
   '/System/$': typeof SystemSplatRoute
   '/UserFavoriteItems/$': typeof UserFavoriteItemsSplatRoute
   '/UserItems/$': typeof UserItemsSplatRoute
   '/UserPlayedItems/$': typeof UserPlayedItemsSplatRoute
+  '/UserViews/GroupingOptions': typeof UserViewsGroupingOptionsRoute
   '/Users/$': typeof UsersSplatRoute
   '/Videos/$': typeof VideosSplatRoute
   '/api/$': typeof ApiSplatRoute
@@ -330,7 +363,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
-  '/UserViews': typeof UserViewsRoute
+  '/UserViews': typeof UserViewsRouteWithChildren
   '/accounts': typeof AccountsRoute
   '/activity': typeof ActivityRoute
   '/browse': typeof BrowseRoute
@@ -348,17 +381,21 @@ export interface FileRoutesById {
   '/Auth/$': typeof AuthSplatRoute
   '/Branding/$': typeof BrandingSplatRoute
   '/DisplayPreferences/$': typeof DisplayPreferencesSplatRoute
+  '/Genres/$': typeof GenresSplatRoute
   '/Items/$': typeof ItemsSplatRoute
+  '/Localization/$': typeof LocalizationSplatRoute
   '/MediaSegments/$': typeof MediaSegmentsSplatRoute
   '/Playback/BitrateTest': typeof PlaybackBitrateTestRoute
   '/Playlists/$': typeof PlaylistsSplatRoute
   '/QuickConnect/$': typeof QuickConnectSplatRoute
+  '/Search/$': typeof SearchSplatRoute
   '/Sessions/$': typeof SessionsSplatRoute
   '/Shows/$': typeof ShowsSplatRoute
   '/System/$': typeof SystemSplatRoute
   '/UserFavoriteItems/$': typeof UserFavoriteItemsSplatRoute
   '/UserItems/$': typeof UserItemsSplatRoute
   '/UserPlayedItems/$': typeof UserPlayedItemsSplatRoute
+  '/UserViews/GroupingOptions': typeof UserViewsGroupingOptionsRoute
   '/Users/$': typeof UsersSplatRoute
   '/Videos/$': typeof VideosSplatRoute
   '/api/$': typeof ApiSplatRoute
@@ -391,17 +428,21 @@ export interface FileRouteTypes {
     | '/Auth/$'
     | '/Branding/$'
     | '/DisplayPreferences/$'
+    | '/Genres/$'
     | '/Items/$'
+    | '/Localization/$'
     | '/MediaSegments/$'
     | '/Playback/BitrateTest'
     | '/Playlists/$'
     | '/QuickConnect/$'
+    | '/Search/$'
     | '/Sessions/$'
     | '/Shows/$'
     | '/System/$'
     | '/UserFavoriteItems/$'
     | '/UserItems/$'
     | '/UserPlayedItems/$'
+    | '/UserViews/GroupingOptions'
     | '/Users/$'
     | '/Videos/$'
     | '/api/$'
@@ -432,17 +473,21 @@ export interface FileRouteTypes {
     | '/Auth/$'
     | '/Branding/$'
     | '/DisplayPreferences/$'
+    | '/Genres/$'
     | '/Items/$'
+    | '/Localization/$'
     | '/MediaSegments/$'
     | '/Playback/BitrateTest'
     | '/Playlists/$'
     | '/QuickConnect/$'
+    | '/Search/$'
     | '/Sessions/$'
     | '/Shows/$'
     | '/System/$'
     | '/UserFavoriteItems/$'
     | '/UserItems/$'
     | '/UserPlayedItems/$'
+    | '/UserViews/GroupingOptions'
     | '/Users/$'
     | '/Videos/$'
     | '/api/$'
@@ -473,17 +518,21 @@ export interface FileRouteTypes {
     | '/Auth/$'
     | '/Branding/$'
     | '/DisplayPreferences/$'
+    | '/Genres/$'
     | '/Items/$'
+    | '/Localization/$'
     | '/MediaSegments/$'
     | '/Playback/BitrateTest'
     | '/Playlists/$'
     | '/QuickConnect/$'
+    | '/Search/$'
     | '/Sessions/$'
     | '/Shows/$'
     | '/System/$'
     | '/UserFavoriteItems/$'
     | '/UserItems/$'
     | '/UserPlayedItems/$'
+    | '/UserViews/GroupingOptions'
     | '/Users/$'
     | '/Videos/$'
     | '/api/$'
@@ -497,7 +546,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
-  UserViewsRoute: typeof UserViewsRoute
+  UserViewsRoute: typeof UserViewsRouteWithChildren
   AccountsRoute: typeof AccountsRoute
   ActivityRoute: typeof ActivityRoute
   BrowseRoute: typeof BrowseRoute
@@ -515,11 +564,14 @@ export interface RootRouteChildren {
   AuthSplatRoute: typeof AuthSplatRoute
   BrandingSplatRoute: typeof BrandingSplatRoute
   DisplayPreferencesSplatRoute: typeof DisplayPreferencesSplatRoute
+  GenresSplatRoute: typeof GenresSplatRoute
   ItemsSplatRoute: typeof ItemsSplatRoute
+  LocalizationSplatRoute: typeof LocalizationSplatRoute
   MediaSegmentsSplatRoute: typeof MediaSegmentsSplatRoute
   PlaybackBitrateTestRoute: typeof PlaybackBitrateTestRoute
   PlaylistsSplatRoute: typeof PlaylistsSplatRoute
   QuickConnectSplatRoute: typeof QuickConnectSplatRoute
+  SearchSplatRoute: typeof SearchSplatRoute
   SessionsSplatRoute: typeof SessionsSplatRoute
   ShowsSplatRoute: typeof ShowsSplatRoute
   SystemSplatRoute: typeof SystemSplatRoute
@@ -672,11 +724,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DisplayPreferencesSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/Genres/$': {
+      id: '/Genres/$'
+      path: '/Genres/$'
+      fullPath: '/Genres/$'
+      preLoaderRoute: typeof GenresSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/Items/$': {
       id: '/Items/$'
       path: '/Items/$'
       fullPath: '/Items/$'
       preLoaderRoute: typeof ItemsSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/Localization/$': {
+      id: '/Localization/$'
+      path: '/Localization/$'
+      fullPath: '/Localization/$'
+      preLoaderRoute: typeof LocalizationSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/MediaSegments/$': {
@@ -705,6 +771,13 @@ declare module '@tanstack/react-router' {
       path: '/QuickConnect/$'
       fullPath: '/QuickConnect/$'
       preLoaderRoute: typeof QuickConnectSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/Search/$': {
+      id: '/Search/$'
+      path: '/Search/$'
+      fullPath: '/Search/$'
+      preLoaderRoute: typeof SearchSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/Sessions/$': {
@@ -748,6 +821,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/UserPlayedItems/$'
       preLoaderRoute: typeof UserPlayedItemsSplatRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/UserViews/GroupingOptions': {
+      id: '/UserViews/GroupingOptions'
+      path: '/GroupingOptions'
+      fullPath: '/UserViews/GroupingOptions'
+      preLoaderRoute: typeof UserViewsGroupingOptionsRouteImport
+      parentRoute: typeof UserViewsRoute
     }
     '/Users/$': {
       id: '/Users/$'
@@ -815,9 +895,21 @@ declare module '@tanstack/react-router' {
   }
 }
 
+interface UserViewsRouteChildren {
+  UserViewsGroupingOptionsRoute: typeof UserViewsGroupingOptionsRoute
+}
+
+const UserViewsRouteChildren: UserViewsRouteChildren = {
+  UserViewsGroupingOptionsRoute: UserViewsGroupingOptionsRoute,
+}
+
+const UserViewsRouteWithChildren = UserViewsRoute._addFileChildren(
+  UserViewsRouteChildren,
+)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  UserViewsRoute: UserViewsRoute,
+  UserViewsRoute: UserViewsRouteWithChildren,
   AccountsRoute: AccountsRoute,
   ActivityRoute: ActivityRoute,
   BrowseRoute: BrowseRoute,
@@ -835,11 +927,14 @@ const rootRouteChildren: RootRouteChildren = {
   AuthSplatRoute: AuthSplatRoute,
   BrandingSplatRoute: BrandingSplatRoute,
   DisplayPreferencesSplatRoute: DisplayPreferencesSplatRoute,
+  GenresSplatRoute: GenresSplatRoute,
   ItemsSplatRoute: ItemsSplatRoute,
+  LocalizationSplatRoute: LocalizationSplatRoute,
   MediaSegmentsSplatRoute: MediaSegmentsSplatRoute,
   PlaybackBitrateTestRoute: PlaybackBitrateTestRoute,
   PlaylistsSplatRoute: PlaylistsSplatRoute,
   QuickConnectSplatRoute: QuickConnectSplatRoute,
+  SearchSplatRoute: SearchSplatRoute,
   SessionsSplatRoute: SessionsSplatRoute,
   ShowsSplatRoute: ShowsSplatRoute,
   SystemSplatRoute: SystemSplatRoute,

@@ -36,7 +36,8 @@ func (c *jellyfinCall) hasCatalogueRead() bool {
 		jellyfinLatest.MatchString(c.path) || jellyfinItemDetail.MatchString(c.path) ||
 		jellyfinFeatures.MatchString(c.path) || jellyfinSeriesList.MatchString(c.path) ||
 		jellyfinSegments.MatchString(c.path) || jellyfinPlaylistItems.MatchString(c.path) ||
-		jellyfinResumePath.MatchString(c.path) || c.path == "shows/nextup"
+		jellyfinResumePath.MatchString(c.path) || c.path == "shows/nextup" ||
+		c.hasClientCatalogueRead()
 }
 
 func jellyfinPage(items []any, total int64, start float64) map[string]any {

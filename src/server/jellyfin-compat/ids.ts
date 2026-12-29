@@ -47,6 +47,7 @@ const COMPAT_ONLY_KINDS = [
   'playlist',
   'collection',
   'view',
+  'genre',
   'studio',
 ] as const
 export type CompatKind = ExternalEntityKind | (typeof COMPAT_ONLY_KINDS)[number]

@@ -375,7 +375,7 @@ test('unsupported surfaces answer with honest protocol errors', async (t) => {
     ['POST', '/Users/New'],
     ['GET', '/System/Configuration'],
     ['POST', '/Playlists'],
-    ['GET', '/Items/0123456789abcdef0123456789abcdef/Similar'],
+    ['GET', '/Persons'],
   ])
     assert.equal(
       (await f.request(method, path, { token: alice.AccessToken })).status,

@@ -31,6 +31,17 @@ import {
 } from './auth.ts'
 import { publicSystemInfo, sessionDto, systemInfo, userDto } from './dto.ts'
 import {
+  genreDetail,
+  genres,
+  groupingOptions,
+  itemCounts,
+  itemFilters,
+  localizationOptions,
+  searchHints,
+  similarItems,
+  themeMedia,
+} from './clients.ts'
+import {
   itemVersions,
   itemVersionsFor,
   sourceListing,
@@ -117,8 +128,7 @@ const UNSUPPORTED = [
   /^trickplay(\/|$)/,
   /^lyrics(\/|$)/,
   /^channels(\/|$)/,
-  /^genres(\/|$)/,
-  /^items\/[^/]+\/(similar|remotesearch|refresh|download|file|externalidinfos|contenttype|metadataeditor|criticreviews|instantmix)/,
+  /^items\/[^/]+\/(remotesearch|refresh|download|file|externalidinfos|contenttype|metadataeditor|criticreviews|instantmix)/,
   /^items\/remotesearch/,
   /^videos\/[^/]+\/(additionalparts|alternatesources|live\.m3u8|main\.m3u8|master\.m3u8|hls)/,
   /^videos\/mergeversions/,
@@ -937,6 +947,19 @@ async function dispatch(route: Route): Promise<Response> {
   )
     requireSelf(context, parts[1])
 
+  if (is('GET', /^search\/hints$/)) return json(searchHints(context, query))
+  if (is('GET', /^items\/counts$/)) return json(itemCounts(context))
+  if (is('GET', /^items\/filters$/)) return json(itemFilters(context, query, false))
+  if (is('GET', /^items\/filters2$/)) return json(itemFilters(context, query, true))
+  if (is('GET', /^genres$/)) return json(genres(context, query))
+  if (method === 'GET' && /^genres\/[^/]+$/.test(lower)) return json(genreDetail(context, parts[1]))
+  if (method === 'GET' && /^(?:users\/[^/]+\/)?items\/[^/]+\/similar$/.test(lower))
+    return json(similarItems(context, parts.at(-2)!, query))
+  const theme = /^(?:users\/[^/]+\/)?items\/[^/]+\/theme(media|songs|videos)$/.exec(lower)
+  if (method === 'GET' && theme) return json(themeMedia(context, parts.at(-2)!, theme[1]))
+  if (is('GET', /^(?:userviews|users\/[^/]+)\/groupingoptions$/)) return json(groupingOptions())
+  const localization = /^localization\/(options|countries|cultures|parentalratings)$/.exec(lower)
+  if (method === 'GET' && localization) return json(localizationOptions(localization[1]))
   if (is('GET', /^system\/info$/)) return json(systemInfo(config, url, basePath))
   if (is('GET', /^system\/endpoint$/)) return json({ IsLocal: false, IsInNetwork: false })
   if (is('GET', /^playback\/bitratetest$/)) return bitrateTest(query)
