@@ -141,7 +141,7 @@ function RequestDialog({
           <p className="request-connection-note">
             {app.data?.acquisition
               ? 'Approved requests follow the configured acquisition policy. Your request page shows automatic progress or any review still needed.'
-              : 'Acquisition is not connected in this PoC. Saving a request does not start a download.'}
+              : 'Acquisition is not connected yet. Saving a request does not start a download.'}
           </p>
           <div className="modal-actions">
             <button className="button secondary" onClick={onClose}>
@@ -251,7 +251,7 @@ function RequestDialog({
           <p className="request-connection-note">
             {app.data?.acquisition
               ? 'This saves your request. Approved requests follow automatic acquisition settings or recorded administrator review.'
-              : 'PoC · This saves your request. Acquisition is not connected yet.'}
+              : 'This saves your request. Acquisition is not connected yet.'}
           </p>
           {error && (
             <p className="form-error" role="alert">

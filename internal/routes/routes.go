@@ -56,7 +56,7 @@ func (s *Services) Routes(env nodeenv.Options) []api.Route {
 		return err
 	})
 	signIn := signInReady(env)
-	catalogue := catalogueRoutes{media: env.Media, acquisition: env.AcquisitionReady}
+	catalogue := catalogueRoutes{media: env.Media, env: env}
 	recordings := recordingRoutes{env: newRecordingEnv(env), viewers: s.cleanup.viewers}
 	playbackRoutes := append(recordings.routes(recordings.env), s.vod.routes()...)
 	playbackRoutes = append(playbackRoutes, s.cleanup.routes()...)

@@ -245,7 +245,10 @@ function ReviewDialog({
     >
       <p className="modal-description">
         Requested by {request.requestedBy.name} in {request.requestedBy.accountName}. This records a
-        native Lantern decision. Acquisition services are not connected yet.
+        native Lantern decision.{' '}
+        {app.data?.acquisition
+          ? 'Approved requests follow the configured acquisition policy and show automatic progress or any review still needed.'
+          : 'Acquisition services are not connected yet.'}
       </p>
       <form onSubmit={submit}>
         <label>

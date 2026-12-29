@@ -13,7 +13,7 @@ import {
   recordFileCoordinate,
 } from './source-coordinates.ts'
 import type { SourceCoordinate } from '../lib/source-coordinates.ts'
-import { acquisitionMissing } from './acquisition-config.ts'
+import { acquisitionConnected } from './acquisition-status.ts'
 import { libraryScanBudget, libraryScanBudgetLimits } from './library-scan-budget.ts'
 import { existsSync, realpathSync, statSync, type Dirent } from 'node:fs'
 import { readdir, realpath, stat, lstat } from 'node:fs/promises'
@@ -1078,7 +1078,7 @@ export function libraryStatus(store: Store): LibraryStatus & LibrarySourcesStatu
     titles: store.one('SELECT COUNT(*) count FROM titles')!.count,
     lastScan: store.one("SELECT value FROM settings WHERE key='last_scan'")?.value ?? null,
     demoMediaReady: Boolean(store.one("SELECT id FROM files WHERE source='demo' AND present=1")),
-    acquisition: acquisitionMissing(store.options).length === 0 ? 'configured' : 'not-configured',
+    acquisition: acquisitionConnected(store) ? 'configured' : 'not-configured',
     playback: 'direct',
     subtitleLanguages: ['en', 'pt-PT'],
     ...librarySourcesStatus(store),

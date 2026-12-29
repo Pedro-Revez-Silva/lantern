@@ -43,8 +43,8 @@ var (
 )
 
 type catalogueRoutes struct {
-	media       media.Options
-	acquisition bool
+	media media.Options
+	env   nodeenv.Options
 }
 
 func catalogueWithheld(env nodeenv.Options) string {
@@ -190,8 +190,16 @@ func (c catalogueRoutes) watchlist(r *api.Request) (api.Response, error) {
 
 func (c catalogueRoutes) status(r *api.Request) (api.Response, error) {
 	var status *catalogue.Status
-	err := c.model(r, func(m *catalogue.Model) (err error) {
-		if status, err = m.Status(c.acquisition); err != nil {
+	err := r.Read(func(s *api.Scope) error {
+		m, err := catalogue.NewModel(s, c.media)
+		if err != nil {
+			return err
+		}
+		acquisition, err := acquisitionConnected(s, c.env)
+		if err != nil {
+			return err
+		}
+		if status, err = m.Status(acquisition); err != nil {
 			return err
 		}
 		administrator, err := m.Administrator()

@@ -228,7 +228,9 @@ function RequestsContent() {
                   <Status request={r} />
                   <DownloadProgress request={r} />
                 </div>
-                <p className="request-short-description">{requestDescription(r)}</p>
+                <p className="request-short-description">
+                  {requestDescription(r, Boolean(app.data?.acquisition))}
+                </p>
               </div>
               <div className="request-row-actions">
                 {(r.title.kind === 'movie' ? r.title.available : !!requestEpisode(r)) &&
@@ -361,7 +363,7 @@ function RequestDetail({ id }: { id: string }) {
           <h1>{request.title.name}</h1>
           <Meta title={request.title} />
           <Status request={request} />
-          <p>{requestDescription(request)}</p>
+          <p>{requestDescription(request, Boolean(app.data?.acquisition))}</p>
           <DownloadProgress request={request} />
           <div className="request-detail-actions">
             {(request.title.kind === 'movie'

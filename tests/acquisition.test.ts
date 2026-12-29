@@ -171,10 +171,66 @@ test('family acquisition classification preserves missing-rating fallbacks', asy
     'pt-PT',
   )
   store.run('INSERT INTO titles (id,name) VALUES (?,?)', 'unknown', 'Unknown')
-  assert.equal(
-    acquisitionPolicy(store, store.one('SELECT * FROM titles WHERE id=?', 'unknown')!).audio,
-    'blocked',
+  const unknown = acquisitionPolicy(store, store.one('SELECT * FROM titles WHERE id=?', 'unknown')!)
+  assert.equal(unknown.audio, 'blocked')
+  assert.deepEqual(unknown.reasons, [
+    'Unrated non-family title defaults to original audio.',
+    'Record the original audio language before selecting a release.',
+  ])
+})
+test('unrated non-family classification follows requester age limits and title kind', async (t) => {
+  const { store } = await fixture(t)
+  const add = (id: string, kind: string, genres: string[], language?: string) => {
+    store.run(
+      'INSERT INTO titles (id,name,kind,year,age_rating,genres) VALUES (?,?,?,2024,NULL,?)',
+      id,
+      id,
+      kind,
+      JSON.stringify(genres),
+    )
+    if (language)
+      store.run(
+        'INSERT INTO title_metadata (title_id,provider_id,kind,details) VALUES (?,?,?,?)',
+        id,
+        id.length,
+        kind,
+        JSON.stringify({ originalLanguage: language }),
+      )
+  }
+  add('unrated', 'movie', [], 'en')
+  add('family', 'movie', ['Family'], 'en')
+  add('animation', 'movie', ['Animation'], 'en')
+  add('restricted', 'movie', [], 'en')
+  add('declined', 'movie', [], 'en')
+  add('show', 'series', [], 'en')
+  add('rated', 'movie', [])
+  store.run("UPDATE titles SET age_rating=6 WHERE id='rated'")
+  const policy = (id: string) =>
+    acquisitionPolicy(store, store.one('SELECT * FROM titles WHERE id=?', id)!)
+  assert.equal(policy('unrated').audio, 'original')
+  assert.deepEqual(policy('unrated').reasons, [
+    'Unrated non-family title defaults to original audio.',
+    'Original audio required: EN.',
+  ])
+  assert.equal(policy('family').audio, 'pt-PT')
+  assert.equal(policy('animation').audio, 'pt-PT')
+  assert.equal(policy('rated').audio, 'pt-PT')
+  assert.equal(policy('show').audio, 'original')
+  store.run("UPDATE profiles SET age_limit=13 WHERE id='kids'")
+  store.run(
+    "INSERT INTO interests (id,profile_id,title_id,withdrawn) VALUES ('restricted-interest','kids','restricted',0),('declined-interest','kids','declined',0)",
   )
+  store.run(
+    "INSERT INTO request_decisions (interest_id,state) VALUES ('declined-interest','declined')",
+  )
+  const restricted = policy('restricted')
+  assert.equal(restricted.audio, 'blocked')
+  assert.ok(
+    restricted.reasons.includes(
+      'Classify this title before acquisition; an unknown rating is not an older-audience classification.',
+    ),
+  )
+  assert.equal(policy('declined').audio, 'original')
 })
 test('PT-PT search enforces both the configured indexer identity and explicit release evidence', async (t) => {
   const { store, pedro, state } = await fixture(t)

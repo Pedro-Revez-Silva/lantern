@@ -353,8 +353,6 @@ test('policies the route cannot guarantee and 4K intent are refused before any R
   const f = await arrFixture(t)
   await f.enableRoute()
   f.film('robot', 'The Wild Robot', 2024, 1184918, 6)
-  f.film('unrated', 'Unrated', 2020, 555, 12)
-  f.store.run("UPDATE titles SET age_rating=NULL WHERE id='unrated'")
   f.film('crisp', 'Crisp', 2021, 556, 12)
   updateAcquisitionPolicy(f.store, f.store.one("SELECT * FROM titles WHERE id='crisp'")!, {
     audioMode: 'auto',
@@ -363,7 +361,7 @@ test('policies the route cannot guarantee and 4K intent are refused before any R
     maxHeight: null,
     note: '',
   })
-  for (const titleId of ['robot', 'unrated', 'crisp', 'heat']) f.approve(titleId)
+  for (const titleId of ['robot', 'crisp', 'heat']) f.approve(titleId)
   const heatInterest = f.store.one("SELECT id FROM interests WHERE title_id='heat'")!.id
   recordImportHold(f.store, {
     interestId: heatInterest,
@@ -378,10 +376,69 @@ test('policies the route cannot guarantee and 4K intent are refused before any R
   await f.drive(8)
   assert.deepEqual(f.mutatingCalls(), [])
   assert.match(f.job('robot')!.message, /Portugal Portuguese audio/)
-  assert.match(f.job('unrated')!.message, /Classify this title/)
   assert.match(f.job('crisp')!.message, /below the 1080p/)
   assert.match(f.job('heat')!.message, /4K/)
   assert.equal(f.store.one('SELECT COUNT(*) n FROM arr_submissions')!.n, 0)
+})
+
+test('an unrated non-family film requested by an unrestricted profile routes to Radarr', async (t) => {
+  const f = await arrFixture(t)
+  assert.equal((await f.enableRoute()).status, 200)
+  f.store.run(
+    "INSERT INTO titles (id,name,kind,year,age_rating,genres,external_ids) VALUES ('unrated','Unrated Feature','movie',2024,NULL,'[]',?)",
+    JSON.stringify({ tmdb: 888 }),
+  )
+  f.store.run(
+    "INSERT INTO title_metadata (title_id,provider_id,kind,details) VALUES ('unrated',888,'movie',?)",
+    JSON.stringify({ originalLanguage: 'en' }),
+  )
+  const policy = acquisitionPolicy(f.store, f.store.one("SELECT * FROM titles WHERE id='unrated'")!)
+  assert.equal(policy.audio, 'original')
+  assert.deepEqual(policy.reasons, [
+    'Unrated non-family title defaults to original audio.',
+    'Original audio required: EN.',
+  ])
+  f.approve('unrated')
+  f.automation()
+  await f.drive(6)
+  assert.deepEqual(f.mutatingCalls(), [POST_MOVIE])
+  assert.equal(f.radarr.posts[0].tmdbId, 888)
+  assert.equal(f.submission('unrated')!.state, 'searching')
+})
+
+test('unrated family and animation films still need PT-PT and age-limited requesters still block classification', async (t) => {
+  const f = await arrFixture(t)
+  f.store.run(
+    "INSERT INTO titles (id,name,kind,year,age_rating,genres) VALUES ('family','Family Gap','movie',2024,NULL,'[\"Family\"]'),('animation','Animation Gap','movie',2024,NULL,'[\"Animation\"]'),('restricted','Restricted Gap','movie',2024,NULL,'[]')",
+  )
+  for (const id of ['family', 'animation', 'restricted'])
+    f.store.run(
+      "INSERT INTO title_metadata (title_id,provider_id,kind,details) VALUES (?,?,'movie',?)",
+      id,
+      id.length,
+      JSON.stringify({ originalLanguage: 'en' }),
+    )
+  const policy = (id: string) =>
+    acquisitionPolicy(f.store, f.store.one('SELECT * FROM titles WHERE id=?', id)!)
+  assert.equal(policy('family').audio, 'pt-PT')
+  assert.equal(policy('animation').audio, 'pt-PT')
+  assert.equal(policy('restricted').audio, 'original')
+  f.store.run('UPDATE profiles SET age_limit=13 WHERE id=?', f.sofia)
+  f.store.run(
+    "INSERT INTO interests (id,profile_id,title_id,withdrawn) VALUES ('restricted-interest',?,'restricted',0)",
+    f.sofia,
+  )
+  const restricted = policy('restricted')
+  assert.equal(restricted.audio, 'blocked')
+  assert.ok(
+    restricted.reasons.includes(
+      'Classify this title before acquisition; an unknown rating is not an older-audience classification.',
+    ),
+  )
+  f.store.run(
+    "INSERT INTO request_decisions (interest_id,state) VALUES ('restricted-interest','declined')",
+  )
+  assert.equal(policy('restricted').audio, 'original')
 })
 
 test('routing fences native dispatch and upgrades, refuses activation over native work and keeps bound films fenced after disable', async (t) => {
@@ -951,7 +1008,10 @@ test('a catalogued film proved after a definite failure is checked again locally
   const request = requestDetails(f.store, f.ownerProfile(), 'sintel')
   assert.equal(request.status, 'failed')
   assert.equal(request.availability, 'ready')
-  assert.equal(f.store.one("SELECT id FROM files WHERE title_id='sintel' AND present=1")!.id, fileId)
+  assert.equal(
+    f.store.one("SELECT id FROM files WHERE title_id='sintel' AND present=1")!.id,
+    fileId,
+  )
   assert.equal((await f.call(`stream/${fileId}`)).status, 200)
   assert.deepEqual(f.mutatingCalls(), [POST_MOVIE])
 })
@@ -972,7 +1032,10 @@ function changePolicy(
   })
 }
 
-async function provedSintel(f: Awaited<ReturnType<typeof arrFixture>>, policy: 'current' | 'legacy') {
+async function provedSintel(
+  f: Awaited<ReturnType<typeof arrFixture>>,
+  policy: 'current' | 'legacy',
+) {
   await f.enableRoute()
   f.approve('sintel')
   f.automation()
@@ -1014,7 +1077,10 @@ test('a film proof counts only under the acquisition policy it was checked again
     assert.equal(arrRequestStage(f.store, 'sintel')!.unfulfilled, false)
     assert.equal(requestDetails(f.store, f.ownerProfile(), 'sintel').status, 'ready')
     const proved = arrSignature(f.store, 'sintel')
-    const original = acquisitionPolicy(f.store, f.store.one("SELECT * FROM titles WHERE id='sintel'")!)
+    const original = acquisitionPolicy(
+      f.store,
+      f.store.one("SELECT * FROM titles WHERE id='sintel'")!,
+    )
     changePolicy(f, { minHeight: 1080 })
     assert.equal(arrRequestStage(f.store, 'sintel')!.unfulfilled, true)
     assert.equal(requestDetails(f.store, f.ownerProfile(), 'sintel').status, 'validating')
@@ -1030,53 +1096,59 @@ test('a film proof counts only under the acquisition policy it was checked again
 })
 
 test('a stale film proof is checked again locally: the same file passes once more or is refused, stays watchable, and Radarr is never asked again', async (t) => {
-  await t.test('a proof recorded before Lantern stored its policy is checked again and passes', async (st) => {
-    const f = await arrFixture(st)
-    await f.enableRoute()
-    f.approve('sintel')
-    f.automation()
-    await f.drive(4)
-    const movie = f.radarr.movies[0]
-    const file = await f.video('Sintel (2010)/Sintel (2010).mkv')
-    f.radarr.files.push({ id: 1, movieId: movie.id, path: file.path, size: file.size })
-    await f.drive(3)
-    assert.equal(requestDetails(f.store, f.ownerProfile(), 'sintel').status, 'ready')
-    const before = f.submission('sintel')!
-    assert.ok(before.proof_policy)
-    f.store.run('UPDATE arr_submissions SET proof_policy=NULL WHERE id=?', before.id)
-    assert.equal(requestDetails(f.store, f.ownerProfile(), 'sintel').status, 'validating')
-    await f.drive(4)
-    const after = f.submission('sintel')!
-    assert.equal(after.state, 'available')
-    assert.equal(after.file_id, before.file_id)
-    assert.equal(after.proof_policy, before.proof_policy)
-    assert.equal(requestDetails(f.store, f.ownerProfile(), 'sintel').status, 'ready')
-    assert.deepEqual(f.mutatingCalls(), [POST_MOVIE])
-  })
-  await t.test('a raised minimum refuses the same 720p file, which stays catalogued and playable', async (st) => {
-    const f = await arrFixture(st)
-    await f.enableRoute()
-    f.approve('sintel')
-    f.automation()
-    await f.drive(4)
-    const movie = f.radarr.movies[0]
-    const file = await f.video('Sintel (2010)/Sintel (2010).mkv')
-    f.radarr.files.push({ id: 1, movieId: movie.id, path: file.path, size: file.size })
-    await f.drive(3)
-    assert.equal(requestDetails(f.store, f.ownerProfile(), 'sintel').status, 'ready')
-    const fileId = f.submission('sintel')!.file_id
-    changePolicy(f, { minHeight: 1080 })
-    assert.equal(requestDetails(f.store, f.ownerProfile(), 'sintel').status, 'validating')
-    await f.drive(4)
-    assert.equal(f.submission('sintel')!.state, 'nonconforming')
-    const request = requestDetails(f.store, f.ownerProfile(), 'sintel')
-    assert.equal(request.status, 'failed')
-    assert.equal(request.availability, 'ready')
-    assert.equal(f.store.one("SELECT id,present FROM files WHERE title_id='sintel'")!.id, fileId)
-    const stream = await f.call(`stream/${fileId}`)
-    assert.equal(stream.status, 200)
-    assert.deepEqual(f.mutatingCalls(), [POST_MOVIE])
-  })
+  await t.test(
+    'a proof recorded before Lantern stored its policy is checked again and passes',
+    async (st) => {
+      const f = await arrFixture(st)
+      await f.enableRoute()
+      f.approve('sintel')
+      f.automation()
+      await f.drive(4)
+      const movie = f.radarr.movies[0]
+      const file = await f.video('Sintel (2010)/Sintel (2010).mkv')
+      f.radarr.files.push({ id: 1, movieId: movie.id, path: file.path, size: file.size })
+      await f.drive(3)
+      assert.equal(requestDetails(f.store, f.ownerProfile(), 'sintel').status, 'ready')
+      const before = f.submission('sintel')!
+      assert.ok(before.proof_policy)
+      f.store.run('UPDATE arr_submissions SET proof_policy=NULL WHERE id=?', before.id)
+      assert.equal(requestDetails(f.store, f.ownerProfile(), 'sintel').status, 'validating')
+      await f.drive(4)
+      const after = f.submission('sintel')!
+      assert.equal(after.state, 'available')
+      assert.equal(after.file_id, before.file_id)
+      assert.equal(after.proof_policy, before.proof_policy)
+      assert.equal(requestDetails(f.store, f.ownerProfile(), 'sintel').status, 'ready')
+      assert.deepEqual(f.mutatingCalls(), [POST_MOVIE])
+    },
+  )
+  await t.test(
+    'a raised minimum refuses the same 720p file, which stays catalogued and playable',
+    async (st) => {
+      const f = await arrFixture(st)
+      await f.enableRoute()
+      f.approve('sintel')
+      f.automation()
+      await f.drive(4)
+      const movie = f.radarr.movies[0]
+      const file = await f.video('Sintel (2010)/Sintel (2010).mkv')
+      f.radarr.files.push({ id: 1, movieId: movie.id, path: file.path, size: file.size })
+      await f.drive(3)
+      assert.equal(requestDetails(f.store, f.ownerProfile(), 'sintel').status, 'ready')
+      const fileId = f.submission('sintel')!.file_id
+      changePolicy(f, { minHeight: 1080 })
+      assert.equal(requestDetails(f.store, f.ownerProfile(), 'sintel').status, 'validating')
+      await f.drive(4)
+      assert.equal(f.submission('sintel')!.state, 'nonconforming')
+      const request = requestDetails(f.store, f.ownerProfile(), 'sintel')
+      assert.equal(request.status, 'failed')
+      assert.equal(request.availability, 'ready')
+      assert.equal(f.store.one("SELECT id,present FROM files WHERE title_id='sintel'")!.id, fileId)
+      const stream = await f.call(`stream/${fileId}`)
+      assert.equal(stream.status, 200)
+      assert.deepEqual(f.mutatingCalls(), [POST_MOVIE])
+    },
+  )
 })
 
 test('a same-path Radarr replacement is not fulfilled by the earlier proof: Lantern checks the new bytes again', async (t) => {

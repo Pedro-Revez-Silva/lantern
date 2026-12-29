@@ -60,9 +60,14 @@ func (c *backgroundControl) overviewRoutes(env nodeenv.Options) []api.Route {
 				return api.Response{}, err
 			}
 			out := overview{Capabilities: capabilities(env)}
+			acquisition := false
 			if err := r.Read(func(s *api.Scope) error {
 				_, err := s.RequireAdministrator()
 				out.CheckedAt = s.Now()
+				if err != nil {
+					return err
+				}
+				acquisition, err = acquisitionConnected(s, env)
 				return err
 			}); err != nil {
 				return api.Response{}, err
@@ -78,7 +83,7 @@ func (c *backgroundControl) overviewRoutes(env nodeenv.Options) []api.Route {
 			out.Sources = overviewSources{
 				Library:     len(env.Media.Resolve().Libraries) > 0,
 				Metadata:    env.MetadataConfigured,
-				Acquisition: env.AcquisitionReady && (!env.Standalone || env.NativeAcquisition),
+				Acquisition: acquisition,
 				Television:  env.TV.Playlist != "",
 			}
 			err := r.Read(func(s *api.Scope) error {

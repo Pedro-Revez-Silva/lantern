@@ -30,7 +30,7 @@ export function statusLabel(status: RequestStatus) {
       ? 'Withdrawn'
       : requestStages.find(([key]) => key === status)![1]
 }
-export function requestDescription(request: RequestItem) {
+export function requestDescription(request: RequestItem, acquisitionConnected = false) {
   switch (request.status) {
     case 'pending-approval':
       return 'Your request is waiting for an administrator’s decision.'
@@ -62,10 +62,14 @@ export function requestDescription(request: RequestItem) {
       return request.simulated
         ? 'Demo: the download was interrupted. You can try the demo request again.'
         : request.acquisition?.message || 'The acquisition needs administrator attention.'
-    default:
-      return request.simulated
-        ? 'Demo: queued for another attempt.'
-        : 'Your interest is saved. Acquisition is not connected yet.'
+    default: {
+      if (request.simulated) return 'Demo: queued for another attempt.'
+      const message = request.automation?.message
+      if (typeof message === 'string' && message.trim() !== '') return message
+      if (request.acquisition?.connected || acquisitionConnected)
+        return 'Your request is queued for automatic acquisition.'
+      return 'Your interest is saved. Acquisition is not connected yet.'
+    }
   }
 }
 export function eventLabel(event: RequestEvent) {

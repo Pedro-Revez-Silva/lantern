@@ -8,6 +8,19 @@ export const normalName = (value: string) =>
     .replace(/\p{M}/gu, '')
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '')
+function tableExists(store: Store, name: string) {
+  return !!store.one("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", name)
+}
+function ageLimitedActiveRequest(store: Store, titleId: string) {
+  if (!tableExists(store, 'interests') || !tableExists(store, 'request_decisions')) return false
+  return !!store.one(
+    `SELECT 1 FROM interests i JOIN profiles p ON p.id=i.profile_id
+     LEFT JOIN request_decisions d ON d.interest_id=i.id
+     WHERE i.title_id=? AND i.withdrawn=0 AND COALESCE(d.state,'approved')<>'declined'
+     AND p.age_limit IS NOT NULL LIMIT 1`,
+    titleId,
+  )
+}
 export function acquisitionPolicy(store: Store, title: Row): AcquisitionPolicy {
   const override = store.one('SELECT * FROM acquisition_policies WHERE title_id=?', title.id)
   const metadata = store.one('SELECT details FROM title_metadata WHERE title_id=?', title.id)
@@ -24,10 +37,14 @@ export function acquisitionPolicy(store: Store, title: Row): AcquisitionPolicy {
       (title.age_rating != null && title.age_rating < 12) ||
       (title.age_rating == null &&
         genres.some((g) => ['family', 'animation'].includes(g.toLowerCase()))))
+  const restricted =
+    !family && title.age_rating == null ? ageLimitedActiveRequest(store, title.id) : false
   let audio: AcquisitionPolicy['audio'] = family
     ? 'pt-PT'
     : title.age_rating == null
-      ? 'blocked'
+      ? restricted
+        ? 'blocked'
+        : 'original'
       : 'original'
   if (family)
     reasons.push(
@@ -37,9 +54,11 @@ export function acquisitionPolicy(store: Store, title: Row): AcquisitionPolicy {
           ? 'Missing certification: family/animation metadata uses the PT-PT fallback.'
           : 'Films below age 12 require Portugal Portuguese audio.',
     )
-  else if (audio === 'blocked')
+  else if (title.age_rating == null)
     reasons.push(
-      'Classify this title before acquisition; an unknown rating is not an older-audience classification.',
+      restricted
+        ? 'Classify this title before acquisition; an unknown rating is not an older-audience classification.'
+        : 'Unrated non-family title defaults to original audio.',
     )
   if (override?.audio_mode === 'pt-PT') {
     audio = 'pt-PT'

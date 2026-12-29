@@ -4,7 +4,7 @@ import type { ServerOverview } from '../lib/operations.ts'
 import { nodeServerCapabilities } from '../lib/server-capabilities.ts'
 import { Store } from './store.ts'
 import { requireManager } from './domain.ts'
-import { acquisitionMissing } from './acquisition-config.ts'
+import { acquisitionConnected } from './acquisition-status.ts'
 import { librariesConfigured } from './library-sources.ts'
 
 export async function serverOverview(store: Store, profile: Profile): Promise<ServerOverview> {
@@ -54,7 +54,7 @@ export async function serverOverview(store: Store, profile: Profile): Promise<Se
     sources: {
       library: librariesConfigured(store),
       metadata: !!store.options.metadataToken,
-      acquisition: acquisitionMissing(store.options).length === 0,
+      acquisition: acquisitionConnected(store),
       television: !!store.options.iptvPlaylist,
     },
     capabilities: nodeServerCapabilities,

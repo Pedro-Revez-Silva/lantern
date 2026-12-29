@@ -71,7 +71,7 @@ func (scanner *libraryScanner) routes(env nodeenv.Options, vod *vodRoutes, downl
 	if !env.LanterndOwnsFileRecords() {
 		withheld = "Node owns file records"
 	}
-	status := catalogueRoutes{media: env.Media, acquisition: env.AcquisitionReady}
+	status := catalogueRoutes{media: env.Media, env: env}
 	definitions := []api.Route{{
 		Group: LibraryScanGroup, Method: http.MethodPost, Path: "library/scan",
 		Tables: libraryScanTables, StartupOnly: true, Withheld: withheld, NotReady: libraryScanNotReady,

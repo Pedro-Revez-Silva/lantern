@@ -133,13 +133,17 @@ type bootstrapBody struct {
 }
 
 func bootstrapOf(s *api.Session, env nodeenv.Options, device string) (bootstrapBody, error) {
+	acquisition, err := acquisitionConnected(s, env)
+	if err != nil {
+		return bootstrapBody{}, err
+	}
 	body := bootstrapBody{
 		Accounts:             []bootstrapAccount{},
 		Profiles:             []api.Profile{},
 		Demo:                 s.Demo(),
 		JellyfinMigration:    env.JellyfinURL != "",
 		RecordingsConfigured: env.RecordingsConfigured,
-		Acquisition:          env.AcquisitionReady && (!env.Standalone || env.NativeAcquisition),
+		Acquisition:          acquisition,
 		AllowSignup:          env.AllowSignup,
 		IdentityProvider:     env.SingleSignOn.Bootstrap(),
 		JellyfinQuickConnect: env.Compat.QuickConnectAvailable(),

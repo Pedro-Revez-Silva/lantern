@@ -784,11 +784,13 @@ function LibraryContent() {
               <h3>Acquisition</h3>
               <p>
                 {app.data?.acquisition
-                  ? 'Requests are native to Lantern. Administrators can review policy-compliant Prowlarr releases and track them through qBittorrent.'
+                  ? 'Requests route to configured acquisition services: Radarr or Sonarr routes, or Prowlarr releases through a configured downloader with policy review where needed.'
                   : 'Requests are saved locally. No download or acquisition service receives them yet.'}
               </p>
             </div>
-            <span className="setting-badge neutral">Not connected</span>
+            <span className="setting-badge neutral">
+              {app.data?.acquisition ? 'Connected' : 'Not connected'}
+            </span>
           </div>
           <div className="setting-row">
             <div>

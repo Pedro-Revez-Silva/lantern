@@ -43,6 +43,20 @@ type downloadJobPolicy struct {
 	Matching         string   `json:"matchingSignature,omitempty"`
 }
 
+func ageLimitedActiveRequest(s *api.Scope, titleID any) (bool, error) {
+	for _, table := range []string{"interests", "request_decisions"} {
+		exists, err := tableExists(s, table)
+		if err != nil || !exists {
+			return false, err
+		}
+	}
+	row, err := firstRow(s, `SELECT 1 FROM interests i JOIN profiles p ON p.id=i.profile_id
+		LEFT JOIN request_decisions d ON d.interest_id=i.id
+		WHERE i.title_id=? AND i.withdrawn=0 AND COALESCE(d.state,'approved')<>'declined'
+		AND p.age_limit IS NOT NULL LIMIT 1`, titleID)
+	return row != nil, err
+}
+
 func downloadPolicyFor(s *api.Scope, title media.Row) (downloadJobPolicy, string, error) {
 	id := title["id"].JS()
 	row, err := firstRow(s, "SELECT * FROM acquisition_policies WHERE title_id=?", id)
@@ -101,8 +115,17 @@ func downloadPolicyFor(s *api.Scope, title media.Row) (downloadJobPolicy, string
 		}
 		policy.Reasons = append(policy.Reasons, reason)
 	case title["age_rating"].IsNull():
-		policy.Audio = "blocked"
-		policy.Reasons = append(policy.Reasons, "Classify this title before acquisition; an unknown rating is not an older-audience classification.")
+		restricted, err := ageLimitedActiveRequest(s, id)
+		if err != nil {
+			return downloadJobPolicy{}, "", err
+		}
+		if restricted {
+			policy.Audio = "blocked"
+			policy.Reasons = append(policy.Reasons, "Classify this title before acquisition; an unknown rating is not an older-audience classification.")
+		} else {
+			policy.Audio = "original"
+			policy.Reasons = append(policy.Reasons, "Unrated non-family title defaults to original audio.")
+		}
 	}
 	if policy.Mode == "pt-PT" {
 		policy.Audio = "pt-PT"
