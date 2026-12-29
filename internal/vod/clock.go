@@ -148,6 +148,15 @@ func hold(fps, length float64) []string {
 }
 
 func VideoFilters(c Clock, fps, start, length, inputOffset float64) []string {
+	return videoFilters(c, fps, start, length, inputOffset, false)
+}
+
+func videoFilters(c Clock, fps, start, length, inputOffset float64, preserveRate bool) []string {
+	if preserveRate {
+		shift := Round(start*ClockRate) - c.Phase
+		return append(grid(c, fps, inputOffset),
+			"trim=start_pts="+num(shift)+":end_pts="+num(shift+Round(length*ClockRate)))
+	}
 	return append(grid(c, fps, inputOffset),
 		"setpts=PTS+("+num(c.Phase-Round(start*ClockRate))+")",
 		"trim=start_pts=0:end_pts="+num(Round(length*ClockRate)))
@@ -172,6 +181,10 @@ type Cut struct {
 }
 
 func TailCut(c Clock, fps, start, length, origin float64) (*Cut, error) {
+	return tailCut(c, fps, start, length, origin, false)
+}
+
+func tailCut(c Clock, fps, start, length, origin float64, preserveRate bool) (*Cut, error) {
 	videoEnd := c.videoEnd()
 	if c.End <= videoEnd {
 		return nil, nil
@@ -181,14 +194,14 @@ func TailCut(c Clock, fps, start, length, origin float64) (*Cut, error) {
 	}
 	last := *c.LastFrame
 	if Round(start*ClockRate) <= last {
-		return &Cut{Seek: start, Filters: append(hold(fps, length), VideoFilters(c, fps, start, length, start)...)}, nil
+		return &Cut{Seek: start, Filters: append(hold(fps, length), videoFilters(c, fps, start, length, start, preserveRate)...)}, nil
 	}
 	seek := math.Max(0, math.Min(start, last/ClockRate)-2)
 	read := last/ClockRate - seek + 1
-	return &Cut{Seek: seek, ReadDuration: &read, SeparateAudio: true, Held: true, Filters: heldVideoFilters(c, fps, start, length, origin, last)}, nil
+	return &Cut{Seek: seek, ReadDuration: &read, SeparateAudio: true, Held: true, Filters: heldVideoFilters(c, fps, start, length, origin, last, preserveRate)}, nil
 }
 
-func heldVideoFilters(c Clock, fps, start, length, origin, last float64) []string {
+func heldVideoFilters(c Clock, fps, start, length, origin, last float64, preserveRate bool) []string {
 	begin := Round(start * ClockRate)
 	first := gridTimestamp(c.Phase, fps, firstGridFrame(c.Phase, fps, begin)) - begin
 	filters := []string{
@@ -201,10 +214,14 @@ func heldVideoFilters(c Clock, fps, start, length, origin, last float64) []strin
 	}
 	filters = append(filters, hold(fps, length)...)
 	filters = append(filters, "setpts=PTS+("+num(first)+")")
-	return append(filters, VideoFilters(c, fps, start, length, start)...)
+	return append(filters, videoFilters(c, fps, start, length, start, preserveRate)...)
 }
 
 func TransportCut(c Clock, fps, start, length, origin float64) (*Cut, error) {
+	return transportCut(c, fps, start, length, origin, false)
+}
+
+func transportCut(c Clock, fps, start, length, origin float64, preserveRate bool) (*Cut, error) {
 	if !finite(fps) || fps < 1 || fps > 60 {
 		return nil, ErrFrameRate
 	}
@@ -220,14 +237,14 @@ func TransportCut(c Clock, fps, start, length, origin float64) (*Cut, error) {
 			if last := *c.LastFrame; begin > last {
 				seek := math.Max(0, last/ClockRate-tsPreroll)
 				read := last/ClockRate - seek + 1
-				return &Cut{Seek: seek, ReadDuration: &read, Held: true, Filters: heldVideoFilters(c, fps, start, length, origin, last), AudioStart: &audioStart}, nil
+				return &Cut{Seek: seek, ReadDuration: &read, Held: true, Filters: heldVideoFilters(c, fps, start, length, origin, last, preserveRate), AudioStart: &audioStart}, nil
 			}
 		} else if begin >= videoEndTicks {
 			return nil, ErrLastUnverified
 		}
 		filters = append(filters, "tpad=stop_mode=clone:stop_duration="+num(length+1/fps))
 	}
-	filters = append(filters, VideoFilters(c, fps, start, length, -origin)...)
+	filters = append(filters, videoFilters(c, fps, start, length, -origin, preserveRate)...)
 	return &Cut{Seek: seek, ReadDuration: &read, Filters: filters, AudioStart: &audioStart}, nil
 }
 

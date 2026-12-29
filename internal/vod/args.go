@@ -122,17 +122,18 @@ func SegmentArgs(s Segment) (SegmentWork, error) {
 	} else if s.Index >= int(math.Ceil(s.Duration/8)) {
 		return SegmentWork{}, ErrSegment
 	}
+	vaapiClock := s.VAAPI != "" && s.Clock != nil
 	gop := strconv.Itoa(int(math.Max(1, Round(s.FrameRate*2))))
 	var transport, tail *Cut
 	if s.Clock != nil && s.Transport {
-		cut, err := TransportCut(*s.Clock, s.FrameRate, start, length, s.FormatStart)
+		cut, err := transportCut(*s.Clock, s.FrameRate, start, length, s.FormatStart, vaapiClock)
 		if err != nil {
 			return SegmentWork{}, err
 		}
 		transport = cut
 	}
 	if transport == nil && s.Clock != nil {
-		cut, err := TailCut(*s.Clock, s.FrameRate, start, length, s.FormatStart)
+		cut, err := tailCut(*s.Clock, s.FrameRate, start, length, s.FormatStart, vaapiClock)
 		if err != nil {
 			return SegmentWork{}, err
 		}
@@ -156,7 +157,7 @@ func SegmentArgs(s Segment) (SegmentWork, error) {
 	case tail != nil:
 		seek, readDuration, headFilters = tail.Seek, tail.ReadDuration, tail.Filters
 	case s.Clock != nil:
-		headFilters = VideoFilters(*s.Clock, s.FrameRate, start, length, start)
+		headFilters = videoFilters(*s.Clock, s.FrameRate, start, length, start, vaapiClock)
 	}
 	var filters []string
 	if s.HDR {
@@ -237,9 +238,19 @@ func SegmentArgs(s Segment) (SegmentWork, error) {
 		for _, part := range ExactAudioChunk(length) {
 			chain += "," + part
 		}
+		if vaapiClock {
+			shift := Round(start*ClockRate) - s.Clock.Phase
+			if shift != 0 {
+				chain += ",asetpts=PTS+(" + num(shift) + "/90000)/TB"
+			}
+		}
 		encode = append(encode, "-af", chain)
 	}
-	encode = append(encode, "-avoid_negative_ts", "disabled", "-output_ts_offset", num(start+1.4), "-muxdelay", "0", "-muxpreload", "0", "-mpegts_copyts", "1", "-f", "mpegts")
+	outputOffset := start + 1.4
+	if vaapiClock {
+		outputOffset = 1.4 + s.Clock.Phase/ClockRate
+	}
+	encode = append(encode, "-avoid_negative_ts", "disabled", "-output_ts_offset", num(outputOffset), "-muxdelay", "0", "-muxpreload", "0", "-mpegts_copyts", "1", "-f", "mpegts")
 	var args []string
 	if s.VAAPI != "" {
 		args = append(args, VAAPIDeviceArgs(s.VAAPI)...)
@@ -262,7 +273,10 @@ func SegmentArgs(s Segment) (SegmentWork, error) {
 		args = append(args, "-t", num(length), "-filter_complex", graph, "-map", "[v]")
 		args = append(args, audio...)
 	} else {
-		args = append(args, "-t", num(length), "-map", "0:"+strconv.Itoa(s.Video))
+		if !vaapiClock {
+			args = append(args, "-t", num(length))
+		}
+		args = append(args, "-map", "0:"+strconv.Itoa(s.Video))
 		args = append(args, audio...)
 		args = append(args, "-vf", strings.Join(append(headFilters, filters...), ","))
 	}

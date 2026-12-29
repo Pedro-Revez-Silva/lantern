@@ -3,8 +3,9 @@ import {
   VOD_CLOCK_RATE,
   firstGridFrame,
   gridTimestamp,
-  heldVideoFilters,
+  heldVideoFiltersForRate,
   wholeVodVideoFilters,
+  wholeVodVideoFiltersPreservingRate,
   type WholeVodClock,
 } from './vod-clock.ts'
 
@@ -31,12 +32,13 @@ class TransportVodClockError extends HttpError {
  * Absolute timestamps prevent FFmpeg rebasing video to the first mapped
  * stream when the earlier audio is read through the other input.
  */
-export function transportVodCut(
+function transportCut(
   clock: WholeVodClock,
   fps: number,
   start: number,
   length: number,
   origin: number,
+  preserveRate: boolean,
 ) {
   if (!Number.isFinite(fps) || fps < 1 || fps > 60) throw new Error('Invalid video frame rate.')
   const videoEndTicks = clock.videoEnd ?? clock.end,
@@ -60,7 +62,7 @@ export function transportVodCut(
           seek,
           readDuration: last / VOD_CLOCK_RATE - seek + 1,
           held: true,
-          filters: heldVideoFilters(clock, fps, start, length, origin, last),
+          filters: heldVideoFiltersForRate(clock, fps, start, length, origin, last, preserveRate),
           audioStart,
         }
       }
@@ -69,8 +71,32 @@ export function transportVodCut(
     }
     filters.push(`tpad=stop_mode=clone:stop_duration=${length + 1 / fps}`)
   }
-  filters.push(...wholeVodVideoFilters(clock, fps, start, length, -origin))
+  filters.push(
+    ...(preserveRate
+      ? wholeVodVideoFiltersPreservingRate(clock, fps, start, length, -origin)
+      : wholeVodVideoFilters(clock, fps, start, length, -origin)),
+  )
   return { seek, readDuration, filters, audioStart, held: false }
+}
+
+export function transportVodCut(
+  clock: WholeVodClock,
+  fps: number,
+  start: number,
+  length: number,
+  origin: number,
+) {
+  return transportCut(clock, fps, start, length, origin, false)
+}
+
+export function transportVodCutPreservingRate(
+  clock: WholeVodClock,
+  fps: number,
+  start: number,
+  length: number,
+  origin: number,
+) {
+  return transportCut(clock, fps, start, length, origin, true)
 }
 
 export function heldPictureCheck(pts: number | undefined, video: number) {

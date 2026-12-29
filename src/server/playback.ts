@@ -28,22 +28,19 @@ import {
 import { resolutionHeight } from './media-quality.ts'
 import {
   wholeVodClock,
-  wholeVodTailCut,
   VOD_TAIL_VERSION,
   wholeVodPlan,
-  wholeVodVideoFilters,
   VOD_CLOCK_VERSION,
-  VOD_VIDEO_CLOCK_ARGS,
   type WholeVodClock,
 } from './vod-clock.ts'
 import {
   checkTransportVodFrames,
   HELD_PICTURE_LOG_ARGS,
   heldPictureCheck,
-  transportVodCut,
   VOD_TS_VERSION,
 } from './vod-ts.ts'
-import { exactVodAudioChunk, VOD_AUDIO_SEAM_VERSION } from './vod-audio-seam.ts'
+import { VOD_AUDIO_SEAM_VERSION } from './vod-audio-seam.ts'
+import { wholeVodSegmentArgs } from './vod-segment-args.ts'
 import {
   PGS_FORCED_RENDERER,
   PGS_LIMITS,
@@ -111,16 +108,13 @@ import { dvbExtractionArgs } from './dvb-caption-stream.ts'
 import {
   ENCODER_CHANGED,
   VAAPI_CONTRACT,
-  VAAPI_UPLOAD,
   encoderFor,
   ensureVaapi,
   recordVaapiRender,
   requireVaapi,
   sameEncoder,
-  vaapiDeviceArgs,
   vaapiCodecPrefix,
   vaapiRenderError,
-  vaapiVideoArgs,
   vodEncoderConfig,
   vodEncoderStatus,
   type EncoderChoice,
@@ -2053,160 +2047,27 @@ export async function playbackResource(
           }
         }
       } else {
-        const start = index * CHUNK,
-          length = whole ? whole.chunk(index).duration : Math.min(CHUNK, s.dto.duration - start)
         // Only an SDR whole-file session without burned captions can be hardware.
         const hardware = s.encoder?.backend === 'vaapi' ? s.encoder.device : null
-        const gop = String(Math.max(1, Math.round(s.dto.frameRate * 2)))
-        const transport =
-          s.wholeClock && String(s.metadata.format?.format_name).split(',').includes('mpegts')
-            ? transportVodCut(
-                s.wholeClock,
-                s.dto.frameRate,
-                start,
-                length,
-                clockSeconds(s.metadata.format?.start_time) ?? 0,
-              )
-            : null
-        const tail =
-          !transport && s.wholeClock
-            ? wholeVodTailCut(
-                s.wholeClock,
-                s.dto.frameRate,
-                start,
-                length,
-                clockSeconds(s.metadata.format?.start_time) ?? 0,
-              )
-            : null
-        if (transport?.held || tail?.held) heldPicture = s.wholeClock?.lastFrame
-        const separateAudio = (transport || tail?.separateAudio) && s.audio !== null
-        const absoluteAudioStart =
-          transport?.audioStart ??
-          (tail?.held ? (clockSeconds(s.metadata.format?.start_time) ?? 0) + start : null)
-        const seek = transport?.seek ?? tail?.seek ?? start
-        const readDuration = transport?.readDuration ?? tail?.readDuration
-        const headFilters =
-          transport?.filters ??
-          tail?.filters ??
-          (s.wholeClock ? wholeVodVideoFilters(s.wholeClock, s.dto.frameRate, start, length) : [])
-        const filters = [
-          ...(s.dto.hdr
-            ? [
-                'zscale=t=linear:npl=100',
-                'format=gbrpf32le',
-                'tonemap=tonemap=hable:desat=0',
-                'zscale=p=bt709:t=bt709:m=bt709:r=tv',
-              ]
-            : []),
-          `scale=${level.width}:${level.videoHeight}`,
-          'setsar=1',
-          ...(hardware ? VAAPI_UPLOAD : ['format=yuv420p']),
-        ]
-        const source = [
-            ...(transport || tail?.held ? ['-copyts'] : []),
-            // A zero seek in AVI can skip the initial reference picture.
-            ...(tail && seek === 0 ? [] : ['-ss', String(seek)]),
-            ...(s.wholeClock && !tail?.held ? ['-noaccurate_seek'] : []),
-            ...(readDuration !== undefined ? ['-t', String(readDuration)] : []),
-            '-protocol_whitelist',
-            'file,pipe',
-            '-i',
-            s.path,
-            ...(separateAudio
-              ? [
-                  ...(start > 0 ? ['-ss', String(start)] : []),
-                  '-protocol_whitelist',
-                  'file,pipe',
-                  '-i',
-                  s.path,
-                ]
-              : []),
-          ],
-          audio = [
-            ...(s.audio != null ? ['-map', `${separateAudio ? 1 : 0}:${s.audio}`] : ['-an']),
-            '-sn',
-            '-dn',
-          ]
-        const video = hardware
-          ? vaapiVideoArgs({
-              level: h264Level(level.height, s.dto.frameRate),
-              bitrate: level.bitrate,
-              gop: Number(gop),
-            })
-          : [
-              '-c:v',
-              'libx264',
-              ...(s.wholeClock ? ['-x264-params', `fps=${s.dto.frameRate}`] : []),
-              '-preset',
-              'veryfast',
-              '-profile:v',
-              'high',
-              '-level:v',
-              (h264Level(level.height, s.dto.frameRate) / 10).toFixed(1),
-              '-threads',
-              '2',
-              '-b:v',
-              String(level.bitrate),
-              '-maxrate',
-              String(Math.ceil(level.bitrate * 1.15)),
-              '-bufsize',
-              String(level.bitrate * 2),
-              '-g',
-              gop,
-              '-keyint_min',
-              gop,
-              '-sc_threshold',
-              '0',
-              '-flags',
-              '+cgop',
-            ]
-        const encode = [
-          ...(s.wholeClock ? VOD_VIDEO_CLOCK_ARGS : ['-r', String(s.dto.frameRate)]),
-          ...video,
-          '-c:a',
-          'aac',
-          '-b:a',
-          '128k',
-          '-ar',
-          '48000',
-          '-ac',
-          '2',
-          ...(s.wholeClock && s.audio !== null
-            ? [
-                '-af',
-                [
-                  absoluteAudioStart !== null
-                    ? `atrim=start=${absoluteAudioStart}:end=${absoluteAudioStart + length},asetpts=PTS-${absoluteAudioStart}/TB`
-                    : `atrim=start=0:end=${length}`,
-                  ...exactVodAudioChunk(length),
-                ].join(','),
-              ]
-            : []),
-          '-avoid_negative_ts',
-          'disabled',
-          '-output_ts_offset',
-          String(start + 1.4),
-          '-muxdelay',
-          '0',
-          '-muxpreload',
-          '0',
-          '-mpegts_copyts',
-          '1',
-          '-f',
-          'mpegts',
-        ]
-        args = [
-          ...(hardware ? vaapiDeviceArgs(hardware) : []),
-          ...source,
-          '-t',
-          String(length),
-          '-map',
-          `0:${s.video}`,
-          ...audio,
-          '-vf',
-          [...headFilters, ...filters].join(','),
-          ...encode,
-        ]
+        const work = wholeVodSegmentArgs({
+          clock: s.wholeClock ?? null,
+          transport: Boolean(
+            s.wholeClock && String(s.metadata.format?.format_name).split(',').includes('mpegts'),
+          ),
+          formatStart: clockSeconds(s.metadata.format?.start_time) ?? 0,
+          frameRate: s.dto.frameRate,
+          duration: s.dto.duration,
+          index,
+          video: s.video,
+          audio: s.audio,
+          level,
+          hdr: s.dto.hdr,
+          vaapi: hardware,
+          path: s.path,
+        })
+        args = work.args
+        heldPicture = work.heldPicture
+        const { start, length, source, filters, audio, headFilters, encode, separateAudio } = work
         estimate = Math.ceil((((level.bitrate + 128e3) * length) / 8) * 1.8) + 1048576
         extension = 'ts'
         type = 'video/mp2t'
@@ -2216,9 +2077,9 @@ export async function playbackResource(
           : 'segment-v2'
         key = `${clockKey}|${s.fingerprint}|${s.audio}|${level.id}|${index}`
         if (s.wholeClock && s.audio !== null) key += `|${VOD_AUDIO_SEAM_VERSION}`
-        if (tail) key += `|${VOD_TAIL_VERSION}`
-        if (transport) key += `|${VOD_TS_VERSION}`
-        if (transport || tail?.held) {
+        if (work.tail) key += `|${VOD_TAIL_VERSION}`
+        if (work.transport) key += `|${VOD_TS_VERSION}`
+        if (work.transport || work.held) {
           verify = async (path, signal) => {
             // Still inside the build's slot and source claim. Taking another
             // queued slot would deadlock when concurrency is one.

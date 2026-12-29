@@ -97,6 +97,28 @@ export function wholeVodPlan(clock: WholeVodClock, fps: number) {
  * inputOffset restores that input's zero: the seek time for normal inputs,
  * or minus the container origin when TS inputs preserve absolute timestamps.
  */
+function videoFilters(
+  clock: WholeVodClock,
+  fps: number,
+  start: number,
+  length: number,
+  inputOffset: number,
+  preserveRate: boolean,
+) {
+  if (preserveRate) {
+    const shift = Math.round(start * VOD_CLOCK_RATE) - clock.phase
+    return [
+      ...wholeVodGrid(clock, fps, inputOffset),
+      `trim=start_pts=${shift}:end_pts=${shift + Math.round(length * VOD_CLOCK_RATE)}`,
+    ]
+  }
+  return [
+    ...wholeVodGrid(clock, fps, inputOffset),
+    `setpts=PTS+(${clock.phase - Math.round(start * VOD_CLOCK_RATE)})`,
+    `trim=start_pts=0:end_pts=${Math.round(length * VOD_CLOCK_RATE)}`,
+  ]
+}
+
 export function wholeVodVideoFilters(
   clock: WholeVodClock,
   fps: number,
@@ -104,11 +126,17 @@ export function wholeVodVideoFilters(
   length: number,
   inputOffset = start,
 ) {
-  return [
-    ...wholeVodGrid(clock, fps, inputOffset),
-    `setpts=PTS+(${clock.phase - Math.round(start * VOD_CLOCK_RATE)})`,
-    `trim=start_pts=0:end_pts=${Math.round(length * VOD_CLOCK_RATE)}`,
-  ]
+  return videoFilters(clock, fps, start, length, inputOffset, false)
+}
+
+export function wholeVodVideoFiltersPreservingRate(
+  clock: WholeVodClock,
+  fps: number,
+  start: number,
+  length: number,
+  inputOffset = start,
+) {
+  return videoFilters(clock, fps, start, length, inputOffset, true)
 }
 
 export function wholeVodGrid(clock: WholeVodClock, fps: number, inputOffset: number) {
@@ -126,12 +154,13 @@ export function wholeVodGrid(clock: WholeVodClock, fps: number, inputOffset: num
  * at this cut's first frame before padding. Audio seeks independently to the
  * requested cut. No filter generates hours of intermediate held pictures.
  */
-export function wholeVodTailCut(
+function tailCut(
   clock: WholeVodClock,
   fps: number,
   start: number,
   length: number,
-  origin = 0,
+  origin: number,
+  preserveRate: boolean,
 ) {
   const videoEnd = clock.videoEnd ?? clock.end
   if (clock.end <= videoEnd) return null
@@ -144,7 +173,10 @@ export function wholeVodTailCut(
       readDuration: undefined,
       separateAudio: false,
       held: false,
-      filters: [...hold(fps, length), ...wholeVodVideoFilters(clock, fps, start, length)],
+      filters: [
+        ...hold(fps, length),
+        ...videoFilters(clock, fps, start, length, start, preserveRate),
+      ],
     }
   const seek = Math.max(0, Math.min(start, last / VOD_CLOCK_RATE) - 2)
   return {
@@ -152,17 +184,38 @@ export function wholeVodTailCut(
     readDuration: last / VOD_CLOCK_RATE - seek + 1,
     separateAudio: true,
     held: true,
-    filters: heldVideoFilters(clock, fps, start, length, origin, last),
+    filters: heldVideoFiltersForRate(clock, fps, start, length, origin, last, preserveRate),
   }
 }
 
-export function heldVideoFilters(
+export function wholeVodTailCut(
+  clock: WholeVodClock,
+  fps: number,
+  start: number,
+  length: number,
+  origin = 0,
+) {
+  return tailCut(clock, fps, start, length, origin, false)
+}
+
+export function wholeVodTailCutPreservingRate(
+  clock: WholeVodClock,
+  fps: number,
+  start: number,
+  length: number,
+  origin = 0,
+) {
+  return tailCut(clock, fps, start, length, origin, true)
+}
+
+export function heldVideoFiltersForRate(
   clock: WholeVodClock,
   fps: number,
   start: number,
   length: number,
   origin: number,
   last: number,
+  preserveRate: boolean,
 ) {
   const begin = Math.round(start * VOD_CLOCK_RATE),
     first = gridTimestamp(clock.phase, fps, firstGridFrame(clock.phase, fps, begin)) - begin
@@ -175,6 +228,17 @@ export function heldVideoFilters(
     `fps=fps=${fps}:round=near:eof_action=pass`,
     ...hold(fps, length),
     `setpts=PTS+(${first})`,
-    ...wholeVodVideoFilters(clock, fps, start, length),
+    ...videoFilters(clock, fps, start, length, start, preserveRate),
   ]
+}
+
+export function heldVideoFilters(
+  clock: WholeVodClock,
+  fps: number,
+  start: number,
+  length: number,
+  origin: number,
+  last: number,
+) {
+  return heldVideoFiltersForRate(clock, fps, start, length, origin, last, false)
 }
